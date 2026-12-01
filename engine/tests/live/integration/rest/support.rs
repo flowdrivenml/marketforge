@@ -2,20 +2,14 @@ use std::{
     collections::BTreeMap,
     fs,
     path::PathBuf,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use marketforge_engine::live::{
+    application::compile_limiters,
     config::{ExchangeConfigStore, exchange::ExchangeConfig},
     infrastructure::{
-        limiter::{
-            BudgetId, BudgetScope, WindowQuota,
-            factory::{
-                ExchangeLimiterFactory, ExchangeLimiters, LimiterProfileInput, ResolvedRestBudget,
-                RestBudgetBinding, RestLimiterBindings, WebSocketBudgetBinding,
-                WebSocketLimiterBindings,
-            },
-        },
+        limiter::factory::ExchangeLimiters,
         rest::{
             ExchangeRestBootstrap, ExchangeRestService, RestClientConfig, RestFactoryFeedbackPolicy,
         },
@@ -70,57 +64,16 @@ pub fn load_profile_with(
 }
 
 pub fn build_limiters(configs: &ExchangeConfigStore, profile: &str) -> ExchangeLimiters {
-    let exchange = configs
-        .get(profile)
-        .unwrap_or_else(|| panic!("missing profile: {profile}"));
-
-    let scope = BudgetScope::Egress(format!("rest_facade_integration_{profile}"));
-
-    let binding = RestBudgetBinding::new(format!("{profile}_rest"), scope.clone());
-
-    let rate = exchange.rest.rate_limiting.as_ref();
-
-    let mut rest = RestLimiterBindings::default();
-
-    if rate.is_some_and(|r| r.ip_max_requests.is_some()) {
-        rest.ip = Some(binding.clone());
+    let mut weights = BTreeMap::new();
+    if profile.starts_with("binance_") {
+        weights.insert(profile.to_owned(), (100_000, 60));
     }
-
-    if rate.is_some_and(|r| r.global_max_requests.is_some()) {
-        rest.global = Some(binding.clone());
-    }
-
-    for name in exchange.rest.rate_limit_policies.keys() {
-        rest.endpoint_policies.insert(name.clone(), binding.clone());
-    }
-
-    if rate.is_some_and(|r| r.strategy == "weighted_shared_pool") {
-        let budget = BudgetId::new(
-            exchange.exchange.id,
-            format!("{profile}_rest"),
-            "test_weight",
-            scope.clone(),
-        )
-        .unwrap();
-
-        rest.shared_weight = Some(ResolvedRestBudget {
-            id: budget,
-            quota: WindowQuota::new(100_000, Duration::from_secs(60)).unwrap(),
-        });
-    }
-
-    let websocket_binding = WebSocketBudgetBinding::new(format!("{profile}_websocket"), scope);
-
-    let websocket = WebSocketLimiterBindings {
-        connection_attempts: Some(websocket_binding.clone()),
-        connection_attempts_per_second: Some(websocket_binding),
-        connection_service: Some(format!("{profile}_websocket")),
-    };
-
-    let inputs = [LimiterProfileInput::new(exchange, &rest, &websocket)];
-
-    ExchangeLimiterFactory::build(&inputs, 32)
-        .unwrap_or_else(|error| panic!("{profile}: limiter compilation failed: {error:?}"))
+    compile_limiters(
+        configs,
+        &format!("rest_facade_integration_{profile}"),
+        &weights,
+    )
+    .unwrap_or_else(|error| panic!("{profile}: limiter compilation failed: {error}"))
 }
 
 pub fn build_service<'a>(
@@ -130,7 +83,11 @@ pub fn build_service<'a>(
 ) -> ExchangeRestService<'a> {
     let feedback = BTreeMap::from([(
         profile.to_owned(),
-        RestFactoryFeedbackPolicy::new(Vec::new(), Duration::from_millis(100)).unwrap(),
+        RestFactoryFeedbackPolicy::for_profile(
+            configs.get(profile).unwrap(),
+            &limiters.profile(profile).unwrap().rest,
+        )
+        .unwrap(),
     )]);
 
     ExchangeRestBootstrap::build(

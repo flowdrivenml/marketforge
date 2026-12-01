@@ -1,12 +1,14 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use tokio::net::TcpStream;
+use tokio::{net::TcpStream, sync::OwnedSemaphorePermit};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
 
 use crate::live::infrastructure::limiter::{ConnectionRateLimiter, RequestPriority};
 
 use super::error::WebSocketTransportError;
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// One physical WebSocket connection.
 ///
@@ -16,22 +18,28 @@ use super::error::WebSocketTransportError;
 /// Heartbeat supervision and reconnection are separate layers.
 pub struct WebSocketConnection {
     connection_id: u64,
-    pub(in crate::live::infrastructure::websocket) socket:
-        WebSocketStream<MaybeTlsStream<TcpStream>>,
-    pub(in crate::live::infrastructure::websocket) limiter: ConnectionRateLimiter,
+    socket: Socket,
+    limiter: ConnectionRateLimiter,
+    capacity: Vec<OwnedSemaphorePermit>,
 }
 
 impl WebSocketConnection {
     pub(in crate::live::infrastructure::websocket) fn new(
         connection_id: u64,
-        socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+        socket: Socket,
         limiter: ConnectionRateLimiter,
+        capacity: Vec<OwnedSemaphorePermit>,
     ) -> Self {
         Self {
             connection_id,
             socket,
             limiter,
+            capacity,
         }
+    }
+
+    pub(super) fn into_parts(self) -> (Vec<OwnedSemaphorePermit>, Socket, ConnectionRateLimiter) {
+        (self.capacity, self.socket, self.limiter)
     }
 
     pub fn connection_id(&self) -> u64 {

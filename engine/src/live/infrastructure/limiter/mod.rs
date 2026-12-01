@@ -14,6 +14,7 @@ pub use feedback::{
     parse_retry_after_seconds,
 };
 
+pub(crate) use manager::DispatchGate;
 pub use manager::{ObservedUsage, RateLimitManager, RateLimitManagerError};
 
 pub use policy::{

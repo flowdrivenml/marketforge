@@ -108,7 +108,14 @@ impl RestRetryClassifier {
         // OPERATION SAFETY
         // ====================================================
 
-        if request.method() != RestMethod::Get {
+        if matches!(
+            error.throttle_kind(),
+            Some(
+                crate::live::infrastructure::limiter::ThrottleKind::TemporaryBan
+                    | crate::live::infrastructure::limiter::ThrottleKind::UnconfirmedRestriction
+            )
+        ) || request.method() != RestMethod::Get
+        {
             return RetryDecision::Stop;
         }
 
@@ -118,18 +125,17 @@ impl RestRetryClassifier {
 
         match error.kind() {
             RestErrorKind::Network | RestErrorKind::Timeout => {
-                return RetryDecision::Retry;
+                // If headers arrived, a body failure does not make a permanent
+                // HTTP rejection retryable.
+                return match error.http_status() {
+                    None | Some(200..=299 | 408 | 425 | 429 | 500 | 502 | 503 | 504) => {
+                        RetryDecision::Retry
+                    }
+                    _ => RetryDecision::Stop,
+                };
             }
 
             RestErrorKind::RateLimited => {
-                // A configured temporary exchange ban
-                // should not automatically trigger repeated
-                // requests, even if the limiter recorded
-                // its cooldown.
-                if error.http_status() == Some(418) {
-                    return RetryDecision::Stop;
-                }
-
                 return RetryDecision::Retry;
             }
 
@@ -199,6 +205,7 @@ impl ExchangeRestClient {
         }
 
         let mut attempts = 0_u32;
+        let mut observed_restriction = None;
 
         let result = tokio::time::timeout(policy.overall_timeout, async {
             let mut backoff = ExponentialBackoff::new(policy.backoff);
@@ -210,7 +217,9 @@ impl ExchangeRestClient {
 
                 attempts += 1;
 
-                let response = self.execute_once(request).await;
+                let response = self
+                    .execute_timed(request, request.timeout(), &mut observed_restriction)
+                    .await;
 
                 match response {
                     // ====================================
@@ -257,6 +266,7 @@ impl ExchangeRestClient {
                         // After backoff, execute_once()
                         // will acquire quota and wait
                         // for any active cooldown.
+                        observed_restriction = None;
                         tokio::time::sleep(delay).await;
                     }
                 }
@@ -267,13 +277,16 @@ impl ExchangeRestClient {
         match result {
             Ok(result) => result,
 
-            Err(_) => Err(RestError::new(
-                RestErrorKind::Timeout,
-                request.profile(),
-                request.endpoint(),
-                "overall REST retry deadline exceeded",
-            )
-            .with_attempts(attempts.max(1))),
+            Err(_) => Err(observed_restriction
+                .unwrap_or_else(|| {
+                    RestError::new(
+                        RestErrorKind::Timeout,
+                        request.profile(),
+                        request.endpoint(),
+                        "overall REST retry deadline exceeded",
+                    )
+                })
+                .with_attempts(attempts.max(1))),
         }
     }
 }
@@ -405,7 +418,8 @@ mod tests {
     fn does_not_automatically_retry_temporary_ban() {
         let request = request(RestMethod::Get);
 
-        let error = error(RestErrorKind::RateLimited, Some(418));
+        let error = error(RestErrorKind::RateLimited, Some(418))
+            .with_throttle_kind(crate::live::infrastructure::limiter::ThrottleKind::TemporaryBan);
 
         assert_eq!(
             RestRetryClassifier::classify(&request, &error,),

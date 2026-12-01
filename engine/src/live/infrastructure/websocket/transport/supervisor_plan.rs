@@ -151,8 +151,8 @@ impl WebSocketSupervisor {
         mut shutdown: oneshot::Receiver<()>,
         plan: CompiledHeartbeatPlan,
     ) -> Result<SupervisorExit, WebSocketTransportError> {
-        let mut socket = connection.socket;
-        let limiter = Arc::new(connection.limiter);
+        let (_capacity, mut socket, limiter) = connection.into_parts();
+        let limiter = Arc::new(limiter);
 
         let now = Instant::now();
 

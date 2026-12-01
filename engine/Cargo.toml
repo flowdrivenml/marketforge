@@ -40,6 +40,7 @@ live = [
     "dep:libc",
     "dep:hyper-util",
     "dep:http-body-util",
+    "dep:httpdate",
     "dep:toml",
     "dep:tokio",
     "dep:rand",
@@ -193,6 +194,7 @@ url = {
   version = "2.5.8",
   optional = true
 }
+httpdate = { version = "1", optional = true }
 reqwest = {
     version = "0.12.28",
     default-features = false,

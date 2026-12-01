@@ -65,6 +65,10 @@ reconnect_strategy = "exponential_backoff"
 # HEARTBEAT
 # ============================================================
 
+[websocket.limits]
+# Gate documents one concurrent connection ceiling per IP across WebSockets.
+max_connections_per_ip = 300
+
 [websocket.heartbeat]
 
 # Gate.io uses WebSocket protocol-level ping/pong.
@@ -398,28 +402,17 @@ strategy = "raw"
 
 [rest.rate_limiting]
 
-strategy = "shared_window"
-
+strategy = "endpoint_window"
 rule = "ip"
 
-# Conservative admission must use the applicable
-# deployment-specific Gate public REST quota.
-#
-# The current general API V4 documentation describes
-# a spot public limit of 900 requests per second.
-#
-# This is an exchange ceiling, not a recommended
-# MarketForge operating rate.
+# Retain the aggregate Spot ceiling from the public API v4 reference.
+global_max_requests = 900
+global_window_seconds = 1
 
 [rest.rate_limit_policies.spot_public]
-
-max_requests = 900
-window_seconds = 1
-
-# MarketForge should reserve headroom for other
-# processes sharing the same public IP.
-#
-# Reconcile actual throttling behavior during testing.
+# Gate's public endpoint limit applies to each native method and path.
+max_requests = 200
+window_seconds = 10
 
 [rest.endpoints.historical_trades.trade_normalization]
 request_symbol_parameter = "symbol"

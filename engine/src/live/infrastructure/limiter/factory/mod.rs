@@ -1,10 +1,12 @@
 mod build;
+mod ownership;
 mod rest;
 mod validation;
 mod websocket;
 mod weight;
 
 pub use build::{ExchangeLimiterFactory, ExchangeLimiterFactoryError, ExchangeLimiters};
+pub use ownership::{rest_quota_bindings, websocket_quota_bindings};
 
 pub use rest::{
     CompiledRestEndpoint, CompiledRestLimiters, ResolvedRestBudget, RestBudgetBinding,

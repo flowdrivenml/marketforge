@@ -1,17 +1,16 @@
 use std::{
     collections::{BTreeMap, HashSet},
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use reqwest::{Client, header::HeaderMap, redirect::Policy};
 use serde_json::Value;
-use tokio::sync::Semaphore;
 
 use crate::live::{
-    config::exchange::RestRateLimiting,
+    config::exchange::{ExchangeId, RestRateLimiting},
     infrastructure::limiter::{
-        RateLimitManager, RateLimitedOperation,
+        DispatchGate, RateLimitManager, RateLimitedOperation, ThrottleKind,
         factory::{CompiledRestLimiters, WeightParameters},
     },
 };
@@ -37,6 +36,10 @@ impl RestClientConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.max_concurrent_requests == 0 {
             return Err("max_concurrent_requests must be positive".into());
+        }
+
+        if self.max_concurrent_requests > tokio::sync::Semaphore::MAX_PERMITS {
+            return Err("max_concurrent_requests exceeds supported execution capacity".into());
         }
 
         if self.max_response_bytes == 0 {
@@ -137,7 +140,7 @@ pub struct ExchangeRestClient {
 
     feedback: Arc<BTreeMap<String, RestClientFeedbackConfig>>,
 
-    concurrency: Arc<Semaphore>,
+    dispatch: DispatchGate,
 
     max_response_bytes: usize,
 }
@@ -190,7 +193,9 @@ impl ExchangeRestClient {
             // profile's endpoints. We'll filter it against
             // each operation at execution time.
             for binding in &settings.usage_bindings {
-                if compiled.policies.get(&binding.budget).is_none() {
+                if compiled.policies.get(&binding.budget).is_none()
+                    || !limiter.has_budget(&binding.budget)
+                {
                     return Err(format!(
                         "{name}: usage binding references \
                          unknown budget {:?}",
@@ -214,15 +219,18 @@ impl ExchangeRestClient {
 
         let http = Client::builder()
             .redirect(Policy::none())
+            // The explicit retry loop must obtain fresh quota for every attempt.
+            .retry(reqwest::retry::never())
             .build()
             .map_err(|error| error.to_string())?;
 
+        let dispatch = limiter.dispatch_gate(config.max_concurrent_requests);
         Ok(Self {
             http,
             limiter,
             profiles: Arc::new(profiles),
             feedback: Arc::new(feedback),
-            concurrency: Arc::new(Semaphore::new(config.max_concurrent_requests)),
+            dispatch,
             max_response_bytes: config.max_response_bytes,
         })
     }
@@ -295,16 +303,37 @@ impl ExchangeRestClient {
         &self,
         request: &ResolvedRestRequest,
     ) -> Result<ExchangeRestResponse, RestError> {
-        tokio::time::timeout(request.timeout(), self.execute_once_inner(request))
+        let mut observed_restriction = None;
+        self.execute_timed(request, request.timeout(), &mut observed_restriction)
             .await
-            .map_err(|_| {
-                RestError::new(
-                    RestErrorKind::Timeout,
-                    request.profile(),
-                    request.endpoint(),
-                    "REST attempt deadline exceeded",
-                )
-            })?
+    }
+
+    pub(super) async fn execute_timed(
+        &self,
+        request: &ResolvedRestRequest,
+        timeout: Duration,
+        observed_restriction: &mut Option<RestError>,
+    ) -> Result<ExchangeRestResponse, RestError> {
+        *observed_restriction = None;
+        let mut observed_status = None;
+        let outcome = tokio::time::timeout(
+            timeout,
+            self.execute_attempt(request, &mut observed_status, observed_restriction),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            let error = RestError::new(
+                RestErrorKind::Timeout,
+                request.profile(),
+                request.endpoint(),
+                "REST attempt deadline exceeded",
+            );
+            Err(match observed_status {
+                Some(status) => error.with_http_status(status),
+                None => error,
+            })
+        });
+        outcome.map_err(|error| observed_restriction.clone().unwrap_or(error))
     }
     // ========================================================
     // SINGLE HTTP ATTEMPT
@@ -314,11 +343,39 @@ impl ExchangeRestClient {
         &self,
         request: &ResolvedRestRequest,
     ) -> Result<ExchangeRestResponse, RestError> {
+        self.execute_once(request).await
+    }
+
+    async fn execute_attempt(
+        &self,
+        request: &ResolvedRestRequest,
+        observed_status: &mut Option<u16>,
+        observed_restriction: &mut Option<RestError>,
+    ) -> Result<ExchangeRestResponse, RestError> {
         let started = Instant::now();
 
         let error = |kind, message: String| {
             RestError::new(kind, request.profile(), request.endpoint(), message)
         };
+
+        if request.method() != RestMethod::Get {
+            return Err(error(
+                RestErrorKind::Configuration,
+                "only public GET is supported".into(),
+            ));
+        }
+        let http_request = self
+            .http
+            .get(request.url())
+            .query(request.query())
+            .timeout(request.timeout())
+            .build()
+            .map_err(|source| {
+                error(
+                    RestErrorKind::Configuration,
+                    source.without_url().to_string(),
+                )
+            })?;
 
         // ====================================================
         // RESOLVE COMPILED OPERATION
@@ -355,47 +412,20 @@ impl ExchangeRestClient {
         // ====================================================
 
         let result: Result<ExchangeRestResponse, RestError> = async {
-            // --------------------------------------------
-            // RATE-LIMIT ADMISSION
-            // --------------------------------------------
-
-            self.limiter
-                .acquire(&operation)
-                .await
-                .map_err(|source| error(RestErrorKind::ResourceUnavailable, source.to_string()))?;
-
-            // --------------------------------------------
-            // CONCURRENCY
-            // --------------------------------------------
-
+            // Admission returns actual dispatch ownership with all quota charges committed.
             let _permit =
-                self.concurrency.acquire().await.map_err(|source| {
+                self.dispatch.acquire(&operation).await.map_err(|source| {
                     error(RestErrorKind::ResourceUnavailable, source.to_string())
                 })?;
 
-            // --------------------------------------------
-            // HTTP REQUEST
-            // --------------------------------------------
-
-            let builder = match request.method() {
-                RestMethod::Get => self.http.get(request.url()),
-
-                RestMethod::Post => {
-                    return Err(error(
-                        RestErrorKind::Configuration,
-                        "POST requests are not supported".into(),
-                    ));
-                }
-            };
-
-            let response = builder
-                .query(request.query())
-                .timeout(request.timeout())
-                .send()
+            let response = self
+                .http
+                .execute(http_request)
                 .await
                 .map_err(|source| self.transport_error(request, source))?;
 
             let status = response.status().as_u16();
+            *observed_status = Some(status);
 
             let headers =
                 Self::filtered_headers(response.headers(), feedback_config.rate_limiting.as_ref());
@@ -410,23 +440,36 @@ impl ExchangeRestClient {
             // This guarantees that an HTTP 429 or configured
             // ban applies a cooldown even when body reading
             // subsequently fails.
-            let early_feedback = RestFeedbackInterpreter::inspect(
-                feedback_config.rate_limiting.as_ref(),
-                status,
-                &headers,
-                None,
-            );
-
+            let exchange = operation
+                .charges
+                .first()
+                .map(|charge| charge.budget.exchange);
+            let received_at = SystemTime::now();
+            let inspect = |parsed: Option<&Value>, prefix: &[u8]| {
+                RestFeedbackInterpreter::inspect_at(
+                    exchange,
+                    feedback_config.rate_limiting.as_ref(),
+                    status,
+                    &headers,
+                    parsed,
+                    prefix,
+                    received_at,
+                )
+            };
+            let early_feedback = inspect(None, &[]);
             self.apply_feedback(request, &operation, feedback_config, &early_feedback)?;
+            *observed_restriction =
+                self.restriction_error(request, status, feedback_config, exchange, &early_feedback);
 
             // =================================================
             // BODY SIZE — CONTENT LENGTH
             // =================================================
 
-            if response
+            let inspect_prefix = early_feedback.restriction_uncertain;
+            let oversized = response
                 .content_length()
-                .is_some_and(|length| length > self.max_response_bytes as u64)
-            {
+                .is_some_and(|length| length > self.max_response_bytes as u64);
+            if oversized && !inspect_prefix {
                 return Err(error(
                     RestErrorKind::ResponseTooLarge,
                     "Content-Length exceeds configured limit".into(),
@@ -440,15 +483,42 @@ impl ExchangeRestClient {
 
             let mut response = response;
             let mut body = Vec::new();
+            let mut prefix = Vec::new();
+            let mut applied_kind = early_feedback.kind();
+            let prefix_limit = self.max_response_bytes.min(4096);
 
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(|source| self.transport_error(request, source))?
-            {
+            while let Some(chunk) = response.chunk().await.map_err(|source| {
+                self.transport_error(request, source)
+                    .with_http_status(status)
+            })? {
                 let remaining = self.max_response_bytes.saturating_sub(body.len());
 
-                if chunk.len() > remaining {
+                if inspect_prefix
+                    && prefix.len() < prefix_limit
+                    && applied_kind != Some(ThrottleKind::TemporaryBan)
+                {
+                    prefix
+                        .extend_from_slice(&chunk[..chunk.len().min(prefix_limit - prefix.len())]);
+                    let mut feedback = inspect(None, &prefix);
+                    if feedback.kind() > applied_kind {
+                        feedback.usage.clear();
+                        self.apply_feedback(request, &operation, feedback_config, &feedback)?;
+                        applied_kind = feedback.kind();
+                        *observed_restriction = self.restriction_error(
+                            request,
+                            status,
+                            feedback_config,
+                            exchange,
+                            &feedback,
+                        );
+                    }
+                }
+
+                if chunk.len() > remaining
+                    || (oversized
+                        && (prefix.len() == prefix_limit
+                            || applied_kind == Some(ThrottleKind::TemporaryBan)))
+                {
                     return Err(error(
                         RestErrorKind::ResponseTooLarge,
                         "response body exceeds configured limit".into(),
@@ -473,49 +543,22 @@ impl ExchangeRestClient {
             // APPLICATION-LEVEL FEEDBACK
             // =================================================
 
-            let final_feedback = RestFeedbackInterpreter::inspect(
-                feedback_config.rate_limiting.as_ref(),
-                status,
-                &headers,
-                parsed.as_ref(),
-            );
-
-            // Early feedback already applied HTTP-status
-            // cooldowns and passive usage observations.
-            //
-            // Apply a second feedback event only when
-            // inspecting JSON revealed throttling that
-            // wasn't known from the HTTP status.
-            if final_feedback.requires_cooldown() && !early_feedback.requires_cooldown() {
+            let mut final_feedback = inspect(parsed.as_ref(), &prefix);
+            if final_feedback.kind() > applied_kind {
+                final_feedback.usage.clear();
                 self.apply_feedback(request, &operation, feedback_config, &final_feedback)?;
             }
-
-            // =================================================
-            // THROTTLING ERROR
-            // =================================================
-
-            if final_feedback.requires_cooldown() {
-                let mut result = error(
-                    RestErrorKind::RateLimited,
-                    if final_feedback.banned {
-                        "exchange imposed a temporary restriction".into()
-                    } else {
-                        "exchange request was rate limited".into()
-                    },
-                )
-                .with_http_status(status);
-
-                if let Some(code) = final_feedback.exchange_code.as_ref() {
-                    result = result.with_exchange_code(code.clone());
-                }
-
-                if let Some(delay) = final_feedback.retry_after {
-                    result = result.with_retry_after(delay);
-                } else {
-                    result = result.with_retry_after(feedback_config.fallback_cooldown);
-                }
-
-                return Err(result);
+            if final_feedback.kind() >= applied_kind {
+                *observed_restriction = self.restriction_error(
+                    request,
+                    status,
+                    feedback_config,
+                    exchange,
+                    &final_feedback,
+                );
+            }
+            if let Some(restriction) = observed_restriction.as_ref() {
+                return Err(restriction.clone());
             }
 
             // =================================================
@@ -606,13 +649,31 @@ impl ExchangeRestClient {
             .cloned()
             .collect();
 
-        let normalized = RestFeedbackAdapter::normalize(
+        let mut normalized = RestFeedbackAdapter::normalize(
             feedback,
             operation,
             config.fallback_cooldown,
             &applicable,
         )
         .map_err(|source| error(source.to_string()))?;
+
+        if let Some(cooldown) = normalized.cooldown.as_mut() {
+            if let Some(origin) = operation.charges.first().map(|charge| &charge.budget) {
+                if cooldown.kind == ThrottleKind::TemporaryBan
+                    && matches!(origin.exchange, ExchangeId::Binance | ExchangeId::Bybit)
+                {
+                    let mut budgets: HashSet<_> = cooldown.budgets.iter().cloned().collect();
+                    budgets.extend(
+                        self.profiles
+                            .values()
+                            .flat_map(|profile| profile.policies.iter().map(|(id, _)| id))
+                            .filter(|id| id.exchange == origin.exchange && id.scope == origin.scope)
+                            .cloned(),
+                    );
+                    cooldown.budgets = budgets.into_iter().collect();
+                }
+            }
+        }
 
         if normalized.is_empty() {
             return Ok(());
@@ -631,6 +692,41 @@ impl ExchangeRestClient {
     // TRANSPORT ERROR CLASSIFICATION
     // ========================================================
 
+    fn restriction_error(
+        &self,
+        request: &ResolvedRestRequest,
+        status: u16,
+        config: &RestClientFeedbackConfig,
+        exchange: Option<ExchangeId>,
+        feedback: &RestFeedback,
+    ) -> Option<RestError> {
+        let kind = feedback.kind()?;
+        let (error_kind, message) = match kind {
+            ThrottleKind::TemporaryBan => (
+                RestErrorKind::RateLimited,
+                "exchange imposed a temporary restriction",
+            ),
+            ThrottleKind::RateLimited => (
+                RestErrorKind::RateLimited,
+                "exchange request was rate limited",
+            ),
+            ThrottleKind::UnconfirmedRestriction => (
+                RestErrorKind::PermissionDenied,
+                "forbidden response with unconfirmed IP restriction",
+            ),
+        };
+        let mut error = RestError::new(error_kind, request.profile(), request.endpoint(), message)
+            .with_http_status(status)
+            .with_throttle_kind(kind);
+        if let Some(delay) = feedback.protection(exchange, config.fallback_cooldown) {
+            error = error.with_retry_after(delay);
+        }
+        if let Some(code) = &feedback.exchange_code {
+            error = error.with_exchange_code(code.clone());
+        }
+        Some(error)
+    }
+
     fn transport_error(&self, request: &ResolvedRestRequest, source: reqwest::Error) -> RestError {
         let kind = if source.is_timeout() {
             RestErrorKind::Timeout
@@ -642,7 +738,7 @@ impl ExchangeRestClient {
             kind,
             request.profile(),
             request.endpoint(),
-            source.to_string(),
+            source.without_url().to_string(),
         )
     }
 
@@ -671,6 +767,15 @@ impl ExchangeRestClient {
                 || name == "content-type"
                 || name == "content-length"
                 || name.starts_with("x-mbx-")
+                || matches!(
+                    name,
+                    "x-gate-ratelimit-requests-remain"
+                        | "x-gate-ratelimit-limit"
+                        | "x-gate-ratelimit-reset-timestamp"
+                        | "x-bapi-limit"
+                        | "x-bapi-limit-status"
+                        | "x-bapi-limit-reset-timestamp"
+                )
                 || name.starts_with("x-ratelimit-")
                 || name.starts_with("x-rate-limit-")
                 || name.starts_with("ratelimit-")
@@ -687,6 +792,18 @@ impl ExchangeRestClient {
                 // quota feedback and must not be retained.
                 if value.len() <= 1024 {
                     result.insert(name.to_owned(), value.to_owned());
+                } else if name == "retry-after" {
+                    let digits = value.trim();
+                    if digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                        // Remove leading zeroes before bounding significant digits.
+                        let digits = digits.trim_start_matches('0');
+                        let bounded = if digits.len() > 20 {
+                            "18446744073709551616"
+                        } else {
+                            digits
+                        };
+                        result.insert(name.to_owned(), bounded.to_owned());
+                    }
                 }
             }
         }
@@ -840,7 +957,7 @@ mod tests {
             limiter: manager.clone(),
             profiles: Arc::new(BTreeMap::new()),
             feedback: Arc::new(BTreeMap::new()),
-            concurrency: Arc::new(Semaphore::new(1)),
+            dispatch: manager.dispatch_gate(1),
             max_response_bytes: 1024,
         };
 
@@ -895,7 +1012,7 @@ mod tests {
             limiter: manager.clone(),
             profiles: Arc::new(BTreeMap::new()),
             feedback: Arc::new(BTreeMap::new()),
-            concurrency: Arc::new(Semaphore::new(1)),
+            dispatch: manager.dispatch_gate(1),
             max_response_bytes: 1024,
         };
 
@@ -1447,6 +1564,175 @@ path = "/trades"
         assert!(snapshot.budgets[0].cooldown_remaining > Duration::ZERO,);
 
         server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn production_feedback_preserves_native_scope_and_shared_usage() {
+        use crate::live::{
+            application::compile_limiters,
+            config::ExchangeConfigStore,
+            infrastructure::rest::{ExchangeRestBootstrap, RestFactoryFeedbackPolicy},
+        };
+
+        let configs = ExchangeConfigStore::load_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../data/.config/live/exchanges"
+        ))
+        .unwrap();
+        let weights = BTreeMap::from([
+            ("binance_spot".into(), (1000, 60)),
+            ("binance_linear".into(), (1000, 60)),
+            ("binance_inverse".into(), (1000, 60)),
+        ]);
+        let limiters = compile_limiters(&configs, "primary", &weights).unwrap();
+        let feedback = configs
+            .names()
+            .map(|name| {
+                (
+                    name.to_owned(),
+                    RestFactoryFeedbackPolicy::for_profile(
+                        configs.get(name).unwrap(),
+                        &limiters.profile(name).unwrap().rest,
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect();
+        let service = ExchangeRestBootstrap::build(
+            &configs,
+            &limiters,
+            feedback,
+            RestClientConfig {
+                max_concurrent_requests: 1,
+                max_response_bytes: 1024,
+            },
+        )
+        .unwrap();
+        let client = service.client();
+        let manager = limiters.manager();
+        let other_egress = compile_limiters(&configs, "secondary", &weights).unwrap();
+
+        for (profile, used) in [
+            ("binance_linear", "75"),
+            ("binance_inverse", "40"),
+            ("binance_spot", "10"),
+        ] {
+            let (url, server) = start_test_http_server(
+                "200 OK",
+                "[]",
+                &[
+                    ("X-MBX-Used-Weight-1m", used),
+                    ("X-MBX-Used-Weight-1s", "999"),
+                ],
+                false,
+            );
+            let request = ResolvedRestRequest::new(
+                profile.into(),
+                "recent_trades".into(),
+                RestMethod::Get,
+                url,
+                Default::default(),
+                Duration::from_secs(2),
+                crate::live::infrastructure::limiter::RequestPriority::Normal,
+            );
+            client.execute_once(&request).await.unwrap();
+            server.join().unwrap();
+        }
+
+        let snapshot = manager.snapshot();
+        for (profile, used) in [("binance_linear", 40), ("binance_spot", 10)] {
+            let policy = RestFactoryFeedbackPolicy::for_profile(
+                configs.get(profile).unwrap(),
+                &limiters.profile(profile).unwrap().rest,
+            )
+            .unwrap();
+            let budget = snapshot.budget(&policy.usage_bindings[0].budget).unwrap();
+            assert_eq!(budget.observed_exchange_usage.as_ref().unwrap().used, used);
+            assert!(budget.locally_used > 0 && budget.locally_used < budget.capacity);
+            let isolated = RestFactoryFeedbackPolicy::for_profile(
+                configs.get(profile).unwrap(),
+                &other_egress.profile(profile).unwrap().rest,
+            )
+            .unwrap();
+            assert_ne!(
+                policy.usage_bindings[0].budget,
+                isolated.usage_bindings[0].budget
+            );
+        }
+
+        let (url, server) =
+            start_test_http_server("403 Forbidden", "access too frequent", &[], false);
+        let request = ResolvedRestRequest::new(
+            "bybit_spot".into(),
+            "recent_trades".into(),
+            RestMethod::Get,
+            url,
+            Default::default(),
+            Duration::from_secs(2),
+            crate::live::infrastructure::limiter::RequestPriority::Normal,
+        );
+        let restriction = client.execute_once(&request).await.unwrap_err();
+        assert_eq!(
+            restriction.throttle_kind(),
+            Some(ThrottleKind::TemporaryBan)
+        );
+        assert_eq!(restriction.retry_after(), Some(Duration::from_secs(600)));
+        let snapshot = manager.snapshot();
+        for profile in ["bybit_spot", "bybit_linear", "bybit_inverse"] {
+            for (id, _) in limiters.profile(profile).unwrap().rest.policies.iter() {
+                assert_eq!(
+                    snapshot.budget(id).unwrap().cooldown_kind,
+                    Some(ThrottleKind::TemporaryBan)
+                );
+            }
+        }
+        assert!(
+            snapshot
+                .budgets
+                .iter()
+                .filter(|budget| budget.id.exchange != ExchangeId::Bybit)
+                .all(|budget| budget.cooldown_kind.is_none())
+        );
+        assert_eq!(snapshot.total_pending_requests, 0);
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn real_http_native_ban_strengthens_early_throttle() {
+        let (client, manager, _) = deadline_test_client();
+        let (url, server) = start_test_http_server(
+            "429 Too Many Requests",
+            r#"{"code":-1003,"msg":"IP banned until 1777777"}"#,
+            &[],
+            false,
+        );
+        let request = local_http_request(url, Duration::from_secs(2));
+        let error = client.execute_once(&request).await.unwrap_err();
+        assert_eq!(error.throttle_kind(), Some(ThrottleKind::TemporaryBan));
+        assert_eq!(error.exchange_code(), Some("-1003"));
+        assert_eq!(error.retry_after(), Some(Duration::from_secs(72 * 3600)));
+        let snapshot = manager.snapshot();
+        assert_eq!(
+            snapshot.budgets[0].cooldown_kind,
+            Some(ThrottleKind::TemporaryBan)
+        );
+        assert_eq!(snapshot.budgets[0].locally_used, 1);
+        assert_eq!(snapshot.total_pending_requests, 0);
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn real_http_oversized_and_malformed_throttled_bodies_keep_classification() {
+        for body in ["broken".into(), "x".repeat(4096)] {
+            let (client, manager, _) = deadline_test_client();
+            let (url, server) = start_test_http_server("429 Too Many Requests", &body, &[], false);
+            let request = local_http_request(url, Duration::from_secs(2));
+            let error = client.execute_once(&request).await.unwrap_err();
+            assert_eq!(error.throttle_kind(), Some(ThrottleKind::RateLimited));
+            assert_eq!(manager.snapshot().active_cooldowns, 1);
+            assert_eq!(manager.pending_count(), 0);
+            server.join().unwrap();
+        }
     }
 
     #[tokio::test]

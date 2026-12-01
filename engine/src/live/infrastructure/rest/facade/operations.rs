@@ -1,5 +1,5 @@
 use crate::live::{
-    config::exchange::{ExchangeConfig, RestEndpoint},
+    config::exchange::RestEndpoint,
     infrastructure::rest::{ExchangeRestResponse, RestError, RestRequest},
     stream::request::CreateSourceStreamRequest,
 };
@@ -37,7 +37,7 @@ impl<'service, 'config> StreamRestHandle<'service, 'config> {
 
         let request = self.build_request(&capability.endpoint, None)?;
 
-        Ok(self.service().execute(request).await?)
+        Ok(self.execute(request).await?)
     }
 
     pub async fn snapshot_with_depth(
@@ -52,7 +52,7 @@ impl<'service, 'config> StreamRestHandle<'service, 'config> {
 
         let request = self.build_request(&capability.endpoint, Some(depth))?;
 
-        Ok(self.service().execute(request).await?)
+        Ok(self.execute(request).await?)
     }
 
     // ========================================================
@@ -68,7 +68,7 @@ impl<'service, 'config> StreamRestHandle<'service, 'config> {
 
         let request = self.build_request(&capability.endpoint, None)?;
 
-        Ok(self.service().execute(request).await?)
+        Ok(self.execute(request).await?)
     }
 
     pub async fn recent_trades_with_limit(
@@ -83,7 +83,7 @@ impl<'service, 'config> StreamRestHandle<'service, 'config> {
 
         let request = self.build_request(&capability.endpoint, Some(limit))?;
 
-        Ok(self.service().execute(request).await?)
+        Ok(self.execute(request).await?)
     }
 
     // ========================================================
@@ -112,9 +112,33 @@ impl<'service, 'config> StreamRestHandle<'service, 'config> {
 
         request = bind_symbol(request, endpoint, self.stream_request());
 
-        request = bind_native_category(request, config, endpoint, self.stream_request())?;
-
-        request = bind_native_settlement(request, config, endpoint, self.stream_request())?;
+        for (configured, template, variable, value) in [
+            (
+                endpoint.category.as_deref(),
+                "{native_rest_category}",
+                "native_rest_category",
+                self.native_market.rest_category,
+            ),
+            (
+                endpoint.settlement.as_deref(),
+                "{native_settlement}",
+                "native_settlement",
+                self.native_market.settlement,
+            ),
+        ] {
+            if configured == Some(template) {
+                let value = value.ok_or_else(|| RestFacadeError::InvalidParameter {
+                    name: variable,
+                    reason: format!(
+                        "{} instrument {} ({}) has no resolved {variable}",
+                        self.profile(),
+                        self.instrument_id(),
+                        self.symbol()
+                    ),
+                })?;
+                request = request.with_parameter(variable, value);
+            }
+        }
 
         if let Some(limit) = requested_limit {
             let parameter = endpoint
@@ -202,120 +226,4 @@ fn bind_symbol(
     }
 
     request
-}
-
-// ============================================================
-// NATIVE MARKET CATEGORY
-// ============================================================
-
-fn bind_native_category(
-    request: RestRequest,
-    config: &ExchangeConfig,
-    endpoint: &RestEndpoint,
-    stream: &CreateSourceStreamRequest,
-) -> Result<RestRequest, RestFacadeError> {
-    // Fixed categories such as:
-    //
-    // category = "spot"
-    // category = "linear"
-    // category = "inverse"
-    // category = "COIN-FUTURES"
-    //
-    // are already handled by RestRequestResolver.
-
-    if endpoint.category.as_deref() != Some("{native_rest_category}") {
-        return Ok(request);
-    }
-
-    let mapping =
-        config
-            .market_mapping
-            .as_ref()
-            .ok_or_else(|| RestFacadeError::InvalidParameter {
-                name: "native_rest_category",
-                reason: "missing market mapping".into(),
-            })?;
-
-    // The instrument type must identify a configured native
-    // market type. Do not invent the native REST category
-    // using arbitrary symbol parsing.
-    let native = mapping
-        .native_types
-        .iter()
-        .find(|(name, native)| {
-            name.eq_ignore_ascii_case(&stream.instrument_type)
-                || native
-                    .websocket_inst_type
-                    .as_deref()
-                    .is_some_and(|value| value.eq_ignore_ascii_case(&stream.instrument_type))
-        })
-        .map(|(_, native)| native)
-        .ok_or_else(|| RestFacadeError::InvalidParameter {
-            name: "native_rest_category",
-            reason: format!(
-                "instrument type '{}' has no configured \
-                 native market mapping",
-                stream.instrument_type
-            ),
-        })?;
-
-    let category =
-        native
-            .rest_category
-            .as_deref()
-            .ok_or_else(|| RestFacadeError::InvalidParameter {
-                name: "native_rest_category",
-                reason: format!(
-                    "instrument type '{}' has no REST category",
-                    stream.instrument_type
-                ),
-            })?;
-
-    Ok(request.with_parameter("native_rest_category", category))
-}
-
-// ============================================================
-// NATIVE SETTLEMENT
-// ============================================================
-
-fn bind_native_settlement(
-    request: RestRequest,
-    config: &ExchangeConfig,
-    endpoint: &RestEndpoint,
-    stream: &CreateSourceStreamRequest,
-) -> Result<RestRequest, RestFacadeError> {
-    if endpoint.settlement.as_deref() != Some("{native_settlement}") {
-        return Ok(request);
-    }
-
-    let settlement = stream
-        .settlement_asset
-        .as_deref()
-        .ok_or_else(|| RestFacadeError::InvalidParameter {
-            name: "native_settlement",
-            reason: "stream has no settlement asset".into(),
-        })?
-        .to_ascii_lowercase();
-
-    let mapping =
-        config
-            .market_mapping
-            .as_ref()
-            .ok_or_else(|| RestFacadeError::InvalidParameter {
-                name: "native_settlement",
-                reason: "missing market mapping".into(),
-            })?;
-
-    if !mapping.supports_settlement(&settlement) {
-        return Err(RestFacadeError::InvalidParameter {
-            name: "native_settlement",
-            reason: format!(
-                "settlement '{settlement}' is not supported \
-                 by profile '{}'",
-                config.profile(),
-            ),
-        });
-    }
-
-    Ok(request.with_parameter("native_settlement", settlement))
 }

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::policy::BudgetId;
+use super::{feedback::ThrottleKind, policy::BudgetId};
 
 // ============================================================
 // INDIVIDUAL BUDGET SNAPSHOT
@@ -62,6 +62,9 @@ pub struct RateLimitBudgetSnapshot {
     ///
     /// Zero means no active cooldown.
     pub cooldown_remaining: Duration,
+
+    /// Strongest active restriction classification.
+    pub cooldown_kind: Option<ThrottleKind>,
 
     // --------------------------------------------------------
     // EXCHANGE OBSERVATION
@@ -195,6 +198,7 @@ mod tests {
 
             pending_requests: 3,
             cooldown_remaining: Duration::ZERO,
+            cooldown_kind: None,
 
             observed_exchange_usage: None,
         }

@@ -812,6 +812,37 @@ maximum_limit = 1000
     }
 
     #[test]
+    fn rejects_missing_native_settlement_template_value() {
+        let config = config();
+        let mut endpoint = endpoint();
+        endpoint.path = "/futures/{settlement}/order_book".into();
+        endpoint.settlement = Some("{native_settlement}".into());
+
+        let error =
+            RestRequestResolver::resolve_endpoint(&config, &endpoint, &request()).unwrap_err();
+        assert_eq!(
+            error,
+            RestResolveError::UnresolvedTemplate("native_settlement".into())
+        );
+    }
+
+    #[test]
+    fn explicit_default_limit_produces_the_same_effective_parameters() {
+        let config = config();
+        let endpoint = endpoint();
+        let implicit =
+            RestRequestResolver::resolve_endpoint(&config, &endpoint, &request()).unwrap();
+        let limit = implicit.parameter("limit").unwrap();
+        let explicit = RestRequestResolver::resolve_endpoint(
+            &config,
+            &endpoint,
+            &request().with_parameter("limit", limit),
+        )
+        .unwrap();
+        assert_eq!(implicit.query(), explicit.query());
+    }
+
+    #[test]
     fn rejects_path_traversal() {
         let config = config();
 

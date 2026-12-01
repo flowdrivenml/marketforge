@@ -12,10 +12,7 @@ use tokio_tungstenite::tungstenite::Message;
 use marketforge_engine::live::{
     config::exchange::ExchangeConfig,
     infrastructure::{
-        limiter::{
-            RateLimitManager,
-            factory::{WebSocketLimiterBindings, WebSocketLimiterCompiler},
-        },
+        limiter::{RateLimitManager, factory::WebSocketLimiterCompiler},
         websocket::{
             ConnectionBootstrapLimits, ConnectionFence, ConnectionSessionLimits,
             ConnectionSessionOutputs, ConnectionSlotRunner, DesiredSubscription,
@@ -153,8 +150,8 @@ async fn binance_spot_live_trades() {
 
     let exchange = Arc::new(config());
 
-    let compiled =
-        WebSocketLimiterCompiler::compile(&exchange, &WebSocketLimiterBindings::default()).unwrap();
+    let bindings = crate::rest::service::websocket_bindings(&exchange);
+    let compiled = WebSocketLimiterCompiler::compile(&exchange, &bindings).unwrap();
 
     let shared_limiter = RateLimitManager::new(compiled.shared.policies.clone(), 32).unwrap();
 

@@ -15,9 +15,7 @@ use marketforge_engine::live::{
         backoff::BackoffConfig,
         limiter::{
             BudgetScope, RateLimitManager,
-            factory::{
-                CompiledRestLimiters, RestBudgetBinding, RestLimiterBindings, RestLimiterCompiler,
-            },
+            factory::{RestBudgetBinding, RestLimiterBindings, RestLimiterCompiler},
         },
         rest::{
             ExchangeRestClient, RestClientConfig, RestClientFeedbackConfig, RestErrorKind,
@@ -91,39 +89,58 @@ struct TestRuntime {
 
 impl TestRuntime {
     fn new(server: &MockExchange, capacity: u64, max_response_bytes: usize) -> Self {
-        let config = exchange_config(server.base_url(), capacity);
+        Self::with_config(
+            exchange_config(server.base_url(), capacity),
+            8,
+            max_response_bytes,
+        )
+    }
 
-        let bindings = RestLimiterBindings {
-            ip: Some(RestBudgetBinding::new(
-                "spot_rest",
-                BudgetScope::Egress("test".into()),
-            )),
-            ..Default::default()
-        };
+    fn with_config(config: ExchangeConfig, concurrency: usize, max_response_bytes: usize) -> Self {
+        Self::with_configs(config, None, concurrency, max_response_bytes)
+    }
 
-        let compiled = RestLimiterCompiler::compile(&config, &bindings).unwrap();
-
-        let limiter = RateLimitManager::new(compiled.policies.clone(), 32).unwrap();
-
-        let profiles =
-            BTreeMap::<String, CompiledRestLimiters>::from([("binance_spot".into(), compiled)]);
-
-        let feedback = BTreeMap::from([(
-            "binance_spot".into(),
-            RestClientFeedbackConfig {
-                rate_limiting: config.rest.rate_limiting.clone(),
-                usage_bindings: Vec::new(),
-                fallback_cooldown: Duration::from_millis(100),
-                application_rules: BTreeMap::new(),
-            },
-        )]);
+    fn with_configs(
+        config: ExchangeConfig,
+        other: Option<&ExchangeConfig>,
+        concurrency: usize,
+        max_response_bytes: usize,
+    ) -> Self {
+        let mut policies =
+            marketforge_engine::live::infrastructure::limiter::RateLimitPolicySet::new();
+        let mut profiles = BTreeMap::new();
+        let mut feedback = BTreeMap::new();
+        for exchange in std::iter::once(&config).chain(other) {
+            let binding =
+                RestBudgetBinding::new(exchange.profile(), BudgetScope::Egress("test".into()));
+            let bindings = RestLimiterBindings {
+                ip: Some(binding.clone()),
+                global: Some(binding),
+                ..Default::default()
+            };
+            let compiled = RestLimiterCompiler::compile(exchange, &bindings).unwrap();
+            for (id, quota) in compiled.policies.iter() {
+                policies.insert(id.clone(), *quota).unwrap();
+            }
+            profiles.insert(exchange.profile().to_owned(), compiled);
+            feedback.insert(
+                exchange.profile().to_owned(),
+                RestClientFeedbackConfig {
+                    rate_limiting: exchange.rest.rate_limiting.clone(),
+                    usage_bindings: Vec::new(),
+                    fallback_cooldown: Duration::from_millis(100),
+                    application_rules: BTreeMap::new(),
+                },
+            );
+        }
+        let limiter = RateLimitManager::new(policies, 32).unwrap();
 
         let client = ExchangeRestClient::new(
             limiter.clone(),
             profiles,
             feedback,
             RestClientConfig {
-                max_concurrent_requests: 8,
+                max_concurrent_requests: concurrency,
                 max_response_bytes,
             },
         )
@@ -1178,4 +1195,595 @@ strategy = "raw"
     println!("HTTP execution:            PASS");
     println!("Shared quota accounting:   PASS");
     println!("Requests executed:         {}", server.request_count());
+}
+
+async fn wait_until(predicate: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !predicate() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("condition did not become observable");
+}
+
+#[tokio::test]
+async fn saturated_http_dispatch_waits_without_charging_until_the_permit_is_released() {
+    let (held, first_gate) = MockResponse::gated("{}");
+    let (next, second_gate) = MockResponse::gated("{}");
+    let server = MockExchange::start(vec![held, next]);
+    let mut config = exchange_config(server.base_url(), 3);
+    config
+        .rest
+        .rate_limiting
+        .as_mut()
+        .unwrap()
+        .ip_window_seconds = Some(1);
+    config.rest.request_timeout_seconds = Some(5);
+    let runtime = TestRuntime::with_config(config, 1, 1024);
+    let request = runtime.resolve();
+    let usage = || runtime.limiter.snapshot().budgets[0].locally_used;
+
+    let first = tokio::spawn({
+        let client = runtime.client.clone();
+        let request = request.clone();
+        async move { client.execute_once(&request).await }
+    });
+    wait_until(|| server.request_count() == 1).await;
+    assert_eq!(usage(), 1);
+
+    let mut second = Box::pin(runtime.client.execute_once(&request));
+    assert!(futures_util::poll!(second.as_mut()).is_pending());
+    assert_eq!(runtime.limiter.pending_count(), 1);
+    assert_eq!(usage(), 1);
+
+    let mut cancelled = Box::pin(runtime.client.execute_once(&request));
+    assert!(futures_util::poll!(cancelled.as_mut()).is_pending());
+    assert_eq!(runtime.limiter.pending_count(), 2);
+    drop(cancelled);
+    assert_eq!(runtime.limiter.pending_count(), 1);
+    assert_eq!(usage(), 1, "cancelled pending request spent quota");
+
+    wait_until(|| usage() == 0).await;
+    assert_eq!(runtime.limiter.pending_count(), 1);
+    assert_eq!(server.request_count(), 1);
+    first_gate.release();
+    first.await.unwrap().unwrap();
+
+    tokio::select! {
+        result = &mut second => panic!("second response finished before release: {result:?}"),
+        _ = wait_until(|| server.request_count() == 2) => {}
+    }
+    assert_eq!(runtime.limiter.pending_count(), 0);
+    assert_eq!(
+        usage(),
+        1,
+        "fresh charge must be active at loopback arrival"
+    );
+    second_gate.release();
+    second.await.unwrap();
+    assert_eq!(runtime.limiter.pending_count(), 0);
+    assert_eq!(server.request_count(), 2);
+}
+
+#[tokio::test]
+async fn retry_exhaustion_charges_each_attempt_and_releases_http_permits() {
+    let server = MockExchange::start(vec![
+        MockResponse::error(503, "{}"),
+        MockResponse::error(503, "{}"),
+        MockResponse::ok("{}"),
+    ]);
+    let runtime = TestRuntime::with_config(exchange_config(server.base_url(), 3), 1, 1024);
+    let request = runtime.resolve();
+    let error = runtime
+        .client
+        .execute_with_retry(&request, retry_policy(2, Duration::from_secs(2)))
+        .await
+        .unwrap_err();
+    assert_eq!(error.attempts(), 2);
+    assert_eq!(error.http_status(), Some(503));
+    assert_eq!(runtime.limiter.snapshot().budgets[0].locally_used, 2);
+    assert_eq!(server.request_count(), 2);
+    runtime.client.execute_once(&request).await.unwrap();
+    assert_eq!(runtime.limiter.snapshot().budgets[0].locally_used, 3);
+}
+
+#[tokio::test]
+async fn dropping_a_retry_in_backoff_prevents_another_attempt() {
+    let server = MockExchange::start(vec![MockResponse::error(503, "{}"), MockResponse::ok("{}")]);
+    let runtime = TestRuntime::with_config(exchange_config(server.base_url(), 2), 1, 1024);
+    let request = runtime.resolve();
+    let policy = RestRetryPolicy::new(
+        2,
+        Duration::from_secs(2),
+        BackoffConfig::new(Duration::from_secs(1), Duration::from_secs(1), false).unwrap(),
+    )
+    .unwrap();
+    let mut retry = Box::pin(runtime.client.execute_with_retry(&request, policy));
+
+    // Let the server finish the first attempt, then execute a second caller on
+    // the only permit to prove the first retry has yielded local HTTP ownership.
+    tokio::select! {
+        result = &mut retry => panic!("retry terminated early: {result:?}"),
+        _ = async {
+            wait_until(|| server.request_count() == 1).await;
+            runtime.client.execute_once(&request).await.unwrap();
+        } => {}
+    }
+    drop(retry);
+    assert_eq!(runtime.limiter.pending_count(), 0);
+    assert_eq!(runtime.limiter.snapshot().budgets[0].locally_used, 2);
+    assert_eq!(server.request_count(), 2);
+}
+
+#[tokio::test]
+async fn configured_restriction_response_is_never_retried() {
+    let server = MockExchange::start(vec![MockResponse::error(403, "{}")]);
+    let mut config = exchange_config(server.base_url(), 30);
+    config
+        .rest
+        .rate_limiting
+        .as_mut()
+        .unwrap()
+        .http_banned_status = Some(403);
+    let runtime = TestRuntime::with_config(config, 1, 1024);
+    let error = runtime
+        .client
+        .execute_with_retry(&runtime.resolve(), retry_policy(3, Duration::from_secs(2)))
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), RestErrorKind::RateLimited);
+    assert_eq!(error.http_status(), Some(403));
+    assert_eq!(error.attempts(), 1);
+    assert_eq!(server.request_count(), 1);
+}
+
+#[tokio::test]
+async fn early_throttle_survives_interrupted_body_and_overall_deadline() {
+    use marketforge_engine::live::infrastructure::limiter::ThrottleKind;
+    use tokio::io::AsyncWriteExt;
+
+    for hold_body in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (release, hold) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_test_request(&mut stream).await;
+            stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 10\r\nRetry-After: 60\r\nConnection: close\r\n\r\n{").await.unwrap();
+            if hold_body {
+                let _ = hold.await;
+            }
+        });
+
+        let runtime = TestRuntime::with_config(exchange_config(&url, 30), 1, 1024);
+        let request = runtime.resolve();
+        let error = if hold_body {
+            runtime
+                .client
+                .execute_with_retry(&request, retry_policy(2, Duration::from_millis(250)))
+                .await
+        } else {
+            runtime.client.execute_once(&request).await
+        }
+        .unwrap_err();
+        assert_eq!(error.throttle_kind(), Some(ThrottleKind::RateLimited));
+        assert_eq!(error.http_status(), Some(429));
+        assert_eq!(error.retry_after(), Some(Duration::from_secs(60)));
+        assert_eq!(runtime.limiter.snapshot().active_cooldowns, 1);
+        assert_eq!(runtime.limiter.pending_count(), 0);
+        let _ = release.send(());
+        server.await.unwrap();
+    }
+}
+
+async fn read_test_request(stream: &mut tokio::net::TcpStream) {
+    use tokio::io::AsyncReadExt;
+    let mut request = Vec::new();
+    while !request.ends_with(b"\r\n\r\n") {
+        request.push(stream.read_u8().await.unwrap());
+        assert!(request.len() < 8192);
+    }
+    assert!(request.starts_with(b"GET /api/v3/depth?"));
+}
+
+#[tokio::test]
+async fn incrementally_oversized_body_releases_the_only_http_permit() {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        for body in [
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n8\r\naaaaaaaa\r\n9\r\nbbbbbbbbb\r\n0\r\n\r\n"[..],
+            &b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{}"[..],
+        ] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_test_request(&mut stream).await;
+            stream.write_all(body).await.unwrap();
+        }
+    });
+    let runtime = TestRuntime::with_config(exchange_config(&url, 2), 1, 16);
+    let request = runtime.resolve();
+    let error = runtime.client.execute_once(&request).await.unwrap_err();
+    assert_eq!(error.kind(), RestErrorKind::ResponseTooLarge);
+    assert_eq!(error.http_status(), Some(200));
+    assert_eq!(
+        runtime
+            .client
+            .execute_once(&request)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_or_timing_out_a_partial_body_releases_http_ownership() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    for cancel in [true, false] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (partial, observed) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_test_request(&mut stream).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{")
+                .await
+                .unwrap();
+            partial.send(()).unwrap();
+            let _ = tokio::time::timeout(Duration::from_secs(2), stream.read_u8())
+                .await
+                .expect("cancelled or timed-out socket still open");
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_test_request(&mut stream).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .await
+                .unwrap();
+        });
+
+        let mut config = exchange_config(&url, 2);
+        config.rest.request_timeout_seconds = Some(1);
+        let runtime = TestRuntime::with_config(config, 1, 16);
+        let request = runtime.resolve();
+        let mut attempt = Box::pin(runtime.client.execute_once(&request));
+        tokio::select! {
+            seen = observed => seen.unwrap(),
+            result = &mut attempt => panic!("request ended before the partial response: {result:?}"),
+        }
+        if !cancel {
+            let error = attempt.as_mut().await.unwrap_err();
+            assert_eq!(error.kind(), RestErrorKind::Timeout);
+            assert_eq!(error.http_status(), Some(200));
+        }
+        drop(attempt);
+        assert_eq!(runtime.limiter.pending_count(), 0);
+        assert_eq!(
+            runtime
+                .client
+                .execute_once(&request)
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(runtime.limiter.snapshot().budgets[0].locally_used, 2);
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn eligible_exchange_proceeds_while_another_retry_waits_for_quota() {
+    use marketforge_engine::live::config::exchange::ExchangeId;
+
+    let first = MockExchange::start(vec![MockResponse::error(503, "{}")]);
+    let second = MockExchange::start(vec![MockResponse::ok("{}")]);
+    let mut independent = exchange_config(second.base_url(), 1);
+    independent.exchange.id = ExchangeId::Bybit;
+    independent.exchange.profile = "bybit_spot".into();
+    let runtime = TestRuntime::with_configs(
+        exchange_config(first.base_url(), 1),
+        Some(&independent),
+        1,
+        1024,
+    );
+    let request = runtime.resolve();
+    let mut retry = Box::pin(
+        runtime
+            .client
+            .execute_with_retry(&request, retry_policy(2, Duration::from_secs(2))),
+    );
+    let other = RestRequestResolver::resolve_endpoint(
+        &independent,
+        independent.endpoint("depth_snapshot").unwrap(),
+        &RestRequest::new("bybit_spot", "depth_snapshot").with_parameter("symbol", "BTCUSDT"),
+    )
+    .unwrap();
+
+    tokio::select! {
+        result = &mut retry => panic!("rate-limited retry resolved early: {result:?}"),
+        response = async {
+            wait_until(|| runtime.limiter.pending_count() == 1).await;
+            runtime.client.execute_once(&other).await.unwrap()
+        } => assert_eq!(response.status(), 200),
+    }
+    assert_eq!(runtime.limiter.pending_count(), 1);
+    drop(retry);
+    assert_eq!(runtime.limiter.pending_count(), 0);
+    assert_eq!(first.request_count(), 1);
+    assert_eq!(second.request_count(), 1);
+}
+
+fn resolve_test_request(
+    exchange: &ExchangeConfig,
+    priority: marketforge_engine::live::infrastructure::limiter::RequestPriority,
+) -> marketforge_engine::live::infrastructure::rest::ResolvedRestRequest {
+    RestRequestResolver::resolve_endpoint(
+        exchange,
+        exchange.endpoint("depth_snapshot").unwrap(),
+        &RestRequest::new(exchange.profile(), "depth_snapshot")
+            .with_parameter("symbol", "BTCUSDT")
+            .with_priority(priority),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn multiple_exhausted_binance_waiters_leave_the_http_permit_free_for_okx() {
+    use marketforge_engine::live::{
+        config::exchange::ExchangeId, infrastructure::limiter::RequestPriority,
+    };
+    let binance = MockExchange::start(vec![MockResponse::ok("{}")]);
+    let okx = MockExchange::start(vec![MockResponse::ok("{}")]);
+    let mut independent = exchange_config(okx.base_url(), 1);
+    independent.exchange.id = ExchangeId::Okx;
+    independent.exchange.profile = "okx_spot".into();
+    let runtime = TestRuntime::with_configs(
+        exchange_config(binance.base_url(), 1),
+        Some(&independent),
+        1,
+        1024,
+    );
+    let request = resolve_test_request(&runtime.config, RequestPriority::High);
+    runtime.client.execute_once(&request).await.unwrap();
+    let mut waiters = Vec::new();
+    for _ in 0..3 {
+        let mut waiting = Box::pin(runtime.client.execute_once(&request));
+        assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+        waiters.push(waiting);
+    }
+    assert_eq!(runtime.limiter.pending_count(), 3);
+    let eligible = resolve_test_request(&independent, RequestPriority::Normal);
+    let response = tokio::time::timeout(
+        Duration::from_secs(2),
+        runtime.client.execute_once(&eligible),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(binance.request_count(), 1);
+    assert_eq!(okx.request_count(), 1);
+    assert_eq!(runtime.limiter.pending_count(), 3);
+    drop(waiters);
+    assert_eq!(runtime.limiter.pending_count(), 0);
+}
+
+#[tokio::test]
+async fn attempt_deadline_removes_waiters_for_either_resource() {
+    use marketforge_engine::live::{
+        config::exchange::ExchangeId, infrastructure::limiter::RequestPriority,
+    };
+    let (held, release) = MockResponse::gated("{}");
+    let first = MockExchange::start(vec![held]);
+    let second = MockExchange::start(vec![MockResponse::ok("{}")]);
+    let mut quick = exchange_config(second.base_url(), 1);
+    quick.exchange.id = ExchangeId::Okx;
+    quick.exchange.profile = "okx_spot".into();
+    quick.rest.request_timeout_seconds = Some(1);
+    let runtime =
+        TestRuntime::with_configs(exchange_config(first.base_url(), 1), Some(&quick), 1, 1024);
+    let request = runtime.resolve();
+    let first_call = tokio::spawn({
+        let client = runtime.client.clone();
+        async move { client.execute_once(&request).await }
+    });
+    wait_until(|| first.request_count() == 1).await;
+
+    let eligible = resolve_test_request(&quick, RequestPriority::Normal);
+    let overall = runtime
+        .client
+        .execute_with_retry(&eligible, retry_policy(2, Duration::from_millis(100)))
+        .await
+        .unwrap_err();
+    assert_eq!(overall.kind(), RestErrorKind::Timeout);
+    assert!(
+        overall
+            .to_string()
+            .contains("overall REST retry deadline exceeded")
+    );
+    assert_eq!(runtime.limiter.pending_count(), 0);
+
+    let error = runtime
+        .client
+        .execute_once_inner(&eligible)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), RestErrorKind::Timeout);
+    assert_eq!(runtime.limiter.pending_count(), 0);
+    assert_eq!(second.request_count(), 0);
+    let snapshot = runtime.limiter.snapshot();
+    assert_eq!(
+        snapshot
+            .budgets
+            .iter()
+            .find(|budget| budget.id.exchange == ExchangeId::Okx)
+            .unwrap()
+            .locally_used,
+        0
+    );
+
+    release.release();
+    first_call.await.unwrap().unwrap();
+    runtime.client.execute_once(&eligible).await.unwrap();
+
+    let error = runtime.client.execute_once(&eligible).await.unwrap_err();
+    assert_eq!(error.kind(), RestErrorKind::Timeout);
+    assert_eq!(runtime.limiter.pending_count(), 0);
+    assert_eq!(second.request_count(), 1);
+}
+
+#[tokio::test]
+async fn transport_and_invalid_responses_release_execution_capacity() {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        for message in [
+            &b""[..],
+            &b"HTTP/1.1 400 Bad Request\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"[..],
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nx!"[..],
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"[..],
+        ] {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_test_request(&mut stream).await;
+            stream.write_all(message).await.unwrap();
+        }
+    });
+    let runtime = TestRuntime::with_config(exchange_config(&url, 4), 1, 1024);
+    let request = runtime.resolve();
+    let network = runtime.client.execute_once(&request).await.unwrap_err();
+    assert_eq!(network.kind(), RestErrorKind::Network);
+    let rejection = runtime.client.execute_once(&request).await.unwrap_err();
+    assert_eq!(rejection.http_status(), Some(400));
+    let malformed = runtime.client.execute_once(&request).await.unwrap_err();
+    assert_eq!(malformed.kind(), RestErrorKind::InvalidResponse);
+    assert_eq!(
+        runtime
+            .client
+            .execute_once(&request)
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(runtime.limiter.snapshot().budgets[0].locally_used, 4);
+    assert_eq!(runtime.limiter.pending_count(), 0);
+    tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn saturated_dispatch_stress_preserves_two_slots_and_atomic_charges() {
+    use marketforge_engine::live::{
+        config::exchange::ExchangeId, infrastructure::limiter::RequestPriority,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::{
+        io::AsyncWriteExt,
+        sync::{mpsc, oneshot},
+        task::JoinSet,
+    };
+
+    tokio::time::timeout(Duration::from_secs(9), async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (arrivals, mut observed) = mpsc::channel(8);
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn({
+            let (active, peak) = (active.clone(), peak.clone());
+            async move {
+                let mut connections = JoinSet::new();
+                for _ in 0..8 {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let (active, peak, arrivals) = (active.clone(), peak.clone(), arrivals.clone());
+                    connections.spawn(async move {
+                        read_test_request(&mut stream).await;
+                        let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(current, Ordering::SeqCst);
+                        let (release, hold) = oneshot::channel();
+                        arrivals.send(release).await.unwrap();
+                        hold.await.unwrap();
+                        // The server has completed its work when it releases the response.
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").await.unwrap();
+                    });
+                }
+                while let Some(done) = connections.join_next().await { done.unwrap(); }
+            }
+        });
+
+        let mut binance = exchange_config(&url, 3);
+        binance.rest.request_timeout_seconds = Some(8);
+        let quota = binance.rest.rate_limiting.as_mut().unwrap();
+        quota.ip_window_seconds = Some(1);
+        quota.global_max_requests = Some(3);
+        quota.global_window_seconds = Some(1);
+        let mut okx = exchange_config(&url, 3);
+        okx.exchange.id = ExchangeId::Okx;
+        okx.exchange.profile = "okx_spot".into();
+        okx.rest.request_timeout_seconds = Some(8);
+        okx.rest.rate_limiting.as_mut().unwrap().ip_window_seconds = Some(2);
+        let runtime = TestRuntime::with_configs(binance, Some(&okx), 2, 1024);
+        let spawn = |config, priority| {
+            let client = runtime.client.clone();
+            let request = resolve_test_request(config, priority);
+            tokio::spawn(async move { client.execute_once(&request).await })
+        };
+        let holders = [spawn(&runtime.config, RequestPriority::Normal), spawn(&okx, RequestPriority::Normal)];
+        let held = [observed.recv().await.unwrap(), observed.recv().await.unwrap()];
+        assert_eq!(active.load(Ordering::SeqCst), 2);
+
+        let mut waiters = Vec::new();
+        for priority in [RequestPriority::Low, RequestPriority::High, RequestPriority::Normal, RequestPriority::High] {
+            waiters.push(spawn(&runtime.config, priority));
+            waiters.push(spawn(&okx, priority));
+        }
+        wait_until(|| runtime.limiter.pending_count() == 8).await;
+        assert_eq!(runtime.limiter.snapshot().budgets.iter().map(|b| b.locally_used).sum::<u64>(), 3);
+        for cancelled in waiters.drain(..2) {
+            cancelled.abort();
+            assert!(cancelled.await.unwrap_err().is_cancelled());
+        }
+        assert_eq!(runtime.limiter.pending_count(), 6);
+
+        while runtime.limiter.snapshot().budgets.iter().any(|budget| budget.locally_used != 0) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(runtime.limiter.pending_count(), 6);
+        assert!(observed.try_recv().is_err());
+        for release in held { release.send(()).unwrap(); }
+        for holder in holders { holder.await.unwrap().unwrap(); }
+
+        for remaining in [4, 2, 0] {
+            let releases = [observed.recv().await.unwrap(), observed.recv().await.unwrap()];
+            assert_eq!(runtime.limiter.pending_count(), remaining);
+            assert_eq!(active.load(Ordering::SeqCst), 2);
+            let snapshot = runtime.limiter.snapshot();
+            let binance_usage: Vec<_> = snapshot.budgets.iter()
+                .filter(|budget| budget.id.exchange == ExchangeId::Binance)
+                .map(|budget| budget.locally_used)
+                .collect();
+            assert_eq!(binance_usage.len(), 2);
+            assert_eq!(binance_usage[0], binance_usage[1], "partial charge");
+            assert!(snapshot.budgets.iter().any(|budget| budget.locally_used > 0));
+            for release in releases { release.send(()).unwrap(); }
+        }
+
+        for waiter in waiters { assert_eq!(waiter.await.unwrap().unwrap().status(), 200); }
+        server.await.unwrap();
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+        assert_eq!(runtime.limiter.pending_count(), 0);
+    }).await.expect("dispatch stress exceeded its bound");
 }

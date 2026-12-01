@@ -91,10 +91,9 @@ pub struct WebSocketLimiterBindings {
     /// Shared quota for connection attempts per second.
     pub connection_attempts_per_second: Option<WebSocketBudgetBinding>,
 
-    /// API service identity for per-connection budgets.
-    ///
-    /// The scope of those budgets is always the physical
-    /// connection identifier.
+    /// API service identity for per-connection budgets and the market-specific
+    /// active connection cap. Per-connection budgets use a physical connection
+    /// identifier. The active cap uses the shared attempt binding's IP scope.
     pub connection_service: Option<String>,
 }
 
@@ -104,11 +103,8 @@ pub struct WebSocketLimiterBindings {
 
 /// Non-time-window constraints declared by an exchange.
 ///
-/// These are informational to the rate-limit factory.
-///
-/// The future connection manager must enforce connection
-/// capacity; the subscription manager must enforce
-/// subscription capacity.
+/// Connection capacity is bound to the shared manager; command and
+/// subscription constraints are enforced by the WebSocket runtime.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebSocketCapacityConstraints {
     pub max_connections_per_ip: Option<u64>,
@@ -136,6 +132,7 @@ pub struct CompiledWebSocketSharedLimits {
     pub policies: RateLimitPolicySet,
 
     connection_attempt_budgets: Vec<BudgetId>,
+    pub(crate) active_connections: Vec<(BudgetId, usize)>,
 }
 
 impl CompiledWebSocketSharedLimits {
@@ -441,10 +438,49 @@ impl WebSocketLimiterCompiler {
 
         let constraints = compile_constraints(websocket, limits)?;
 
+        let mut active_connections = Vec::new();
+        // Acquire a market-specific capacity before a broad IP capacity.
+        for (rule, value, market_specific) in [
+            (
+                "ws_active_market_data_connections",
+                constraints.max_market_data_connections_per_ip,
+                true,
+            ),
+            (
+                "ws_active_connections",
+                constraints.max_connections_per_ip,
+                false,
+            ),
+        ] {
+            if let Some(value) = value {
+                let binding = bindings
+                    .connection_attempts
+                    .as_ref()
+                    .or(bindings.connection_attempts_per_second.as_ref())
+                    .ok_or_else(|| WebSocketLimiterCompileError::MissingBinding(rule.into()))?;
+                let permits = usize::try_from(value)
+                    .ok()
+                    .filter(|value| *value <= tokio::sync::Semaphore::MAX_PERMITS)
+                    .ok_or_else(|| WebSocketLimiterCompileError::InvalidLimit(rule.into()))?;
+                let id = if market_specific {
+                    BudgetId::new(
+                        exchange.exchange.id,
+                        connection_service.clone(),
+                        rule,
+                        binding.scope.clone(),
+                    )?
+                } else {
+                    binding.budget_id(exchange.exchange.id, rule)?
+                };
+                active_connections.push((id, permits));
+            }
+        }
+
         Ok(CompiledWebSocketLimiters {
             shared: CompiledWebSocketSharedLimits {
                 policies,
                 connection_attempt_budgets,
+                active_connections,
             },
 
             connection: WebSocketConnectionTemplate {

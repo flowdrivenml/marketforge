@@ -32,10 +32,13 @@ pub enum RateLimitFeedbackError {
 ///
 /// The interpretation of HTTP statuses and exchange-native
 /// error codes belongs to the REST or WebSocket adapter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ThrottleKind {
     /// Exchange rejected a request because of rate limiting.
     RateLimited,
+
+    /// Forbidden response with insufficient evidence to confirm an IP restriction.
+    UnconfirmedRestriction,
 
     /// Exchange explicitly imposed a temporary restriction.
     TemporaryBan,

@@ -1815,6 +1815,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "http-body-util",
+ "httpdate",
  "hyper",
  "hyper-util",
  "libc",

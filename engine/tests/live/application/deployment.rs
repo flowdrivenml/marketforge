@@ -111,6 +111,29 @@ window_seconds = 60
         "{}",
         String::from_utf8_lossy(&overridden.stderr)
     );
+    let futures = |inverse_quota: &str| {
+        daemon(root.path(), &general)
+            .args([
+                "--validate-only",
+                "--profiles",
+                "binance_linear,binance_inverse",
+                "--rest-weight",
+                "binance_linear=2000/60",
+                "--rest-weight",
+                inverse_quota,
+            ])
+            .output()
+            .unwrap()
+    };
+    let conflicting = futures("binance_inverse=1900/60");
+    assert!(!conflicting.status.success());
+    assert!(String::from_utf8_lossy(&conflicting.stderr).contains("binance_futures_rest"));
+    let matching = futures("binance_inverse=2000/60");
+    assert!(
+        matching.status.success(),
+        "{}",
+        String::from_utf8_lossy(&matching.stderr)
+    );
     let unknown = run("binance_spot", Some("absent_spot=1/1"));
     assert!(!unknown.status.success());
     assert!(

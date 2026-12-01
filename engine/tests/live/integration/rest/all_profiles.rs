@@ -150,6 +150,17 @@ fn profiles() -> Vec<ProfileCase> {
             category_parameter: Some("USDT-FUTURES"),
         },
         ProfileCase {
+            profile: "bitget_linear",
+            exchange: ExchangeId::Bitget,
+            market: MarketType::Linear,
+            symbol: "BTCPERP",
+            settlement: Some("USDC"),
+            snapshot_path: "/api/v3/market/orderbook",
+            trades_path: "/api/v3/market/fills",
+            symbol_parameter: "symbol",
+            category_parameter: Some("USDC-FUTURES"),
+        },
+        ProfileCase {
             profile: "bitget_inverse",
             exchange: ExchangeId::Bitget,
             market: MarketType::Inverse,
@@ -179,6 +190,17 @@ fn profiles() -> Vec<ProfileCase> {
             settlement: Some("USDT"),
             snapshot_path: "/futures/usdt/order_book",
             trades_path: "/futures/usdt/trades",
+            symbol_parameter: "contract",
+            category_parameter: None,
+        },
+        ProfileCase {
+            profile: "gateio_linear",
+            exchange: ExchangeId::Gateio,
+            market: MarketType::Linear,
+            symbol: "BTC_USD1",
+            settlement: Some("USD1"),
+            snapshot_path: "/futures/usd1/order_book",
+            trades_path: "/futures/usd1/trades",
             symbol_parameter: "contract",
             category_parameter: None,
         },
@@ -216,7 +238,14 @@ fn stream_request(
 
         base_asset: Some("BTC".into()),
 
-        quote_asset: Some(if inverse { "USD" } else { "USDT" }.into()),
+        quote_asset: Some(
+            if inverse {
+                "USD"
+            } else {
+                case.settlement.unwrap_or("USDT")
+            }
+            .into(),
+        ),
 
         quantity_type: if inverse {
             QuantityType::Contracts
@@ -236,31 +265,7 @@ fn stream_request(
 // NATIVE INSTRUMENT CLASSIFICATION
 // ============================================================
 
-fn instrument_type(
-    case: &ProfileCase,
-    configs: &marketforge_engine::live::config::ExchangeConfigStore,
-) -> String {
-    // Bitget Linear uses native REST categories selected
-    // from the configured native instrument type.
-    //
-    // Use the actual mapping key instead of inventing it.
-
-    if case.profile == "bitget_linear" {
-        let config = configs.get(case.profile).unwrap();
-
-        let mapping = config
-            .market_mapping
-            .as_ref()
-            .expect("Bitget Linear requires market mapping");
-
-        return mapping
-            .native_types
-            .iter()
-            .find(|(_, native)| native.rest_category.as_deref() == Some("USDT-FUTURES"))
-            .map(|(name, _)| name.clone())
-            .expect("missing USDT-FUTURES native type");
-    }
-
+fn instrument_type(case: &ProfileCase) -> String {
     match case.market {
         MarketType::Spot => "spot".into(),
         MarketType::Linear | MarketType::Inverse => "perpetual".into(),
@@ -355,21 +360,33 @@ fn assert_native_request(case: &ProfileCase, request_line: &str, expected_path: 
 // ============================================================
 
 #[tokio::test]
-async fn all_fifteen_profiles_execute_native_rest_operations() {
+async fn all_fifteen_profiles_and_alternate_settlements_execute_native_rest_operations() {
     for case in profiles() {
         let server = MockExchange::start(vec![
             successful_response(case.exchange),
             successful_response(case.exchange),
         ]);
-        let configs = load_profile(case.profile, server.base_url());
+        let base_url = if case.exchange == ExchangeId::Gateio {
+            format!("{}/api/v4", server.base_url())
+        } else {
+            server.base_url().to_owned()
+        };
+        let configs = load_profile(case.profile, &base_url);
 
-        let limiters = build_limiters(&configs, case.profile);
+        // Synthetic deployment capacity for the loopback weighted request cases.
+        let weights = std::collections::BTreeMap::from([(case.profile.to_owned(), (100_000, 60))]);
+        let limiters = marketforge_engine::live::application::compile_limiters(
+            &configs,
+            "rest-loopback",
+            &weights,
+        )
+        .unwrap();
 
         let service = build_service(&configs, &limiters, case.profile);
 
         let factory = RestFacadeFactory::new(&service);
 
-        let native_type = instrument_type(&case, &configs);
+        let native_type = instrument_type(&case);
 
         // ----------------------------------------------------
         // DEPTH SNAPSHOT
@@ -435,9 +452,21 @@ async fn all_fifteen_profiles_execute_native_rest_operations() {
             case.profile
         );
 
-        assert_native_request(&case, &requests[0].request_line, case.snapshot_path);
-
-        assert_native_request(&case, &requests[1].request_line, case.trades_path);
+        let prefix = if case.exchange == ExchangeId::Gateio {
+            "/api/v4"
+        } else {
+            ""
+        };
+        assert_native_request(
+            &case,
+            &requests[0].request_line,
+            &format!("{prefix}{}", case.snapshot_path),
+        );
+        assert_native_request(
+            &case,
+            &requests[1].request_line,
+            &format!("{prefix}{}", case.trades_path),
+        );
 
         // ----------------------------------------------------
         // SHARED SERVICE
@@ -451,4 +480,82 @@ async fn all_fifteen_profiles_execute_native_rest_operations() {
 
         println!("PASS {}: snapshot + recent trades", case.profile);
     }
+}
+
+#[tokio::test]
+async fn invalid_native_metadata_never_reaches_http() {
+    use super::support::load_profile_with;
+
+    let server = MockExchange::start(vec![]);
+    let case = profiles()
+        .into_iter()
+        .find(|c| c.profile == "bitget_linear")
+        .unwrap();
+    let source = stream_request(&case, SourceChannel::Depth, "perpetual".into());
+    let configs = load_profile(case.profile, server.base_url());
+    let limiters = build_limiters(&configs, case.profile);
+    let service = build_service(&configs, &limiters, case.profile);
+    let factory = RestFacadeFactory::new(&service);
+    for (settlement, quote, message) in [
+        (None, "USDT", "settlement_asset is required"),
+        (Some("XYZ"), "XYZ", "unsupported settlement_asset"),
+        (Some("USDT"), "USDC", "conflicts"),
+    ] {
+        let mut invalid = source.clone();
+        invalid.settlement_asset = settlement.map(str::to_owned);
+        invalid.quote_asset = Some(quote.into());
+        let Err(error) = factory.create(&invalid) else {
+            panic!("accepted invalid native metadata")
+        };
+        let reason = error.to_string();
+        assert!(
+            reason.contains(case.profile)
+                && reason.contains(case.symbol)
+                && reason.contains(message),
+            "{reason}"
+        );
+    }
+
+    for ambiguous in [false, true] {
+        let configs = load_profile_with(case.profile, server.base_url(), |config| {
+            let types = &mut config.market_mapping.as_mut().unwrap().native_types;
+            if ambiguous {
+                types.insert("duplicate".into(), types["USDT-FUTURES"].clone());
+            } else {
+                types.get_mut("USDT-FUTURES").unwrap().rest_category = None;
+            }
+        });
+        let limiters = build_limiters(&configs, case.profile);
+        let service = build_service(&configs, &limiters, case.profile);
+        let handle = RestFacadeFactory::new(&service).create(&source);
+        let reason = if ambiguous {
+            let Err(error) = handle else {
+                panic!("accepted ambiguous native metadata")
+            };
+            error.to_string()
+        } else {
+            handle.unwrap().snapshot().await.unwrap_err().to_string()
+        };
+        assert!(
+            reason.contains(case.profile) && reason.contains(case.symbol),
+            "{reason}"
+        );
+        assert!(
+            reason.contains(if ambiguous {
+                "ambiguous"
+            } else {
+                "native_rest_category"
+            }),
+            "{reason}"
+        );
+        assert!(
+            limiters
+                .manager()
+                .snapshot()
+                .budgets
+                .iter()
+                .all(|budget| budget.locally_used == 0)
+        );
+    }
+    assert_eq!(server.request_count(), 0);
 }

@@ -356,3 +356,40 @@ async fn recovery_acquisition_uses_existing_shared_limiter() {
 
     assert_eq!(after.total_pending_requests, 0,);
 }
+
+#[tokio::test]
+async fn recovery_executor_retries_the_same_historical_page() {
+    use marketforge_engine::live::infrastructure::{backoff::BackoffConfig, rest::RestRetryPolicy};
+    use std::time::Duration;
+
+    let server = MockExchange::start(vec![MockResponse::error(503, "{}"), MockResponse::ok("[]")]);
+    let profile = "binance_spot";
+    let configs = load_profile(profile, server.base_url());
+    let limiters = build_limiters(&configs, profile);
+    let service = build_service(&configs, &limiters, profile);
+    let policy = RestRetryPolicy::new(
+        2,
+        Duration::from_secs(2),
+        BackoffConfig::new(Duration::from_millis(10), Duration::from_millis(10), false).unwrap(),
+    )
+    .unwrap();
+    let executor = RecoveryRestExecutor::new(&service).with_http_retry(policy);
+    let job = scheduled_job(recovery_request(
+        "btc-trades",
+        source(SourceChannel::Trades, "BTCUSDT"),
+        RecoveryOperation::HistoricalTrades {
+            page: HistoricalTradePage::with_cursor(HistoricalTradeCursor::TradeId { from_id: 501 })
+                .with_limit(10),
+        },
+    ));
+
+    let response = executor.execute(&job).await.unwrap();
+    assert_eq!(response.attempts(), 2);
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    let first = &requests[0].request_line;
+    assert_eq!(first, &requests[1].request_line);
+    assert!(first.contains("symbol=BTCUSDT"));
+    assert!(first.contains("fromId=501"));
+    assert!(first.contains("limit=10"));
+}

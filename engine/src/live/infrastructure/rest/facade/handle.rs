@@ -1,5 +1,9 @@
 use crate::live::{
-    infrastructure::rest::ExchangeRestService, stream::request::CreateSourceStreamRequest,
+    config::exchange::ResolvedNativeMarket,
+    infrastructure::rest::{
+        ExchangeRestResponse, ExchangeRestService, RestError, RestRequest, RestRetryPolicy,
+    },
+    stream::request::CreateSourceStreamRequest,
 };
 
 use super::StreamRestCapabilities;
@@ -22,6 +26,8 @@ pub struct StreamRestHandle<'service, 'config> {
     request: CreateSourceStreamRequest,
 
     capabilities: StreamRestCapabilities,
+    pub(super) native_market: ResolvedNativeMarket<'config>,
+    retry_policy: Option<RestRetryPolicy>,
 }
 
 impl<'service, 'config> StreamRestHandle<'service, 'config> {
@@ -34,12 +40,26 @@ impl<'service, 'config> StreamRestHandle<'service, 'config> {
         profile: String,
         request: CreateSourceStreamRequest,
         capabilities: StreamRestCapabilities,
+        native_market: ResolvedNativeMarket<'config>,
+        retry_policy: Option<RestRetryPolicy>,
     ) -> Self {
         Self {
             service,
             profile,
             request,
             capabilities,
+            native_market,
+            retry_policy,
+        }
+    }
+
+    pub(super) async fn execute(
+        &self,
+        request: RestRequest,
+    ) -> Result<ExchangeRestResponse, RestError> {
+        match self.retry_policy {
+            Some(policy) => self.service.execute_with_retry(request, policy).await,
+            None => self.service.execute(request).await,
         }
     }
 

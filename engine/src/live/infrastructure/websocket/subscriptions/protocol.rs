@@ -33,6 +33,9 @@ pub enum SubscriptionProtocolError {
     #[error("subscription request contains too many arguments")]
     TooManyArguments,
 
+    #[error("encoded subscription arguments exceed configured character limit")]
+    ArgumentsTooLong,
+
     #[error("subscription serialization failed: {0}")]
     Serialization(String),
 }
@@ -121,6 +124,7 @@ pub struct CompiledSubscriptionProtocol {
     channel: Option<String>,
 
     max_arguments: Option<usize>,
+    max_args_characters: Option<usize>,
     max_payload_bytes: Option<usize>,
 }
 
@@ -181,6 +185,14 @@ impl CompiledSubscriptionProtocol {
             .is_some_and(|maximum| request.arguments.len() > maximum)
         {
             return Err(SubscriptionProtocolError::TooManyArguments);
+        }
+
+        if let Some(maximum) = self.max_args_characters {
+            let encoded_args = serde_json::to_string(&request.arguments)
+                .map_err(|error| SubscriptionProtocolError::Serialization(error.to_string()))?;
+            if encoded_args.chars().count() > maximum {
+                return Err(SubscriptionProtocolError::ArgumentsTooLong);
+            }
         }
 
         self.validate_request_id(request.request_id.as_ref())?;
@@ -399,6 +411,12 @@ impl SubscriptionProtocolCompiler {
             .transpose()
             .map_err(|_| invalid("argument limit overflows usize"))?;
 
+        let max_args_characters = limits
+            .and_then(|value| value.max_args_characters)
+            .map(usize::try_from)
+            .transpose()
+            .map_err(|_| invalid("argument character limit overflows usize"))?;
+
         let max_payload_bytes = limits
             .and_then(|value| value.max_subscription_payload_bytes)
             .map(|value| usize::try_from(value))
@@ -416,6 +434,7 @@ impl SubscriptionProtocolCompiler {
             request_id_optional: subscription.request_id_optional.unwrap_or(false),
             channel: channel_identity,
             max_arguments,
+            max_args_characters,
             max_payload_bytes,
         })
     }
@@ -685,6 +704,60 @@ request_id_type = "unsigned_integer"
             protocol.subscribe(&request),
             Err(SubscriptionProtocolError::InvalidRequestId)
         ));
+    }
+
+    #[test]
+    fn checks_the_encoded_argument_array_at_its_character_boundary() {
+        let exchange = config(
+            r#"
+[websocket.limits]
+max_args_characters = 8
+
+[websocket.subscription]
+strategy = "json_rpc"
+subscribe_method = "SUBSCRIBE"
+unsubscribe_method = "UNSUBSCRIBE"
+"#,
+            "",
+        );
+        let protocol = SubscriptionProtocolCompiler::compile(&exchange, "trades").unwrap();
+        let exact = SubscriptionRequest::new(vec![json!("1234")]);
+        assert!(protocol.subscribe(&exact).is_ok());
+        assert!(protocol.unsubscribe(&exact).is_ok());
+        let escaped = SubscriptionRequest::new(vec![json!("12\"3")]);
+        assert_eq!(
+            protocol.subscribe(&escaped),
+            Err(SubscriptionProtocolError::ArgumentsTooLong)
+        );
+    }
+
+    #[test]
+    fn checks_native_argument_count_and_total_payload_bytes_separately() {
+        let exchange = config(
+            r#"
+[websocket.limits]
+max_args_per_subscribe_request = 1
+max_subscription_payload_bytes = 37
+
+[websocket.subscription]
+strategy = "json_rpc"
+subscribe_method = "SUBSCRIBE"
+"#,
+            "",
+        );
+        let protocol = SubscriptionProtocolCompiler::compile(&exchange, "trades").unwrap();
+        let exact = SubscriptionRequest::new(vec![json!("x")]);
+        assert_eq!(protocol.subscribe(&exact).unwrap().len(), 37);
+        let oversized = SubscriptionRequest::new(vec![json!("xx")]);
+        assert_eq!(
+            protocol.subscribe(&oversized),
+            Err(SubscriptionProtocolError::PayloadTooLarge)
+        );
+        let too_many = SubscriptionRequest::new(vec![json!("x"), json!("y")]);
+        assert_eq!(
+            protocol.subscribe(&too_many),
+            Err(SubscriptionProtocolError::TooManyArguments)
+        );
     }
 
     #[test]

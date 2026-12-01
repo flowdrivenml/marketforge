@@ -55,6 +55,9 @@ connection_attempt_limit = 10
 connection_attempt_window_seconds = 60
 max_client_messages_per_second = 20
 
+[websocket.limits]
+max_connections_per_ip = 1
+
 [websocket.heartbeat]
 strategy = "websocket_control_frames"
 respond_to_ping = true
@@ -131,7 +134,7 @@ async fn run_session(
 // ============================================================
 
 #[tokio::test]
-async fn reconnects_with_new_generation_and_connection_id() {
+async fn reconnects_with_new_generation_and_connection_id_at_capacity_one() {
     let listener = crate::websocket_server::listen().await;
 
     let address = listener.local_addr().unwrap();
@@ -159,10 +162,13 @@ async fn reconnects_with_new_generation_and_connection_id() {
                 break;
             }
         }
+        let (stream, _) = listener.accept().await.unwrap();
+        let _post_shutdown = accept_async(stream).await.unwrap();
     });
 
     let (compiled, shared, heartbeat) = infrastructure();
 
+    let (final_compiled, final_shared) = (compiled.clone(), shared.clone());
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let (events_tx, mut events_rx) = mpsc::channel(32);
 
@@ -231,6 +237,17 @@ async fn reconnects_with_new_generation_and_connection_id() {
         .unwrap()
         .unwrap()
         .unwrap();
+
+    let _post_shutdown =
+        marketforge_engine::live::infrastructure::websocket::WebSocketConnector::connect(
+            &format!("ws://127.0.0.1:{}", address.port()),
+            100,
+            &final_compiled,
+            &final_shared,
+            Duration::from_secs(2),
+        )
+        .await
+        .expect("shutdown did not release the active connection permit");
 
     time::timeout(Duration::from_secs(3), server)
         .await

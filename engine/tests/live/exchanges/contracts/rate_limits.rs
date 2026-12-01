@@ -5,14 +5,11 @@ use marketforge_engine::live::infrastructure::rest::{
     ExchangeRestBootstrap, RestClientConfig, RestFactoryFeedbackPolicy, RestRequest,
 };
 use marketforge_engine::live::{
-    config::{ExchangeConfig, ExchangeConfigStore, ExchangeId},
+    application::compile_limiters,
+    config::ExchangeConfigStore,
     infrastructure::limiter::{
-        BudgetId, BudgetScope, RateLimitManagerError, RequestPriority, WindowQuota,
-        factory::{
-            ExchangeLimiterFactory, ExchangeLimiters, LimiterProfileInput, ResolvedRestBudget,
-            RestBudgetBinding, RestLimiterBindings, RestQuotaGrouping, WebSocketBudgetBinding,
-            WebSocketLimiterBindings, WeightParameters,
-        },
+        BudgetId, RateLimitManagerError, RequestPriority,
+        factory::{ExchangeLimiters, WeightParameters},
     },
 };
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
@@ -29,180 +26,17 @@ fn load_configs() -> ExchangeConfigStore {
     ExchangeConfigStore::load_dir(config_directory()).expect("exchange configurations must load")
 }
 
-// ============================================================
-// QUOTA IDENTITY
-// ============================================================
-
-/// These tests use one known local egress group.
-///
-/// Production must resolve the actual deployment's
-/// external quota-sharing identity.
-fn egress() -> BudgetScope {
-    BudgetScope::Egress("primary".into())
-}
-
-/// REST service identity.
-///
-/// The service determines which market profiles may
-/// share otherwise identical rate-limit budgets.
-fn rest_service(config: &ExchangeConfig) -> String {
-    match config.exchange.id {
-        ExchangeId::Binance => {
-            format!("binance_{}_rest", config.exchange.market.as_str())
-        }
-
-        ExchangeId::Bybit => "bybit_v5_rest".into(),
-
-        ExchangeId::Okx => "okx_v5_rest".into(),
-
-        ExchangeId::Bitget => "bitget_uta_v3_rest".into(),
-
-        ExchangeId::Gateio => match config.exchange.market.as_str() {
-            "spot" => "gateio_spot_rest".into(),
-            _ => "gateio_futures_rest".into(),
-        },
-    }
-}
-
-/// WebSocket service identity.
-///
-/// Connection-attempt quotas may be shared between
-/// market profiles when they use the same exchange
-/// service and egress identity.
-fn websocket_service(config: &ExchangeConfig) -> String {
-    match config.exchange.id {
-        ExchangeId::Binance => {
-            format!("binance_{}_websocket", config.exchange.market.as_str())
-        }
-
-        ExchangeId::Bybit => "bybit_public_websocket".into(),
-
-        ExchangeId::Okx => "okx_public_websocket".into(),
-
-        ExchangeId::Bitget => "bitget_uta_v3_websocket".into(),
-
-        ExchangeId::Gateio => {
-            format!("gateio_{}_websocket", config.exchange.market.as_str())
-        }
-    }
-}
-
-// ============================================================
-// REST BINDINGS
-// ============================================================
-
-fn rest_bindings(config: &ExchangeConfig) -> RestLimiterBindings {
-    let service = rest_service(config);
-
-    let shared = RestBudgetBinding::new(service.clone(), egress());
-
-    // Endpoint/IP quota groups use native HTTP endpoints.
-    //
-    // Shared global/IP quotas are represented separately
-    // through the `global` and `ip` bindings.
-    let endpoint = shared.clone().with_grouping(RestQuotaGrouping::PerEndpoint);
-
-    let endpoint_policies = config
-        .rest
-        .rate_limit_policies
-        .keys()
-        .map(|name| (name.clone(), endpoint.clone()))
-        .collect::<BTreeMap<_, _>>();
-
-    // Explicit reference quotas for the configured
-    // Binance REST API families.
-    //
-    // These values are supplied by this test.
-    // The factory itself does not discover them.
-    let binance_capacity = match config.exchange.id {
-        ExchangeId::Binance => match config.exchange.market.as_str() {
-            "spot" => Some(6_000),
-            "linear" | "inverse" => Some(2_400),
-            _ => None,
-        },
-
-        _ => None,
-    };
-
-    let shared_weight = binance_capacity.map(|capacity| {
-        let id = BudgetId::new(config.exchange.id, service, "request_weight", egress()).unwrap();
-
-        ResolvedRestBudget {
-            id,
-            quota: WindowQuota::new(capacity, Duration::from_secs(60)).unwrap(),
-        }
-    });
-
-    RestLimiterBindings {
-        ip: Some(shared.clone()),
-        global: Some(shared),
-        endpoint_policies,
-        shared_weight,
-    }
-}
-
-// ============================================================
-// WEBSOCKET BINDINGS
-// ============================================================
-
-fn websocket_bindings(config: &ExchangeConfig) -> WebSocketLimiterBindings {
-    let service = websocket_service(config);
-
-    let shared = WebSocketBudgetBinding::new(service.clone(), egress());
-
-    WebSocketLimiterBindings {
-        connection_attempts: Some(shared.clone()),
-
-        connection_attempts_per_second: Some(shared),
-
-        connection_service: Some(service),
-    }
-}
-
-// ============================================================
-// FACTORY CONSTRUCTION
-// ============================================================
-
-/// Build limiters using selected real exchange profiles.
-///
-/// Binding values are retained while the factory
-/// borrows them during compilation.
-///
-/// The returned ExchangeLimiters owns its compiled
-/// catalogs and shared manager.
 fn build_profiles(store: &ExchangeConfigStore, names: &[&str]) -> ExchangeLimiters {
-    let bindings = names
+    let configs = store
+        .selected(&names.iter().map(|name| (*name).to_owned()).collect())
+        .unwrap();
+    // Numeric weights here are inputs for deterministic contract tests only.
+    let weights = names
         .iter()
-        .map(|name| {
-            let config = store
-                .get(name)
-                .unwrap_or_else(|| panic!("missing profile: {name}"));
-
-            (rest_bindings(config), websocket_bindings(config))
-        })
-        .collect::<Vec<_>>();
-
-    let inputs = names
-        .iter()
-        .zip(bindings.iter())
-        .map(|(name, (rest, websocket))| {
-            let config = store.get(name).unwrap();
-
-            LimiterProfileInput::new(config, rest, websocket)
-        })
-        .collect::<Vec<_>>();
-
-    ExchangeLimiterFactory::build(&inputs, 1_024).unwrap_or_else(|error| {
-        if let Some(errors) = error.validation_errors() {
-            eprintln!("\nRATE-LIMIT VALIDATION ERRORS:");
-
-            for issue in errors {
-                eprintln!("  {issue}");
-            }
-        }
-
-        panic!("rate-limit factory failed: {error}");
-    })
+        .filter(|name| name.starts_with("binance_"))
+        .map(|name| ((*name).to_owned(), (5000, 60)))
+        .collect();
+    compile_limiters(&configs, "primary", &weights).unwrap()
 }
 
 fn rest_operation(
@@ -369,6 +203,21 @@ async fn bitget_snapshot_quota_is_shared_across_markets() {
     assert!(matches!(result, Err(RateLimitManagerError::Timeout)));
 
     assert_eq!(manager.pending_count(), 0);
+    let global = budget_for_rule(&extra, "rest_global_requests");
+    let global_usage = || {
+        manager
+            .snapshot()
+            .budgets
+            .into_iter()
+            .find(|budget| &budget.id == global)
+            .unwrap()
+            .locally_used
+    };
+    assert_eq!(
+        global_usage(),
+        20,
+        "rejected endpoint admission partially charged the global budget"
+    );
 
     // The fills endpoint has independent capacity.
     //
@@ -377,6 +226,7 @@ async fn bitget_snapshot_quota_is_shared_across_markets() {
     let fills = rest_operation(&limiters, "bitget_spot", "recent_trades");
 
     manager.acquire(&fills).await.unwrap();
+    assert_eq!(global_usage(), 21);
 }
 
 // ============================================================
@@ -406,7 +256,7 @@ fn bybit_markets_share_http_ip_budget() {
 // ============================================================
 
 #[test]
-fn binance_market_families_have_separate_weights() {
+fn binance_spot_and_unified_futures_have_independent_weights() {
     let store = load_configs();
 
     let limiters = build_profiles(
@@ -420,15 +270,16 @@ fn binance_market_families_have_separate_weights() {
 
     let inverse = rest_operation(&limiters, "binance_inverse", "depth_snapshot");
 
-    let spot_budget = budget_for_rule(&spot, "request_weight");
+    let spot_budget = budget_for_rule(&spot, "shared_weight");
 
-    let linear_budget = budget_for_rule(&linear, "request_weight");
+    let linear_budget = budget_for_rule(&linear, "shared_weight");
 
-    let inverse_budget = budget_for_rule(&inverse, "request_weight");
+    let inverse_budget = budget_for_rule(&inverse, "shared_weight");
 
     assert_ne!(spot_budget, linear_budget);
     assert_ne!(spot_budget, inverse_budget);
-    assert_ne!(linear_budget, inverse_budget);
+    assert_eq!(linear_budget, inverse_budget);
+    assert_eq!(linear_budget.service, "binance_futures_rest");
 }
 
 // ============================================================
@@ -571,26 +422,62 @@ fn bootstraps_rest_for_all_real_exchange_profiles() {
     // BUILD REST FEEDBACK POLICIES
     // ========================================================
 
-    // These settings are suitable for the offline
-    // bootstrap integration test.
-    //
-    // Empty usage bindings mean header-based quota usage
-    // reconciliation is not configured by this test.
-    //
-    // The cooldown is a test input, not a verified
-    // exchange-specific production setting.
-
     let feedback_policies = profile_names
         .iter()
         .map(|name| {
-            let policy =
-                RestFactoryFeedbackPolicy::new(Vec::new(), Duration::from_secs(5)).unwrap();
-
+            let policy = RestFactoryFeedbackPolicy::for_profile(
+                configs.get(name).unwrap(),
+                &limiters.profile(name).unwrap().rest,
+            )
+            .unwrap();
             ((*name).to_owned(), policy)
         })
         .collect::<BTreeMap<_, _>>();
 
-    assert_eq!(feedback_policies.len(), 15,);
+    assert_eq!(feedback_policies.len(), 15);
+    for (name, policy) in &feedback_policies {
+        assert_eq!(
+            policy.usage_bindings.len(),
+            usize::from(name.starts_with("binance_"))
+        );
+        for binding in &policy.usage_bindings {
+            assert!(
+                original_manager
+                    .snapshot()
+                    .budget(&binding.budget)
+                    .is_some()
+            );
+            assert_eq!(binding.header, "x-mbx-used-weight-1m");
+            assert_eq!(binding.window, Duration::from_secs(60));
+        }
+    }
+    let weight = |name: &str| &feedback_policies[name].usage_bindings[0].budget;
+    assert_eq!(weight("binance_linear"), weight("binance_inverse"));
+    assert_ne!(weight("binance_spot"), weight("binance_inverse"));
+    let incompatible = compile_limiters(
+        &configs,
+        "primary",
+        &BTreeMap::from([
+            ("binance_spot".into(), (5000, 30)),
+            ("binance_linear".into(), (5000, 60)),
+            ("binance_inverse".into(), (5000, 60)),
+        ]),
+    )
+    .unwrap();
+    let incompatible = RestFactoryFeedbackPolicy::for_profile(
+        configs.get("binance_spot").unwrap(),
+        &incompatible.profile("binance_spot").unwrap().rest,
+    )
+    .unwrap();
+    assert!(incompatible.usage_bindings.is_empty());
+    assert_eq!(incompatible.fallback_cooldown, Duration::from_secs(30));
+    assert!(
+        RestFactoryFeedbackPolicy::for_profile(
+            configs.get("binance_spot").unwrap(),
+            &limiters.profile("binance_inverse").unwrap().rest,
+        )
+        .is_err()
+    );
 
     // ========================================================
     // BOOTSTRAP ONE REST SERVICE
@@ -773,3 +660,107 @@ fn bootstraps_rest_for_all_real_exchange_profiles() {
 // ============================================================
 // PRODUCTION REST SERVICE — BULK LIVE ACCEPTANCE
 // ============================================================
+
+#[test]
+fn gate_endpoint_budget_is_shared_across_futures_settlements() {
+    let store = load_configs();
+    let limiters = build_profiles(&store, &["gateio_spot", "gateio_linear", "gateio_inverse"]);
+    let linear_book = rest_operation(&limiters, "gateio_linear", "depth_snapshot");
+    let inverse_book = rest_operation(&limiters, "gateio_inverse", "depth_snapshot");
+    assert_eq!(linear_book.charges, inverse_book.charges);
+    assert_eq!(
+        linear_book.charges[0].budget.rule,
+        "rest_endpoint:GET:/futures/{settlement}/order_book"
+    );
+    let futures_trades = rest_operation(&limiters, "gateio_linear", "historical_trades");
+    assert_ne!(futures_trades.charges, inverse_book.charges);
+    let spot = rest_operation(&limiters, "gateio_spot", "depth_snapshot");
+    assert_eq!(spot.charges.len(), 2);
+    assert_eq!(
+        budget_for_rule(&spot, "rest_global_requests").service,
+        "gateio_spot_rest"
+    );
+}
+
+#[test]
+fn unified_binance_futures_reject_conflicting_operator_weights() {
+    let store = load_configs()
+        .selected(&["binance_linear".into(), "binance_inverse".into()].into())
+        .unwrap();
+    for inverse in [(4000, 60), (5000, 30)] {
+        let error = compile_limiters(
+            &store,
+            "primary",
+            &BTreeMap::from([
+                ("binance_linear".into(), (5000, 60)),
+                ("binance_inverse".into(), inverse),
+            ]),
+        )
+        .unwrap_err();
+        assert!(error.contains("REST budget conflict"), "{error}");
+        assert!(error.contains("binance_futures_rest"), "{error}");
+    }
+}
+
+#[test]
+fn binance_default_and_explicit_rest_limits_charge_the_same_weight() {
+    let store = load_configs();
+    let names = ["binance_spot", "binance_linear", "binance_inverse"];
+    let limiters = build_profiles(&store, &names);
+    let resolver = RestRequestResolver::new(&store);
+    for (profile, symbol) in names.into_iter().zip(["BTCUSDT", "BTCUSDT", "BTCUSD_PERP"]) {
+        let request = RestRequest::new(profile, "depth_snapshot").with_parameter("symbol", symbol);
+        let default = resolver.resolve(&request).unwrap();
+        let limit = default.query()["limit"].clone();
+        let explicit = resolver
+            .resolve(&request.with_parameter("limit", limit))
+            .unwrap();
+        let operation =
+            |resolved: &marketforge_engine::live::infrastructure::rest::ResolvedRestRequest| {
+                let weights = resolved
+                    .query()
+                    .iter()
+                    .filter_map(|(name, value)| Some((name.clone(), value.parse::<u64>().ok()?)))
+                    .collect::<WeightParameters>();
+                limiters
+                    .profile(profile)
+                    .unwrap()
+                    .rest
+                    .operation("depth_snapshot", &weights, RequestPriority::Normal)
+                    .unwrap()
+            };
+        assert_eq!(
+            operation(&default).charges,
+            operation(&explicit).charges,
+            "{profile}"
+        );
+    }
+}
+
+#[test]
+fn rejects_conflicting_shared_active_capacity_at_preflight() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = load_configs();
+    for name in ["bitget_spot", "bitget_linear"] {
+        let mut profile = store.get(name).unwrap().clone();
+        if name == "bitget_linear" {
+            profile
+                .websocket
+                .limits
+                .as_mut()
+                .unwrap()
+                .max_connections_per_ip = Some(99);
+        }
+        std::fs::write(
+            temp.path().join(format!("{name}.toml")),
+            toml::to_string(&profile).unwrap(),
+        )
+        .unwrap();
+    }
+    let mismatched = ExchangeConfigStore::load_dir(temp.path()).unwrap();
+    let error = compile_limiters(&mismatched, "primary", &BTreeMap::new()).unwrap_err();
+    assert!(
+        error.contains("conflicting active WebSocket capacity"),
+        "{error}"
+    );
+}

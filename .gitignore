@@ -5,7 +5,7 @@ venv/
 env/
 
 # Local development directories
-/.agents/
+# /.agents/
 /.bin/
 /.recordings/
 /.planning/

@@ -1,6 +1,6 @@
 use crate::live::infrastructure::rest::{
     ExchangeRestResponse, ExchangeRestService, RestFacadeError, RestFacadeFactory,
-    RestOperationError, StreamRestCapabilities, StreamRestHandle,
+    RestOperationError, RestRetryPolicy, StreamRestCapabilities, StreamRestHandle,
 };
 
 use super::{model::RecoveryOperation, scheduler::RecoveryScheduledJob};
@@ -60,6 +60,12 @@ impl<'service, 'config> RecoveryRestExecutor<'service, 'config> {
         Self {
             factory: RestFacadeFactory::new(service),
         }
+    }
+
+    /// Set the HTTP policy for each logical acquisition executed by this owner.
+    pub fn with_http_retry(mut self, policy: RestRetryPolicy) -> Self {
+        self.factory = self.factory.with_retry(policy);
+        self
     }
 
     // ========================================================

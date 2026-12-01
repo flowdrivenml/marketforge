@@ -91,6 +91,10 @@ async fn bybit_spot_recent_trades_live() {
     // EXECUTE ONE REAL HTTPS REQUEST
     // ========================================================
 
+    let limiters = super::service::build_profiles(&configs, &[profile]);
+    super::bulk::admit_public_probe(&limiters, profile, endpoint, &resolved)
+        .await
+        .unwrap();
     let mut response = client
         .get(resolved.url())
         .query(resolved.query())
@@ -234,6 +238,10 @@ async fn bybit_spot_depth_snapshot_live() {
         .build()
         .unwrap();
 
+    let limiters = super::service::build_profiles(&configs, &[profile]);
+    super::bulk::admit_public_probe(&limiters, profile, endpoint, &resolved)
+        .await
+        .unwrap();
     let mut response = client
         .get(resolved.url())
         .query(resolved.query())

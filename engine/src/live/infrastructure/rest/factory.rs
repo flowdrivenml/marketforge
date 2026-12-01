@@ -1,8 +1,10 @@
 use super::application::RestApplicationRule;
 use super::{ExchangeRestClient, RestClientConfig, RestClientFeedbackConfig, RestUsageBinding};
-use crate::live::config::exchange::{RestApplicationResponseStrategy, RestConfig};
-use crate::live::infrastructure::limiter::RateLimitManager;
-use crate::live::infrastructure::limiter::factory::CompiledRestLimiters;
+use crate::live::config::exchange::{
+    ExchangeConfig, ExchangeId, RestApplicationResponseStrategy, RestConfig,
+};
+use crate::live::infrastructure::limiter::factory::{CompiledRestLimiters, rest_quota_bindings};
+use crate::live::infrastructure::limiter::{BudgetScope, RateLimitManager};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -193,6 +195,85 @@ pub struct RestFactoryFeedbackPolicy {
 }
 
 impl RestFactoryFeedbackPolicy {
+    /// Compile native feedback against the very same budgets used for admission.
+    pub fn for_profile(
+        config: &ExchangeConfig,
+        compiled: &CompiledRestLimiters,
+    ) -> Result<Self, String> {
+        let exchange = config.exchange_id();
+        let fallback = compiled
+            .policies
+            .iter()
+            .map(|(_, quota)| quota.window)
+            .max()
+            .ok_or_else(|| format!("no compiled REST quotas for {}", config.profile()))?;
+        if compiled
+            .policies
+            .iter()
+            .any(|(id, _)| id.exchange != exchange)
+        {
+            return Err(format!(
+                "compiled REST quota exchange mismatch for {}",
+                config.profile()
+            ));
+        }
+
+        let mut bindings = Vec::new();
+        if exchange == ExchangeId::Binance {
+            const HEADER: &str = "x-mbx-used-weight-1m";
+            const WINDOW: Duration = Duration::from_secs(60);
+            let mut weighted = compiled
+                .policies
+                .iter()
+                .filter(|(id, _)| id.rule == "shared_weight");
+            let (id, quota) = weighted
+                .next()
+                .ok_or_else(|| format!("no compiled weighted quota for {}", config.profile()))?;
+            if weighted.next().is_some() || !matches!(id.scope, BudgetScope::Egress(_)) {
+                return Err(format!(
+                    "ambiguous weighted egress quota for {}",
+                    config.profile()
+                ));
+            }
+            let expected = rest_quota_bindings(
+                config,
+                id.scope.clone(),
+                Some((quota.capacity, quota.window.as_secs())),
+            )?
+            .shared_weight
+            .ok_or_else(|| format!("missing weighted ownership for {}", config.profile()))?;
+            if expected.id != *id || expected.quota != *quota {
+                return Err(format!(
+                    "compiled weighted quota does not match ownership for {}",
+                    config.profile()
+                ));
+            }
+            if let Some(prefix) = config
+                .rest
+                .rate_limiting
+                .as_ref()
+                .and_then(|limits| limits.usage_header_prefix.as_ref())
+            {
+                if prefix.trim().is_empty() || !HEADER.starts_with(&prefix.to_ascii_lowercase()) {
+                    return Err(format!(
+                        "inapplicable Binance usage header prefix for {}",
+                        config.profile()
+                    ));
+                }
+                if quota.window == WINDOW {
+                    bindings.push(RestUsageBinding {
+                        header: HEADER.into(),
+                        budget: id.clone(),
+                        window: WINDOW,
+                    });
+                } else {
+                    tracing::warn!(profile = config.profile(), window = ?quota.window, "Binance one-minute usage observation disabled for incompatible local quota window");
+                }
+            }
+        }
+        Self::new(bindings, fallback)
+    }
+
     pub fn new(
         usage_bindings: Vec<RestUsageBinding>,
         fallback_cooldown: Duration,

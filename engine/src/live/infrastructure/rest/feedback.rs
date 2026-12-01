@@ -1,12 +1,12 @@
 use super::response::RestResponseHeaders;
-use crate::live::config::exchange::{RateLimitErrorCode, RestRateLimiting};
+use crate::live::config::exchange::{ExchangeId, RateLimitErrorCode, RestRateLimiting};
 use crate::live::infrastructure::limiter::{
     BudgetId, CooldownFeedback, RateLimitFeedback, RateLimitFeedbackError, RateLimitedOperation,
     ThrottleKind, UsageFeedback,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 // ============================================================
 // FEEDBACK MODEL
 // ============================================================
@@ -31,6 +31,7 @@ pub struct RestUsageObservation {
 pub struct RestFeedback {
     pub throttled: bool,
     pub banned: bool,
+    pub restriction_uncertain: bool,
 
     pub retry_after: Option<Duration>,
 
@@ -41,7 +42,35 @@ pub struct RestFeedback {
 
 impl RestFeedback {
     pub fn requires_cooldown(&self) -> bool {
-        self.throttled || self.banned
+        self.kind().is_some()
+    }
+
+    pub fn kind(&self) -> Option<ThrottleKind> {
+        if self.banned {
+            Some(ThrottleKind::TemporaryBan)
+        } else if self.restriction_uncertain {
+            Some(ThrottleKind::UnconfirmedRestriction)
+        } else {
+            self.throttled.then_some(ThrottleKind::RateLimited)
+        }
+    }
+
+    pub(super) fn protection(
+        &self,
+        exchange: Option<ExchangeId>,
+        fallback: Duration,
+    ) -> Option<Duration> {
+        let directed = self.retry_after.filter(|delay| !delay.is_zero());
+        Some(match (self.kind()?, exchange) {
+            (ThrottleKind::TemporaryBan, Some(ExchangeId::Bybit)) => {
+                directed.unwrap_or_default().max(Duration::from_secs(600))
+            }
+            (ThrottleKind::TemporaryBan, _) => directed.unwrap_or(Duration::from_secs(72 * 3600)),
+            (ThrottleKind::UnconfirmedRestriction, _) => {
+                directed.unwrap_or(Duration::from_secs(60))
+            }
+            (ThrottleKind::RateLimited, _) => directed.unwrap_or(fallback),
+        })
     }
 }
 
@@ -68,6 +97,18 @@ impl RestFeedbackInterpreter {
         headers: &RestResponseHeaders,
         body: Option<&Value>,
     ) -> RestFeedback {
+        Self::inspect_at(None, config, status, headers, body, &[], SystemTime::now())
+    }
+
+    pub(super) fn inspect_at(
+        exchange: Option<ExchangeId>,
+        config: Option<&RestRateLimiting>,
+        status: u16,
+        headers: &RestResponseHeaders,
+        body: Option<&Value>,
+        error_prefix: &[u8],
+        received_at: SystemTime,
+    ) -> RestFeedback {
         let mut result = RestFeedback::default();
 
         let configured_throttle_status = config
@@ -91,10 +132,36 @@ impl RestFeedbackInterpreter {
         // ----------------------------------------------------
 
         if let Some(body) = body {
-            result.exchange_code = Self::extract_error_code(body);
+            let fields: &[&str] = match exchange {
+                Some(ExchangeId::Bybit) => &["retCode"],
+                Some(ExchangeId::Gateio) => &["label"],
+                Some(_) => &["code"],
+                None => &["code", "retCode", "ret_code", "errorCode"],
+            };
+            result.exchange_code = Self::extract_error_code(body, fields);
+            let code = result.exchange_code.as_deref();
+            let native_throttling_allowed = !matches!(status, 401 | 451);
+            if native_throttling_allowed
+                && exchange == Some(ExchangeId::Binance)
+                && code == Some("-1003")
+            {
+                result.throttled = true;
+                result.banned |= body["msg"].as_str().is_some_and(|message| {
+                    message.to_ascii_lowercase().contains("ip banned until")
+                });
+            }
+            if native_throttling_allowed
+                && exchange == Some(ExchangeId::Gateio)
+                && !(200..300).contains(&status)
+                && code == Some("TOO_MANY_REQUESTS")
+            {
+                result.throttled = true;
+            }
 
             if let Some(expected) = config.and_then(|value| value.rate_limit_error_code.as_ref()) {
-                if Self::matches_error_code(expected, result.exchange_code.as_deref()) {
+                if native_throttling_allowed
+                    && Self::matches_error_code(expected, result.exchange_code.as_deref())
+                {
                     result.throttled = true;
                 }
             }
@@ -104,12 +171,33 @@ impl RestFeedbackInterpreter {
         // RETRY-AFTER
         // ----------------------------------------------------
 
+        if exchange == Some(ExchangeId::Bybit)
+            && config.and_then(|limits| limits.ip_limit_http_status) == Some(u64::from(status))
+        {
+            let confirmed = [
+                body.and_then(|body| body["retMsg"].as_str()),
+                body.and_then(|body| body["message"].as_str()),
+            ]
+            .into_iter()
+            .flatten()
+            .map(str::as_bytes)
+            .chain(std::iter::once(error_prefix))
+            .any(|message| {
+                const EVIDENCE: &[u8] = b"access too frequent";
+                message
+                    .windows(EVIDENCE.len())
+                    .any(|text| text.eq_ignore_ascii_case(EVIDENCE))
+            });
+            result.banned |= confirmed;
+            result.restriction_uncertain = !result.banned;
+        }
+
         let honor_retry_after = config
             .and_then(|value| value.honor_retry_after)
             .unwrap_or(true);
 
         if result.requires_cooldown() && honor_retry_after {
-            result.retry_after = Self::retry_after(headers);
+            result.retry_after = Self::retry_after(headers, received_at);
         }
 
         // ----------------------------------------------------
@@ -129,7 +217,7 @@ impl RestFeedbackInterpreter {
     // APPLICATION ERROR CODE
     // ========================================================
 
-    fn extract_error_code(body: &Value) -> Option<String> {
+    fn extract_error_code(body: &Value, fields: &[&str]) -> Option<String> {
         let object = body.as_object()?;
 
         // Common exchange-native error-code fields.
@@ -137,13 +225,19 @@ impl RestFeedbackInterpreter {
         // These are inspected only for a configured code
         // match. An arbitrary nonzero code is not assumed
         // to mean rate limiting.
-        for field in ["code", "retCode", "ret_code", "errorCode"] {
+        for &field in fields {
             let Some(value) = object.get(field) else {
                 continue;
             };
 
             match value {
-                Value::String(code) => {
+                Value::String(code)
+                    if code.len() <= 64
+                        && !code.is_empty()
+                        && code.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+                        }) =>
+                {
                     return Some(code.clone());
                 }
 
@@ -174,17 +268,20 @@ impl RestFeedbackInterpreter {
     // RETRY-AFTER
     // ========================================================
 
-    fn retry_after(headers: &RestResponseHeaders) -> Option<Duration> {
-        let value = Self::header(headers, "retry-after")?;
-
-        // Retry-After also supports HTTP-date values.
-        // Numeric delta-seconds are supported here.
-        //
-        // Unrecognized values must never be interpreted
-        // as a zero-second cooldown.
-        let seconds = value.trim().parse::<u64>().ok()?;
-
-        Some(Duration::from_secs(seconds))
+    fn retry_after(headers: &RestResponseHeaders, received_at: SystemTime) -> Option<Duration> {
+        let value = Self::header(headers, "retry-after")?.trim();
+        let duration = if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+            value
+                .parse::<u64>()
+                .map(Duration::from_secs)
+                .unwrap_or(Duration::MAX)
+        } else {
+            httpdate::parse_http_date(value)
+                .ok()?
+                .duration_since(received_at)
+                .ok()?
+        };
+        (!duration.is_zero()).then_some(duration)
     }
 
     // ========================================================
@@ -208,7 +305,11 @@ impl RestFeedbackInterpreter {
                     return None;
                 }
 
-                let used = value.trim().parse::<u64>().ok()?;
+                let value = value.trim();
+                if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
+                let used = value.parse::<u64>().ok()?;
 
                 Some(RestUsageObservation {
                     header: name.to_ascii_lowercase(),
@@ -319,17 +420,14 @@ impl RestFeedbackAdapter {
         // COOLDOWN
         // ====================================================
 
-        if feedback.requires_cooldown() {
+        if let Some(kind) = feedback.kind() {
+            let exchange = operation
+                .charges
+                .first()
+                .map(|charge| charge.budget.exchange);
             let duration = feedback
-                .retry_after
-                .filter(|duration| !duration.is_zero())
-                .unwrap_or(fallback_cooldown);
-
-            let kind = if feedback.banned {
-                ThrottleKind::TemporaryBan
-            } else {
-                ThrottleKind::RateLimited
-            };
+                .protection(exchange, fallback_cooldown)
+                .expect("restriction has protection");
 
             // Every charged budget is a possible cause of
             // throttling unless the exchange explicitly
@@ -428,6 +526,161 @@ rate_limit_error_code = -1003
 "#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn retry_after_dates_are_relative_to_header_receipt_and_never_wrap() {
+        let now = httpdate::parse_http_date("Fri, 27 Nov 2026 23:30:00 GMT").unwrap();
+        for (value, expected) in [
+            (
+                "Fri, 27 Nov 2026 23:30:30 GMT",
+                Some(Duration::from_secs(30)),
+            ),
+            ("Fri, 27 Nov 2026 23:29:59 GMT", None),
+            ("Fri, 27 Nov 2026 23:30:00 GMT", None),
+            ("0", None),
+            ("", None),
+            ("18446744073709551615", Some(Duration::from_secs(u64::MAX))),
+            ("18446744073709551616", Some(Duration::MAX)),
+        ] {
+            assert_eq!(
+                RestFeedbackInterpreter::retry_after(&headers(&[("ReTrY-AfTeR", value)]), now),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn native_restrictions_are_classified_by_exchange_and_evidence() {
+        use ExchangeId::*;
+        use ThrottleKind::*;
+        let bybit: RestRateLimiting = toml::from_str(
+            r#"
+strategy = "ip_window"
+ip_limit_http_status = 403
+rate_limit_error_code = 10006
+"#,
+        )
+        .unwrap();
+        let okx: RestRateLimiting = toml::from_str(
+            r#"
+strategy = "endpoint_window"
+rate_limit_error_code = "50011"
+"#,
+        )
+        .unwrap();
+        let binance = config();
+        let fields = headers(&[("Retry-After", "3")]);
+        let now = SystemTime::UNIX_EPOCH;
+        let cases = [
+            (
+                Binance,
+                Some(&binance),
+                429,
+                serde_json::json!({"code":-1003,"msg":"Too many requests"}),
+                &b""[..],
+                Some(RateLimited),
+                3,
+            ),
+            (
+                Binance,
+                Some(&binance),
+                429,
+                serde_json::json!({"code":-1003,"msg":"IP banned until 1777777"}),
+                &b""[..],
+                Some(TemporaryBan),
+                3,
+            ),
+            (
+                Binance,
+                Some(&binance),
+                418,
+                Value::Null,
+                &b""[..],
+                Some(TemporaryBan),
+                3,
+            ),
+            (
+                Bybit,
+                Some(&bybit),
+                403,
+                Value::Null,
+                &b"<html>access too frequent"[..],
+                Some(TemporaryBan),
+                600,
+            ),
+            (
+                Bybit,
+                Some(&bybit),
+                403,
+                serde_json::json!({"retCode":10009,"retMsg":"Forbidden"}),
+                &b""[..],
+                Some(UnconfirmedRestriction),
+                3,
+            ),
+            (
+                Bybit,
+                Some(&bybit),
+                200,
+                serde_json::json!({"retCode":10006}),
+                &b""[..],
+                Some(RateLimited),
+                3,
+            ),
+            (
+                Okx,
+                Some(&okx),
+                200,
+                serde_json::json!({"code":"50011"}),
+                &b""[..],
+                Some(RateLimited),
+                3,
+            ),
+            (
+                Okx,
+                Some(&okx),
+                429,
+                serde_json::json!({"code":"50011"}),
+                &b""[..],
+                Some(RateLimited),
+                3,
+            ),
+            (
+                Bitget,
+                None,
+                429,
+                Value::Null,
+                &b""[..],
+                Some(RateLimited),
+                3,
+            ),
+            (
+                Gateio,
+                None,
+                429,
+                serde_json::json!({"label":"TOO_MANY_REQUESTS"}),
+                &b""[..],
+                Some(RateLimited),
+                3,
+            ),
+            (Gateio, None, 403, Value::Null, &b""[..], None, 0),
+        ];
+        for (exchange, config, status, body, prefix, kind, seconds) in cases {
+            let feedback = RestFeedbackInterpreter::inspect_at(
+                Some(exchange),
+                config,
+                status,
+                &fields,
+                Some(&body),
+                prefix,
+                now,
+            );
+            assert_eq!(feedback.kind(), kind, "{exchange:?} {status}");
+            assert_eq!(
+                feedback.protection(Some(exchange), Duration::from_secs(5)),
+                kind.map(|_| Duration::from_secs(seconds))
+            );
+        }
     }
 
     fn headers(values: &[(&str, &str)]) -> RestResponseHeaders {
@@ -609,7 +862,11 @@ rate_limit_error_code = -1003
         let feedback = RestFeedbackInterpreter::inspect(
             Some(&config),
             200,
-            &headers(&[("x-mbx-used-weight-1m", "unknown")]),
+            &headers(&[
+                ("x-mbx-used-weight-1m", "unknown"),
+                ("x-mbx-used-weight-1s", "18446744073709551616"),
+                ("x-mbx-used-weight-5m", "+25"),
+            ]),
             None,
         );
 

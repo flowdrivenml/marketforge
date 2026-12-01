@@ -93,16 +93,19 @@ impl WebSocketConnector {
         // attempting network access.
         let local_limiter = ConnectionRateLimiter::new(&compiled.connection, connection_id)?;
 
-        // One deadline covers shared limiter admission
-        // and the complete WebSocket handshake.
-        let socket = tokio::time::timeout(timeout, async {
+        // One deadline covers capacity, attempt admission, and the complete upgrade.
+        let (socket, capacity) = tokio::time::timeout(timeout, async {
+            let capacity = shared_limiter
+                .acquire_connection_capacity(&compiled.shared.active_connections)
+                .await
+                .map_err(|error| WebSocketTransportError::Configuration(error.to_string()))?;
             if let Some(operation) = compiled.shared.connection_attempt_operation()? {
                 shared_limiter.acquire(&operation).await?;
             }
 
             let (socket, _) = connect_async(request).await?;
 
-            Ok::<_, WebSocketTransportError>(socket)
+            Ok::<_, WebSocketTransportError>((socket, capacity))
         })
         .await
         .map_err(|_| WebSocketTransportError::ConnectTimeout)??;
@@ -111,6 +114,7 @@ impl WebSocketConnector {
             connection_id,
             socket,
             local_limiter,
+            capacity,
         ))
     }
 }

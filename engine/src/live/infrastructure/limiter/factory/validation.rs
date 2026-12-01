@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use thiserror::Error;
 
@@ -176,6 +176,7 @@ impl ExchangeLimiterValidator {
         let mut shared_policies = RateLimitPolicySet::new();
 
         let mut compiled_profiles = Vec::new();
+        let mut active_connections = HashMap::new();
 
         // ====================================================
         // EMPTY INPUT
@@ -273,6 +274,19 @@ impl ExchangeLimiterValidator {
                 ));
             }
 
+            for (id, limit) in &websocket.shared.active_connections {
+                if active_connections
+                    .get(id)
+                    .is_some_and(|previous| previous != limit)
+                {
+                    errors.push(LimiterValidationError::new(
+                        profile,
+                        LimiterValidationStage::SharedBudgets,
+                        format!("conflicting active WebSocket capacity for {id:?}"),
+                    ));
+                }
+            }
+
             // Do not commit a profile's partially merged
             // policies if either merge failed.
             if errors.iter().any(|error| {
@@ -286,6 +300,7 @@ impl ExchangeLimiterValidator {
             // -----------------------------------------------
 
             shared_policies = candidate_policies;
+            active_connections.extend(websocket.shared.active_connections.iter().cloned());
 
             compiled_profiles.push(ValidatedLimiterProfile {
                 profile: profile.to_owned(),

@@ -21,55 +21,15 @@ pub fn compile_limiters(
     for name in configs.names() {
         let exchange = configs.get(name).unwrap();
         let scope = BudgetScope::Egress(egress.into());
-        let mut rest = RestLimiterBindings::default();
-        let binding = RestBudgetBinding::new(
-            format!("{}_rest", exchange.exchange.id.as_str()),
-            scope.clone(),
-        );
-        let rate = exchange.rest.rate_limiting.as_ref();
-        if rate.is_some_and(|r| r.ip_max_requests.is_some()) {
-            rest.ip = Some(binding.clone());
-        }
-        if rate.is_some_and(|r| r.global_max_requests.is_some()) {
-            rest.global = Some(binding.clone());
-        }
-        for policy in exchange.rest.rate_limit_policies.keys() {
-            rest.endpoint_policies
-                .insert(policy.clone(), binding.clone());
-        }
-        if rate.is_some_and(|r| r.strategy == "weighted_shared_pool") {
-            let (capacity, window) = weights.get(name).copied().ok_or_else(|| {
-                format!("{name}: verified REST shared-weight capacity/window required")
-            })?;
-            rest.shared_weight = Some(ResolvedRestBudget {
-                id: BudgetId::new(
-                    exchange.exchange.id,
-                    format!("{name}_rest"),
-                    "shared_weight",
-                    scope.clone(),
-                )
-                .map_err(|e| e.to_string())?,
-                quota: WindowQuota::new(capacity, Duration::from_secs(window))
-                    .map_err(|e| e.to_string())?,
-            });
-        }
-        let ws_binding = WebSocketBudgetBinding::new(
-            format!("{}_websocket", exchange.exchange.id.as_str()),
-            scope,
-        );
         bindings.push((
-            name.to_string(),
-            rest,
-            WebSocketLimiterBindings {
-                connection_attempts: Some(ws_binding.clone()),
-                connection_attempts_per_second: Some(ws_binding),
-                connection_service: Some(format!("{name}_websocket")),
-            },
+            exchange,
+            rest_quota_bindings(exchange, scope.clone(), weights.get(name).copied())?,
+            websocket_quota_bindings(exchange, scope),
         ));
     }
     let inputs = bindings
         .iter()
-        .map(|(name, r, w)| LimiterProfileInput::new(configs.get(name).unwrap(), r, w))
+        .map(|(exchange, rest, websocket)| LimiterProfileInput::new(exchange, rest, websocket))
         .collect::<Vec<_>>();
     ExchangeLimiterFactory::build(&inputs, 1024).map_err(|e| format!("limiter compilation: {e:?}"))
 }

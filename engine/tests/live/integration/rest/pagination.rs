@@ -75,6 +75,14 @@ fn historical_cases() -> Vec<HistoricalCase> {
             path: "/futures/usdt/trades",
         },
         HistoricalCase {
+            profile: "gateio_linear",
+            exchange: ExchangeId::Gateio,
+            market: MarketType::Linear,
+            symbol: "BTC_USD1",
+            settlement: Some("USD1"),
+            path: "/futures/usd1/trades",
+        },
+        HistoricalCase {
             profile: "gateio_inverse",
             exchange: ExchangeId::Gateio,
             market: MarketType::Inverse,
@@ -106,7 +114,14 @@ fn request(case: &HistoricalCase) -> CreateSourceStreamRequest {
 
         base_asset: Some("BTC".into()),
 
-        quote_asset: Some(if inverse { "USD" } else { "USDT" }.into()),
+        quote_asset: Some(
+            if inverse {
+                "USD"
+            } else {
+                case.settlement.unwrap_or("USDT")
+            }
+            .into(),
+        ),
 
         quantity_type: if inverse {
             QuantityType::Contracts
@@ -234,7 +249,7 @@ fn assert_historical_request(case: &HistoricalCase, request_line: &str) {
 // ============================================================
 
 #[tokio::test]
-async fn all_seven_profiles_execute_historical_page() {
+async fn all_seven_profiles_and_gate_usd1_execute_historical_page() {
     for case in historical_cases() {
         let server = MockExchange::start(vec![successful_response(case.exchange)]);
 
@@ -502,6 +517,9 @@ async fn unsupported_profiles_reject_historical_requests() {
 
         stream.exchange = exchange;
         stream.market_category = market;
+        if profile == "bitget_linear" {
+            stream.settlement_asset = Some("USDT".into());
+        }
         stream.instrument_type = if market == MarketType::Spot {
             "spot"
         } else {

@@ -83,9 +83,7 @@ impl WebSocketSupervisor {
         control_heartbeat: HeartbeatPolicy,
         application_heartbeat: Option<ApplicationHeartbeatPolicy>,
     ) -> Result<SupervisorExit, WebSocketTransportError> {
-        let mut socket = connection.socket;
-
-        let limiter = connection.limiter;
+        let (_capacity, mut socket, limiter) = connection.into_parts();
 
         // ----------------------------------------------------
         // CONTROL HEARTBEAT TIMER

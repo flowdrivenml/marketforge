@@ -1,7 +1,8 @@
 use super::{StreamRestCapabilities, handle::StreamRestHandle};
 
 use crate::live::{
-    infrastructure::rest::ExchangeRestService, stream::request::CreateSourceStreamRequest,
+    infrastructure::rest::{ExchangeRestService, RestRetryPolicy},
+    stream::request::CreateSourceStreamRequest,
 };
 
 // ============================================================
@@ -19,6 +20,7 @@ use crate::live::{
 /// - Background tasks.
 pub struct RestFacadeFactory<'service, 'config> {
     service: &'service ExchangeRestService<'config>,
+    retry_policy: Option<RestRetryPolicy>,
 }
 
 impl<'service, 'config> RestFacadeFactory<'service, 'config> {
@@ -27,7 +29,16 @@ impl<'service, 'config> RestFacadeFactory<'service, 'config> {
     // ========================================================
 
     pub fn new(service: &'service ExchangeRestService<'config>) -> Self {
-        Self { service }
+        Self {
+            service,
+            retry_policy: None,
+        }
+    }
+
+    /// Select bounded HTTP retries for requests issued by handles from this factory.
+    pub fn with_retry(mut self, policy: RestRetryPolicy) -> Self {
+        self.retry_policy = Some(policy);
+        self
     }
 
     // ========================================================
@@ -69,11 +80,20 @@ impl<'service, 'config> RestFacadeFactory<'service, 'config> {
         // No exchange-specific operation table is hardcoded.
         let capabilities = StreamRestCapabilities::compile(config);
 
+        let native_market = config.resolve_native_market(request).map_err(|reason| {
+            RestFacadeError::InvalidParameter {
+                name: "native_market",
+                reason,
+            }
+        })?;
+
         Ok(StreamRestHandle::new(
             self.service,
             profile,
             request.clone(),
             capabilities,
+            native_market,
+            self.retry_policy,
         ))
     }
 

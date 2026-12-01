@@ -317,12 +317,31 @@ impl LiveApplication {
             limiters,
             websocket,
         } = options;
+        // One bounded retry of the same native page or snapshot. The HTTP
+        // budget includes both attempts, queueing, and configured recovery backoff.
+        let rest_retry = RestRetryPolicy::new(
+            2,
+            Duration::from_secs(10),
+            crate::live::infrastructure::backoff::BackoffConfig::try_from(
+                &config.defaults.recovery,
+            )
+            .map_err(|error| ApplicationError(error.to_string()))?,
+        )
+        .map_err(|error| ApplicationError(error.to_string()))?;
         let feedback = exchanges
             .names()
             .map(|p| {
                 Ok((
                     p.to_string(),
-                    RestFactoryFeedbackPolicy::new(vec![], Duration::from_millis(100))?,
+                    RestFactoryFeedbackPolicy::for_profile(
+                        exchanges
+                            .get(p)
+                            .ok_or_else(|| format!("missing exchange profile {p}"))?,
+                        &limiters
+                            .profile(p)
+                            .ok_or_else(|| format!("missing compiled quotas for {p}"))?
+                            .rest,
+                    )?,
                 ))
             })
             .collect::<Result<BTreeMap<_, _>, String>>()?;
@@ -411,7 +430,7 @@ impl LiveApplication {
         let managed_exchanges = exchanges.clone();
         let recovery_task = tokio::spawn(async move {
             let service = ExchangeRestService::new(&exchanges, rest_client);
-            let executor = RecoveryRestExecutor::new(&service);
+            let executor = RecoveryRestExecutor::new(&service).with_http_retry(rest_retry);
             coordinator
                 .run(|job| {
                     let executor = &executor;

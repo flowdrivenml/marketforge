@@ -2,10 +2,7 @@ use marketforge_engine::live::infrastructure::websocket::StreamRequest;
 use marketforge_engine::live::{
     config::exchange::ExchangeConfig,
     infrastructure::{
-        limiter::{
-            BudgetScope, RateLimitManager,
-            factory::{WebSocketBudgetBinding, WebSocketLimiterBindings, WebSocketLimiterCompiler},
-        },
+        limiter::{RateLimitManager, factory::WebSocketLimiterCompiler},
         websocket::{
             ConnectionBootstrapLimits, ConnectionSessionLimits, DesiredSubscription,
             HeartbeatPlanCompiler, ReconnectPolicy, StreamAcquisition, StreamInput, StreamSource,
@@ -143,19 +140,7 @@ fn build_manager_with_capacity(max_subscriptions_per_connection: Option<u64>) ->
 
     let heartbeat_plan = HeartbeatPlanCompiler::compile(&config).expect("heartbeat compilation");
 
-    // Same limiter setup pattern as the previous
-    // successful bulk live test.
-    let scope = BudgetScope::Egress("websocket-manager-live-test".into());
-
-    let binding = WebSocketBudgetBinding::new("websocket-manager-binance-linear", scope);
-
-    let bindings = WebSocketLimiterBindings {
-        connection_attempts: Some(binding.clone()),
-
-        connection_attempts_per_second: Some(binding),
-
-        connection_service: Some("websocket-manager-binance-linear".into()),
-    };
+    let bindings = crate::rest::service::websocket_bindings(&config);
 
     let compiled_limiters = WebSocketLimiterCompiler::compile(&config, &bindings)
         .expect("WebSocket limiter compilation");

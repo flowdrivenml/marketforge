@@ -4,14 +4,11 @@ use marketforge_engine::live::infrastructure::rest::{
     ExchangeRestBootstrap, RestClientConfig, RestFactoryFeedbackPolicy, RestRequest,
 };
 use marketforge_engine::live::{
-    config::{ExchangeConfig, ExchangeConfigStore, ExchangeId},
+    application::compile_limiters,
+    config::{ExchangeConfig, ExchangeConfigStore},
     infrastructure::limiter::{
-        BudgetId, BudgetScope, WindowQuota,
-        factory::{
-            ExchangeLimiterFactory, ExchangeLimiters, LimiterProfileInput, ResolvedRestBudget,
-            RestBudgetBinding, RestLimiterBindings, RestQuotaGrouping, WebSocketBudgetBinding,
-            WebSocketLimiterBindings,
-        },
+        BudgetScope,
+        factory::{ExchangeLimiters, WebSocketLimiterBindings, websocket_quota_bindings},
     },
 };
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
@@ -28,159 +25,29 @@ pub(super) fn load_configs() -> ExchangeConfigStore {
     ExchangeConfigStore::load_dir(config_directory()).expect("exchange configurations must load")
 }
 
-// ============================================================
-// QUOTA IDENTITY
-// ============================================================
-
-/// These tests use one known local egress group.
-///
-/// Production must resolve the actual deployment's
-/// external quota-sharing identity.
-fn egress() -> BudgetScope {
-    BudgetScope::Egress("primary".into())
-}
-
-/// REST service identity.
-///
-/// The service determines which market profiles may
-/// share otherwise identical rate-limit budgets.
-fn rest_service(config: &ExchangeConfig) -> String {
-    match config.exchange.id {
-        ExchangeId::Binance => {
-            format!("binance_{}_rest", config.exchange.market.as_str())
-        }
-
-        ExchangeId::Bybit => "bybit_v5_rest".into(),
-
-        ExchangeId::Okx => "okx_v5_rest".into(),
-
-        ExchangeId::Bitget => "bitget_uta_v3_rest".into(),
-
-        ExchangeId::Gateio => match config.exchange.market.as_str() {
-            "spot" => "gateio_spot_rest".into(),
-            _ => "gateio_futures_rest".into(),
-        },
-    }
-}
-
-/// WebSocket service identity.
-///
-/// Connection-attempt quotas may be shared between
-/// market profiles when they use the same exchange
-/// service and egress identity.
-fn websocket_service(config: &ExchangeConfig) -> String {
-    match config.exchange.id {
-        ExchangeId::Binance => {
-            format!("binance_{}_websocket", config.exchange.market.as_str())
-        }
-
-        ExchangeId::Bybit => "bybit_public_websocket".into(),
-
-        ExchangeId::Okx => "okx_public_websocket".into(),
-
-        ExchangeId::Bitget => "bitget_uta_v3_websocket".into(),
-
-        ExchangeId::Gateio => {
-            format!("gateio_{}_websocket", config.exchange.market.as_str())
-        }
-    }
-}
-
-// ============================================================
-// REST BINDINGS
-// ============================================================
-
-fn rest_bindings(
-    config: &ExchangeConfig,
-    weights: Option<&BTreeMap<String, (u64, u64)>>,
-) -> RestLimiterBindings {
-    let service = rest_service(config);
-
-    let shared = RestBudgetBinding::new(service.clone(), egress());
-
-    // Endpoint/IP quota groups use native HTTP endpoints.
-    //
-    // Shared global/IP quotas are represented separately
-    // through the `global` and `ip` bindings.
-    let endpoint = shared.clone().with_grouping(RestQuotaGrouping::PerEndpoint);
-
-    let endpoint_policies = config
-        .rest
-        .rate_limit_policies
-        .keys()
-        .map(|name| (name.clone(), endpoint.clone()))
-        .collect::<BTreeMap<_, _>>();
-
-    // Explicit reference quotas for the configured
-    // Binance REST API families.
-    //
-    // These values are supplied by this test.
-    // The factory itself does not discover them.
-    let binance_capacity = match config.exchange.id {
-        ExchangeId::Binance => match config.exchange.market.as_str() {
-            "spot" => Some(6_000),
-            "linear" | "inverse" => Some(2_400),
-            _ => None,
-        },
-
-        _ => None,
-    };
-
-    let shared_weight = binance_capacity.map(|capacity| {
-        let (capacity, seconds) = match weights {
-            Some(weights) => weights
-                .get(&config.exchange.profile)
-                .copied()
-                .expect("fixture collection requires verified Binance REST weights"),
-            None => (capacity, 60),
-        };
-        let id = BudgetId::new(config.exchange.id, service, "request_weight", egress()).unwrap();
-
-        ResolvedRestBudget {
-            id,
-            quota: WindowQuota::new(capacity, Duration::from_secs(seconds)).unwrap(),
-        }
-    });
-
-    RestLimiterBindings {
-        ip: Some(shared.clone()),
-        global: Some(shared),
-        endpoint_policies,
-        shared_weight,
-    }
-}
-
-// ============================================================
-// WEBSOCKET BINDINGS
-// ============================================================
-
 pub(crate) fn websocket_bindings(config: &ExchangeConfig) -> WebSocketLimiterBindings {
-    let service = websocket_service(config);
-
-    let shared = WebSocketBudgetBinding::new(service.clone(), egress());
-
-    WebSocketLimiterBindings {
-        connection_attempts: Some(shared.clone()),
-
-        connection_attempts_per_second: Some(shared),
-
-        connection_service: Some(service),
-    }
+    websocket_quota_bindings(config, BudgetScope::Egress("primary".into()))
 }
 
-// ============================================================
-// FACTORY CONSTRUCTION
-// ============================================================
-
-/// Build limiters using selected real exchange profiles.
-///
-/// Binding values are retained while the factory
-/// borrows them during compilation.
-///
-/// The returned ExchangeLimiters owns its compiled
-/// catalogs and shared manager.
-fn build_profiles(store: &ExchangeConfigStore, names: &[&str]) -> ExchangeLimiters {
-    build_with_weights(store, names, None)
+pub(super) fn build_profiles(store: &ExchangeConfigStore, names: &[&str]) -> ExchangeLimiters {
+    let declaration = std::env::var("MF_LIVE_FIXTURE_WEIGHTS").unwrap_or_default();
+    let mut weights = BTreeMap::new();
+    for entry in declaration.lines() {
+        let (profile, quota) = entry
+            .split_once('=')
+            .expect("expected profile=capacity/window");
+        let (capacity, seconds) = quota.split_once('/').expect("expected capacity/window");
+        assert!(
+            weights
+                .insert(
+                    profile.into(),
+                    (capacity.parse().unwrap(), seconds.parse().unwrap())
+                )
+                .is_none(),
+            "duplicate verified weight for {profile}",
+        );
+    }
+    build_capture_limiters(store, names, &weights)
 }
 
 pub(super) fn build_capture_limiters(
@@ -188,46 +55,10 @@ pub(super) fn build_capture_limiters(
     names: &[&str],
     weights: &BTreeMap<String, (u64, u64)>,
 ) -> ExchangeLimiters {
-    build_with_weights(store, names, Some(weights))
-}
-
-fn build_with_weights(
-    store: &ExchangeConfigStore,
-    names: &[&str],
-    weights: Option<&BTreeMap<String, (u64, u64)>>,
-) -> ExchangeLimiters {
-    let bindings = names
-        .iter()
-        .map(|name| {
-            let config = store
-                .get(name)
-                .unwrap_or_else(|| panic!("missing profile: {name}"));
-
-            (rest_bindings(config, weights), websocket_bindings(config))
-        })
-        .collect::<Vec<_>>();
-
-    let inputs = names
-        .iter()
-        .zip(bindings.iter())
-        .map(|(name, (rest, websocket))| {
-            let config = store.get(name).unwrap();
-
-            LimiterProfileInput::new(config, rest, websocket)
-        })
-        .collect::<Vec<_>>();
-
-    ExchangeLimiterFactory::build(&inputs, 1_024).unwrap_or_else(|error| {
-        if let Some(errors) = error.validation_errors() {
-            eprintln!("\nRATE-LIMIT VALIDATION ERRORS:");
-
-            for issue in errors {
-                eprintln!("  {issue}");
-            }
-        }
-
-        panic!("rate-limit factory failed: {error}");
-    })
+    let selected = store
+        .selected(&names.iter().map(|name| (*name).to_owned()).collect())
+        .unwrap();
+    compile_limiters(&selected, "primary", weights).expect("public REST quota preflight")
 }
 
 // ============================================================
@@ -287,28 +118,12 @@ fn build_with_weights(
 #[tokio::test]
 #[ignore = "explicit real-exchange network test"]
 async fn production_rest_service_executes_live_bybit_trades() {
-    // ========================================================
-    // LOAD ALL 15 REAL CONFIGURATIONS
-    // ========================================================
-
-    let configs = load_configs();
-
-    assert_eq!(configs.len(), 15);
-
-    let names = configs.names().collect::<Vec<_>>();
-
-    // ========================================================
-    // INITIALIZE SHARED LIMITER INFRASTRUCTURE
-    // ========================================================
-
-    // This is the existing 15-profile factory helper.
-    //
-    // The resulting manager includes REST and shared
-    // WebSocket budgets.
-
+    let configs = load_configs()
+        .selected(&["bybit_spot".to_owned()].into())
+        .unwrap();
+    let names = ["bybit_spot"];
     let limiters = build_profiles(&configs, &names);
-
-    assert_eq!(limiters.profile_count(), 15);
+    assert_eq!(limiters.profile_count(), configs.len());
 
     let observer = limiters.manager();
 
@@ -328,19 +143,16 @@ async fn production_rest_service_executes_live_bybit_trades() {
     // BUILD FEEDBACK POLICIES
     // ========================================================
 
-    // These are test settings, not production-verified
-    // usage-header mappings.
-    //
-    // The exercise uses the real quota compiler and
-    // shared manager but does not certify the correctness
-    // of all production quota bindings.
-
     let feedback = names
         .iter()
         .map(|name| {
             (
                 (*name).to_owned(),
-                RestFactoryFeedbackPolicy::new(Vec::new(), Duration::from_secs(5)).unwrap(),
+                RestFactoryFeedbackPolicy::for_profile(
+                    configs.get(name).expect("configured REST profile"),
+                    &limiters.profile(name).expect("compiled REST profile").rest,
+                )
+                .expect("authoritative REST feedback policy"),
             )
         })
         .collect::<BTreeMap<_, _>>();
@@ -637,6 +449,15 @@ pub(super) async fn run(
         assert_eq!(configs.len(), 15);
     }
 
+    let selected_configs;
+    let configs = if capture.is_none() && profile_filter.is_some() {
+        selected_configs = configs
+            .selected(&profile_filter.iter().cloned().collect())
+            .unwrap();
+        &selected_configs
+    } else {
+        configs
+    };
     let names = configs.names().collect::<Vec<_>>();
 
     // ========================================================
@@ -651,7 +472,7 @@ pub(super) async fn run(
         &owned_limiters
     };
 
-    assert_eq!(limiters.profile_count(), configs.len());
+    assert_eq!(limiters.profile_count(), names.len());
 
     let observer = limiters.manager();
 
@@ -661,20 +482,16 @@ pub(super) async fn run(
     // FEEDBACK POLICIES
     // ========================================================
 
-    // These values are test inputs.
-    //
-    // Usage-header reconciliation has not yet been
-    // configured for every exchange.
-    //
-    // The factory still applies rate-limit admission
-    // using the compiled quota policies.
-
     let feedback_policies = names
         .iter()
         .map(|name| {
             (
                 (*name).to_owned(),
-                RestFactoryFeedbackPolicy::new(Vec::new(), Duration::from_secs(5)).unwrap(),
+                RestFactoryFeedbackPolicy::for_profile(
+                    configs.get(name).expect("configured REST profile"),
+                    &limiters.profile(name).expect("compiled REST profile").rest,
+                )
+                .expect("authoritative REST feedback policy"),
             )
         })
         .collect::<BTreeMap<_, _>>();

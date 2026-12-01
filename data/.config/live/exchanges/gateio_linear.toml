@@ -99,6 +99,10 @@ reconnect_strategy = "exponential_backoff"
 # HEARTBEAT
 # ------------------------------------------------------------
 
+[websocket.limits]
+# Gate documents one concurrent connection ceiling per IP across WebSockets.
+max_connections_per_ip = 300
+
 [websocket.heartbeat]
 
 strategy = "websocket_control_frames"

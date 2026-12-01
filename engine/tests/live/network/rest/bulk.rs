@@ -105,6 +105,31 @@ async fn read_bounded(mut response: reqwest::Response) -> Result<Vec<u8>, String
     Ok(body)
 }
 
+pub(super) async fn admit_public_probe(
+    limiters: &ExchangeLimiters,
+    profile: &str,
+    endpoint_name: &str,
+    resolved: &marketforge_engine::live::infrastructure::rest::ResolvedRestRequest,
+) -> Result<(), String> {
+    let mut weights = WeightParameters::new();
+    for (name, value) in resolved.query() {
+        if let Ok(number) = value.parse() {
+            weights.insert(name.clone(), number);
+        }
+    }
+    let operation = limiters
+        .profile(profile)
+        .ok_or("missing compiled limiter")?
+        .rest
+        .operation(endpoint_name, &weights, resolved.priority())
+        .map_err(|error| error.to_string())?;
+    tokio::time::timeout(resolved.timeout(), limiters.manager().acquire(&operation))
+        .await
+        .map_err(|_| "REST quota admission timed out")?
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 // ============================================================
 // ONE ENDPOINT PROBE
 // ============================================================
@@ -117,7 +142,8 @@ async fn probe_endpoint(
     endpoint: &RestEndpoint,
     rules: &marketforge_engine::live::infrastructure::rest::CompiledRestApplicationRules,
     config: &marketforge_engine::live::config::exchange::ExchangeConfig,
-    capture: Option<(&Capture, &ExchangeLimiters)>,
+    capture: Option<&Capture>,
+    limiters: &ExchangeLimiters,
     relative: &str,
 ) -> Result<usize, String> {
     // ========================================================
@@ -138,24 +164,7 @@ async fn probe_endpoint(
     // EXECUTE ONE HTTPS REQUEST
     // ========================================================
 
-    if let Some((_, limiters)) = capture {
-        let mut weights = WeightParameters::new();
-        for (name, value) in resolved.query() {
-            if let Ok(number) = value.parse() {
-                weights.insert(name.clone(), number);
-            }
-        }
-        let operation = limiters
-            .profile(profile)
-            .ok_or("missing compiled limiter")?
-            .rest
-            .operation(endpoint_name, &weights, resolved.priority())
-            .map_err(|error| error.to_string())?;
-        tokio::time::timeout(resolved.timeout(), limiters.manager().acquire(&operation))
-            .await
-            .map_err(|_| "REST quota admission timed out")?
-            .map_err(|error| error.to_string())?;
-    }
+    admit_public_probe(limiters, profile, endpoint_name, &resolved).await?;
 
     let response = client
         .get(resolved.url())
@@ -218,7 +227,7 @@ async fn probe_endpoint(
     // SAVE VERIFIED RAW JSON
     // ========================================================
 
-    if let Some((capture, _)) = capture {
+    if let Some(capture) = capture {
         capture
             .save(relative, &body)
             .map_err(|error| error.to_string())?;
@@ -273,6 +282,22 @@ pub(super) async fn run(
                 .expect("LIVE_REST_MAX must be an integer")
         })
         .unwrap_or(usize::MAX);
+
+    let owned_limiters;
+    let (capture, limiters) = if let Some((capture, limiters)) = capture {
+        (Some(capture), limiters)
+    } else {
+        let names = configs
+            .names()
+            .filter(|name| {
+                profile_filter
+                    .as_deref()
+                    .is_none_or(|filter| filter == *name)
+            })
+            .collect::<Vec<_>>();
+        owned_limiters = super::service::build_profiles(configs, &names);
+        (None, &owned_limiters)
+    };
 
     // ========================================================
     // HTTP CLIENT
@@ -330,7 +355,7 @@ pub(super) async fn run(
 
         for (endpoint_name, endpoint) in &config.rest.endpoints {
             let relative = format!("rest-fixtures/{profile}__{endpoint_name}.json");
-            if capture.is_some_and(|(capture, _)| !capture.wants(&relative)) {
+            if capture.is_some_and(|capture| !capture.wants(&relative)) {
                 continue;
             }
             let authentication = endpoint.authentication.as_deref().unwrap_or("none");
@@ -370,6 +395,7 @@ pub(super) async fn run(
                 &rules,
                 config,
                 capture,
+                limiters,
                 &relative,
             )
             .await;

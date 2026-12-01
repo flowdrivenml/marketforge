@@ -184,7 +184,7 @@ impl<'service, 'config> StreamRestHandle<'service, 'config> {
         // SHARED REST EXECUTION
         // ----------------------------------------------------
 
-        Ok(self.service().execute(request).await?)
+        Ok(self.execute(request).await?)
     }
 }
 

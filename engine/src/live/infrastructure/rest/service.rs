@@ -72,7 +72,7 @@ impl<'a> ExchangeRestService<'a> {
     }
 
     /// Access immutable exchange configuration.
-    pub fn configs(&self) -> &ExchangeConfigStore {
+    pub fn configs(&self) -> &'a ExchangeConfigStore {
         self.configs
     }
 

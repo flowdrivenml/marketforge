@@ -111,6 +111,7 @@ impl ExchangeRestResponse {
         self.body_bytes
     }
 
+    /// Local execution attempts, which may include attempts that never reached the exchange.
     pub fn attempts(&self) -> u32 {
         self.attempts
     }
@@ -119,7 +120,7 @@ impl ExchangeRestResponse {
     // RETRY METADATA
     // ========================================================
 
-    /// Record the number of HTTP attempts performed.
+    /// Record the number of execution attempts started, including local admission waits.
     ///
     /// Intended for the retry coordinator.
     ///
@@ -284,6 +285,7 @@ impl RestErrorKind {
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("REST {kind:?} for {profile}/{endpoint}: {message}")]
 pub struct RestError {
+    throttle_kind: Option<crate::live::infrastructure::limiter::ThrottleKind>,
     kind: RestErrorKind,
 
     profile: String,
@@ -313,6 +315,7 @@ impl RestError {
     ) -> Self {
         Self {
             kind,
+            throttle_kind: None,
             profile: profile.into(),
             endpoint: endpoint.into(),
             message: message.into(),
@@ -350,6 +353,18 @@ impl RestError {
     pub fn with_exchange_code(mut self, code: impl Into<String>) -> Self {
         self.exchange_code = Some(code.into());
         self
+    }
+
+    pub(crate) fn with_throttle_kind(
+        mut self,
+        kind: crate::live::infrastructure::limiter::ThrottleKind,
+    ) -> Self {
+        self.throttle_kind = Some(kind);
+        self
+    }
+
+    pub fn throttle_kind(&self) -> Option<crate::live::infrastructure::limiter::ThrottleKind> {
+        self.throttle_kind
     }
 
     pub fn with_retry_after(mut self, delay: Duration) -> Self {
@@ -394,6 +409,7 @@ impl RestError {
         self.retry_after
     }
 
+    /// Local execution attempts, which may include attempts that never reached the exchange.
     pub fn attempts(&self) -> u32 {
         self.attempts
     }
