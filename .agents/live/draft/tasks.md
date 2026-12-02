@@ -1,5 +1,5 @@
 
-# Extensibility
+# Extensibility Docs
 
 ws heartbeat families
 
@@ -7,11 +7,9 @@ Depth Continuity families
 
 # TUI
 
-Integration into existing python tui
+One tui for historical and live parts
+Central monitor of server resources by software parts.
 
-
-
-#
 # Depth Integrity 
 
 parametrized. With possibility to switch during runtime?
@@ -20,6 +18,7 @@ parametrized. With possibility to switch during runtime?
 # Runtime
 
  Python/LEAN bridges or cross-process IPC
+
 
 
 
