@@ -6,7 +6,11 @@ repo_url = "https://github.com/flowdrivenml/marketforge"
 docs_dir = "content"
 site_dir = "site"
 extra_css = ["assets/stylesheets/extra.css"]
-extra_javascript = ["assets/javascripts/keyboard.js"]
+extra_javascript = [
+  "assets/javascripts/keyboard.js",
+  "assets/javascripts/mathjax.js",
+  "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js",
+]
 nav = [
   { "Using MarketForge" = [
     { "Introduction" = "index.md" },
@@ -126,7 +130,17 @@ nav = [
 "workflows/runs.md" = "workflows/inspection/runs.md"
 
 [project.markdown_extensions]
+
 footnotes = {}
+
+# Mathematical notation
+pymdownx.arithmatex = { generic = true }
+
+# Notes, warnings, and collapsible explanations
+admonition = {}
+pymdownx.details = {}
+
+# Mermaid diagrams and advanced code blocks
 pymdownx.superfences.custom_fences = [
   { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
 ]
