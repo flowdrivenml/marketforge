@@ -19,6 +19,9 @@ parametrized. With possibility to switch during runtime?
 
  Python/LEAN bridges or cross-process IPC
 
+#
+
+dynamically extensible during development, but statically specialized during live execution.
 
 
 
