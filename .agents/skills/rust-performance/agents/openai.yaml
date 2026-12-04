@@ -1,0 +1,6 @@
+interface:
+  display_name: "Rust Performance"
+  short_description: "Optimize Rust computation, memory, parsing, and latency."
+
+policy:
+  allow_implicit_invocation: false

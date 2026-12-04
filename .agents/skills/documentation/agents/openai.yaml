@@ -1,0 +1,6 @@
+interface:
+  display_name: "Documentation"
+  short_description: "Technical and scientific documentation."
+
+policy:
+  allow_implicit_invocation: false

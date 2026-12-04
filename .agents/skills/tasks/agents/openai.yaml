@@ -1,0 +1,6 @@
+interface:
+  display_name: "Tasks"
+  short_description: "Plan, execute, review, and revise development tasks."
+
+policy:
+  allow_implicit_invocation: false

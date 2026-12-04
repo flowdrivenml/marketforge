@@ -2,13 +2,15 @@
 
 ## 1. Purpose
 
-This file defines the mandatory development contract for Codex agents
-working on MarketForge.
+This file defines the mandatory development contract for agents working on MarketForge.
 
-Detailed requirements are maintained in `.agents/standards/`.
+Detailed engineering requirements are maintained under:
 
-Agents must read and follow the applicable standards before performing
-implementation work.
+`.agents/standards/`
+
+These standards apply throughout the repository and must be followed regardless of the component, subsystem, or implementation task.
+
+Keep this file general, stable, and independent of specific architectural initiatives.
 
 Do not duplicate detailed standards in this file.
 
@@ -23,18 +25,30 @@ All development must prioritize:
 5. Reusability.
 6. Testability.
 7. Documentation completeness.
+8. Simplicity.
 
 Agents must:
 
 - Inspect existing implementations before modifying them.
-- Preserve established architecture and conventions.
-- Reuse existing components where appropriate.
+- Preserve established architecture and conventions unless explicitly instructed otherwise.
+- Reuse existing functionality where appropriate.
 - Avoid unnecessary abstractions and duplicated functionality.
 - Preserve existing contracts unless changes are explicitly required.
 - Consider downstream effects of implementation changes.
+- Introduce complexity only when justified by actual requirements.
+- Avoid speculative functionality and premature optimization.
 - Avoid unrelated modifications.
+- Respect the explicitly requested task scope.
+
+Performance improvements must be supported by appropriate measurements.
+
+Do not sacrifice correctness or maintainability for unverified performance assumptions.
 
 ## 3. Mandatory Standards
+
+The standards under `.agents/standards/` are mandatory.
+
+Agents must read the applicable standards before implementation, refactoring, testing, documentation, or repository modifications.
 
 ### Coding
 
@@ -60,12 +74,18 @@ Read:
 
 Applies to all repository modifications.
 
-Completed and verified implementation changes must be committed
-and pushed to `origin/main` automatically.
+Completed and verified implementation changes must be committed and pushed to `origin/main` automatically.
 
-Do not request routine approval before committing or pushing.
+Do not request routine approval before committing or pushing verified changes.
 
-Never force-push, discard unrelated work, or bypass branch protection.
+Never:
+
+- Force-push.
+- Discard unrelated work.
+- Overwrite changes made by other agents.
+- Bypass branch protection.
+- Commit credentials or secrets.
+- Push known regressions.
 
 ### Documentation
 
@@ -73,7 +93,7 @@ Read:
 
 `.agents/standards/documentation.md`
 
-For documentation changes, additionally follow:
+For documentation changes, additionally read and follow:
 
 - `.agents/standards/documentation-style.md`
 - `.agents/standards/documentation-structure.md`
@@ -85,9 +105,99 @@ Every code or configuration change requires a documentation impact review.
 
 Required documentation changes must be completed alongside implementation.
 
-Do not postpone documentation to a separate task.
+Do not postpone required documentation updates to a separate task.
 
-## 4. Documentation System
+## 4. Skills & Specialized Instructions
+
+Specialized skills are optional and task-specific.
+
+Agents must use specialized skills only when explicitly requested by the user.
+
+Do not automatically:
+
+- Discover and activate unrelated skills.
+- Apply specialized implementation methodologies.
+- Introduce skill-specific requirements.
+- Expand the task based on available skills.
+- Treat specialized guidance as a repository-wide standard.
+
+When a skill is explicitly requested:
+
+- Read its complete instructions.
+- Apply it only within the requested task scope.
+- Preserve compliance with mandatory repository standards.
+- Report any conflicting requirements.
+
+Mandatory repository standards remain applicable regardless of which skills are selected.
+
+The absence of a requested skill does not reduce ordinary engineering, testing, or documentation requirements.
+
+## 5. Task Scope & Authorization
+
+The user's current request defines the authorized scope of work.
+
+Agents must distinguish between:
+
+- Architecture discussion.
+- Investigation.
+- Research.
+- Planning.
+- Review.
+- Implementation.
+- Verification.
+- Repository maintenance.
+
+A request to investigate, discuss, review, or prepare a plan does not automatically authorize implementation.
+
+Architectural proposals, implementation plans, and research notes do not independently authorize changes.
+
+When implementing a task:
+
+- Complete the requested scope.
+- Make supporting changes genuinely required for correctness.
+- Avoid implementing unrelated roadmap items.
+- Avoid introducing deferred functionality.
+- Do not silently expand the implementation scope.
+- Report significant architectural decisions made during implementation.
+
+If additional work is necessary beyond the authorized scope, identify and report it.
+
+## 6. Research & Architectural Materials
+
+Internal architectural and development materials are maintained under:
+
+`.agents/`
+
+These materials may contain:
+
+- Architectural proposals.
+- Implementation plans.
+- Research specifications.
+- Experimental designs.
+- Feature definitions.
+- Historical decisions.
+- Reference implementations.
+- Migration strategies.
+- Performance investigations.
+
+Read relevant materials when they are explicitly referenced by the task or directly necessary to understand the affected implementation.
+
+Do not indiscriminately load unrelated architectural or research documents.
+
+### Interpretation
+
+- Proposed functionality must not be treated as implemented functionality.
+- Historical decisions may have been superseded.
+- Architectural notes must be evaluated against the current repository.
+- Implementation plans are references, not standing authorization.
+- Experimental proposals are not mandatory engineering requirements.
+- Conflicting architectural decisions must be identified rather than silently reconciled.
+
+Verify architectural assumptions against existing source code, contracts, configurations, and tests.
+
+The presence of a design document does not establish that its contents are current, complete, approved, or implemented.
+
+## 7. Documentation System
 
 Public documentation uses Zensical.
 
@@ -102,108 +212,132 @@ All public documentation must be written in English.
 
 Preserve established documentation structure, style, and terminology.
 
+Documentation must accurately distinguish between:
+
+- Implemented functionality.
+- Supported functionality.
+- Experimental functionality.
+- Planned functionality.
+- Known limitations.
+
 Documentation publishing is managed through GitHub Actions.
 
 Agents must not manually modify `gh-pages`.
 
-## 5. Research and Development
-
-Internal research and development materials are maintained under:
-
-`.agents/`
-
-These materials may contain:
-
-- Architectural proposals.
-- Implementation plans.
-- Research specifications.
-- Experimental designs.
-- Feature definitions.
-- Historical decisions.
-
-Read relevant materials when implementing related functionality.
-
-Do not assume proposed functionality is already implemented.
-
-Verify requirements against existing code, contracts, and tests.
-
-### Specialized Instructions
-
-Some components have additional documentation or development standards.
-
-For example, Spectra feature specifications follow:
-
-`.agents/prompts/feature_documentation_style.md`
-
-Apply specialized instructions only to their relevant tasks.
-
-## 6. Implementation Workflow
+## 8. Implementation Workflow
 
 For implementation tasks, follow this sequence:
 
-1. Understand the requested change.
-2. Inspect relevant source code and architecture.
-3. Read applicable standards.
-4. Identify existing functionality that can be reused.
-5. Implement the requested changes.
-6. Add or update relevant tests.
-7. Update affected documentation.
-8. Execute appropriate verification.
-9. Review the final implementation and diff.
-10. Commit task-related changes.
-11. Integrate and push changes to `origin/main`.
-12. Verify remote integration.
-13. Verify documentation publishing when applicable.
+1. Understand the requested change and authorized scope.
+2. Read applicable mandatory standards.
+3. Inspect the current repository and relevant source code.
+4. Read relevant architectural materials where necessary.
+5. Identify existing functionality that can be reused.
+6. Identify affected contracts, dependencies, and consumers.
+7. Determine the smallest appropriate implementation.
+8. Implement the requested changes.
+9. Add or update relevant tests.
+10. Update affected documentation.
+11. Execute appropriate verification.
+12. Review the final implementation and diff.
+13. Commit task-related changes.
+14. Integrate and push changes to `origin/main`.
+15. Verify remote integration.
+16. Verify documentation publishing when applicable.
 
 Do not skip mandatory verification.
 
 If verification fails, investigate and resolve the underlying issue.
 
+Do not conceal failures, weaken assertions, or disable relevant tests merely to obtain passing verification results.
+
 Do not push known regressions to `main`.
 
-## 7. Concurrent Development
+## 9. Concurrent Development
 
 Multiple agents may work on MarketForge simultaneously.
 
 Requirements:
 
 - Preserve changes created by other agents.
+- Inspect existing working-tree changes before editing.
 - Prefer isolated worktrees when working concurrently.
 - Avoid modifying unrelated files.
+- Keep commits limited to the authorized task.
 - Synchronize with the latest `origin/main` before integration.
 - Resolve conflicts without discarding valid changes.
 - Never force-push `main`.
 
 Follow the Git standard for detailed integration requirements.
 
-## 8. Completion Requirements
+Do not assume that existing uncommitted changes belong to the current task.
+
+## 10. Verification
+
+Verification must be appropriate to the affected functionality and its dependencies.
+
+Agents must:
+
+- Execute relevant tests.
+- Execute applicable formatting and static checks.
+- Verify affected build configurations.
+- Verify relevant integration boundaries.
+- Inspect actual test results and selected test counts.
+- Distinguish executed tests from skipped or unavailable tests.
+- Verify required documentation changes.
+- Investigate unexpected failures.
+
+A successful command that executes no relevant tests does not establish correctness.
+
+Do not claim verification succeeded when required tests, environments, fixtures, or dependencies were unavailable.
+
+Report incomplete verification explicitly.
+
+## 11. Completion Requirements
 
 An implementation task is complete only when:
 
-- Implementation is finished.
+- The authorized implementation scope is finished.
 - Relevant tests pass.
 - Applicable static checks pass.
+- Required build configurations are verified.
 - Required documentation is synchronized.
-- Documentation validation succeeds.
-- Changes are committed.
+- Applicable documentation validation succeeds.
+- Task-related changes are committed.
 - Changes are pushed to `origin/main`.
 - Remote integration is verified.
 - Documentation publishing is verified when applicable.
 
 If any requirement cannot be satisfied, explicitly report the blocker.
 
-Never claim that verification, integration, or deployment succeeded
-without confirming the result.
+Never claim that verification, integration, publishing, or deployment succeeded without confirming the result.
 
-## 9. Completion Report
+Planning, investigation, and review tasks have their own completion criteria and do not require repository modifications unless explicitly requested.
 
-Provide a concise final report covering:
+## 12. Completion Report
+
+Provide a concise final report covering applicable items:
 
 - Implementation changes.
+- Significant architectural decisions.
 - Tests and verification results.
 - Documentation updates.
 - Git commit and push status.
 - Documentation publishing status.
-- Outstanding issues, if any.
+- Blockers and limitations.
+- Outstanding issues.
+- Deferred work.
+
+Distinguish verified results from assumptions, recommendations, and untested behavior.
 
 Avoid lengthy summaries of routine implementation details.
+
+---
+
+## Fundamental Rule
+
+Follow mandatory repository standards, respect the authorized task scope, reuse existing functionality, and introduce complexity only when concrete requirements justify it.
+
+Specialized skills are explicitly selected by the user.
+
+Architectural materials provide context; they do not independently authorize implementation.
