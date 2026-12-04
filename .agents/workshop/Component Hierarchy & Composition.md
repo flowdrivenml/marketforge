@@ -65,7 +65,6 @@ Distinguish:
 |---|---|
 | Component | Logical capability with a defined contract |
 | Implementation | Concrete code satisfying that contract |
-| Variant | Alternative implementation or specialization |
 | Configuration | Parameters controlling implementation behavior |
 | Instance | Configured occurrence within an execution graph |
 
@@ -190,3 +189,33 @@ Physical location does not determine execution compatibility.
 - Optimization variants are evaluated through reproducible benchmarks.
 
 **Goal:** Build a flexible component ecosystem without introducing unnecessary abstractions, while allowing Workshop to assemble the same validated capabilities into either research-oriented Lab workflows or optimized Live executables.
+
+## Component Hierarchy
+
+The hierarchy applies universally to all component categories, not only financial features.
+
+| Level | Responsibility |
+|---|---|
+| **Category** | Optional grouping for discovery and organization |
+| **Component Type** | General capability and SDK interface |
+| **Family** | Optional grouping of related definitions |
+| **Component Definition** | Specific behavior, semantics, inputs, outputs, and guarantees |
+| **Implementation** | Concrete Rust code satisfying a definition |
+| **Instance** | Configured implementation used within a pipeline |
+
+### Example
+
+    Category:        Data Transformation
+    Type:            MarketDataParser
+    Definition:      Bybit Spot Canonical Parser
+    Implementation:  SIMD
+    Instance:        btcusdt_parser
+
+### Principles
+
+- The hierarchy applies to parsers, transports, order books, features, strategies, and other capabilities.
+- Only implementations satisfying the same compatible definition are interchangeable.
+- Sharing a component type does not imply semantic equivalence.
+- Atomic and composite components are independent structural classifications.
+- Optional hierarchy levels must not introduce unnecessary abstractions.
+- Workshop uses definitions for compatibility and conformance testing, implementations for compilation and benchmarking, and instances for pipeline construction.
