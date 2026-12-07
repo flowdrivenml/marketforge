@@ -2,11 +2,11 @@
 
 ## 1. Execution Policy
 
-Use native Cargo tooling and the smallest meaningful verification scope. Expand coverage according to affected contracts, dependants, feature configurations, and architectural boundaries.
+Use native Cargo tooling and the smallest verification scope establishing affected correctness and compatibility guarantees.
 
-Inspect authoritative Cargo manifests, workspace membership, package identities, features, dependencies, required feature gates, binary/test/benchmark targets, and verification documentation. Avoid repeated repository-wide discovery.
+Inspect authoritative manifests, workspace membership, package identities, features, dependencies, required feature gates, compilation targets and verification documentation. Avoid repeated repository-wide discovery.
 
-Current repository references:
+Existing repository references:
 
 - `engine/Cargo.toml`
 - `engine/Cargo.lock`
@@ -15,41 +15,44 @@ Current repository references:
 - `scripts/engine/testing/README.md`
 - `scripts/engine/testing/bounded_tests.py`
 
-These describe the existing architecture, not permanent package boundaries. Resolve actual configurations after Lab, Live, Workshop, Builder, or Runner restructuring. Do not verify retired implementations unless affected.
+These describe existing architecture, not permanent package boundaries. Resolve actual configurations following repository restructuring. Do not verify retired implementations unless affected.
 
-Execute from the repository root using the existing toolchain, locked dependencies, and reusable build caches. Do not update dependencies, regenerate lockfiles, change toolchains, or execute `cargo clean` to resolve ordinary failures.
+Execute from the repository root using existing toolchains, locked dependencies and reusable build caches.
 
-Terminal examples use Bash and `cpout`. Preserve process failure propagation with `set -o pipefail`. Agents may omit `cpout` when execution infrastructure captures output and exit statuses. Never pipe interactive commands or machine-readable artifact output.
+Do not update dependencies, regenerate lockfiles, change toolchains or execute `cargo clean` to resolve ordinary failures.
+
+Terminal examples use Bash and `cpout`. Preserve failure propagation through `set -o pipefail`. Agents may omit `cpout` when execution infrastructure captures output and exit statuses. Never pipe interactive commands or machine-readable artifact output.
 
 ## 2. Verification Profiles
 
-| Profile | Application | Scope |
-|---|---|---|
-| Focused | Ordinary implementation | Relevant unit tests, exact regressions, component tests, compilation |
-| Standard | Implementation acceptance | Relevant unit/integration tests, shared contracts, formatting, Clippy, compilation, executable verification |
-| Full | Cross-component or architectural changes | Affected packages/dependants, meaningful feature configurations, broad portable suites, documentation tests, representative system verification |
+| Profile | Scope |
+|---|---|
+| Focused | Relevant unit tests, exact regressions, component tests and compilation. |
+| Standard | Relevant unit/integration tests, shared contracts, formatting, Clippy, compilation and executable verification. |
+| Full | Affected packages/dependants, meaningful feature configurations, broad portable suites, documentation tests and representative system verification. |
+
+Expand verification according to affected contracts, dependants, feature configurations and architectural boundaries.
 
 Select applicable checks rather than mechanically executing every command.
 
-Full verification does not authorize recorded workloads, external connections, database operations, fuzzing, or performance campaigns.
+Full verification does not authorize recorded workloads, external connections, database operations, sustained fuzzing or performance campaigns.
 
-## 3. Test Organization & Selection
-
-Preserve established Rust conventions:
+## 3. Test Organization
 
 | Location | Responsibility |
 |---|---|
-| `#[cfg(test)]` | Local algorithms and implementation behavior |
-| `tests/` | Public interfaces and integration |
-| Shared helpers | Reusable fixtures and conformance cases |
-| `benches/` | Dedicated benchmarks |
-| Documentation tests | Executable API examples |
+| `#[cfg(test)]` | Internal algorithms and implementation behaviour. |
+| `tests/` | Public interfaces and integration. |
+| Shared helpers | Reusable fixtures and conformance cases. |
+| `tests/ui/` | Compile-fail and compile-pass fixtures where justified. |
+| `benches/` | Dedicated benchmarks. |
+| Documentation tests | Executable API examples. |
 
-Keep unit tests adjacent to implementations. Group related integration cases into coherent targets; avoid creating separate executables for individual cases.
+Keep unit tests adjacent to implementations. Group related integration cases into coherent targets; avoid separate executables for individual cases.
 
-Reuse authoritative shared behavioral tests across implementations and feature configurations when they establish distinct guarantees. Prefer generic conformance functions over duplicated harnesses.
+Prefer generic conformance functions over duplicated harnesses. Reuse shared behavioural cases across implementations and configurations when they establish distinct guarantees.
 
-Cargo filters use substring matching; `--exact` requires fully qualified test names. Confirm intended tests actually execute. Successful zero-test execution and test discovery do not establish behavioral correctness.
+Cargo filters use substring matching; `--exact` requires fully qualified test names. Confirm intended tests actually execute. Discovery and zero-test execution do not establish behavioural correctness.
 
 ## 4. Native Cargo Commands
 
@@ -63,18 +66,19 @@ P=()  # Or: (--package "$PACKAGE")
 F=()  # Or: (--features "$FEATURES")
 ~~~
 
-`P` and `F` represent applicable package and feature selectors. Omit unnecessary selectors.
+Omit unnecessary selectors. Include `--no-default-features` in `F` when required.
 
 ### Discovery
 
 ~~~bash
-cargo metadata "${C[@]}" \
-    --no-deps --format-version 1 | cpout
+cargo metadata "${C[@]}" --no-deps --format-version 1
+
+cargo tree "${C[@]}" "${P[@]}" "${F[@]}" -e features | cpout
 ~~~
 
 Prefer direct manifest inspection when sufficient.
 
-### Behavioral Verification
+### Behavioural Verification
 
 ~~~bash
 # Library tests
@@ -95,8 +99,7 @@ cargo test "${C[@]}" "${P[@]}" "${F[@]}" \
 
 # Exact regression
 cargo test "${C[@]}" "${P[@]}" "${F[@]}" \
-    --test "$TARGET" "$EXACT_TEST" \
-    -- --exact 2>&1 | cpout
+    --test "$TARGET" "$EXACT_TEST" -- --exact 2>&1 | cpout
 
 # Test discovery
 cargo test "${C[@]}" "${P[@]}" "${F[@]}" \
@@ -110,14 +113,14 @@ cargo test "${C[@]}" "${P[@]}" "${F[@]}" \
 cargo test "${C[@]}" "${P[@]}" "${F[@]}" \
     --doc 2>&1 | cpout
 
-# Explicitly justified workspace verification
+# Justified workspace verification
 cargo test "${C[@]}" "${F[@]}" \
     --workspace --no-fail-fast 2>&1 | cpout
 ~~~
 
 `--no-fail-fast` continues execution across failing targets without suppressing failures.
 
-Verify documentation tests when public examples or documented API behavior change. Verify affected dependants when public interfaces or shared contracts change.
+Verify documentation tests when public examples or documented API behaviour changes. Verify affected dependants when public interfaces or shared contracts change.
 
 ### Compilation & Static Analysis
 
@@ -137,64 +140,143 @@ cargo clippy "${C[@]}" "${P[@]}" "${F[@]}" \
 
 Use `--all-targets` with `cargo check` when tests/examples are affected; use `--lib` for focused Clippy verification.
 
-Compilation establishes build/type compatibility, not runtime correctness. Ordinary `cargo test` already compiles selected targets; avoid redundant checks unless separately required.
+Ordinary `cargo test` compiles selected targets. Avoid redundant compilation checks unless separately required.
 
-Apply formatting only within authorized scope. Preserve user modifications. Resolve introduced lint failures without broad suppressions, warning disabling, unrelated refactoring, or unauthorized automated fixes. Document justified exceptions and distinguish pre-existing failures.
+Compilation establishes type/build compatibility, not behavioural correctness.
 
-## 5. Feature & Target Resolution
+Restrict formatting and lint corrections to authorized scope. Preserve unrelated changes. Do not suppress warnings broadly, perform unrelated refactoring or apply unauthorized automated fixes.
 
-Select configurations that exercise meaningful compilation or behavioral differences. Inspect transitive feature activation and required gates.
+Document justified exceptions and distinguish pre-existing failures.
 
-Never use `--all-features` by default: it may activate expensive workloads, test hooks, or incompatible verification configurations.
+## 5. Compile-Time Contract Verification
 
-Current Engine inventory:
+Verify interface guarantees through Rust's type system wherever expressible.
 
-| Feature/configuration | Relevant domain or targets |
+Include positive and negative compilation cases for applicable:
+
+- Associated-type compatibility.
+- Input/output representation compatibility.
+- Generic bounds and required capabilities.
+- Ownership, borrowing and lifetime constraints.
+- Thread-safety and transfer requirements.
+- Unsupported structural configurations.
+- Required and excluded implementation capabilities.
+
+Test only restrictions actually encoded in static interfaces. Runtime-dependent contractual conditions require corresponding runtime verification.
+
+Successful compilation does not establish semantic compatibility beyond properties enforced by the type system.
+
+### Compile-Fail Testing
+
+Use native `compile_fail` documentation tests for simple negative cases.
+
+Consider `trybuild` when reusable negative interface tests or diagnostic verification justify dedicated infrastructure.
+
+Resource: https://docs.rs/trybuild/
+
+Illustrative harness:
+
+~~~rust
+#[test]
+fn interface_contracts() {
+    let tests = trybuild::TestCases::new();
+
+    tests.pass("tests/ui/pass/*.rs");
+    tests.compile_fail("tests/ui/fail/*.rs");
+}
+~~~
+
+Maintain minimal fixtures with independently identifiable intended failures.
+
+Negative cases must fail for the intended contractual restriction, not unrelated syntax errors, missing dependencies or incorrect imports.
+
+Positive cases must demonstrate accepted usage. `trybuild` pass cases also execute the compiled program.
+
+Maintain expected `.stderr` diagnostics for compile-fail fixtures.
+
+Do not automatically accept changed diagnostics. Investigate whether changes arise from compiler revisions, modified contracts or implementation defects.
+
+Use `TRYBUILD=overwrite` only for intentional diagnostic updates followed by diff review.
+
+Preserve compatibility with the established Rust toolchain.
+
+## 6. Generic Specialization Verification
+
+Where applicable, verify that:
+
+- Multiple concrete implementations satisfy the same generic interface.
+- Associated types resolve correctly.
+- Differently specialized instances coexist within one compiled binary.
+- Const-generic and type-level configurations preserve contractual behaviour.
+- Invalid combinations are rejected where statically expressible.
+- Same-thread borrowing does not require unnecessary ownership conversion.
+- Optional features remain correctly isolated.
+- Lab-specific dynamic adapters do not impose dynamic dispatch on Live.
+
+Use compile-pass, compile-fail and behavioural tests according to the investigated guarantee.
+
+Compilation alone does not establish elimination of allocations, indirect calls, runtime branches or other abstraction overhead.
+
+Use the applicable `rust-performance` references for compiled-code inspection and performance verification when explicitly assigned.
+
+## 7. Feature & Target Resolution
+
+Select configurations exercising meaningful compilation or behavioural differences.
+
+Inspect transitive feature activation and required gates. Verify enabled and disabled optional functionality where affected.
+
+Do not use `--all-features` by default; it may activate expensive workloads, test hooks or incompatible configurations.
+
+Cargo features are additive and may be unified across dependency paths. `--no-default-features` alone does not establish exclusion of optional functionality.
+
+Current Engine inventory, subordinate to authoritative manifests:
+
+| Feature/configuration | Domain or targets |
 |---|---|
-| Default | Shared canonical types; verify affected consumers |
-| `parquet` | Parquet persistence |
-| `historical` | `historical_normalize`, `historical_merge`, `historical_convert` |
-| `historical,monitor-tui` | Historical processing with monitoring |
-| `live` | `live_websocket`, `live_exchange_contracts`, `live_recovery` |
-| `stream-client` | Streaming client |
-| `postgres` | PostgreSQL integration |
-| `monitor-tui` | Engine monitoring |
-| `management-api` | Management API |
-| `management-client` | Management client |
-| `management-tui` | Management interface |
-| `management-api,management-tui,stream-client` | `management`, `management_client`, `management_tui` |
-| `normalization-test-hooks` | Normalization synchronization hooks |
-| `historical-real-tests` | Bounded recorded verification |
-| `historical-full-tests` | Full recorded workloads |
+| Default | Shared canonical types; affected consumers. |
+| `parquet` | Parquet persistence. |
+| `historical` | `historical_normalize`, `historical_merge`, `historical_convert`. |
+| `historical,monitor-tui` | Historical processing with monitoring. |
+| `live` | `live_websocket`, `live_exchange_contracts`, `live_recovery`. |
+| `stream-client` | Streaming client. |
+| `postgres` | PostgreSQL integration. |
+| `monitor-tui` | Engine monitoring. |
+| `management-api` | Management API. |
+| `management-client` | Management client. |
+| `management-tui` | Management interface. |
+| `management-api,management-tui,stream-client` | `management`, `management_client`, `management_tui`. |
+| `normalization-test-hooks` | Normalization synchronization hooks. |
+| `historical-real-tests` | Bounded recorded verification. |
+| `historical-full-tests` | Full recorded workloads. |
 
-Shared targets include `shared_conversion` and `shared_merge`.
+Shared targets: `shared_conversion`, `shared_merge`.
 
 Representative filters:
 
 - `historical_normalize`: `depth_boundary::`
-- `historical_convert`: `portable::validation_cli_checks_inventory_and_planning_without_writing` (`--exact`)
+- `historical_convert`: `portable::validation_cli_checks_inventory_and_planning_without_writing` (`--exact`).
 
-Inventory and examples are subordinate to current manifests. Successful verification of one target or configuration does not establish correctness of unrelated components or configurations.
+Successful verification of one configuration does not establish correctness of unrelated configurations.
 
-Do not execute multiple configurations when one establishes all applicable guarantees.
+Avoid redundant configurations when one establishes all applicable guarantees.
 
-## 6. Exceptional Execution Policies
+## 8. Exceptional Execution Policies
 
-Inspect prerequisites before executing tests involving external resources, recorded datasets, ignored cases, interactive infrastructure, special permissions, or significant resource consumption.
+Inspect prerequisites before executing tests involving external resources, recorded datasets, ignored cases, interactive infrastructure, special permissions or significant resource consumption.
 
 ### Diagnostics & Ignored Tests
 
 Use native captured output and parallel execution by default.
 
-Add harness arguments selectively:
-
-| Argument | Application |
+| Harness argument | Application |
 |---|---|
-| `--nocapture` | Failure diagnostics |
-| `--test-threads=1` | Shared resources or concurrency investigation |
-| `--ignored --exact` | Individually selected ignored case |
+| `--nocapture` | Failure diagnostics. |
+| `--test-threads=1` | Shared resources or concurrency investigation. |
+| `--ignored --exact` | Individually selected ignored case. |
 
-Serial execution must not conceal isolation or concurrency defects. Never execute ignored tests indiscriminately or count them as passing. Required ignored cases remain unverified until successfully executed.
+Serial execution must not conceal isolation or concurrency defects.
+
+Never execute ignored tests indiscriminately or count them as passing. Required ignored cases remain unverified until successfully executed.
 
 ### Recorded Historical Verification
 
@@ -224,11 +306,13 @@ cargo test --locked \
     -- --ignored --exact --nocapture 2>&1 | cpout
 ~~~
 
-Full recorded execution requires explicit authorization, established prerequisites, and resource budgets. Inspect enabled workloads before broader execution. Keep source datasets read-only and generated outputs isolated.
+Full recorded execution requires explicit authorization, established prerequisites and resource budgets.
+
+Inspect enabled workloads before broader execution. Keep source datasets read-only and generated outputs isolated.
 
 ### Bounded Verification
 
-Use `scripts/engine/testing/bounded_tests.py` only when individual deadlines, process isolation, or retained diagnostics are required.
+Use `scripts/engine/testing/bounded_tests.py` only when individual deadlines, process isolation or retained diagnostics are required.
 
 ~~~bash
 run_dir=$(mktemp -d)
@@ -250,19 +334,19 @@ Current supervisor semantics:
 - 30-second per-case deadline.
 - Full-match target/case regular expressions.
 - Without `--run`, discovery only.
-- Representative selection: `historical_merge` and `merge_depth_stream::.*`.
+- Representative selection: `historical_merge`, `merge_depth_stream::.*`.
 
-Inspect the current supervisor implementation before execution. Do not substitute it for separately documented recorded-workload commands. A timeout establishes incomplete execution, not its cause.
+Inspect the current supervisor implementation before execution.
 
-## 7. Build Artifacts, Executables & Performance
+Do not substitute it for separately documented recorded-workload commands. A timeout establishes incomplete execution, not its cause.
 
-### Artifact Isolation
+## 9. Build Artifacts & Executable Verification
 
-Reuse Cargo target directories when safe. Integration tests may execute binaries through stable paths overwritten by incompatible feature builds.
+Reuse Cargo target directories when safe.
 
-Execute incompatible configurations sequentially, prevent replacement of active test binaries, and verify executable revision/configuration. Use isolated `CARGO_TARGET_DIR` values for concurrent independent builds when necessary. Coordinate compilation resources; avoid unnecessary fresh build directories.
+Prevent incompatible feature builds from replacing binaries used by active verification. Execute incompatible configurations sequentially or isolate `CARGO_TARGET_DIR` where necessary.
 
-### Executable Verification
+Coordinate compilation resources; avoid unnecessary fresh build directories.
 
 ~~~bash
 cargo build "${C[@]}" "${P[@]}" "${F[@]}" \
@@ -271,17 +355,27 @@ cargo build "${C[@]}" "${P[@]}" "${F[@]}" \
 
 Example: `marketforge-convert` with `historical`.
 
-Execute the actual resulting binary, not an older installed or managed executable. Use controlled inputs and meaningful output assertions.
+Execute the actual resulting binary, not an older installed or managed executable.
 
-Record revision, features, profile, executable identity, arguments, and execution result.
+Use controlled inputs and meaningful output assertions.
+
+Record revision, features, profile, executable identity, arguments and execution result.
 
 ### Release Verification
 
-Debug builds are the ordinary development default. Use `--release` when investigating production behavior, unsafe code, optimization-sensitive defects, overflow/assertion differences, production feature configurations, numerical reproducibility, or performance.
+Debug builds are the ordinary development default.
 
-Do not duplicate all verification across debug/release without justification. Verify the intended compiler configuration.
+Use release or representative production profiles when investigating:
 
-### Benchmarking
+- Production behaviour and feature configurations.
+- Unsafe code and optimization-sensitive defects.
+- Overflow and assertion differences.
+- Numerical reproducibility.
+- Performance.
+
+Do not duplicate all verification across debug/release without justification.
+
+## 10. Benchmark Execution
 
 Current benchmarking binaries:
 
@@ -297,61 +391,73 @@ cargo run "${C[@]}" "${P[@]}" "${F[@]}" \
     -- --help 2>&1 | cpout
 ~~~
 
-For existing native benchmark targets:
+Native benchmark targets:
 
 ~~~bash
 cargo bench "${C[@]}" "${P[@]}" "${F[@]}" \
     --bench "$BENCHMARK_TARGET" 2>&1 | cpout
 ~~~
 
-Follow documented workload/configuration arguments, performance methodology, and resource budgets. Debug test duration is not production performance evidence.
+Prefer reusable generic benchmark workloads exercising concrete implementations through authoritative interfaces.
 
-Optional specialized tools:
+Keep benchmark harnesses and dependencies outside production execution.
+
+Follow documented workload arguments, resource budgets and measurement methodology.
+
+Debug test duration is not production performance evidence.
+
+Benchmarking methodology and candidate measurement libraries are maintained in `performance.md`. Do not duplicate their definitions here.
+
+## 11. Specialized Verification Tools
 
 | Tool | Purpose |
 |---|---|
-| `proptest` | Property-based testing |
-| `cargo-fuzz` | Coverage-guided fuzzing |
-| Loom | Concurrency interleavings |
-| Shuttle | Controlled scheduling |
-| Miri | Undefined behavior investigation |
-| Criterion | Statistical microbenchmarking |
-| `cargo-llvm-cov` | Coverage investigation |
-| `cargo-nextest` | Alternative test execution |
+| `trybuild` | Compile-pass/fail and compiler diagnostic verification. |
+| `proptest` | Property-based testing. |
+| `cargo-fuzz` | Coverage-guided fuzzing. |
+| Loom | Supported concurrency interleaving exploration. |
+| Shuttle | Controlled scheduling exploration. |
+| Miri | Undefined behaviour investigation. |
+| `cargo-llvm-cov` | Coverage investigation. |
+| `cargo-nextest` | Alternative test execution. |
 
-Check existing dependencies, installed tools, compatibility, and toolchain requirements. Do not introduce specialized infrastructure without concrete justification.
+Inspect existing dependencies, installed tools, platform compatibility and toolchain requirements.
 
-## 8. Failure Investigation
+Use specialized tools only when they establish meaningful additional guarantees.
+
+Do not introduce generalized verification infrastructure without demonstrated requirements.
+
+## 12. Failure Investigation
 
 1. Inspect actual compiler/test diagnostics.
-2. Confirm target, features, and executable identity.
+2. Confirm target, features and executable identity.
 3. Reproduce the smallest relevant failure.
-4. Isolate implementation, test, or environmental causes.
+4. Isolate implementation, test or environmental causes.
 5. Correct authorized defects.
-6. Rerun affected verification.
+6. Repeat affected verification.
 7. Expand to relevant regression boundaries.
 
-Never obtain artificial success by disabling tests, weakening assertions, suppressing diagnostics, indiscriminately updating dependencies, substituting executables without disclosure, or treating missing prerequisites as successful verification.
+Never obtain artificial success by disabling tests, weakening assertions, suppressing diagnostics, indiscriminately updating dependencies, substituting executables without disclosure or treating missing prerequisites as successful verification.
 
-## 9. Reporting
+## 13. Reporting
 
 Report applicable:
 
-- Executed commands, packages, targets, features, and profiles.
+- Commands, packages, targets, features and profiles.
 - Implementation revision and executable identity.
 - Process exit statuses.
-- Passed, failed, ignored, and filtered test counts.
-- Compilation, formatting, and Clippy outcomes.
-- Unexecuted requirements, missing prerequisites, and limitations.
+- Passed, failed, ignored and filtered test counts.
+- Compilation, formatting and Clippy outcomes.
+- Unexecuted requirements, missing prerequisites and limitations.
 
-Distinguish `compiled`, `executed`, `passed`, `failed`, `ignored`, `filtered`, `blocked`, and `not run`.
+Distinguish `compiled`, `executed`, `passed`, `failed`, `ignored`, `filtered`, `blocked` and `not run`.
 
-Do not count repeated identical cases as additional unique behavioral coverage. Successful commands executing no relevant tests do not satisfy behavioral verification.
+Do not count repeated identical cases as additional unique coverage. Zero-test execution does not satisfy behavioural verification.
 
-Reuse existing task reports rather than introducing a separate reporting system.
+Preserve requirement-level conformance evidence where applicable. Reuse existing task reports rather than introducing redundant reporting systems.
 
 ## Core Invariant
 
-Minimize verification cost subject to establishing all affected
-correctness and compatibility guarantees. Preserve reproducibility
-without unnecessary compilation, execution, or infrastructure.
+Minimize verification cost subject to establishing all affected correctness and compatibility guarantees.
+
+Preserve reproducibility without unnecessary compilation, execution or infrastructure.

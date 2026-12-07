@@ -2,141 +2,81 @@
 
 ## 1. Purpose
 
-Verify that component implementations satisfy their authoritative
-behavioral and data contracts.
+Verify implementation compliance with authoritative contracts through reusable, implementation-independent verification suites.
 
-Maintain shared verification cases for interchangeable implementations
-rather than duplicating complete test suites.
+Conformance establishes evidence of contractual correctness, not performance superiority or complete pipeline compatibility.
 
-Conformance establishes compatibility with a specific contract.
-It does not independently establish performance superiority.
+Follow mandatory repository standards and the current Workshop component architecture.
 
 ## 2. Contract Ownership
 
-Conformance tests belong to the contract whose guarantees they verify.
+Conformance requirements belong to contracts, not implementations.
 
-In the Workshop component hierarchy:
+- Maintain shared verification suites for each contract.
+- Reuse verification cases across related contracts only where guarantees are explicitly shared.
+- Verify implementation-specific guarantees separately.
+- Do not impose requirements based solely on component category membership.
+- Verify every contract independently when an implementation supports multiple contracts.
 
-~~~text
-Component Type
-└── Component Family
-    └── Component Definition
-        ├── Authoritative Contract
-        ├── Shared Conformance Cases
-        ├── Implementation A
-        ├── Implementation B
-        └── Implementation C
-~~~
+Derive expected behaviour from authoritative contracts, data definitions, mathematical specifications, protocol semantics, lifecycle requirements and approved compatibility constraints.
 
-Prefer definition-level conformance suites.
+Existing implementations may contain defects. Do not treat their behaviour as authoritative without independent justification.
 
-Family-level or type-level suites may verify guarantees explicitly
-shared by their respective definitions.
-
-Do not impose identical behavioral requirements on components
-merely because they belong to the same broad component type.
-
-Implementations may provide additional guarantees beyond the
-authoritative definition.
-
-Verify those guarantees separately.
+Identify contract ambiguities rather than silently establishing implementation-specific requirements.
 
 ## 3. Conformance Dimensions
 
-Select dimensions applicable to the component contract.
-
 | Dimension | Verification |
 |---|---|
-| Input | Accepted types, schemas, values, and constraints |
-| Output | Emitted values, schemas, ordering, and semantics |
-| Numerical | Precision, units, rounding, overflow, and tolerances |
-| State | Initialization, updates, invariants, and reset behavior |
-| Temporal | Timestamps, causality, freshness, and ordering |
-| Lifecycle | Supported transitions and resource ownership |
-| Errors | Rejection, failure classification, and state preservation |
-| Configuration | Parameter constraints and supported combinations |
-| Compatibility | Declared interface and dependency requirements |
-| Resources | Explicit memory, allocation, or capacity guarantees |
+| Input | Accepted types, representations, schemas, values and constraints. |
+| Output | Emitted values, representations, ordering and semantics. |
+| Numerical | Precision, units, signs, rounding, overflow and tolerances. |
+| State | Initialization, updates, invariants, consistency and reset. |
+| Temporal | Timestamps, causality, freshness and ordering. |
+| Execution | Triggering, concurrency, blocking and synchronization guarantees. |
+| Lifecycle | Readiness, transitions, recovery and resource ownership. |
+| Failure | Rejection, error classification and post-failure state. |
+| Configuration | Parameter constraints and supported combinations. |
+| Compatibility | Interface, representation and dependency requirements. |
+| Resources | Declared allocation, memory and capacity guarantees. |
 
-Test only guarantees actually established by the contract.
+Verify only applicable contractual requirements and additional declared guarantees.
 
-Do not invent universal requirements for every component.
+## 4. Requirement Traceability
 
-## 4. Authoritative Expectations
+Contract requirements must have stable, machine-readable identifiers within their contract identity and version.
 
-Derive expected behavior from:
+Each verification case must be traceable to the requirements it evaluates.
 
-- Component definitions.
-- Data contracts.
-- Mathematical specifications.
-- Authoritative protocol semantics.
-- Explicit lifecycle requirements.
-- Approved compatibility requirements.
+Support many-to-many relationships:
 
-Do not derive the expected behavior solely from the current
-implementation.
+- One requirement may require multiple verification cases.
+- One verification case may establish evidence for multiple requirements.
+- Multiple implementations may satisfy the same requirement through different mechanisms.
 
-An existing implementation may contain defects or undocumented
-behavior that should not become an authoritative contract.
+Requirement identifiers must remain independent of test names, source locations and implementation identities.
 
-When the contract is ambiguous, identify the ambiguity rather
-than silently institutionalizing an implementation-specific decision.
+Changes to requirement semantics must follow contract versioning and compatibility policies.
 
-## 5. Shared Conformance Cases
+Test success must not automatically imply satisfaction of every associated requirement. Evaluate the completeness and scope of supporting evidence.
 
-Maintain one authoritative collection of behavioral cases.
+## 5. Reusable Conformance Suites
 
-~~~text
-Order-book conformance
-├── Initialization
-├── Absolute updates
-├── Level insertion
-├── Level replacement
-├── Level removal
-├── Best-price queries
-├── State reset
-└── Invalid input behavior
-~~~
+Maintain one authoritative collection of applicable verification cases per contract.
 
-Execute the same applicable cases against every implementation
-claiming compatibility with the definition.
+Execute shared cases against every implementation claiming the corresponding contract.
 
-Do not copy the suite into each implementation directory.
+- Prefer direct invocation through authoritative component interfaces.
+- Keep shared cases independent of internal algorithms, storage layouts and representations.
+- Inspect internal state only when required by the contract or necessary to verify an explicit guarantee.
+- Do not duplicate complete suites across implementation directories.
+- Keep implementation-specific regression tests close to their implementations.
 
-Keep cases independent of implementation-specific storage layouts,
-algorithms, helper functions, and internal representations.
-
-## 6. Implementation Independence
-
-Conformance tests should interact with implementations through
-their authoritative interfaces.
-
-Prefer:
-
-~~~text
-Input event
-    |
-    v
-Component interface
-    |
-    v
-Observable output and state
-~~~
-
-Avoid accessing internal structures unless the contract explicitly
-exposes them or requires their verification.
-
-Do not require a dense order book to expose a tree representation
-merely because another implementation uses a tree.
-
-Do not require an incremental mathematical implementation to
-retain the entire input history unless its contract requires it.
-
-## 7. Rust Conformance Pattern
+### Rust
 
 Prefer ordinary generic functions and existing component interfaces.
 
-Illustrative example:
+Illustrative pattern:
 
 ~~~rust
 fn verify_absolute_updates<B: OrderBook>(mut book: B) {
@@ -151,326 +91,232 @@ fn verify_absolute_updates<B: OrderBook>(mut book: B) {
 }
 
 #[test]
-fn tree_book_absolute_updates() {
+fn tree_book_conformance() {
     verify_absolute_updates(TreeBook::new());
 }
 
 #[test]
-fn dense_book_absolute_updates() {
+fn dense_book_conformance() {
     verify_absolute_updates(DenseBook::new());
 }
-
-#[test]
-fn hybrid_book_absolute_updates() {
-    verify_absolute_updates(HybridBook::new());
-}
 ~~~
 
-This illustrates a contract where absolute updates replace quantities
-and zero quantity removes a level.
+This illustrates absolute update semantics: replacement of existing quantities and removal at zero quantity. Adapt to authoritative contracts and actual SDK interfaces.
 
-Adapt the example to the actual component SDK and data contracts.
+Generic verification must not require dynamic dispatch, runtime registration or production topology changes.
 
-Each implementation executes the same independently defined cases.
+### Python
 
-Generic testing functions do not require dynamic dispatch,
-runtime registration, or changes to production execution topology.
+Use native test parameterization, such as `pytest.mark.parametrize`, to execute common cases against interchangeable implementations.
 
-Prefer compile-time specialization where supported by the
-existing architecture.
+Do not introduce a dedicated conformance framework when native tests, generic functions or parameterization are sufficient.
 
-## 8. Python Conformance Pattern
+## 6. Test Adapters
 
-Use parameterization when multiple implementations expose the
-same authoritative interface.
-
-Illustrative example:
-
-~~~python
-@pytest.mark.parametrize(
-    "factory",
-    [TreeBook, DenseBook, HybridBook],
-    ids=["tree", "dense", "hybrid"],
-)
-def test_absolute_updates(factory):
-    book = factory()
-
-    book.apply_bid(100, 5)
-    assert book.bid_quantity(100) == 5
-
-    book.apply_bid(100, 8)
-    assert book.bid_quantity(100) == 8
-
-    book.apply_bid(100, 0)
-    assert book.bid_quantity(100) is None
-~~~
-
-Use existing language conventions and testing facilities.
-
-Do not introduce a dedicated conformance framework when ordinary
-parameterization or generic functions are sufficient.
-
-## 9. Test Adapters
-
-A lightweight adapter may be appropriate when necessary to connect
-an implementation to the authoritative test interface.
+Use lightweight adapters only when necessary to connect implementations to authoritative verification interfaces.
 
 Adapters must not:
 
-- Correct defective implementation outputs.
-- Reinterpret unsupported behavior as supported.
-- Hide invalid state.
-- Normalize differences not permitted by the contract.
-- Implement the functionality being tested.
-- Introduce behavior absent from the production execution path.
+- Correct defective outputs or implement functionality being verified.
+- Conceal invalid state or unsupported behaviour.
+- Normalize differences outside contractual allowances.
+- Introduce behaviour absent from production execution.
 
-Prefer direct component invocation whenever possible.
+Adapters must preserve the behaviour under verification.
 
-An adapter must preserve the behavior under verification.
+## 7. Configuration and Capability Coverage
 
-## 10. Configuration Coverage
+Select configurations according to:
 
-Verify relevant implementation configurations.
-
-Select cases according to:
-
-- Supported parameter ranges.
-- Boundary values.
+- Supported parameter ranges and boundary values.
 - Algorithmically distinct configurations.
 - Documented compatibility guarantees.
-- Resource limits.
-- Previously observed defects.
+- Resource limits and previously observed defects.
+- Relevant representations, initialization states and operating conditions.
 
-For an order-book implementation, applicable configurations may
-include:
+Use representative combinations rather than exhaustive Cartesian products unless additional guarantees justify them.
 
-- Minimum and maximum supported capacity.
-- Different tick-size configurations.
-- Empty and initialized states.
-- Sparse and densely populated price regions.
+Distinguish mandatory requirements from optional capabilities.
 
-Do not execute the complete Cartesian product of parameters
-without identifying the additional guarantees it establishes.
+- All mandatory requirements must be satisfied.
+- Verify optional capabilities when declared.
+- Unsupported optional capabilities are not failures.
+- Declared but nonconforming capabilities are failures.
+- Never silently skip mandatory requirements.
 
-Use representative combinations and meaningful boundaries.
+## 8. Stateful, Numerical and Failure Conformance
 
-## 11. Optional Capabilities
+### Stateful
 
-Distinguish mandatory contract requirements from optional
-implementation capabilities.
+Verify meaningful transition sequences rather than isolated operations alone.
 
-~~~text
-Order-book definition
-├── Required
-│   ├── Absolute updates
-│   ├── Best-price queries
-│   └── Reset
-└── Optional
-    ├── Top-N depth queries
-    └── Additional order-count information
-~~~
+Assert applicable invariants after initialization, updates, reset, invalidation and recovery.
 
-All compatible implementations must satisfy mandatory requirements.
+Use independent instances for unrelated cases. Verify state preservation or invalidation after unsuccessful operations.
 
-Apply optional capability cases to implementations declaring
-the corresponding capability.
+### Numerical
 
-An unsupported optional capability is not automatically a failure.
+Use exact comparisons for exact numerical contracts.
 
-A declared capability that does not satisfy its contract is a failure.
+Approximate comparisons require explicitly justified tolerances. Never introduce tolerances merely to accommodate defective implementations.
 
-Do not silently skip mandatory requirements.
+Verify applicable units, dimensions, signs, precision, rounding, overflow, numerical boundaries and missing or invalid values.
 
-## 12. Stateful Conformance
+Different numerical guarantees must be represented explicitly in the corresponding contracts.
 
-For stateful components, verify meaningful transitions rather
-than isolated operations alone.
+### Failure
 
-Illustrative scenario:
+Verify applicable rejection and failure conditions, including invalid inputs, configuration, lifecycle transitions, ordering, capacity exhaustion, missing state and numerical overflow.
 
-~~~text
-Initial state
-    |
-Initialize from snapshot
-    |
-Verify initialized state
-    |
-Apply update
-    |
-Verify updated state
-    |
-Remove level
-    |
-Verify remaining state
-    |
-Reset
-    |
-Verify reset state
-~~~
+Verify both error classification and resulting state guarantees.
 
-Assert applicable invariants after relevant transitions.
+Do not require identical diagnostic messages unless their contents are contractual.
 
-Use independent component instances for unrelated cases.
+## 9. Implementation-Specific Verification
 
-Verify state preservation or invalidation after rejected operations
-according to the authoritative contract.
+Shared conformance does not replace implementation-specific testing.
 
-## 13. Numerical Conformance
-
-Compare numerical results according to the numerical contract.
-
-Use exact comparisons for values requiring exact representation.
-
-Use explicitly justified tolerances for approximate floating-point
-calculations.
-
-Conformance may include:
-
-- Units and dimensions.
-- Decimal precision.
-- Sign conventions.
-- Rounding behavior.
-- Overflow handling.
-- Missing and invalid values.
-- Numerical boundary conditions.
-
-Do not introduce tolerances merely to accommodate a defective
-implementation.
-
-If implementations intentionally provide different numerical guarantees,
-represent those differences explicitly in their contracts.
-
-## 14. Error Conformance
-
-Verify applicable rejection and failure behavior.
-
-Examples:
-
-- Unsupported input schema.
-- Invalid configuration.
-- Numerical overflow.
-- Invalid lifecycle transition.
-- Capacity exhaustion.
-- Missing required state.
-- Violated ordering guarantees.
-
-Verify the relevant error category and resulting component state.
-
-An implementation that rejects invalid input but corrupts its
-internal state may still violate the contract.
-
-Do not require identical human-readable error messages unless
-message content is part of the authoritative interface.
-
-## 15. Implementation-Specific Testing
-
-Shared conformance does not replace implementation-specific tests.
-
-| Implementation | Additional Verification |
+| Implementation | Additional verification |
 |---|---|
-| Tree-based order book | Tree-specific boundary behavior |
-| Dense order book | Index calculation and capacity boundaries |
-| Hybrid order book | Migration between storage regions |
-| Incremental variance | Numerical stability and accumulated error |
-| Specialized parser | Byte boundaries and malformed input |
-| Parallel processor | Partitioning and synchronization |
+| Tree-based order book | Tree-specific boundaries. |
+| Dense order book | Index calculation and capacity limits. |
+| Hybrid order book | Migration between storage regions. |
+| Incremental computation | Numerical stability and accumulated error. |
+| Specialized parser | Byte boundaries and malformed input. |
+| Parallel processor | Partitioning and synchronization. |
 
-Keep these tests close to the implementation.
+Promote implementation-specific requirements into shared contracts only when they represent genuinely shared guarantees.
 
-Do not add implementation-specific requirements to the shared suite
-unless they represent genuine shared contract requirements.
+## 10. Verification Methods
 
-## 16. Contract Evolution
+Select verification mechanisms according to contractual guarantees:
 
-When a component definition changes:
+- Compile-time verification.
+- Example-based and regression testing.
+- Property-based and differential testing.
+- Mathematical verification.
+- Historical or synthetic replay.
+- Lifecycle and failure injection.
+- Concurrency and resource-boundary testing.
+- Resource and performance measurements where required.
 
-1. Identify the changed contractual guarantees.
-2. Update the authoritative conformance cases.
-3. Identify affected implementations.
-4. Verify each affected implementation.
-5. Report compatibility failures.
-6. Apply the established versioning and compatibility policy.
+Use applicable testing references when explicitly authorized.
 
-Do not weaken the shared contract merely to accommodate one
-implementation.
+Distinguish properties established statically, behaviour observed through testing, implementation declarations and empirical measurements.
 
-Preserve compatibility with older contract versions where explicitly
-required.
+Do not interpret finite test coverage or observed performance as proof of unrestricted guarantees.
 
-A new implementation must satisfy its declared contract version
-rather than an arbitrarily selected set of current tests.
+## 11. Requirement-Level Evidence
 
-## 17. Workshop Integration
+Conformance results must be structured, machine-readable and queryable.
 
-Use the existing Workshop component model and registration mechanisms.
+Each requirement-level result must distinguish:
 
-Where supported, associate applicable conformance suites with
-component definitions and implementation identities.
+| Status | Meaning |
+|---|---|
+| PASS | Applicable verification criteria satisfied within the recorded scope. |
+| FAIL | A contractual violation was established. |
+| UNSUPPORTED | An optional capability is not provided. |
+| NOT_APPLICABLE | Requirement does not apply under the resolved conditions. |
+| NOT_VERIFIED | Insufficient or missing verification evidence. |
+| BLOCKED | Verification could not complete because of unavailable prerequisites or execution failures. |
 
-Verification should establish the relationship between:
+Missing, skipped, blocked or incomplete verification must not be interpreted as successful conformance.
 
-- Component definition identity.
-- Contract version.
-- Implementation identity and version.
-- Tested configuration.
-- Applicable conformance cases.
-- Implementation revision.
+Unsupported mandatory requirements constitute nonconformance.
 
-Do not introduce runtime test registration, a separate conformance
-database, or a universal testing SDK without demonstrated need.
+Applicability and verification status must remain distinguishable from implementation capability declarations.
 
-Begin with native language tests and ordinary reusable functions.
+## 12. Evidence Provenance
 
-Introduce automated discovery or registration integration only when
-actual component workflows justify it.
+Preserve sufficient information to establish the exact scope of every conformance claim:
 
-## 18. Verification Selection
+- Contract identity and version.
+- Requirement identifiers.
+- Implementation identity, version and source revision.
+- Tested configuration and representation.
+- Verification case, suite and fixture identities or revisions.
+- Verification methodology.
+- Build configuration and execution environment where relevant.
+- Results, supporting evidence and limitations.
 
-During ordinary implementation:
-
-- Execute relevant conformance cases for the changed implementation.
-- Execute implementation-specific regression tests.
-- Expand verification when shared contracts or shared machinery change.
-
-When introducing a new implementation, execute its complete
-applicable conformance suite.
-
-When changing an authoritative contract, verify all affected
-implementations and supported compatibility configurations.
-
-Do not repeatedly execute unaffected implementations merely because
-their tests share a directory.
-
-## 19. Reporting
-
-Report conformance results by implementation and contract.
+Human-readable compliance matrices should be derived from authoritative evidence rather than maintained as independent sources of truth.
 
 Example:
 
-| Implementation | Contract | Configuration | Result |
+| Requirement | TreeBook | DenseBook | HybridBook |
 |---|---|---|---|
-| TreeBook | OrderBook v1 | Default | PASS |
-| DenseBook | OrderBook v1 | Bounded | PASS |
-| HybridBook | OrderBook v1 | Default | FAIL |
+| L2.ABSOLUTE_UPDATE | PASS | PASS | FAIL |
+| L2.BEST_PRICE | PASS | PASS | PASS |
+| L2.TOP_N | PASS | UNSUPPORTED | PASS |
+| L2.ALLOCATION_FREE | NOT_VERIFIED | PASS | NOT_VERIFIED |
 
-Distinguish:
+Results are illustrative and apply only to their associated verification scope.
 
-- Passed requirements.
-- Failed requirements.
+## 13. Contract Evolution and Evidence Invalidation
+
+When contractual requirements change:
+
+1. Identify affected requirements and compatibility implications.
+2. Update authoritative verification cases.
+3. Identify affected implementations and configurations.
+4. Repeat affected verification.
+5. Report compatibility failures.
+6. Apply established versioning and compatibility policies.
+
+Do not weaken contracts to accommodate defective implementations.
+
+Preserve older contract compatibility where explicitly required.
+
+Changes to implementation revisions, dependencies, configuration, verification cases or relevant environmental assumptions require reassessment of affected evidence.
+
+Do not automatically transfer verification claims between revisions or configurations without establishing continued validity.
+
+## 14. Verification Scope and Acceptance
+
+During ordinary implementation, execute affected conformance cases and implementation-specific regression tests.
+
+- New implementation: execute its complete applicable conformance suite.
+- Contract changes: verify all affected implementations and supported compatibility configurations.
+- Shared infrastructure changes: verify affected consumers.
+- Unaffected implementations: avoid redundant verification without a concrete reason.
+
+Promotion requires satisfaction of all applicable mandatory conformance requirements under the claimed support scope.
+
+Additional declared guarantees require corresponding evidence.
+
+Performance superiority cannot compensate for contractual violations.
+
+## 15. Workshop Integration
+
+Associate verification evidence with contract requirements and registered implementation identities where supported.
+
+Conformance evidence must be suitable for subsequent compatibility resolution, implementation selection and composition validation.
+
+Component-level conformance does not independently establish pairwise compatibility or global pipeline correctness.
+
+Begin with native tests, reusable functions and established task evidence mechanisms.
+
+Do not prematurely introduce runtime test registration, dedicated databases, universal testing SDKs or automated discovery infrastructure.
+
+Concrete evidence schemas, persistence, registration integration and Builder compatibility mechanisms remain subject to separate architectural decisions.
+
+## 16. Reporting
+
+Report results by contract, implementation, configuration and requirement.
+
+Identify:
+
+- Passed and failed requirements.
 - Unsupported optional capabilities.
-- Unverified configurations.
-- Missing prerequisites.
+- Inapplicable and unverified requirements.
+- Missing prerequisites and blocked verification.
+- Verification scope and significant limitations.
 
-A conformance claim applies only to the tested contract version,
-implementation revision, and applicable verification scope.
-
-Reuse existing task reports rather than introducing a separate
-reporting system.
+Reuse existing task reports and evidence mechanisms. Do not introduce redundant reporting infrastructure.
 
 ## Core Principle
 
-Define behavioral guarantees once and verify every compatible
-implementation against them.
+Define guarantees once, verify every compatible implementation against them, and preserve requirement-level evidence with reproducible provenance.
 
-Keep shared contracts authoritative, implementation-specific tests
-independent, and testing infrastructure proportional to actual need.
+Contracts establish requirements; conformance establishes evidence; Builder determines composition compatibility.

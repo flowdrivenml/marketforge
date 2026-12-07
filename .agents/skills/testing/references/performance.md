@@ -335,7 +335,7 @@ Use tools such as Optuna selectively. Keep optimization infrastructure separate 
 
 ## 10. Performance Regression & Tooling Policy
 
-Introduce automated performance regressions only when variability is sufficiently controlled.
+Introduce automated performance regressions only when measurement variability is sufficiently controlled.
 
 Prefer deterministic resource guarantees:
 
@@ -345,24 +345,122 @@ Prefer deterministic resource guarantees:
 - Preserved algorithmic complexity.
 - Required resource release.
 
-Timing thresholds require representative hardware, stable workloads, and justified tolerances. Never introduce arbitrary nanosecond thresholds into portable unit tests.
+Timing thresholds require representative hardware, stable workloads and justified tolerances. Never introduce arbitrary nanosecond thresholds into portable unit tests.
 
 Keep expensive regression campaigns separate from ordinary correctness verification.
 
+### 10.1 Reusable Benchmark Infrastructure
+
+Reuse established measurement libraries rather than implementing benchmarking engines from scratch.
+
+Workshop owns domain-specific benchmark definitions, workloads, orchestration, results and provenance.
+
+External libraries provide reusable timing, statistical analysis, profiling, measurement aggregation and reporting mechanisms.
+
+Define benchmark workloads independently of measurement backends where practical.
+
+Prefer generic benchmark suites exercising concrete implementations through authoritative component interfaces.
+
+Do not require production components to implement benchmark-specific interfaces or depend on measurement infrastructure.
+
+### 10.2 Benchmarking Resources
+
+| Resource | Purpose | Capabilities |
+|---|---|---|
+| [Criterion.rs](https://criterion-rs.github.io/book/) | Statistical microbenchmarking | Warm-up, adaptive sampling, confidence intervals, parameterized benchmarks, throughput, regression detection, comparative reports and visualization. |
+| [Divan](https://docs.rs/divan/) | Lightweight microbenchmarking | Parameterized and generic benchmarks, statistical timing, throughput, optimization barriers and allocation profiling. |
+| [Gungraun](https://docs.rs/gungraun/) | Computational profiling | Valgrind-based instruction counts, simulated cache/branch behaviour, heap profiling, computational regression analysis and supported Linux perf integration. |
+| [Linux perf](https://perf.wiki.kernel.org/) | Native hardware and OS profiling | CPU cycles, retired instructions, hardware cache misses, branch mispredictions, context switches, CPU migrations, page faults and hardware-dependent counters. |
+| [HdrHistogram](https://docs.rs/hdrhistogram/) | Measurement distributions | Configurable precision, percentile calculations, histogram aggregation and bounded storage when configured without automatic resizing. |
+| [Metabench](https://docs.rs/metabench/) | Multi-backend integration | Criterion, Gungraun, allocation tracking, Linux perf, Intel VTune and consolidated JSON/Markdown reports. |
+
+Additional resources:
+
+| Resource | Purpose |
+|---|---|
+| `std::hint::black_box` | Best-effort compiler optimization barrier. |
+| `time.perf_counter_ns` | Python monotonic elapsed-time measurement. |
+| pyperf | Controlled Python benchmarking. |
+| Optuna | Automated parameter optimization. |
+
+### 10.3 Backend Selection
+
+| Measurement objective | Candidate resources |
+|---|---|
+| Statistical execution timing | Criterion, Divan. |
+| Statistical regression detection | Criterion. |
+| Throughput | Criterion, Divan. |
+| Allocation profiling | Divan, Metabench, Gungraun/DHAT. |
+| Instruction-level profiling | Gungraun, Linux perf. |
+| Simulated cache behaviour | Gungraun. |
+| Hardware performance counters | Linux perf. |
+| Scheduling characteristics | Linux perf. |
+| Event-level latency distributions | HdrHistogram. |
+| Tail latency | HdrHistogram. |
+| Multi-backend integration | Metabench. |
+| Consolidated reporting | Metabench. |
+
+Select backends according to measurement objectives, required guarantees, environment and measurement boundaries.
+
+Criterion and Divan have overlapping responsibilities. Avoid adopting redundant frameworks without concrete justification.
+
+### 10.4 Backend Limitations
+
+- Criterion and Divan microbenchmark results do not inherently establish individual event latency distributions.
+- Divan allocation instrumentation affects timing and may exclude allocations performed by unmanaged threads.
+- Valgrind-instrumented Gungraun execution does not represent native execution latency.
+- Linux perf counter availability, accuracy and permissions depend on hardware and operating-system configuration.
+- HdrHistogram does not acquire timestamps. Clock selection, measurement boundaries and instrumentation remain MarketForge responsibilities.
+- HdrHistogram requires explicit range, precision, resizing and out-of-range policies. Never silently clamp or discard tail observations.
+- Metabench introduces backend-specific registration, measurement-boundary and platform constraints.
+- Metabench currently integrates Criterion rather than Divan. Verify registration requirements and supported backends against the selected version before adoption.
+
+Do not compare metrics from different measurement mechanisms as equivalent without establishing compatible semantics.
+
+Evaluate instrumentation overhead and distinguish native timing, simulated computational measurements and hardware-counter observations.
+
+### 10.5 Abstraction Overhead Verification
+
+Where static specialization is intended to eliminate component abstraction costs, compare against an equivalent direct-call or handwritten implementation.
+
+Control:
+
+- Contracts and observable behaviour.
+- Input representations and workload.
+- State representation.
+- Compiler configuration and features.
+- Measurement boundaries.
+- Initialization and warm-up.
+
+Measure applicable latency, throughput, instruction counts, allocations and cache behaviour.
+
+Use compiled-code inspection where necessary to identify remaining indirection or unnecessary operations.
+
+Do not infer zero abstraction overhead from static dispatch or successful compilation alone.
+
+### 10.6 Dependency and Adoption Policy
+
 Prefer existing project tools and standard facilities.
 
-| Environment | Tool | Purpose |
-|---|---|---|
-| Rust | Criterion | Statistical microbenchmarking |
-| Rust | `std::hint::black_box` | Optimization barrier |
-| Python | `time.perf_counter_ns` | Monotonic elapsed-time measurement |
-| Python | pyperf | Controlled benchmarking |
-| Linux | `perf` | Profiling/hardware counters |
-| Python | Optuna | Parameter optimization |
+Evaluate candidate libraries against:
 
-Specialized tools are optional. Avoid redundant benchmarking frameworks and premature universal performance infrastructure.
+- Measurement coverage and correctness.
+- Runtime and instrumentation overhead.
+- Reusable workload support.
+- Backend integration complexity.
+- Machine-readable result availability.
+- Dependency and toolchain compatibility.
+- Maintenance and platform requirements.
 
-Separate benchmarking dependencies from production dependencies where supported.
+Metabench warrants investigation because it may substantially reduce backend integration, orchestration and report-normalization work.
+
+Specialized tools remain optional until concrete requirements justify adoption.
+
+Keep measurement backends replaceable where practical. Separate development and benchmarking dependencies from production execution.
+
+Do not implement universal benchmarking infrastructure before representative component experiments establish its requirements.
+
+Final library selection and concrete integration remain TBD.
 
 ## 11. Evidence & Reporting
 

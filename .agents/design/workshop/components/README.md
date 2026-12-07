@@ -1,100 +1,93 @@
-# Component Architecture
+# Workshop Components
 
-## 1. Component Model
+## Purpose
 
-A component is an independently developed, replaceable implementation of a defined semantic capability. Component boundaries represent meaningful functional responsibilities rather than arbitrary computational operations. Components encapsulate internal algorithms, state and resource management without owning pipeline orchestration.
+Workshop Components provides independently developable, replaceable and verifiable Rust implementations of semantic capabilities consumed by Lab and Live.
 
-Multiple implementations may provide the same capability with different performance characteristics, algorithms or resource requirements.
+Components encapsulate computation, state and external interaction without owning pipeline orchestration.
 
-## 2. Taxonomy
+The component ecosystem is extensible. Its inventory evolves according to concrete development, research and execution requirements rather than a predefined exhaustive catalogue.
 
-Components are classified primarily by functional responsibility:
+## Architectural Boundaries
 
-- **Connectivity:** network transport, exchange connectivity, IPC.
-- **Data processing:** parsing, normalization, aggregation, conversion.
-- **Market state:** order books, trade history, portfolio state.
-- **Analytics:** indicators, features, statistical transformations.
-- **Inference:** statistical and machine-learning models.
-- **Decision:** signals, strategies, risk management.
-- **Execution:** order generation, routing, execution management.
-- **Infrastructure:** persistence, telemetry, data distribution.
-
-Taxonomy supports discovery and validation without imposing a rigid inheritance hierarchy.
-
-## 3. Interface Model
-
-Components expose typed input/output interfaces and declare dependencies explicitly. Interfaces describe semantic capabilities independently of concrete implementations.
-
-The SDK supports generic interfaces and specialized category-specific contracts where necessary. Live resolves implementations and interfaces statically; Lab may introduce dynamic composition adapters without imposing dynamic dispatch on Live.
-
-No universal component interface should be imposed where fundamentally different execution semantics require distinct interfaces.
-
-## 4. Data Contracts
-
-Data contracts define the semantic meaning, validity, precision and compatibility of exchanged data.
-
-Existing canonical financial definitions remain in `shared`. New definitions and representations are introduced only when justified by concrete requirements. Alternative representations may coexist where performance benefits justify them, provided their semantics and conversion requirements are explicit.
-
-Components cannot independently redefine canonical financial concepts.
-
-## 5. Execution Semantics
-
-Logical component composition is independent of physical execution topology.
-
-Components declare execution requirements concerning triggering, ordering, state ownership, concurrency, blocking, freshness and backpressure. Workshop validates composition and generates compatible execution plans.
-
-Live supports statically connected synchronous execution and explicit concurrent boundaries. Same-thread direct invocation is preferred where appropriate; concurrency is an optimization or semantic requirement, not a mandatory component boundary.
-
-## 6. Lifecycle
-
-Components participate in an explicit lifecycle covering construction, initialization, readiness, execution, reset, recovery and shutdown.
-
-Lifecycle capabilities are contract-specific. Stateless transformations should not be burdened with lifecycle machinery required by network connections, stateful processors or inference workers.
-
-Pipeline-level lifecycle coordination belongs to orchestration rather than individual components.
-
-## 7. Configuration
-
-Components expose declarative, typed configuration schemas.
-
-Configuration distinguishes:
-
-- **Structural:** affects generated pipeline structure, concrete types or compilation.
-- **Operational:** affects initialization or execution without recompilation.
-- **Mutable:** explicitly supports modification during execution.
-
-Configuration must be validated and reproducible. Runtime mutability is permitted only where component contracts explicitly support it.
-
-## 8. Metadata
-
-Each component implementation exposes metadata describing its identity, version, capabilities, supported contracts, configuration schema, execution constraints, dependencies and provenance.
-
-Metadata supports Workshop discovery, compatibility validation, implementation selection and reproducible compilation. Registry and discovery machinery must remain outside the Live hot path.
-
-## 9. Conformance
-
-Component implementations must demonstrate compliance with their declared contracts before promotion into the registered component ecosystem.
-
-Conformance covers semantic correctness, numerical validity, ordering, lifecycle behavior and failure handling where applicable. Performance benchmarking is distinct from functional conformance: a faster implementation cannot compensate for semantic violations.
-
-Implementations satisfying equivalent contracts should be comparable through standardized workloads and reference fixtures.
-
-## Architectural Decisions
-
-| Decision | Direction |
+| Domain | Responsibility |
 |---|---|
-| Component granularity | Semantic capability |
-| Taxonomy | Functional, nonhierarchical |
-| Universal component trait | Avoid mandatory universal execution interface |
-| Data representation | Canonical semantics, potentially multiple representations |
-| Execution topology | Independent of logical composition |
-| Lifecycle | Capability-specific |
-| Runtime configuration | Explicitly authorized |
-| Metadata | Development/build-time by default |
-| Conformance | Mandatory before promotion |
+| `engine/shared/` | Canonical financial definitions and foundational domain infrastructure. |
+| `workshop/sdk/` | Component contracts, interfaces and development abstractions. |
+| `workshop/components/` | Concrete, independently selectable component implementations. |
+| Workshop tooling | Validation, registration, benchmarking and composition. |
+| Lab | Historical execution, research and simulation. |
+| Live | Statically specialized production execution. |
+
+## Architectural Principles
+
+- Semantic capability boundaries rather than arbitrary computational decomposition.
+- Extensible functional taxonomy.
+- Contract-driven implementation and composition.
+- Centralized canonical financial definitions.
+- Static specialization in Live.
+- Independence of logical composition and physical execution topology.
+- Explicit ownership, lifecycle, configuration and failure semantics.
+- Reusable conformance and benchmarking suites.
+- Development infrastructure isolated from production execution.
+- Reuse of existing implementations through direct integration or thin adapters.
+
+## Documentation
+
+| Document | Responsibility |
+|---|---|
+| [DESIGN.md](DESIGN.md) | Authoritative component architecture, contracts, semantics and invariants. |
+| [IMPLEMENTATION.md](IMPLEMENTATION.md) | Implementation ownership, dependency boundaries, reuse and integration strategy. |
+
+### Design Navigation
+
+Consult the relevant sections of `DESIGN.md` according to the task.
+
+| Subject | Section |
+|---|---|
+| Fundamental entities | §1 |
+| Component anatomy | §2 |
+| Architectural independence | §3 |
+| Component boundaries | §4 |
+| Composition, dependencies and identity | §6 |
+| Contract architecture | §7 |
+| Interface architecture | §8 |
+| Execution semantics | §9 |
+| Data architecture | §10 |
+| Lifecycle | §11 |
+| Configuration | §12 |
+| Metadata and identity | §13 |
+| Failure semantics | §14 |
+| Conformance | §15 |
+| Benchmarking | §16 |
+| Implementation boundaries | §17 |
+
+## Development References
+
+Mandatory repository standards remain applicable to all development.
+
+Relevant specialized methodologies are maintained under:
+
+| Reference | Responsibility |
+|---|---|
+| `.agents/skills/rust-performance/` | Rust optimization, static specialization, memory efficiency and compiled-code inspection. |
+| `.agents/skills/testing/` | Contract verification, conformance, differential testing and benchmarking. |
+| `.agents/skills/tasks/` | Task planning, execution, review and evidence management. |
+
+Paths are repository-relative. Specialized skills are activated only according to `AGENTS.md`.
+
+## Development Strategy
+
+Develop components incrementally alongside representative Live vertical slices.
+
+Reuse existing domain infrastructure, legacy Live protocol knowledge, fixtures and regression tests.
+
+Extend abstractions through concrete implementation requirements. Validate substitutability through alternative implementations where justified.
 
 ## Implementation Status
 
-This document establishes the high-level component architecture rather than concrete implementation specifications.
+Component architectural design is established.
 
-Concrete Rust interfaces, data representations, registry schemas, lifecycle mechanisms and code-generation mechanisms remain subject to subsequent design and implementation specifications.
+Concrete SDK interfaces, component inventory, configuration schemas, crate boundaries and tooling integration remain subject to subsequent implementation specifications.
+
+Architectural documentation does not independently authorize implementation.
