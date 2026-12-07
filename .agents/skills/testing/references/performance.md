@@ -1,1001 +1,399 @@
 # Performance Testing & Benchmarking
 
-## 1. Purpose
+## 1. Execution Policy
 
-Establish computational efficiency, latency, throughput, resource
-consumption, and performance stability through controlled measurements.
+Establish computational efficiency, latency, throughput, resource consumption, and performance stability through reproducible, representative, controlled measurements.
 
-Distinguish measured improvements from theoretical expectations,
-implementation correctness, and environmental variation.
+Define the engineering objective, primary metric, secondary metrics, and measurement scope before execution. Select the smallest investigation capable of answering the performance question.
 
-Performance verification must be reproducible, representative,
-and proportional to the optimization objective.
+Establish correctness before comparing performance:
 
-## 2. Performance Testing Categories
+~~~text
+Authoritative contract → Reference implementation
+    → Candidate implementation → Conformance
+    → Differential verification → Performance comparison
+~~~
 
-| Category | Responsibility |
+Optimizations must preserve required financial semantics and behavioral guarantees. Configurations disabling validation, recovery, telemetry, or other functionality constitute distinct operational profiles, not equivalent implementations.
+
+Distinguish measured improvements, theoretical expectations, correctness, and environmental variation.
+
+### Verification Depth
+
+| Scope | Application |
+|---|---|
+| Focused | Targeted measurement or allocation check |
+| Standard | Relevant correctness and bounded performance checks |
+| Full | Broad applicable portable verification |
+| Extended | Explicit benchmarking, profiling, load, stress, soak, or optimization campaigns |
+
+Full portable verification does not authorize extended performance workloads. Establish appropriate execution and resource budgets.
+
+## 2. Benchmark Selection
+
+| Category | Measurement objective |
 |---|---|
 | Microbenchmark | Individual operation or algorithm |
-| Component benchmark | Complete component execution |
-| Pipeline benchmark | Integrated processing path |
-| Throughput test | Processing capacity |
-| Latency test | Time between defined execution boundaries |
-| Allocation test | Memory allocation behavior |
-| Load test | Behavior under representative demand |
-| Stress test | Behavior beyond expected capacity |
-| Burst test | Response to concentrated observation arrivals |
-| Soak test | Stability during sustained operation |
-| Profiling | Identification of computational bottlenecks |
-| Scalability test | Behavior as workload or resources increase |
+| Component | Complete component execution |
+| Pipeline | Integrated processing path |
+| Throughput | Completed processing capacity |
+| Latency | Duration between defined boundaries |
+| Allocation | Dynamic memory behavior |
+| Load | Representative demand |
+| Stress | Saturation and overload behavior |
+| Burst | Concentrated arrivals and recovery |
+| Soak | Sustained operational stability |
+| Scalability | Response to increasing workload/resources |
+| Profiling | Computational bottlenecks |
 
-Select the smallest measurement scope capable of answering
-the performance question.
+Do not require every category for every component.
 
-Do not require every benchmark category for every component.
+### Microbenchmarks
 
-## 3. Correctness Before Performance
+Isolate operations such as parsing, tick indexing, order-book insertion/removal, best-price lookup, rolling statistics, event comparisons, serialization, buffer manipulation, and specialized decoding.
 
-Establish applicable behavioral correctness before comparing
-implementation performance.
+Prepare fixtures outside the measured region unless fixture construction is the objective. Prevent compiler elimination using appropriate optimization barriers.
 
-~~~text
-Authoritative contract
-          |
-Reference implementation
-          |
-Candidate implementation
-          |
-Conformance verification
-          |
-Differential verification
-          |
-Performance comparison
-~~~
+Distinguish individual operation latency from average cost derived through batching. Batched timings do not establish individual latency distributions.
 
-Do not claim an optimization is successful when it changes
-required financial semantics or violates behavioral guarantees.
+### Component Benchmarks
 
-Disabling validation, recovery, telemetry, or other functionality
-may improve performance while weakening guarantees.
+Exercise actual production interfaces with representative inputs, message sizes, configurations, state transitions, operating conditions, and relevant boundary cases.
 
-Compare such configurations explicitly as different operational
-profiles rather than equivalent implementations.
+Do not restrict measurements to unrepresentatively inexpensive inputs. Separate initialization from steady-state execution.
 
-## 4. Measurement Objectives
+### Pipeline Benchmarks
 
-Define the performance question before constructing a benchmark.
+Compare applicable synchronous calls, static single-threaded pipelines, worker groups, bounded asynchronous boundaries, dedicated inference workers, and batch configurations.
 
-Examples:
+Require equivalent logical workloads and declared contracts. Measure end-to-end latency and throughput; add stage measurements when informative.
 
-- Does byte-oriented parsing reduce message decoding latency?
-- Does dense order-book storage improve update throughput?
-- Does preallocation eliminate steady-state heap allocations?
-- Does incremental variance reduce per-observation cost?
-- Does a single-threaded pipeline reduce tail latency?
-- Does parallel normalization improve throughput?
-- Does a different Tokio configuration reduce scheduling delays?
+Do not introduce permanent production instrumentation solely for benchmarking.
 
-Identify the primary metric and relevant secondary metrics.
+## 3. Measurement Boundaries & Metrics
 
-Avoid collecting extensive measurements without a defined
-engineering objective.
+Define explicit start/end boundaries for every measurement.
 
-## 5. Measurement Boundaries
-
-Every measurement must identify its starting and ending boundary.
-
-Illustrative Live pipeline:
+Representative Live pipeline:
 
 ~~~text
-Local network reception
-          |
-          v
-TLS / WebSocket processing
-          |
-          v
-Native message available
-          |
-          v
-Parser
-          |
-          v
-Canonical observation
-          |
-          v
-Order book
-          |
-          v
-Financial features
-          |
-          v
-Strategy
-          |
-          v
-Decision available
+Local reception → TLS/WebSocket → Native message
+    → Parsing → Canonical observation → Order book
+    → Features → Strategy → Decision
 ~~~
 
-Possible measurements include:
+Applicable boundaries include individual stages, queue insertion-to-consumption, complete local receive-to-decision, and historical input-to-committed-publication.
 
-- Native message to canonical observation.
-- Canonical observation to reconstructed state.
-- Order-book update to feature output.
-- Feature observation to inference result.
-- Complete local receive-to-decision processing.
-- Queue insertion to downstream processing.
-- Historical input to committed publication.
+Declare inclusion/exclusion of initialization, allocation, serialization, validation, logging, and I/O. Never compare different boundaries as equivalent measurements.
 
-Do not compare measurements representing different boundaries
-as though they were equivalent.
-
-Explicitly identify whether measurements include initialization,
-allocation, serialization, validation, logging, or I/O.
-
-## 6. Performance Metrics
-
-| Metric | Meaning |
+| Metric | Measurement |
 |---|---|
-| Latency | Time required for a defined operation |
-| Throughput | Completed observations or operations per unit time |
-| CPU utilization | Processor resources consumed |
-| CPU time | Processor execution time |
-| Allocation count | Number of dynamic allocations |
-| Allocated bytes | Total requested allocation volume |
-| Peak memory | Maximum observed memory consumption |
-| Queue occupancy | Pending workload at an execution boundary |
-| Dropped observations | Observations not processed under the declared policy |
-| Jitter | Variation in timing behavior |
+| Latency | Elapsed duration |
+| Throughput | Completed work per unit time |
+| CPU utilization/time | Processor consumption |
+| Allocation count/bytes | Dynamic allocation behavior |
+| Peak memory | Maximum observed consumption |
+| Queue occupancy | Pending workload |
+| Dropped observations | Unprocessed observations under declared policy |
+| Jitter | Timing variability |
 
-Select metrics according to the benchmark objective.
+Distinguish message, trade, logical-event, order-book-update, feature-observation, row, and byte throughput. Native exchange messages may contain multiple logical events.
 
-Distinguish message throughput, event throughput, row throughput,
-and byte throughput.
+### Latency
 
-A native exchange message may contain multiple logical events.
+Report applicable minimum, p50, p90, p95, p99, p99.9, maximum, and sample count.
 
-## 7. Latency Distributions
+Select percentiles according to operational requirements and statistical support. Small samples cannot establish reliable extreme-tail behavior; 1,000 observations provide limited evidence for p99.9.
 
-Do not rely exclusively on average latency.
+Avoid unsupported percentile precision and exclusive reliance on averages. Tail latency is particularly relevant to downstream market-state freshness.
 
-Report applicable:
-
-- Minimum.
-- Median (`p50`).
-- `p90`.
-- `p95`.
-- `p99`.
-- `p99.9`.
-- Maximum.
-- Sample count.
-
-Select percentiles appropriate to the available observations
-and required operational guarantees.
-
-A small sample cannot establish reliable extreme-tail behavior.
-
-For example, a thousand observations provide very limited
-evidence about the 99.9th percentile.
-
-Do not present unsupported percentile precision.
-
-Tail latency is particularly important for time-sensitive
-market-data processing, where occasional slow observations
-may affect downstream state freshness.
-
-## 8. Throughput Measurement
-
-Measure completed work over an explicitly defined interval.
+### Throughput
 
 ~~~text
 throughput = completed_operations / elapsed_seconds
 ~~~
 
-Report the unit of completed work.
+Declare completed-work units and measurement interval. Distinguish offered demand from completed throughput. Account for queue growth, rejection, and data loss.
 
-Examples:
+### Latency–Throughput Interaction
 
-- Messages per second.
-- Trades per second.
-- Logical events per second.
-- Order-book updates per second.
-- Feature observations per second.
-- Rows per second.
-- MiB per second.
+Throughput maximization and latency minimization are distinct objectives. Batching may improve throughput while increasing individual observation latency.
 
-Distinguish offered workload from successfully completed workload.
+Measure both when affected, including unloaded latency, representative-load latency, near-capacity tails, queueing delay, and burst behavior.
 
-A system receiving one million observations per second but
-processing only half of them does not have a throughput of
-one million completed observations per second.
+## 4. Workloads & Arrival Models
 
-Include relevant queue growth, rejection, and data-loss accounting.
+Select workloads according to the measurement objective.
 
-## 9. Latency & Throughput Relationship
-
-Maximum throughput and minimum latency are different objectives.
-
-A configuration may improve throughput through batching
-while increasing individual observation latency.
-
-Measure both when the optimization may affect their relationship.
-
-For Live components, establish applicable:
-
-- Unloaded processing latency.
-- Latency under representative load.
-- Tail latency near capacity.
-- Queueing delay.
-- Behavior during bursts.
-
-Do not claim that a throughput improvement independently
-establishes lower latency.
-
-## 10. Microbenchmarks
-
-Use microbenchmarks to isolate individual computational
-operations.
-
-Suitable candidates include:
-
-- Decimal parsing.
-- Tick-to-index conversion.
-- Order-book insertion.
-- Level removal.
-- Best-price lookup.
-- Rolling statistic updates.
-- Event-key comparison.
-- Buffer manipulation.
-- Serialization.
-- Specialized message decoding.
-
-Prepare fixtures outside the measured region unless fixture
-construction is part of the intended operation.
-
-Prevent the compiler from eliminating the measured work.
-
-Use existing benchmarking facilities and optimization barriers
-where appropriate.
-
-Distinguish per-operation timing from batched measurements
-of average operation cost.
-
-A batched measurement does not independently establish
-the distribution of individual operation latencies.
-
-## 11. Component Benchmarks
-
-Measure complete component execution through its actual
-production interface.
-
-Illustrative example:
-
-~~~text
-Native message
-      |
-      v
-Parser component
-      |
-      v
-Canonical observation
-~~~
-
-Include representative:
-
-- Valid inputs.
-- Message sizes.
-- Supported configurations.
-- State transitions.
-- Ordinary operating conditions.
-- Relevant boundary conditions.
-
-Do not benchmark only the easiest input if it is
-unrepresentative of normal component operation.
-
-Distinguish cold initialization from steady-state processing.
-
-## 12. Pipeline Benchmarks
-
-Measure integrated execution through representative
-component configurations.
-
-Compare applicable execution strategies:
-
-- Direct synchronous calls.
-- Single-threaded static pipelines.
-- Statically connected worker groups.
-- Bounded asynchronous boundaries.
-- Dedicated inference workers.
-- Different supported batch sizes.
-
-Verify that compared configurations process equivalent
-logical workloads and satisfy their declared contracts.
-
-Measure complete processing latency and throughput.
-
-When useful, additionally measure selected stage boundaries.
-
-Do not introduce permanent production instrumentation solely
-to obtain benchmark measurements.
-
-## 13. Benchmark Workloads
-
-Select workloads according to the performance objective.
-
-| Workload | Purpose |
+| Workload | Application |
 |---|---|
 | Small synthetic | Isolated operation cost |
 | Representative synthetic | Controlled computational characteristics |
-| Captured messages | Realistic native message complexity |
+| Captured messages | Realistic native-message complexity |
 | Recorded replay | Representative market-data processing |
-| Generated extreme | Numerical or structural worst cases |
+| Generated extreme | Numerical/structural worst cases |
 | Sustained workload | Long-running resource and timing behavior |
 
-Record relevant workload characteristics:
+Record applicable observation count, message sizes, streams, instruments, order-book depth, update distribution, numerical representation, state size, arrival pattern, and invalid-input proportion.
 
-- Observation count.
-- Message sizes.
-- Number of streams.
-- Number of instruments.
-- Order-book depth.
-- Update distribution.
-- Input numerical representation.
-- State size.
-- Arrival pattern.
-- Invalid-input proportion, where applicable.
+Disclose material workload differences between comparisons.
 
-Do not compare implementations using materially different
-workloads without identifying the difference.
+### Arrival Models
 
-## 14. Workload Arrival Models
+| Model | Semantics | Application |
+|---|---|---|
+| Closed-loop | Generate work following completion | Isolated operations, sequential execution, processing capacity |
+| Open-loop | Generate work according to independent arrival schedule | Market-data arrivals, queueing, bursts, sustained load, overload |
 
-Distinguish open-loop and closed-loop workload generation.
+Closed-loop workloads may underrepresent delays because arrivals cease while processing stalls.
 
-### Closed-Loop
+Account for coordinated omission when measuring independently arriving workloads. Record scheduled arrivals, actual injection times, and completion times where applicable.
 
-Generate new work in response to completed work.
+Report injection delays and missed observations rather than silently excluding them.
 
-Useful for:
+### Initialization & Warm-Up
 
-- Isolated operation benchmarking.
-- Maximum processing capacity.
-- Controlled sequential execution.
+Separate cold initialization from steady-state execution.
 
-### Open-Loop
+Applicable initialization costs include allocation, runtime initialization, component construction, historical bootstrap, cache population, connection establishment, TLS handshake, and model loading.
 
-Generate observations according to an independent arrival
-schedule.
+Declare warm-up policy and measured interval. Do not discard unfavorable observations retrospectively as warm-up. Measure cold-start behavior separately when operationally relevant.
 
-Useful for:
+## 5. Experimental Control & Comparative Methodology
 
-- Representative market-data arrivals.
-- Queueing behavior.
-- Burst response.
-- Latency under sustained load.
-- Capacity and overload investigation.
+Establish a baseline before claiming improvements.
 
-Closed-loop workloads may underrepresent delays because
-new work stops arriving while the system is slow.
+Record baseline/candidate revisions, correctness status, workload identity, component parameters, measurement boundaries, build configuration, hardware, and execution environment.
 
-Account for coordinated omission when measuring latency
-under independently arriving workloads.
+Use repeated comparable measurements. Interleave baseline and candidate runs when environmental variation may materially affect results.
 
-Record scheduled arrival times, actual injection times,
-and completion times where applicable.
-
-Report delays or missed observations rather than silently
-excluding them from latency results.
-
-## 15. Warm-Up & Initialization
-
-Distinguish initialization performance from steady-state
-performance.
-
-Potential initialization costs include:
-
-- Memory allocation.
-- Runtime initialization.
-- Component construction.
-- Historical bootstrap.
-- Cache population.
-- Connection establishment.
-- TLS handshake.
-- Model loading.
-
-Use an appropriate warm-up phase before steady-state
-measurements when necessary.
-
-Do not discard unfavorable observations merely by
-classifying them as warm-up.
-
-Record the warm-up policy and measured execution interval.
-
-Cold-start behavior should be measured separately when
-it is operationally relevant.
-
-## 16. Baseline & Candidate Comparison
-
-Establish a baseline before claiming an improvement.
-
-Record:
-
-- Baseline implementation revision.
-- Candidate implementation revision.
-- Build configuration.
-- Workload identity.
-- Hardware and execution environment.
-- Component parameters.
-- Measurement boundaries.
-- Verification status.
-
-Prefer repeated comparable measurements.
-
-Interleave baseline and candidate measurements when
-environmental variation may materially affect results.
-
-For latency:
+### Comparative Metrics
 
 ~~~text
-latency_reduction = (baseline - candidate) / baseline
-~~~
-
-For throughput:
-
-~~~text
+latency_reduction   = (baseline - candidate) / baseline
 throughput_increase = (candidate - baseline) / baseline
+speedup             = baseline_duration / candidate_duration
 ~~~
 
-For speedup of equivalent work:
+Report ratios and percentages accurately. A 2× speedup corresponds to a 50% execution-time reduction for equivalent work.
+
+Do not calculate relative improvement against zero or unavailable baselines.
+
+### Environment
+
+Control or record applicable:
+
+- CPU model, architecture, core count, affinity, frequency behavior.
+- Power configuration, thermal conditions, OS, background workloads.
+- Available memory, NUMA placement, storage, network conditions.
+
+Increase environmental control when expected differences are small. Do not require exhaustive metadata for trivial benchmarks.
+
+Host tuning, system-wide configuration, CPU governors, scheduling priorities, and resource-limit modifications require authorized scope.
+
+### Build Configuration
+
+Benchmark intended production configurations. Record applicable compiler version, optimization level, target architecture/CPU features, LTO, codegen units, feature flags, PGO, debug assertions, telemetry, and dependency versions.
+
+Do not compare optimized candidates with unoptimized baselines unless this difference is intentional and explicitly investigated.
+
+Debug measurements are not production performance evidence. Preserve build reproducibility.
+
+### Instrumentation & Clocks
+
+Account for measurement-induced overhead: clock reads, logging, histogram updates, allocation tracking, profiling, state extraction, synchronization, serialization, and hardware counters.
+
+Keep instrumentation outside measured boundaries where practical. Measure or estimate overhead when material, particularly for very small operations.
+
+Compare instrumented/non-instrumented configurations separately when necessary. Prefer compile-time instrumentation selection; avoid unconditional hot-path telemetry.
+
+Use appropriate monotonic clocks for elapsed durations. Distinguish wall-clock timestamps, monotonic durations, CPU time, and hardware cycles.
+
+Never derive elapsed processing time from unrelated or unsynchronized clocks. Account for clock resolution, read overhead, thread migration, processor behavior, and architecture-specific cycle interpretation.
+
+Report measurement mechanisms when relevant.
+
+## 6. Allocation & Resource Verification
+
+Measure applicable allocations per observation, reallocations, allocated bytes, deallocations, peak live allocations, buffer-capacity growth, and steady-state allocation behavior.
+
+Separate initialization allocations from ordinary execution. Require allocation-free steady-state operation only when explicitly declared by the component contract.
+
+Isolate allocator measurements from unrelated threads and test activity. Measure allocation behavior separately when instrumentation distorts timing.
+
+Investigate applicable:
+
+- Peak resident memory, live allocated memory, reserved capacity.
+- Buffer/queue capacities and retained state.
+- File descriptors, worker threads, asynchronous tasks.
+- Temporary storage and resource release.
+
+Allocation volume, live allocations, reserved capacity, and RSS represent distinct properties. Increasing RSS alone does not establish a memory leak.
+
+Verify resource growth against workload size and declared operating bounds.
+
+## 7. Load, Stress, Burst, Soak & Scalability
+
+### Load
+
+Exercise representative arrival rates, instruments, streams, subscriptions, state sizes, and concurrent workloads.
+
+Verify completed throughput, latency distributions, queue occupancy, CPU/memory consumption, data completeness, and error behavior against operating requirements.
+
+### Stress
+
+Investigate saturation, bounded queues, resource limits, overload policies, and recovery after demand decreases.
+
+Successful overload handling does not necessarily require processing every observation under unlimited demand.
+
+Do not introduce unbounded buffering to improve measured acceptance rates. Stressing real external services requires explicit authorization and resource budgets.
+
+### Burst
+
+Generate controlled concentrated arrivals:
 
 ~~~text
-speedup = baseline_duration / candidate_duration
+Ordinary load → High-intensity burst → Ordinary load
+    → Verify queue, state-freshness, and latency recovery
 ~~~
 
-Report ratios and percentages accurately.
+Measure temporary queue accumulation, tail latency, processing delays, backpressure, and recovery.
 
-A twofold speedup corresponds to a 50% reduction in
-execution time for equivalent work.
+Report burst magnitude, duration, and recovery behavior. Average throughput may conceal transient delays.
 
-Do not calculate relative improvement against a zero
-or unavailable baseline.
+### Soak
 
-## 17. Execution Environment
+Investigate sustained memory growth, resource leakage, numerical drift, state accumulation, connection stability, throughput, latency degradation, and repeated recovery.
 
-Control or record relevant environmental factors.
+Declare duration and resource budget. Collect relevant periodic measurements instead of unnecessary per-observation diagnostics.
 
-Potential factors include:
+Prolonged soak tests are not ordinary development verification.
 
-- Processor model.
-- CPU architecture.
-- Core count.
-- CPU affinity.
-- CPU frequency behavior.
-- Power configuration.
-- Thermal conditions.
-- Operating system.
-- Background workloads.
-- Available memory.
-- NUMA placement.
-- Storage configuration.
-- Network conditions.
+### Scalability
 
-Do not require every environmental property for every
-ordinary benchmark.
+Vary applicable worker count, instruments, streams, order-book depth, dataset size, feature count, queue capacity, and component state size.
 
-Increase environmental control when expected performance
-differences are small.
-
-Do not silently change system-wide configuration, CPU
-governors, scheduling priorities, or resource limits.
-
-Host tuning requires an appropriate authorized scope.
-
-## 18. Build Configuration
-
-Benchmark the intended production build configuration.
-
-Record applicable:
-
-- Compiler version.
-- Optimization level.
-- Target architecture.
-- Target CPU features.
-- Link-time optimization.
-- Code generation units.
-- Feature flags.
-- Profile-guided optimization.
-- Debug assertions.
-- Telemetry configuration.
-- Dependency versions.
-
-Do not compare an optimized candidate against an
-unoptimized baseline unless that difference is intentional
-and explicitly part of the investigation.
-
-Debug-build measurements must not be presented as
-production performance evidence.
-
-Keep benchmark builds reproducible.
-
-## 19. Measurement Instrumentation
-
-Measurement itself may affect performance.
-
-Potential overhead includes:
-
-- Clock reads.
-- Logging.
-- Histogram updates.
-- Allocation tracking.
-- Profiling.
-- State extraction.
-- Synchronization.
-- Diagnostic serialization.
-- Performance counters.
-
-Keep instrumentation outside the measured boundary
-where practical.
-
-For extremely small operations, measure or estimate
-instrumentation overhead when it is material.
-
-Compare instrumented and non-instrumented configurations
-separately where necessary.
-
-Use compile-time instrumentation selection when supported
-by the architecture.
-
-Do not introduce unconditional telemetry into production
-hot paths merely to support benchmarks.
-
-## 20. Time Measurement
-
-Use appropriate monotonic clocks for elapsed durations.
-
-Distinguish:
-
-- Wall-clock timestamps.
-- Monotonic elapsed time.
-- CPU execution time.
-- Hardware cycle measurements.
-
-Do not derive elapsed processing time from unrelated
-or unsynchronized clocks.
-
-Hardware cycle measurements require appropriate
-architecture-specific interpretation.
-
-Account for applicable clock resolution, measurement
-overhead, thread migration, and processor behavior.
-
-Report the measurement mechanism when relevant to
-the interpretation of results.
-
-## 21. Allocation Testing
-
-Verify allocation behavior when memory management is
-part of the performance objective.
-
-Relevant measurements include:
-
-- Allocations per observation.
-- Reallocations.
-- Allocated bytes.
-- Deallocations.
-- Peak live allocations.
-- Buffer-capacity growth.
-- Steady-state allocation behavior.
-
-Distinguish initialization allocations from allocations
-during ordinary execution.
-
-Illustrative guarantee:
+For equivalent parallel work:
 
 ~~~text
-Initialize component
-Allocate required buffers
-Complete warm-up
-Process representative observations
-
-Expected:
-    No heap allocations within the declared steady-state boundary
-~~~
-
-Apply this requirement only to components explicitly
-claiming allocation-free operation.
-
-Do not impose allocation-free requirements universally.
-
-Use isolated measurements when allocator counters
-could include unrelated threads or test activity.
-
-Allocation instrumentation may distort timing measurements.
-Measure allocation behavior separately when necessary.
-
-## 22. Memory & Resource Verification
-
-Investigate relevant resource behavior:
-
-- Peak resident memory.
-- Live allocated memory.
-- Buffer capacities.
-- Queue capacities.
-- File descriptor usage.
-- Worker-thread count.
-- Async task count.
-- Temporary storage.
-- Retained state.
-
-Distinguish allocation volume, live allocations, reserved
-capacity, and process resident memory.
-
-They represent different resource properties.
-
-Increasing resident memory does not independently prove
-a memory leak.
-
-Verify resource growth against workload size and
-declared operating bounds.
-
-## 23. Load Testing
-
-Measure behavior under representative expected demand.
-
-Select applicable:
-
-- Observation arrival rate.
-- Number of instruments.
-- Number of streams.
-- Subscription count.
-- Component state size.
-- Concurrent workloads.
-
-Verify:
-
-- Completed throughput.
-- Latency distribution.
-- Queue occupancy.
-- CPU consumption.
-- Memory consumption.
-- Data completeness.
-- Error behavior.
-
-Use load testing to identify whether the implementation
-satisfies its intended operating requirements.
-
-## 24. Stress Testing
-
-Investigate behavior beyond expected operating capacity.
-
-Potential objectives include:
-
-- Identify processing saturation.
-- Verify bounded queues.
-- Verify resource limits.
-- Observe overload behavior.
-- Verify recovery after demand decreases.
-
-The objective is not necessarily to process every
-observation successfully under unlimited demand.
-
-Verify that overload follows the declared policy.
-
-Do not introduce unbounded buffering merely to obtain
-higher measured acceptance rates.
-
-Do not stress real external services without explicit
-authorization and an appropriate resource budget.
-
-## 25. Burst Testing
-
-Market-data observations may arrive in concentrated bursts.
-
-Use controlled arrival patterns to investigate:
-
-- Temporary queue accumulation.
-- Tail latency.
-- Processing delays.
-- Backpressure.
-- State freshness.
-- Recovery after bursts.
-
-Illustrative workload:
-
-~~~text
-Ordinary load
-     |
-Short high-intensity burst
-     |
-Return to ordinary load
-     |
-Verify queue and latency recovery
-~~~
-
-Report burst magnitude, duration, and recovery behavior.
-
-Average throughput alone may conceal significant
-short-duration processing delays.
-
-## 26. Soak Testing
-
-Use sustained execution to investigate long-running behavior.
-
-Potential objectives include:
-
-- Memory growth.
-- Resource leakage.
-- Numerical drift.
-- State accumulation.
-- Connection stability.
-- Long-running throughput.
-- Latency degradation.
-- Repeated recovery behavior.
-
-Establish an explicit execution duration and resource budget.
-
-Collect relevant measurements periodically rather than
-retaining unnecessary per-observation diagnostics.
-
-Do not make prolonged soak tests part of ordinary
-development verification.
-
-## 27. Scalability Testing
-
-Measure behavior as workload size or computational resources
-increase.
-
-Potential dimensions include:
-
-- Worker count.
-- Instrument count.
-- Stream count.
-- Order-book depth.
-- Dataset size.
-- Feature count.
-- Queue capacity.
-- Component state size.
-
-For parallel processing of equivalent work:
-
-~~~text
-speedup(n) = duration(1) / duration(n)
-
+speedup(n)             = duration(1) / duration(n)
 parallel_efficiency(n) = speedup(n) / n
 ~~~
 
-Where `n` is the comparable number of workers.
+Here, `n` denotes comparable worker count.
 
-Distinguish computational scaling from improvements caused
-by different workloads, caching, or reduced verification.
+Distinguish computational scaling from workload changes, caching, or reduced verification. Report saturation and diminishing returns.
 
-Report where additional resources cease producing
-meaningful improvements.
+## 8. Profiling & Statistical Interpretation
 
-## 28. Profiling
+Profile actual bottlenecks before introducing substantial optimization complexity.
 
-Use profiling to identify actual bottlenecks before
-introducing substantial optimization complexity.
+Investigate CPU hotspots, allocations, cache/branch behavior, synchronization, lock contention, scheduling, system calls, filesystem access, and network processing.
 
-Applicable investigation categories include:
-
-- CPU execution hotspots.
-- Memory allocation.
-- Cache behavior.
-- Branch behavior.
-- Synchronization.
-- Lock contention.
-- Thread scheduling.
-- System calls.
-- Filesystem access.
-- Network processing.
-
-Potential tools include:
-
-| Tool | Purpose |
+| Tool/Technique | Application |
 |---|---|
 | Linux `perf` | CPU profiling and hardware counters |
-| Flamegraphs | Aggregated execution-stack visualization |
-| Heap profilers | Allocation and memory investigation |
-| Runtime tracing | Scheduling and asynchronous behavior |
-| Compiler-generated assembly | Inspection of critical compiled code |
+| Flamegraphs | Aggregated execution stacks |
+| Heap profilers | Allocation/memory behavior |
+| Runtime tracing | Scheduling and asynchronous execution |
+| Compiler-generated assembly | Critical compiled instructions |
 
-Use existing tools where sufficient.
+Inspect available tools and permissions. Do not install system-wide profiling infrastructure or modify host security settings without authorization.
 
-Inspect tool availability and applicable permissions.
+Profiling identifies likely bottlenecks; it does not independently establish performance improvements.
 
-Do not install system-wide profiling infrastructure or
-modify host security settings without authorization.
+### Statistical Interpretation
 
-Profiling results identify likely bottlenecks.
-They do not independently establish performance improvements.
+Use appropriate repeated measurements, sample counts, distributions, variability measures, confidence intervals, and paired comparisons.
 
-## 29. Statistical Interpretation
+Do not assume statistical independence between observations. Avoid strong conclusions from differences within ordinary measurement variability.
 
-Performance measurements contain variation.
+Do not discard outliers without documented justification: latency outliers may represent precisely the behavior under investigation.
 
-Use appropriate:
+Distinguish measured improvements from inconclusive comparisons.
 
-- Repeated measurements.
-- Sample counts.
-- Distribution summaries.
-- Measures of variability.
-- Confidence intervals where justified.
-- Paired comparisons where applicable.
+## 9. Automated Parameter Optimization
 
-Do not assume that every recorded observation is statistically
-independent.
+Use automated search only when parameter dimensionality and interaction justify it.
 
-Avoid drawing strong conclusions from small differences
-within ordinary measurement variability.
-
-Do not discard outliers without a documented reason.
-
-For latency-sensitive systems, outliers may represent
-precisely the behavior under investigation.
-
-Distinguish measured improvement from an inconclusive
-comparison.
-
-## 30. Automated Parameter Optimization
-
-Automated parameter search may be useful when several
-configurations interact.
-
-Potential dimensions include:
-
-- Runtime configuration.
-- Worker counts.
-- Batch sizes.
-- Queue capacities.
-- Buffer capacities.
-- Socket settings.
-- Component parameters.
+Potential dimensions: runtime configuration, worker counts, batch sizes, queue/buffer capacities, socket settings, and component parameters.
 
 Before optimization:
 
 1. Define the allowed search space.
 2. Establish correctness constraints.
-3. Define primary and secondary performance objectives.
+3. Define primary/secondary performance objectives.
 4. Establish representative workloads.
-5. Define trial and resource budgets.
+5. Define trial/resource budgets.
 6. Establish a baseline configuration.
 
-Exclude invalid or unsupported configurations.
+Exclude invalid and unsupported configurations.
 
-Validate selected configurations using independent
-representative workloads or repeated measurements.
+Validate selected configurations using independent representative workloads or repeated measurements. Do not select solely on the best isolated trial.
 
-Do not select a configuration solely because it produced
-the best isolated trial.
+Use tools such as Optuna selectively. Keep optimization infrastructure separate from ordinary component testing.
 
-Use tools such as Optuna only when the size and interaction
-of the search space justify automated optimization.
+## 10. Performance Regression & Tooling Policy
 
-Keep parameter-optimization infrastructure separate from
-ordinary component testing.
+Introduce automated performance regressions only when variability is sufficiently controlled.
 
-## 31. Performance Regression Testing
+Prefer deterministic resource guarantees:
 
-Introduce automated performance regression checks only
-when measurement variability is sufficiently controlled.
-
-Prefer deterministic resource guarantees where applicable.
-
-Examples:
-
-- No unexpected heap allocations after initialization.
+- No unexpected steady-state allocations.
 - Bounded queue occupancy.
 - No unnecessary buffer-capacity growth.
 - Preserved algorithmic complexity.
 - Required resource release.
 
-Timing-based regression thresholds require representative
-hardware, stable workloads, and justified tolerances.
+Timing thresholds require representative hardware, stable workloads, and justified tolerances. Never introduce arbitrary nanosecond thresholds into portable unit tests.
 
-Do not introduce arbitrary nanosecond thresholds into
-ordinary portable unit tests.
+Keep expensive regression campaigns separate from ordinary correctness verification.
 
-Keep expensive performance regression campaigns separate
-from ordinary correctness verification.
-
-## 32. Dependency & Infrastructure Policy
-
-Prefer existing project benchmarking tools and standard
-language facilities.
-
-Potential specialized tools include:
+Prefer existing project tools and standard facilities.
 
 | Environment | Tool | Purpose |
 |---|---|---|
 | Rust | Criterion | Statistical microbenchmarking |
 | Rust | `std::hint::black_box` | Optimization barrier |
-| Python | `time.perf_counter_ns` | Elapsed-time measurements |
-| Python | pyperf | Controlled Python benchmarking |
-| Linux | `perf` | Profiling and hardware counters |
-| Python | Optuna | Automated parameter optimization |
+| Python | `time.perf_counter_ns` | Monotonic elapsed-time measurement |
+| Python | pyperf | Controlled benchmarking |
+| Linux | `perf` | Profiling/hardware counters |
+| Python | Optuna | Parameter optimization |
 
-These tools are optional.
+Specialized tools are optional. Avoid redundant benchmarking frameworks and premature universal performance infrastructure.
 
-Do not introduce multiple benchmarking frameworks providing
-equivalent functionality without justification.
+Separate benchmarking dependencies from production dependencies where supported.
 
-Keep benchmarking dependencies separate from production
-dependencies where supported.
+## 11. Evidence & Reporting
 
-Do not build a universal performance-testing platform
-before actual repeated requirements justify it.
+Retain sufficient evidence to reproduce material performance claims.
 
-## 33. Benchmark Evidence
+Report applicable:
 
-Retain sufficient evidence to reproduce important
-performance comparisons.
+- Objective and baseline/candidate revisions.
+- Measurement boundaries and workload characteristics.
+- Component parameters and correctness verification.
+- Build configuration and execution environment.
+- Measurement mechanism, warm-up policy, sample counts.
+- Latency distributions, throughput, and resource measurements.
+- Comparative improvements/regressions and statistical uncertainty.
+- Reduced guarantees, missing prerequisites, and limitations.
 
-Depending on the investigation, preserve:
-
-- Benchmark configuration.
-- Baseline and candidate revisions.
-- Workload identity.
-- Environment metadata.
-- Raw measurements.
-- Aggregated results.
-- Profiling output.
-- Correctness verification.
-- Measurement limitations.
-
-Use existing task evidence directories and result reports.
-
-Do not permanently retain every successful benchmark
-or generate extensive reports for trivial investigations.
-
-Preserve detailed evidence when a performance claim
-depends on it.
-
-## 34. Verification Depth
-
-| Scope | Appropriate Verification |
-|---|---|
-| Focused | Small targeted measurement or allocation check |
-| Standard | Relevant correctness and bounded performance checks |
-| Full | Broad applicable portable verification |
-| Extended | Explicit benchmarks, profiling, load, stress, soak, or optimization campaigns |
-
-Full portable verification does not independently authorize
-extended performance workloads.
-
-Select performance investigation depth according to the
-optimization objective and expected execution cost.
-
-## 35. Reporting
-
-Report the relevant:
-
-- Performance objective.
-- Baseline and candidate implementations.
-- Measurement boundaries.
-- Workload characteristics.
-- Build configuration.
-- Execution environment.
-- Sample counts.
-- Latency and throughput distributions.
-- Resource measurements.
-- Observed improvements or regressions.
-- Correctness verification.
-- Measurement uncertainty.
-- Remaining limitations.
+Preserve relevant benchmark configurations, raw measurements, aggregates, profiling output, environment metadata, and correctness evidence.
 
 Distinguish:
 
 - Measured improvement.
 - Theoretical improvement.
-- Inconclusive result.
+- Inconclusive comparison.
 - Reduced functionality.
 - Unverified performance claim.
 
-Reuse existing task reports instead of introducing a
-separate performance-reporting system.
+Reuse existing task evidence directories and reports. Avoid permanent retention of every successful benchmark, extensive reporting for trivial investigations, or independent reporting infrastructure.
 
-## Core Principle
+## Core Invariant
 
 Measure the actual performance property under investigation.
-
-Preserve correctness, compare equivalent workloads,
-control meaningful environmental factors, and introduce
-optimization complexity only when supported by evidence.
+Preserve correctness, compare equivalent workloads, control
+material environmental factors, and introduce optimization
+complexity only when supported by evidence.

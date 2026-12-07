@@ -1,19 +1,10 @@
 # Python Testing & Verification
 
-## 1. Purpose
+## 1. Execution Policy
 
-Verify Python implementation correctness using the existing
-MarketForge development environment and native testing tools.
+Use native pytest, Ruff, Pyright, and the existing locked Python environment. Select the smallest meaningful verification boundary; expand according to affected contracts, dependants, integration boundaries, and correctness risks.
 
-Keep verification focused, reproducible, and proportional
-to the affected functionality.
-
-Use existing project configuration rather than introducing
-independent testing environments or execution frameworks.
-
-## 2. Repository Configuration
-
-The current Forge configuration includes:
+Current repository configuration:
 
 ~~~text
 forge/
@@ -24,570 +15,232 @@ forge/
     └── integration/
 ~~~
 
-Current development tools:
+Inspect authoritative configuration before execution. Adapt to future Forge and Workshop package boundaries without assuming package paths, dependency groups, or test locations.
 
 | Tool | Responsibility |
 |---|---|
 | `uv` | Environment and dependency management |
-| pytest | Test discovery and execution |
-| pytest-asyncio | Asynchronous test execution |
+| pytest | Behavioral verification |
+| pytest-asyncio | Asynchronous verification |
 | Ruff | Formatting and linting |
 | Pyright | Static type checking |
-| PyArrow | Columnar data verification |
-| Polars | DataFrame and dataset verification |
+| PyArrow / Polars | Columnar and dataset verification |
 
-Inspect the actual project configuration before execution.
+Current dependency groups:
 
-Adapt commands when Forge or Workshop package organization changes.
-
-Do not assume future package paths or dependency groups.
-
-## 3. Development Environment
-
-Use the existing project environment and locked dependencies.
-
-The current Forge project defines:
-
-| Dependency Group | Purpose |
+| Group | Dependencies |
 |---|---|
 | `dev` | pytest, pytest-asyncio, Ruff, Pyright |
 | `lab` | PyArrow, Polars, JupyterLab, ipykernel |
 
-Use `dev` for ordinary Python development.
+Use `dev` ordinarily; include `lab` when scientific or columnar dependencies are required. Forge currently requires Python >=3.12; Ruff and Pyright target Python 3.12.
 
-Include `lab` when selected functionality requires scientific
-or columnar data dependencies.
+Use `--locked`. Do not modify dependency declarations, lockfiles, or Python versions merely to resolve verification failures. Avoid independent environments, redundant synchronization, unnecessary dependency groups, and additional execution frameworks.
 
-Do not unnecessarily synchronize or install every available
-dependency group.
+Commands assume repository-root execution and Bash syntax. Preserve failure propagation with `set -o pipefail`. Agents may omit `cpout` when execution infrastructure captures output and exit statuses. Never pipe interactive commands or machine-readable artifact output.
 
-Use `--locked` to prevent unintended dependency resolution changes.
+Coordinate synchronization when concurrent workers share an environment.
 
-Do not modify `pyproject.toml`, `uv.lock`, or the Python version
-merely to resolve an ordinary verification failure.
+## 2. Verification Profiles
 
-## 4. Command Execution
+| Profile | Application | Scope |
+|---|---|---|
+| Focused | Ordinary development | Affected modules, exact regressions, formatting, linting, focused typing |
+| Standard | Implementation acceptance | Relevant unit/integration tests, Ruff, strict Pyright, regressions, applicable cross-language verification |
+| Full | Shared contracts or architectural changes | Broad portable suites, affected dependants, project-level typing, formatting/linting, representative workflows |
 
-Commands assume execution from the repository root.
+Select applicable checks rather than mechanically executing every command.
 
-Use Bash-compatible syntax and preserve command failure propagation
-when piping output:
+Full verification does not authorize database provisioning, real network testing, large recorded workloads, or complete model-training campaigns.
+
+## 3. Native Verification Commands
+
+Resolve actual paths and dependency groups.
 
 ~~~bash
 set -o pipefail
+
+PROJECT=forge
+CONFIG="$PROJECT/pyproject.toml"
+G=(--group dev)
+
+# Include when required:
+# G+=(--group lab)
+
+RUN=(uv run --project "$PROJECT" --locked "${G[@]}")
+PT=("${RUN[@]}" pytest -c "$CONFIG")
 ~~~
 
-Terminal examples use `cpout`.
+Reconstruct `RUN` and `PT` after changing dependency groups.
 
-Agents may execute commands directly when their environment
-already captures output and process exit statuses.
-
-Do not pipe interactive commands or machine-readable artifact output.
-
-Coordinate environment synchronization when concurrent workers
-share the same Python environment.
-
-## 5. Environment Preparation
-
-When environment preparation is necessary:
+### Environment
 
 ~~~bash
-uv sync --project forge --locked --group dev 2>&1 | cpout
+uv sync --project "$PROJECT" --locked "${G[@]}" 2>&1 | cpout
+"${RUN[@]}" python --version | cpout
 ~~~
 
-For scientific and dataset development:
+Synchronize or inspect the interpreter only when necessary.
+
+### Behavioral Verification
 
 ~~~bash
-uv sync --project forge --locked \
-    --group dev \
-    --group lab 2>&1 | cpout
-~~~
+# Focused module or directory
+"${PT[@]}" "$TEST_PATH" 2>&1 | cpout
 
-Do not repeatedly synchronize an already suitable environment
-unless dependency requirements change.
+# Exact test
+"${PT[@]}" "$TEST_FILE::$TEST_NAME" 2>&1 | cpout
 
-Verify the selected interpreter when necessary:
+# Name expression
+"${PT[@]}" "$TEST_PATH" -k "$TEST_EXPRESSION" 2>&1 | cpout
 
-~~~bash
-uv run --project forge --locked python --version | cpout
-~~~
+# Collection
+"${PT[@]}" "$TEST_PATH" --collect-only -q 2>&1 | cpout
 
-The current Forge configuration requires Python 3.12 or newer,
-while Ruff and Pyright target Python 3.12.
+# Broader unit verification
+"${PT[@]}" "$PROJECT/tests/unit/" 2>&1 | cpout
 
-Preserve compatibility with the declared project requirements.
-
-## 6. Unit Tests
-
-Use pytest with the authoritative project configuration.
-
-Run a focused test module:
-
-~~~bash
-uv run --project forge --locked --group dev \
-    pytest -c forge/pyproject.toml \
-    forge/tests/unit/historical/archives/test_source_regressions.py \
-    2>&1 | cpout
-~~~
-
-For dataset verification:
-
-~~~bash
-uv run --project forge --locked --group dev --group lab \
-    pytest -c forge/pyproject.toml \
-    forge/tests/unit/datasets/ 2>&1 | cpout
-~~~
-
-For broader unit verification:
-
-~~~bash
-uv run --project forge --locked --group dev --group lab \
-    pytest -c forge/pyproject.toml \
-    forge/tests/unit/ 2>&1 | cpout
-~~~
-
-Inspect selected fixtures and prerequisites.
-
-A test located under `unit/` is not necessarily independent
-of external executables or other resources.
-
-## 7. Test Selection
-
-Select the smallest relevant test boundary.
-
-### Exact Test
-
-~~~bash
-uv run --project forge --locked --group dev \
-    pytest -c forge/pyproject.toml \
-    "$TEST_FILE::$TEST_NAME" 2>&1 | cpout
-~~~
-
-### Name Expression
-
-~~~bash
-uv run --project forge --locked --group dev \
-    pytest -c forge/pyproject.toml \
-    "$TEST_PATH" \
-    -k "$TEST_EXPRESSION" 2>&1 | cpout
-~~~
-
-### Test Discovery
-
-~~~bash
-uv run --project forge --locked --group dev \
-    pytest -c forge/pyproject.toml \
-    "$TEST_PATH" \
-    --collect-only -q 2>&1 | cpout
-~~~
-
-Resolve actual paths and test names before execution.
-
-Test collection imports test modules and may execute
-collection hooks.
-
-Inspect prerequisites before collecting unfamiliar suites.
-
-Successful collection does not establish test correctness.
-
-## 8. Test Markers
-
-The current Forge configuration defines:
-
-| Marker | Meaning |
-|---|---|
-| `integration` | Component integration |
-| `database` | Requires the configured testing database |
-| `network` | Explicitly enabled external-network verification |
-| `engine` | Requires real Rust Engine executables |
-| `terminal` | Requires terminal or PTY interaction |
-
-Use marker expressions when they accurately describe
-the selected test population.
-
-Illustrative portable selection:
-
-~~~bash
-uv run --project forge --locked --group dev --group lab \
-    pytest -c forge/pyproject.toml \
-    forge/tests/ \
+# Portable candidate selection
+"${PT[@]}" "$PROJECT/tests/" \
     -m "not database and not network and not engine and not terminal" \
     2>&1 | cpout
 ~~~
 
-Inspect actual tests before relying on marker exclusions.
+Inspect actual fixtures and prerequisites, including collection hooks. Test collection imports modules and may execute hooks; successful collection is not behavioral verification.
 
-Markers are classification mechanisms, not security boundaries.
+Current markers:
 
-Unmarked tests may still require external resources.
+| Marker | Meaning |
+|---|---|
+| `integration` | Component integration |
+| `database` | Configured testing database |
+| `network` | Explicitly enabled external-network verification |
+| `engine` | Actual Rust executables |
+| `terminal` | Terminal or PTY interaction |
 
-Some marked tests may be entirely portable.
+Markers classify tests; they are not security boundaries. Unmarked tests and tests under `unit/` may require external resources. Some marked tests may be portable. Do not silently exclude required verification.
 
-Do not silently exclude required verification.
-
-## 9. Formatting
-
-Check formatting for affected paths:
+### Formatting, Linting & Typing
 
 ~~~bash
-uv run --project forge --locked --group dev \
-    ruff format --check "$SOURCE_PATH" 2>&1 | cpout
+"${RUN[@]}" ruff format --check "$SOURCE_PATH" 2>&1 | cpout
+"${RUN[@]}" ruff check "$SOURCE_PATH" 2>&1 | cpout
+"${RUN[@]}" pyright -p "$CONFIG" "$SOURCE_PATH" 2>&1 | cpout
+
+# Project-level typing
+"${RUN[@]}" pyright -p "$CONFIG" 2>&1 | cpout
 ~~~
 
-Apply formatting only within the authorized modification scope:
+Apply formatting or automated fixes only within authorized scope and with understood effects. Include affected tests. Preserve unrelated user modifications.
+
+Forge's current Pyright configuration references a repository-root `.venv`, whereas uv normally uses `forge/.venv`. When necessary, select the verified actual interpreter:
 
 ~~~bash
-uv run --project forge --locked --group dev \
-    ruff format "$SOURCE_PATH" 2>&1 | cpout
-~~~
-
-Preserve existing unrelated changes.
-
-Do not reformat the entire repository for a localized correction.
-
-## 10. Linting
-
-Run Ruff using the existing configuration:
-
-~~~bash
-uv run --project forge --locked --group dev \
-    ruff check "$SOURCE_PATH" 2>&1 | cpout
-~~~
-
-Include affected tests when test code changes.
-
-Apply automated fixes only when their effects are understood
-and remain within the authorized scope.
-
-Do not disable lint rules merely to obtain passing verification.
-
-Distinguish introduced lint failures from existing failures.
-
-## 11. Static Type Checking
-
-Use the project's strict Pyright configuration.
-
-Focused verification:
-
-~~~bash
-uv run --project forge --locked --group dev \
-    pyright -p forge/pyproject.toml \
-    "$SOURCE_PATH" 2>&1 | cpout
-~~~
-
-Broader verification:
-
-~~~bash
-uv run --project forge --locked --group dev --group lab \
-    pyright -p forge/pyproject.toml 2>&1 | cpout
-~~~
-
-The current configuration references a repository-root `.venv`,
-while uv normally uses `forge/.venv`.
-
-When necessary, explicitly select the actual project interpreter:
-
-~~~bash
-uv run --project forge --locked --group dev --group lab \
-    pyright -p forge/pyproject.toml \
+"${RUN[@]}" pyright -p "$CONFIG" \
     --pythonpath "$PWD/forge/.venv/bin/python" \
     "$SOURCE_PATH" 2>&1 | cpout
 ~~~
 
-Use this interpreter path only when it corresponds to the
-actual environment.
+Preserve strict typing. Resolve introduced errors without replacing meaningful types with `Any`, broad casts, unnecessary suppressions, or disabled lint rules. Distinguish introduced failures from pre-existing failures.
 
-Resolve introduced type errors.
+## 4. Test Design
 
-Do not replace meaningful types with `Any`, broad casts,
-or unnecessary type suppressions merely to satisfy Pyright.
-
-## 12. Python Test Organization
-
-Follow the existing pytest organization.
+Preserve existing pytest organization:
 
 ~~~text
 tests/
-├── unit/
-│   └── <component>/
-└── integration/
-    └── <boundary>/
+├── unit/<component>/
+└── integration/<boundary>/
 ~~~
 
-Organize tests around behavioral responsibilities.
+Organize tests around behavioral responsibilities. Use descriptive names, nearby fixtures, and `conftest.py` for genuine reuse. Avoid excessive test-file fragmentation and universal fixture-management frameworks.
 
-Use nearby fixtures and `conftest.py` files when they provide
-genuine reuse.
+### Behavioral Cases & Assertions
 
-Prefer descriptive test names.
+- Use `pytest.mark.parametrize` for repeated behavioral cases.
+- Derive expected values independently of the implementation.
+- Separate distinct guarantees; use descriptive parameter identifiers when needed.
+- Avoid Cartesian products without meaningful additional coverage.
+- Use `pytest.raises` with appropriate exception categories; match messages only when contractually relevant.
+- Verify state preservation or invalidation after rejection.
+- Do not catch unrelated exceptions merely to satisfy tests.
 
-Avoid creating a separate file for every trivial function.
-
-Do not introduce a universal fixture-management framework.
-
-## 13. Parameterized Testing
-
-Use pytest parameterization for repeated behavioral cases.
-
-Illustrative example:
-
-~~~python
-import pytest
-
-
-@pytest.mark.parametrize(
-    ("price", "quantity", "expected"),
-    [
-        (100, 2, 200),
-        (50, 4, 200),
-        (25, 0, 0),
-    ],
-)
-def test_quote_quantity(
-    price: int,
-    quantity: int,
-    expected: int,
-) -> None:
-    assert calculate_quote_quantity(price, quantity) == expected
-~~~
-
-Derive expectations independently.
-
-Keep distinct behavioral requirements separate.
-
-Use descriptive parameter identifiers when case identity
-would otherwise be unclear.
-
-Avoid large Cartesian products without meaningful
-additional verification.
-
-## 14. Fixtures & Temporary Resources
-
-Prefer native pytest facilities.
+### Fixtures & Resources
 
 | Fixture | Responsibility |
 |---|---|
 | `tmp_path` | Isolated temporary filesystem |
-| `monkeypatch` | Controlled environment and dependency replacement |
-| `capsys` | Captured console output |
-| `caplog` | Captured logging |
+| `monkeypatch` | Controlled dependency/environment replacement |
+| `capsys` | Console output |
+| `caplog` | Logging |
 | Local fixtures | Reusable component initialization |
 
-Illustrative example:
+Prefer automatically managed temporary resources. Account for pytest's configured temporary-directory retention. Do not permanently retain artifacts from every successful test.
 
-~~~python
-from pathlib import Path
+Serialization requires independent format/content assertions: writer-reader round trips may preserve shared defects.
 
+### Asynchronous Verification
 
-def test_output_creation(tmp_path: Path) -> None:
-    output = tmp_path / "result.json"
+Use existing pytest-asyncio configuration: strict mode and function-scoped asynchronous fixture loops.
 
-    write_result(output, {"events": 10})
+Use `@pytest.mark.asyncio` for asynchronous cases and `pytest_asyncio.fixture` for asynchronous fixtures. Prefer explicit synchronization over arbitrary sleeps; bound potentially hanging operations and verify cleanup of tasks, connections, and resources.
 
-    assert output.is_file()
-    assert read_result(output) == {"events": 10}
-~~~
+Do not introduce asynchronous execution into synchronous components solely for testing.
 
-Use independent format or content assertions when testing
-serialization semantics.
+### Mocking
 
-A writer-reader round trip alone may preserve shared defects.
+Mock meaningful external boundaries: HTTP, subprocess invocation, environment, clocks, service failures, and source discovery.
 
-Prefer automatically managed temporary resources.
+Prefer actual computational implementations when inexpensive. Never mock the behavior under verification.
 
-Note that pytest may retain recent temporary directories
-according to its configured retention policy.
+Mocked subprocess invocation does not establish executable correctness; mocked database responses do not establish PostgreSQL transaction or constraint semantics.
 
-Do not introduce permanent artifact retention for every
-ordinary successful test.
+## 5. Component & Interface Verification
 
-## 15. Exception Testing
+### Providers & HTTP
 
-Verify meaningful error behavior.
-
-Illustrative example:
-
-~~~python
-import pytest
-
-
-def test_rejects_negative_window() -> None:
-    with pytest.raises(ValueError):
-        create_window(size=-1)
-~~~
-
-Prefer structured error categories where available.
-
-Use message matching only when relevant to the guarantee.
-
-Verify state preservation or invalidation after rejection
-when applicable.
-
-Do not catch unrelated exceptions merely to satisfy a test.
-
-## 16. Asynchronous Testing
-
-Use existing pytest-asyncio configuration.
-
-Forge currently uses strict asynchronous test mode and
-function-scoped asynchronous fixture loops.
-
-Illustrative example:
-
-~~~python
-import pytest
-
-
-@pytest.mark.asyncio
-async def test_consumer_receives_observation() -> None:
-    consumer = make_test_consumer()
-
-    await consumer.submit({"price": 100})
-
-    observation = await consumer.receive()
-
-    assert observation["price"] == 100
-~~~
-
-Use `pytest_asyncio.fixture` for asynchronous fixtures
-under strict mode.
-
-Prefer explicit synchronization over arbitrary sleeps.
-
-Bound operations that could otherwise hang.
-
-Verify cleanup of test-owned tasks, connections, and resources.
-
-Do not introduce asynchronous execution into synchronous
-computational components solely for testing.
-
-## 17. Mocking & Dependency Replacement
-
-Use mocks at meaningful external boundaries.
-
-Suitable examples include:
-
-- HTTP responses.
-- External process invocation.
-- Environment variables.
-- Clocks.
-- External service failures.
-- Controlled source discovery.
-
-Prefer actual computational implementations when inexpensive.
-
-Do not mock the function or component whose behavior is
-under verification.
-
-Mocked subprocess tests establish invocation behavior,
-not Rust executable correctness.
-
-Mocked database responses do not establish PostgreSQL
-transaction or constraint semantics.
-
-## 18. Provider & HTTP Verification
-
-Prefer controlled provider responses.
-
-Existing provider fixtures are located under:
+Current regression location:
 
 ~~~text
-forge/tests/unit/historical/archives/fixtures/
+forge/tests/unit/historical/archives/
+├── fixtures/
+└── test_source_regressions.py
 ~~~
-
-Representative regression command:
-
-~~~bash
-uv run --project forge --locked --group dev \
-    pytest -c forge/pyproject.toml \
-    forge/tests/unit/historical/archives/test_source_regressions.py \
-    2>&1 | cpout
-~~~
-
-Verify applicable:
-
-- URL and parameter construction.
-- Archive discovery.
-- Pagination.
-- Date and interval interpretation.
-- Malformed responses.
-- Provider error behavior.
-- Market and instrument selection.
 
 Use sanitized fixtures and controlled transports.
 
-Real external requests require an authorized network
-verification scope.
+Verify URL/parameter construction, archive discovery, pagination, dates/intervals, malformed responses, provider failures, and market/instrument selection.
 
-## 19. CLI Verification
+Real external requests require authorized network verification scope.
 
-Prefer direct command invocation or existing CLI test
-fixtures for ordinary command behavior.
+### CLI
 
-Verify applicable:
+Prefer direct invocation and existing CLI fixtures.
 
-- Argument parsing.
-- Configuration selection.
-- Exit status.
-- Structured output.
-- Error diagnostics.
-- Invoked execution boundaries.
-- Expected side effects.
+Verify argument parsing, configuration selection, exit status, structured output, diagnostics, invoked execution boundaries, and expected side effects.
 
-Current representative tests:
+Representative integration targets:
 
-~~~bash
-uv run --project forge --locked --group dev --group lab \
-    pytest -c forge/pyproject.toml \
-    forge/tests/integration/cli/test_config.py \
-    forge/tests/integration/cli/test_merge.py \
-    2>&1 | cpout
+~~~text
+forge/tests/integration/cli/test_config.py
+forge/tests/integration/cli/test_merge.py
 ~~~
 
-Do not assume all CLI integration tests have identical
-infrastructure requirements.
+Inspect actual infrastructure requirements. Distinguish command invocation from complete workflow verification.
 
-Inspect fixtures before execution.
+### TUI
 
-Distinguish command invocation tests from complete
-execution-workflow verification.
+Use existing Textual testing facilities and deterministic application state.
 
-## 20. TUI Verification
+Verify screen transitions, navigation, keyboard actions, selection, filtering, configuration editing, command dispatch, error presentation, cancellation, and state refresh.
 
-Use the existing Textual testing facilities and project
-TUI conventions.
+Prefer focused interaction tests over broad visual snapshots. Avoid incidental widget-position assertions unless explicitly required.
 
-Prefer controlled application state and deterministic
-interaction scenarios.
+Use PTY integration only when actual terminal behavior is under verification. Keep ordinary portable tests noninteractive.
 
-Verify applicable:
+## 6. Database Verification
 
-- Screen transitions.
-- Navigation.
-- Keyboard actions.
-- Selection behavior.
-- Filtering.
-- Configuration editing.
-- Command dispatch.
-- Error presentation.
-- Cancellation.
-- State refresh.
-
-Use focused interaction tests rather than broad
-visual-output snapshots.
-
-Avoid asserting incidental widget positions or presentation
-details unless they represent explicit UI requirements.
-
-Use PTY integration only when actual terminal behavior
-is the guarantee under verification.
-
-Do not introduce interactive terminal requirements into
-ordinary portable tests.
-
-## 21. Testing Database
-
-Use only the explicitly configured MarketForge testing database.
+Use exclusively the configured MarketForge testing database and existing guarded connection mechanisms.
 
 Current configuration:
 
@@ -598,81 +251,42 @@ Credential key: TEST_DATABASE_KEY
 Credential file: .secrets/postgres.env
 ~~~
 
-Use existing guarded database connection mechanisms.
+Verify identity and testing purpose before operations. Inspect fixtures requiring `TEST_DATABASE_KEY` in the environment. Never substitute production credentials/resources or expose credentials and connection strings.
 
-Never substitute production credentials or production
-database resources.
-
-Some pytest fixtures explicitly require `TEST_DATABASE_KEY`
-in the environment.
-
-Inspect the selected fixture.
-
-Do not print connection strings, credentials, or
-sensitive configuration in test output.
-
-## 22. Database Preparation
-
-Database preparation may create or modify persistent
-testing infrastructure.
-
-Perform it only when authorized and required.
-
-Inspect the current setup guide before provisioning
-or migrating testing resources.
-
-Existing testing registry commands:
+### Preparation
 
 ~~~bash
 uv run --project forge --locked \
     mf database status --testing 2>&1 | cpout
-~~~
 
-When migration is explicitly authorized:
-
-~~~bash
+# Only when explicitly authorized:
 uv run --project forge --locked \
     mf database migrate --testing 2>&1 | cpout
 ~~~
 
-Verify the database identity and testing purpose marker.
+Inspect current setup documentation before provisioning or migration. Persistent infrastructure modifications require authorization and necessity.
 
-Do not automatically provision, reset, migrate, or delete
-databases merely because a test prerequisite is unavailable.
+Never automatically provision, reset, migrate, or delete databases to resolve missing prerequisites. Report unavailable infrastructure as a verification limitation.
 
-Report missing infrastructure as a verification limitation.
+### Isolation
 
-## 23. Database Isolation
-
-Reuse existing database fixtures.
-
-Select isolation according to the actual execution boundary.
-
-| Mechanism | Appropriate Use |
+| Mechanism | Applicable boundary |
 |---|---|
-| Transaction rollback | Operations using the same transaction |
-| Test-owned schemas | Multiple connections and process integration |
+| Transaction rollback | Operations sharing the same transaction |
+| Test-owned schemas | Independent connections and subprocess integration |
 | Dedicated testing database | Database-level verification |
 
-The current Forge integration fixture provides guarded
-database access with transaction rollback.
+Reuse existing guarded fixtures. Current integration fixtures support transaction rollback; complete workflow integration additionally uses test-owned schemas.
 
-The Forge workflow integration additionally uses
-test-owned schemas.
+Rollback does not protect operations through independent connections. Verify ownership before cleanup. Never delete shared or production resources.
 
-Do not assume transaction rollback protects operations
-performed through independent connections.
+## 7. Cross-Language & Workflow Verification
 
-Verify ownership before cleanup.
+### Python-to-Rust Integration
 
-Never delete shared or production resources.
+Use freshly built, compatible Rust executables for actual integration.
 
-## 24. Python-to-Rust Integration
-
-Use a freshly built Rust executable when verifying
-actual cross-language execution.
-
-Current conversion example:
+Current conversion regression:
 
 ~~~bash
 cargo build --locked \
@@ -681,385 +295,165 @@ cargo build --locked \
     --bin marketforge-convert 2>&1 | cpout
 ~~~
 
-After successful compilation:
+After successful compilation, with `dev` and `lab` enabled:
 
 ~~~bash
 MARKETFORGE_TEST_CONVERT_BINARY="$PWD/engine/target/debug/marketforge-convert" \
-uv run --project forge --locked --group dev --group lab \
-    pytest -c forge/pyproject.toml \
+"${PT[@]}" \
     forge/tests/unit/historical/conversion/test_conversion.py \
     -k forge_prepared_job_runs_in_real_engine \
     2>&1 | cpout
 ~~~
 
-Resolve the actual executable path when a custom
-Cargo target directory is used.
+Resolve actual executable paths, including custom Cargo target directories. Verify revision and feature configuration. Never silently substitute older installed executables.
 
-Verify the build revision and feature configuration.
+The representative conversion test uses controlled synthetic inputs. Distinguish mocked invocation, executable acceptance, and actual output correctness.
 
-The selected test uses controlled synthetic inputs and
-exercises the actual converter.
+### Complete Forge Workflow
 
-Do not silently substitute an older installed executable.
+Requires explicit opt-in and established prerequisites:
 
-Distinguish mocked invocation from actual executable
-acceptance and output correctness.
+- Guarded testing database and schema-creation privileges.
+- Fresh compatible normalization executable.
+- Historical runtime configuration and normalization profiles.
+- Isolated output directories.
 
-## 25. Complete Forge Workflow Verification
-
-The existing Forge workflow integration requires
-explicit opt-in.
-
-Representative synthetic workflow:
+Representative synthetic workflow, with `dev` and `lab` enabled:
 
 ~~~bash
 MARKETFORGE_FORGE_INTEGRATION=1 \
-uv run --project forge --locked --group dev --group lab \
-    pytest -c forge/pyproject.toml \
+"${PT[@]}" \
     forge/tests/integration/forge_workflow/test_workflow.py::test_trade_depth_registration_prepare_edit_execute_retry \
     2>&1 | cpout
 ~~~
 
-Establish prerequisites before execution:
+The fixture supports executable selection through `MARKETFORGE_TEST_NORMALIZE_BINARY`.
 
-- Guarded testing database.
-- Required schema creation privileges.
-- Fresh compatible normalization executable.
-- Historical runtime configuration.
-- Required normalization profiles.
-- Isolated output directories.
+Do not enable the complete workflow suite indiscriminately. Some cases require recorded external datasets or retain additional generated outputs. Execute the smallest relevant workflow.
 
-The fixture supports an explicitly selected normalizer
-through `MARKETFORGE_TEST_NORMALIZE_BINARY`.
+Repository-specific commands remain subordinate to current manifests and fixtures.
 
-Do not enable the complete workflow suite indiscriminately.
+## 8. Scientific & Financial Verification
 
-Some cases require external recorded datasets or retain
-additional generated output.
+### Dataset Contracts
 
-Execute the smallest relevant workflow.
+Use existing PyArrow and Polars dependencies through `lab`.
 
-## 26. Dataset Verification
+Current test location:
 
-Use existing PyArrow and Polars dependencies when verifying
-historical publications or scientific data processing.
-
-Current representative command:
-
-~~~bash
-uv run --project forge --locked --group dev --group lab \
-    pytest -c forge/pyproject.toml \
-    forge/tests/unit/datasets/ 2>&1 | cpout
+~~~text
+forge/tests/unit/datasets/
 ~~~
 
 Verify applicable:
 
-- Column names and types.
-- Timestamp units and precision.
-- Decimal precision.
-- Null semantics.
-- Event ordering.
-- Instrument and stream identity.
-- Financial quantity denominations.
-- Source provenance.
-- Manifest consistency.
+- Column names/types, timestamp units/precision, decimal precision.
+- Null semantics, event ordering, instrument/stream identity.
+- Financial quantity denominations, source provenance, manifest consistency.
 
-Prefer small generated datasets with independently
-established expected values.
+Prefer small generated datasets with independently established expected values. Successful DataFrame loading or matching row counts alone are insufficient.
 
-Do not rely exclusively on successful DataFrame loading
-or matching row counts.
+Avoid floating-point conversion where exact financial representation is required.
 
-Avoid unnecessary conversion to floating-point representations
-when exact financial values are required.
+### Numerical Correctness
 
-## 27. Scientific & Numerical Verification
+Use independently established mathematical expectations through exact arithmetic, hand-calculated cases, `decimal.Decimal`, `fractions.Fraction`, validated reference implementations, differential comparison, invariants, and metamorphic testing.
 
-Use independently established mathematical expectations.
+Use exact equality for exact numerical contracts. Floating-point comparisons require contract-specific justified relative and absolute tolerances, e.g. `math.isclose`.
 
-Applicable mechanisms include:
+Never introduce universal floating-point tolerances.
 
-- Exact arithmetic.
-- Hand-calculated examples.
-- Python `decimal.Decimal`.
-- Python `fractions.Fraction`.
-- Independently validated scientific implementations.
-- Differential comparison.
-- Mathematical invariants.
-- Metamorphic testing.
+### Financial Features & Research
 
-Use exact equality for exact numerical contracts.
-
-For floating-point calculations, use justified tolerances.
-
-Illustrative example:
-
-~~~python
-import math
-
-
-def test_population_variance() -> None:
-    observations = [2.0, 4.0, 6.0]
-    expected = 8.0 / 3.0
-
-    actual = population_variance(observations)
-
-    assert math.isclose(
-        actual,
-        expected,
-        rel_tol=VARIANCE_REL_TOL,
-        abs_tol=VARIANCE_ABS_TOL,
-    )
-~~~
-
-Tolerance constants must follow the actual
-numerical contract.
-
-Do not introduce a universal floating-point tolerance.
-
-## 28. Financial Feature & Research Verification
-
-Distinguish software correctness from empirical
-research validity.
-
-For financial features, verify applicable:
-
-- Mathematical definition.
-- Numerical representation.
-- Window boundaries.
-- Initialization and warm-up.
-- Missing observations.
-- Temporal alignment.
-- Information availability.
-- Historical-to-live equivalence.
-
-For research pipelines, verify applicable:
-
-- Chronological data splitting.
-- Feature and target alignment.
-- Prevention of future-data leakage.
-- Transformation fitting on authorized training data.
-- Reproducible experiment configuration.
-- Correct evaluation metric calculations.
-
-A passing software test does not establish that a
-financial feature is predictive.
-
-Favorable model performance does not establish that
-the implementation is mathematically correct.
-
-Keep full model training and extensive backtesting
-outside ordinary software verification.
-
-## 29. Test Diagnostics
-
-Expose additional information only when necessary.
-
-Useful pytest options:
-
-| Option | Purpose |
+| Domain | Required applicable guarantees |
 |---|---|
-| `-q` | Concise output |
-| `-v` | Detailed case identities |
-| `-x` | Stop after the first failure |
-| `--maxfail=N` | Bound failure count |
-| `--tb=short` | Concise failure tracebacks |
+| Financial features | Mathematical definition, numerical representation, window boundaries, initialization/warm-up, missing observations, temporal alignment, information availability, historical/live equivalence |
+| Research pipelines | Chronological splitting, feature/target alignment, future-data leakage prevention, transformation fitting restricted to authorized training data, reproducible configuration, correct evaluation metrics |
+
+Distinguish software correctness from empirical validity. Passing tests do not establish predictive power; favorable model performance does not establish mathematical correctness.
+
+Keep full training and extensive backtesting outside ordinary software verification.
+
+## 9. Diagnostics, Parallelism & Performance
+
+### Diagnostics
+
+Use ordinary captured execution by default. Expand diagnostics only when investigating failures.
+
+| pytest option | Purpose |
+|---|---|
+| `-q` / `-v` | Concise output / detailed case identities |
+| `-x` / `--maxfail=N` | Bound failures |
+| `--tb=short` | Concise tracebacks |
 | `-s` | Disable output capture |
-| `-ra` | Report additional test outcomes |
+| `-ra` | Additional test outcomes |
 | `--durations=N` | Identify slow tests |
-| `--collect-only` | Inspect test discovery |
+| `--collect-only` | Discovery |
 
-Example failure investigation:
+Avoid extensive diagnostics for successful routine verification.
 
-~~~bash
-uv run --project forge --locked --group dev \
-    pytest -c forge/pyproject.toml \
-    "$TEST_PATH" \
-    -x --tb=short 2>&1 | cpout
-~~~
+### Parallel Execution
 
-Use ordinary captured execution by default.
+Use ordinary pytest execution unless parallelism offers meaningful benefits and tests support safe isolation.
 
-Do not produce extensive diagnostic output for
-successful routine verification.
+Coordinate database schemas, temporary resources, executable builds, environments, filesystem outputs, and external connection budgets.
 
-## 30. Parallel Testing
+Do not introduce parallel execution dependencies merely because suites are large. Do not conceal isolation defects through permanent serialization.
 
-Use ordinary pytest execution by default.
+### Performance
 
-Introduce parallel execution only when it provides
-meaningful benefits and tests support safe isolation.
+Use dedicated measurement mechanisms, such as `time.perf_counter_ns`, with repeated representative workloads, appropriate warm-up, explicit measurement boundaries, and controlled conditions.
 
-Coordinate:
+Ordinary pytest duration is not reliable production performance evidence. Use dedicated performance verification for optimization comparisons.
 
-- Testing database schemas.
-- Temporary resources.
-- Shared executables.
-- Python environments.
-- Filesystem outputs.
-- External connection budgets.
-
-Tools such as pytest-xdist are optional.
-
-Do not introduce parallel execution dependencies merely
-because the test suite contains many tests.
-
-Do not conceal isolation defects by permanently
-serializing otherwise independent tests.
-
-## 31. Optional Specialized Tools
-
-Potential additional tools include:
+Optional tools:
 
 | Tool | Purpose |
 |---|---|
 | Hypothesis | Property-based testing |
-| pytest-cov | Coverage investigation |
-| pytest-xdist | Parallel test execution |
+| pytest-cov | Coverage |
+| pytest-xdist | Parallel execution |
 | pytest-benchmark | Benchmark integration |
-| pyperf | Controlled Python performance measurements |
-| cProfile | Standard-library CPU profiling |
-| tracemalloc | Python allocation investigation |
+| pyperf | Controlled performance measurement |
+| cProfile | CPU profiling |
+| tracemalloc | Allocation investigation |
 
-These are optional, not mandatory Forge dependencies.
+Inspect existing tooling before introducing dependencies. Prefer standard facilities when sufficient. Keep specialized verification dependencies outside production requirements where practical.
 
-Inspect existing tooling before introducing new packages.
+## 10. Failure Investigation
 
-Prefer standard language facilities when sufficient.
+1. Inspect actual failure diagnostics.
+2. Confirm interpreter, dependencies, configuration, and test selection.
+3. Reproduce the smallest relevant failure.
+4. Isolate implementation, test, or environmental causes.
+5. Correct authorized defects.
+6. Rerun affected verification.
+7. Expand to relevant regression boundaries.
 
-Keep specialized testing dependencies outside
-production requirements where practical.
+Never obtain artificial success by disabling tests, weakening assertions, introducing broad type suppressions, indiscriminately updating dependencies, substituting mocks for required integration, or treating skipped tests as successful verification.
 
-## 32. Performance Verification
+Preserve unrelated user modifications.
 
-Use dedicated measurement mechanisms when investigating
-Python performance.
-
-For ordinary computational measurements, Python provides:
-
-~~~python
-from time import perf_counter_ns
-
-
-started = perf_counter_ns()
-result = operation()
-elapsed_ns = perf_counter_ns() - started
-~~~
-
-This illustrates elapsed-time measurement, not a complete
-benchmark methodology.
-
-Use repeated representative measurements, appropriate warm-up,
-controlled workloads, and explicit measurement boundaries.
-
-Do not interpret ordinary pytest duration as reliable
-production performance evidence.
-
-Use dedicated performance verification for meaningful
-optimization comparisons.
-
-## 33. Verification Profiles
-
-### Focused
-
-Select applicable:
-
-- Affected test module.
-- Exact regression cases.
-- Relevant formatting and lint checks.
-- Focused type checking.
-
-Use during ordinary development.
-
-### Standard
-
-Select applicable:
-
-- Relevant unit tests.
-- Affected integration boundaries.
-- Ruff formatting and linting.
-- Strict Pyright verification.
-- Important regressions.
-- Applicable cross-language verification.
-
-Use before accepting completed implementation.
-
-### Full
-
-Expand to applicable:
-
-- Broad portable unit and integration suites.
-- Shared interfaces and affected dependants.
-- Broader formatting and linting.
-- Project-level static type checking.
-- Representative system workflows.
-
-Full portable verification does not independently authorize
-database provisioning, real network testing, large recorded
-workloads, or complete model-training campaigns.
-
-## 34. Failure Investigation
-
-When Python verification fails:
-
-1. Inspect the actual failure.
-2. Confirm the selected interpreter and dependencies.
-3. Confirm the intended tests were selected.
-4. Reproduce the smallest relevant failure.
-5. Identify implementation, test, or environment responsibility.
-6. Correct authorized defects.
-7. Repeat affected verification.
-8. Expand to relevant regression boundaries.
-
-Do not:
-
-- Disable failing tests to obtain passing results.
-- Weaken meaningful assertions.
-- Introduce broad type suppressions.
-- Update dependencies indiscriminately.
-- Substitute mocks for required integration verification.
-- Treat skipped tests as successful verification.
-
-Preserve existing unrelated user changes.
-
-## 35. Reporting
+## 11. Reporting
 
 Report actual applicable:
 
-- Verification commands.
-- Dependency groups.
-- Python environment.
-- Implementation revision.
-- Selected test paths and markers.
-- Process exit statuses.
-- Passed, failed, skipped, and deselected tests.
-- Formatting results.
-- Lint results.
-- Type-checking results.
+- Commands, dependency groups, interpreter, and implementation revision.
+- Selected test paths, markers, and process exit statuses.
+- Passed, failed, skipped, and deselected test counts.
+- Formatting, linting, and strict type-checking outcomes.
 - Actual executable and infrastructure dependencies.
-- Remaining limitations.
+- Missing prerequisites, unexecuted requirements, and remaining limitations.
 
-Distinguish:
+Distinguish `passed`, `failed`, `skipped`, `deselected`, `blocked`, and `not executed`.
 
-- Passed verification.
-- Failed verification.
-- Skipped verification.
-- Unavailable prerequisites.
-- Tests not selected.
-- Tests not executed.
+Do not claim complete verification when required integration tests were skipped or unavailable.
 
-Do not claim complete verification when required
-integration tests were skipped.
+Reuse existing task reports rather than introducing a separate Python verification reporting system.
 
-Reuse existing task reports instead of introducing a
-separate Python verification reporting system.
+## Core Invariant
 
-## Core Principle
-
-Use native pytest, Ruff, Pyright, and the existing
-locked Python environment.
-
-Select the smallest meaningful verification boundary,
-expand according to actual correctness risks, and
-preserve scientific and financial semantics without
+Minimize verification cost subject to establishing all affected
+software, scientific, financial, and integration guarantees.
+Preserve reproducibility, isolation, and correctness without
 unnecessary testing infrastructure.

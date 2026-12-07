@@ -1,0 +1,169 @@
+# Rust Compiler Optimization
+
+**Status:** Planned — High Priority
+**Difficulty:** 2/10
+**Scope:** Static Live compilation and CPU specialization.
+
+## Objective
+
+Maximize generated machine-code performance through Rust/LLVM
+configuration without introducing runtime abstraction overhead
+or weakening component contracts.
+
+## Optimization Parameters
+
+| Parameter | Mechanism | Difficulty |
+|---|---|---:|
+| `opt-level=3` | Aggressive optimization; release default | 1/10 |
+| `lto="thin"` | Cross-crate optimization with lower build cost | 2/10 |
+| `lto="fat"` | Comprehensive cross-crate optimization | 2/10 |
+| `codegen-units=1` | Reduce compilation partitions | 2/10 |
+| `target-cpu=native` | Build-host CPU specialization | 2/10 |
+| Explicit `target-cpu` | Deployment-target specialization | 3/10 |
+| `panic="abort"` | Eliminate panic unwinding where compatible | 3/10 |
+| PGO | Profile-guided machine-code optimization | 5/10 |
+
+PGO is addressed separately.
+
+## Candidate Compiler Profile
+
+Workspace-root `Cargo.toml`:
+
+~~~toml
+[profile.live-optimized]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+incremental = false
+~~~
+
+Build:
+
+~~~bash
+set -o pipefail
+cargo build --profile live-optimized 2>&1 | cpout
+~~~
+
+Local CPU specialization:
+
+~~~bash
+RUSTFLAGS="-C target-cpu=native" \
+    cargo build --profile live-optimized 2>&1 | cpout
+~~~
+
+Remote deployment requires an explicit compatible CPU target.
+`target-cpu=native` specializes for the build host, not the
+deployment host.
+
+This profile is a benchmark candidate, not an empirically
+established optimum.
+
+## Constraints
+
+### Compilation
+
+- Fat LTO may increase linking time and peak compilation memory.
+- Single codegen units reduce compilation parallelism.
+- Compiler configuration changes may invalidate build caches.
+- Aggressive optimization may increase binary size or worsen
+  instruction-cache behavior.
+
+### Compatibility
+
+- Establish deployment CPU architecture and instruction-set support.
+- Generate separate artifacts for incompatible targets.
+- Validate executable compatibility before deployment.
+
+### Correctness
+
+- Preserve financial semantics, numerical guarantees, and invariants.
+- Verify optimized executables independently.
+- Evaluate floating-point reproducibility where applicable.
+- Do not disable overflow checks or introduce unsafe arithmetic
+  solely for performance.
+- Permit panic abortion only when compatible with recovery and
+  shutdown contracts.
+
+## Benchmark Matrix
+
+| Profile | LTO | Codegen Units | CPU |
+|---|---|---:|---|
+| Baseline | Cargo release default | 16 | Generic |
+| Thin LTO | Thin | 16 | Generic |
+| Fat LTO | Fat | 1 | Generic |
+| CPU optimized | Fat | 1 | Deployment target |
+| Experimental | Optimizer-selected | Variable | Deployment target |
+
+Verify actual resolved Cargo profile settings.
+
+Measure:
+
+- Processing latency: p50, p99, p99.9.
+- Event throughput.
+- CPU cycles and instructions per event.
+- Cache misses.
+- Binary size.
+- Compilation duration and peak memory.
+
+Use identical replay workloads, repeated measurements,
+controlled CPU conditions, and equivalent correctness guarantees.
+
+Do not assume fat LTO or CPU specialization outperforms alternatives.
+
+## Architectural Ownership
+
+| Subsystem | Responsibility |
+|---|---|
+| SDK | Statically dispatched component interfaces |
+| Builder | Concrete composition, compiler profiles, target selection, compilation, artifact caching |
+| Optimizer | Parameter search, benchmark orchestration, empirical profile selection |
+| Runner | Deployment-host capability and binary compatibility validation |
+
+Keep compiler optimization outside the Live execution path.
+
+## Build Provenance
+
+Record:
+
+- Source revisions and dependency lock.
+- Selected component implementations.
+- Rust toolchain and LLVM versions.
+- Compiler flags and feature configuration.
+- Target architecture and CPU.
+- Optimization profile fingerprint.
+
+Cache artifacts using complete build-configuration identities.
+
+## Optimizer Integration
+
+Expose compiler settings as compile-time search parameters.
+
+Each trial selects a valid configuration, resolves or builds
+the corresponding executable, executes a controlled benchmark,
+and records performance and correctness results.
+
+Reuse identical builds. Validate promising configurations through
+repeated independent measurements before selecting a preferred profile.
+
+Compile-time trials are more expensive than runtime tuning;
+allocate trial budgets accordingly.
+
+## Implementation Sequence
+
+1. Establish release-build baseline.
+2. Compare Thin and Fat LTO.
+3. Evaluate codegen-unit configurations.
+4. Evaluate deployment-specific CPU specialization.
+5. Compare runtime performance against build cost.
+6. Integrate verified profiles into Builder.
+7. Expose parameters to Optimizer.
+8. Investigate PGO separately.
+
+## References
+
+- [Cargo Profiles](https://doc.rust-lang.org/cargo/reference/profiles.html)
+- [Rust Codegen Options](https://doc.rust-lang.org/rustc/codegen-options/index.html)
+- [Target CPU](https://doc.rust-lang.org/rustc/codegen-options/index.html#target-cpu)
+- [Link-Time Optimization](https://doc.rust-lang.org/rustc/codegen-options/index.html#lto)
+- [Profile-Guided Optimization](https://doc.rust-lang.org/rustc/profile-guided-optimization.html)
