@@ -32,7 +32,7 @@ expands the findings that need attention.
 | Area | What Doctor checks |
 | --- | --- |
 | Environment | Supported Python, workspace root, and application TOML parsed with the Forge settings schema. Omitted configuration uses built-in defaults. |
-| Database | PostgreSQL connection, expected database name and Forge UUID/purpose, registry metadata, required schemas (`forge_meta`, `catalog`, `historical`, `ranking`, `workshop_conformance` and `workshop_benchmarking`), migration checksum history, and pending migrations. The inspection uses a read-only transaction with a 10-second connection timeout and 5-second statement and lock timeouts. |
+| Database | PostgreSQL connection, expected database name and Forge UUID/purpose, registry metadata, required schemas (`forge_meta`, `catalog`, `historical`, `ranking`, `workshop_conformance`, `workshop_benchmarking` and `workshop_registry`), migration checksum history, and pending migrations. The inspection uses a read-only transaction with a 10-second connection timeout and 5-second statement and lock timeouts. |
 | Rust Engines | Managed normalize, merge and convert binaries, installation checksums, and recorded smoke-test evidence when available. Doctor uses the installation inventory without launching a binary. |
 | Storage | Resolved data root, directory and mount access, and filesystem capacity. A missing directory can report capacity from its nearest existing parent while writability remains unverified. Less than 1 GiB free is a warning. |
 | PostgreSQL Tools | `pg_dump` and `pg_restore` on PATH. Missing tools warn about backup and recovery. |

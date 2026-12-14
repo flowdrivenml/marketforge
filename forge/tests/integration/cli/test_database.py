@@ -113,7 +113,9 @@ def test_reports_migration_failure(
     assert payload["error"]["message"] == "Migration history mismatch."
 
 
-@pytest.mark.parametrize("missing", [(), ("workshop_conformance",), ("workshop_benchmarking",)])
+@pytest.mark.parametrize(
+    "missing", [(), ("workshop_conformance",), ("workshop_benchmarking",), ("workshop_registry",)]
+)
 def test_current_history_requires_all_schemas(
     workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -122,7 +124,9 @@ def test_current_history_requires_all_schemas(
 ) -> None:
     def inspect(*, testing: bool, project_root: Path) -> DatabaseStatus:
         assert testing and project_root == workspace
-        return DatabaseStatus("marketforge_test", True, "fixture", "testing", (25, 26), (), missing)
+        return DatabaseStatus(
+            "marketforge_test", True, "fixture", "testing", (25, 26, 27), (), missing
+        )
 
     monkeypatch.setattr("forge.cli.commands.database.inspect_database", inspect)
     assert main(["--project-root", str(workspace), "database", "status", "--testing"]) == 0

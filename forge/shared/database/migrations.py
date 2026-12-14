@@ -26,6 +26,7 @@ MIGRATED_SCHEMAS: Final = (
     "ranking",
     "workshop_conformance",
     "workshop_benchmarking",
+    "workshop_registry",
 )
 _MIGRATION_LOCK: Final[int] = 0x4D464F5247450001
 

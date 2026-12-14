@@ -61,15 +61,16 @@ def postgres_fixture(
     if scenario == "wrong-name":
         database = "unexpected"
     core = ("forge_meta", "catalog", "historical", "ranking")
-    workshop = ("workshop_conformance", "workshop_benchmarking")
+    workshop = ("workshop_conformance", "workshop_benchmarking", "workshop_registry")
     present = {
         "empty": (),
         "empty-existing": ("historical",),
-        "empty-workshop": ("workshop_conformance",),
+        "empty-workshop": ("workshop_registry",),
         "pending": core,
         "schema": ("forge_meta", "catalog", "ranking", *workshop),
-        "missing-conformance": (*core, "workshop_benchmarking"),
-        "missing-benchmarking": (*core, "workshop_conformance"),
+        "missing-conformance": (*core, "workshop_benchmarking", "workshop_registry"),
+        "missing-benchmarking": (*core, "workshop_conformance", "workshop_registry"),
+        "missing-registry": (*core, "workshop_conformance", "workshop_benchmarking"),
     }.get(scenario, (*core, *workshop))
     connection = MagicMock()
     connection.__enter__.return_value = connection
@@ -201,6 +202,7 @@ def test_healthy_environment_and_legacy_json(
         ("pending", "migrations", True),
         ("schema", "schemas", False),
         ("empty-workshop", "registry", False),
+        ("missing-registry", "schemas", False),
         ("missing-conformance", "schemas", False),
         ("missing-benchmarking", "schemas", False),
         ("offline", "connection", False),
