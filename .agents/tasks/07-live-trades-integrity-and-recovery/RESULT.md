@@ -1,11 +1,28 @@
 # Batch 07 execution result
 
-**VERIFIED** within the evidence limits below. All four assignments passed [independent review](REVIEW.md) after five corrections.
+**VERIFIED** within the evidence limits below. All four assignments passed [independent review](REVIEW.md) after the original five corrections. The subsequent D09 scheduling correction also passed review.
 
 - Original baseline `1825cd8c97c0b91d03df537d2d1a92a9862d9a31`.
-- Final implementation, tested and locally integrated revision `a6aac92ee975d49059567816b20ff273ce0cc871`. Four isolated implementation branches merged on `batch07/stage`. Local `main` fast-forwarded. Report commit separate. No push or documentation publication.
+- Original tested and locally integrated implementation `a6aac92ee975d49059567816b20ff273ce0cc871`. Four isolated implementation branches merged on `batch07/stage`. Local `main` fast-forwarded. Report commit separate. No push or documentation publication.
 - [Cargo.lock](../../../Cargo.lock) SHA-256 `b318084f819e3a98e507de7418d99ed24d242feec213a7ec198291f45db0ad7b`. All 448 external package identities and checksums preserved.
-- Local `CHANGES.diff` SHA-256 `fadcaf97929c7c1feb4a28caa06da4a5f867560003f45359a2e2d90506cd1723`. Generated from baseline to tested revision. Reconstructed the implementation tree in an isolated index and verified reverse application. Excludes reports and external data.
+
+## D09 scheduling revision
+
+**RESOLVED** at `3f9f52258c7ceec3475e18d6bae08843d77622b0` on local main. Previous implementation `a6aac92e`. Revision parent `a79d31d8` also contained reports and unrelated deployment documents. No push.
+
+The [loopback regression](../../../workshop/components/recovery/tests/bridges.rs) exhausted the original queue with `Overflow` and `NotSent` (exit 101). [Buffer::during](../../../workshop/components/recovery/src/lib.rs) now polls the pinned acquisition or backoff after every retained or ignored input. Eight pending iterations trigger a cooperative yield. Absolute deadlines, retention accounting, cancellation, generation checks and ready-tail validation remain in force. A slow peer can still exceed the configured limits.
+
+Final checks after independent review exited 0 with no failures or ignored tests. Selections overlap.
+
+- `cargo test --locked` for marketforge-recovery, marketforge-http, marketforge-depth-decoding and marketforge-integrity passed 20, 9, 10 and 23 tests respectively. All 20 recovery cases passed again with `--release`.
+- `cargo test --locked -p marketforge-live --features recovery --test recovery` passed the isolated check with the existing captured pair. The Live run with `--all-features --tests` passed 33 tests. No new acquisition.
+- Recovery formatting, locked check, strict rustdoc, strict all-target Clippy for recovery and Live, dependency isolation, local links and Git whitespace checks passed.
+- Repeating the release recovery command below on CPU 7 took 1.707017 ms for 32 loopback requests with commits and checks. This single diagnostic establishes no speedup. Other original measurements and native evidence limits remain scoped as recorded.
+
+Local attachments exclude generated reports and unrelated changes. Both patches reproduced task tree `997f67916c64e49ccb39416a4bdc5c84e9fd5529` from their respective baselines in an isolated index and passed reverse checks.
+
+- `CHANGES.diff` from `1825cd8c`, SHA-256 `644ceec75242c63d1e0db81f763db30ad28c40e759f30a6c9660335c10c7e0f8`.
+- `REVISION.diff` from `a6aac92e`, SHA-256 `3ebf398730f809c3863df5c9c72d8bdd18d6ee28ec1f275a19877c1aadfefedf`.
 
 ## Acceptance
 
@@ -19,7 +36,7 @@
 
 Shared, archived code, design documents, previous reports and D11 workloads were unchanged. No historical initialization, Recorder, Bootstrap, handover, F-stage work, database access or new market-data acquisition. The four documentation standards referenced by AGENTS.md were absent. Existing component guidance and public documentation conventions were used.
 
-## Verification
+## Original verification at `a6aac92e`
 
 Successful commands exited 0 on the integration worktree and local main. Counts overlap across feature selections. No failed or ignored cases in these suites. Cargo used the offline cache and locked dependencies. For captured checks set `MARKETFORGE_B04_FIXTURES=$HOME/.local/share/marketforge/fixtures` and `MARKETFORGE_B04_DEPTH_RUN=$MARKETFORGE_B04_FIXTURES/b04-19d8a39d`.
 
@@ -42,7 +59,7 @@ Successful commands exited 0 on the integration worktree and local main. Counts 
 
 ## Bounded release diagnostics
 
-At the implementation revision above, Linux x86_64, rustc 1.94.1. Prebuilt release targets ran sequentially on logical CPU 7 after compilation. All four commands exited 0. Single runs include timer overhead and host noise. These numbers characterize only the selected inputs.
+At `a6aac92e`, Linux x86_64, rustc 1.94.1. Prebuilt release targets ran sequentially on logical CPU 7 after compilation. All four commands exited 0. Single runs include timer overhead and host noise. These numbers characterize only the selected inputs.
 
 | Selection | Observed work |
 |---|---|

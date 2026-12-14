@@ -1,6 +1,6 @@
 # Batch 07 implementation review
 
-**ACCEPTABLE** after corrections. Four independent reviewers inspected each assignment against its design references and approved constraints. Each revisited the correction on a detached worktree. Original baseline `1825cd8c97c0b91d03df537d2d1a92a9862d9a31`. Final implementation `a6aac92ee975d49059567816b20ff273ce0cc871`. See [execution evidence](RESULT.md) for combined checks.
+**ACCEPTABLE** after corrections. Four independent reviewers inspected each assignment against its design references and approved constraints. Each revisited the correction on a detached worktree. Original baseline `1825cd8c97c0b91d03df537d2d1a92a9862d9a31`. Original implementation `a6aac92ee975d49059567816b20ff273ce0cc871`. See [execution evidence](RESULT.md) for combined checks.
 
 ## Findings and resolutions
 
@@ -24,3 +24,11 @@ All five were required corrections. No open required findings.
 | E02 | PASS. Selection uses event time and availability. Every leg binds source, policy, decision and orientation. |
 
 Review covered local peers, existing samples and declared contracts. Successful REST bridges, negotiated fractional Gate JSON, recovery requests and reset behavior have scripted evidence. No new venue qualification, historical completeness or production performance claims follow.
+
+## D09 scheduling revision
+
+**ACCEPTABLE** at `3f9f5225` relative to `a79d31d8`. Independent read-only review of the incremental change and surrounding D09 logic found no remaining required corrections.
+
+**D09-03 — Resolved.** Continuously ready input could prevent [Buffer::during](../../../workshop/components/recovery/src/lib.rs) from polling HTTP until overflow. The scheduler now polls the pinned operation after each retained or ignored item and yields after eight pending iterations. The reviewer confirmed that deadlines, capacity checks, cancellation, generation fencing and the publication boundary remain intact.
+
+The reviewer ran all 20 recovery tests, formatting, compilation and whitespace checks. The new cases exercise sustained ready input against a local HTTP peer with a queued successor and check one operation poll per stale input through 32 items before interruption. The bound concerns polling opportunities. HTTP completion still depends on peer progress and the existing limits.
