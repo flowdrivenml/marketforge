@@ -2054,6 +2054,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketforge-integrity"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "marketforge-books",
+ "marketforge-depth",
+ "marketforge-depth-decoding",
+ "marketforge-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "marketforge-live"
 version = "0.1.0"
 dependencies = [
@@ -2064,6 +2077,7 @@ dependencies = [
  "marketforge-exchanges",
  "marketforge-heartbeat",
  "marketforge-http",
+ "marketforge-integrity",
  "marketforge-numerical",
  "marketforge-sdk",
  "marketforge-subscription",
