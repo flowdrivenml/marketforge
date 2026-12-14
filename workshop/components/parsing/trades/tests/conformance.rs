@@ -267,3 +267,41 @@ fn okx_grouped_and_individual_routes_are_distinct() {
         .is_err()
     );
 }
+
+#[test]
+fn optional_row_identity_must_agree_with_the_request() {
+    let d = DecimalDecoder::new(Domain::NonNegative);
+    let route = Route {
+        feed: Feed::BitgetTrade,
+        ..COINS
+    };
+    let frame = r#"{"action":"update","arg":{"instType":"spot","topic":"publicTrade","symbol":"BTCUSDT"},"data":[{"i":"1","p":"10","v":"1","S":"buy","T":"11"},{"i":"2","symbol":"BTCUSDT","p":"11","v":"2","S":"sell","T":"12"}],"ts":13}"#;
+    assert_eq!(
+        json(route, frame.as_bytes(), &d, &d).unwrap().trades.len(),
+        2
+    );
+    let bad = frame.replace(r#""2","symbol":"BTCUSDT""#, r#""2","symbol":"ETHUSDT""#);
+    assert!(matches!(
+        json(route, bad.as_bytes(), &d, &d),
+        Err(Error::Identity)
+    ));
+    let route = Route {
+        feed: Feed::BinanceAggregates,
+        market: Market::Inverse,
+        symbol: "BTCUSD_PERP",
+    };
+    let page = r#"[{"a":1,"p":"10","q":"1","f":1,"l":2,"T":37,"m":true,"ps":"BTCUSD","st":2}]"#;
+    assert_eq!(
+        json(route, page.as_bytes(), &d, &d).unwrap().trades.len(),
+        1
+    );
+    for bad in [
+        page.replace("BTCUSD", "ETHUSD"),
+        page.replace(r#""st":2"#, r#""st":1"#),
+    ] {
+        assert!(matches!(
+            json(route, bad.as_bytes(), &d, &d),
+            Err(Error::Identity)
+        ));
+    }
+}

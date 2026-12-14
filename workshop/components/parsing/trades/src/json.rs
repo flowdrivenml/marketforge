@@ -222,6 +222,7 @@ struct Bitget<'a> {
 }
 #[derive(Deserialize)]
 struct BitgetRow<'a> {
+    symbol: Option<&'a str>,
     #[serde(rename = "L")]
     link: Option<&'a str>,
     i: &'a str,
@@ -379,6 +380,12 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
         | BinanceCombinedAggregate
         | BinanceAggregates => {
             let mut add = |r: Binance<'a>| {
+                require(
+                    r.ps.is_none_or(|ps| symbol.split('_').next() == Some(ps))
+                        && r.st.is_none_or(|st| {
+                            matches!((market, st), (Market::Linear, 1) | (Market::Inverse, 2))
+                        }),
+                )?;
                 let (id, group) = match (feed, r.t, r.a, r.f, r.l) {
                     (BinanceTrade | BinanceCombinedTrade, Some(t), None, None, None)
                         if market == Market::Spot =>
@@ -420,15 +427,7 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
                 } else {
                     from_slice(bytes)?
                 };
-                require(
-                    r.e == Some(name)
-                        && r.s == Some(symbol)
-                        && r.sent.is_some()
-                        && r.ps.is_none_or(|ps| symbol.split('_').next() == Some(ps))
-                        && r.st.is_none_or(|st| {
-                            matches!((market, st), (Market::Linear, 1) | (Market::Inverse, 2))
-                        }),
-                )?;
+                require(r.e == Some(name) && r.s == Some(symbol) && r.sent.is_some())?;
                 sent_ms = r.sent;
                 add(r)?;
             } else {
@@ -512,6 +511,7 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
             )?;
             sent_ms = Some(f.ts);
             for r in f.data {
+                require(r.symbol.is_none_or(|s| s == symbol))?;
                 push(
                     text_id(r.i)?,
                     r.p,
