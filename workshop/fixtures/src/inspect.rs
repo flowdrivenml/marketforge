@@ -189,7 +189,7 @@ fn read_index(path: &Path) -> Result<Value> {
 pub(super) fn verify(root: &Path) -> Result<()> {
     let run = read_index(&root.join("run.json"))?;
     let format = run["format"].as_u64().ok_or("missing run version")?;
-    if !matches!(format, 1 | 2) || run["catalog"] != REVISION {
+    if !matches!(format, 1..=routes::FORMAT) || run["catalog"] != REVISION {
         return Err("incompatible catalog".into());
     }
     let start = run["start_ns"].as_u64().ok_or("missing run timestamp")?;

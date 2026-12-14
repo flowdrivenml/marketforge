@@ -3,6 +3,8 @@ use marketforge_exchanges::{Catalog, Encoding, Error, Exchange, Market, Profile}
 use marketforge_subscription::Selection;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+pub const FORMAT: u64 = 3;
+
 const BITGET_XML: &str = "ca3c54ec37ffa790314df48b9e9c995710a7f35a59542987d5e8c92b51a8e99f";
 const GATE_XML: &str = "0d781bcc0959c200edbbb5b99f6e6909022ad8a5f9280511872f24c49ec36b06";
 
@@ -38,7 +40,7 @@ pub enum Target {
     },
 }
 
-fn instrument(exchange: Exchange, market: Market) -> &'static str {
+fn instrument(exchange: Exchange, market: Market, format: u64) -> &'static str {
     match (exchange, market) {
         (Exchange::Okx, Market::Spot) => "BTC-USDT",
         (Exchange::Okx, Market::Linear) => "BTC-USDT-SWAP",
@@ -46,24 +48,25 @@ fn instrument(exchange: Exchange, market: Market) -> &'static str {
         (Exchange::GateIo, Market::Inverse) => "BTC_USD",
         (Exchange::GateIo, _) => "BTC_USDT",
         (Exchange::Binance, Market::Inverse) => "BTCUSD_PERP",
+        (Exchange::Bitget, Market::Inverse) if format >= 3 => "BTCUSD_CM",
         (_, Market::Inverse) => "BTCUSD",
         _ => "BTCUSDT",
     }
 }
 
-fn subscription_symbol(profile: &Profile, name: &str) -> &'static str {
+fn subscription_symbol(profile: &Profile, name: &str, symbol: &'static str) -> &'static str {
     match (profile.exchange, name) {
         (Exchange::Okx, "liquidation-orders") => "SWAP",
         (Exchange::Okx, "index-tickers") if profile.market == Market::Inverse => "BTC-USD",
         (Exchange::Okx, "index-tickers") => "BTC-USDT",
         (Exchange::Bitget, "liquidation") => "*",
-        _ => instrument(profile.exchange, profile.market),
+        _ => symbol,
     }
 }
 
-fn route(profile: &Profile, name: &'static str, target: Target) -> Route {
+fn route(profile: &Profile, mut symbol: &'static str, name: &'static str, target: Target) -> Route {
     let (exchange, market) = (profile.exchange, profile.market);
-    let mut symbol = instrument(exchange, market);
+
     let (key, priority) = match &target {
         Target::Ws { selection, .. } => {
             symbol = selection.symbol;
@@ -129,32 +132,31 @@ pub fn routes(catalog: &Catalog) -> Result<Vec<Route>, Error> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::InvalidRest)?;
-    inventory(catalog, now.as_secs(), 2)
+    inventory(catalog, now.as_secs(), FORMAT)
 }
 
 /// Keep the initial inventory reproducible. Later runs also sample the
 /// complete coin-futures directory to detect stale instrument assumptions.
 pub fn inventory(catalog: &Catalog, unix_seconds: u64, format: u64) -> Result<Vec<Route>, Error> {
-    let mut routes = routes_at(catalog, unix_seconds)?;
-    if format == 2 {
+    let mut routes = routes_at(catalog, unix_seconds, format)?;
+    if format >= 2 {
         let p = catalog.profile(Exchange::Bitget, Market::Inverse)?;
         let metadata = catalog.rest(p.exchange, p.market, "instruments")?;
         let url = format!("{}{}?category=COIN-FUTURES", metadata.base, metadata.path);
-        let mut directory = route(p, "instruments-all", Target::Get { url });
-        directory.symbol = "*";
-        routes.push(directory);
+        routes.push(route(p, "*", "instruments-all", Target::Get { url }));
     }
     Ok(routes)
 }
 
 /// Use the last complete UTC minute for bounded historical trades where supported.
-pub fn routes_at(catalog: &Catalog, unix_seconds: u64) -> Result<Vec<Route>, Error> {
+pub fn routes_at(catalog: &Catalog, unix_seconds: u64, format: u64) -> Result<Vec<Route>, Error> {
     let end = unix_seconds - unix_seconds % 60;
     let start = end.checked_sub(60).ok_or(Error::InvalidRest)?;
     let end_ms = end.checked_mul(1000).ok_or(Error::InvalidRest)?;
     let range = format!("startTime={}&endTime={}", start * 1000, end_ms - 1);
     let mut result = Vec::new();
     for p in catalog.profiles() {
+        let symbol = instrument(p.exchange, p.market, format);
         for f in &p.feeds {
             let ep = p
                 .endpoints
@@ -183,7 +185,7 @@ pub fn routes_at(catalog: &Catalog, unix_seconds: u64) -> Result<Vec<Route>, Err
             };
             let selection = Selection {
                 name: f.name,
-                symbol: subscription_symbol(p, f.name),
+                symbol: subscription_symbol(p, f.name, symbol),
                 depth: f.depth,
                 interval_ms: f.interval_ms,
                 encoding: ep.data,
@@ -191,6 +193,7 @@ pub fn routes_at(catalog: &Catalog, unix_seconds: u64) -> Result<Vec<Route>, Err
             };
             result.push(route(
                 p,
+                symbol,
                 f.name,
                 Target::Ws {
                     endpoint: ep.url,
@@ -203,6 +206,7 @@ pub fn routes_at(catalog: &Catalog, unix_seconds: u64) -> Result<Vec<Route>, Err
         for g in &p.gaps {
             result.push(route(
                 p,
+                symbol,
                 g.name,
                 Target::Excluded {
                     reason: g.reason,
@@ -210,7 +214,7 @@ pub fn routes_at(catalog: &Catalog, unix_seconds: u64) -> Result<Vec<Route>, Err
                 },
             ));
         }
-        let symbol = instrument(p.exchange, p.market);
+
         let spot = p.market == Market::Spot;
         let category = match p.market {
             Market::Spot => "SPOT",
@@ -220,7 +224,7 @@ pub fn routes_at(catalog: &Catalog, unix_seconds: u64) -> Result<Vec<Route>, Err
         let gate_key = if spot { "currency_pair" } else { "contract" };
         let mut get = |name, path: &str, params: String| {
             let url = format!("{}{path}{params}", p.rest_base);
-            result.push(route(p, name, Target::Get { url }));
+            result.push(route(p, symbol, name, Target::Get { url }));
         };
         for r in &p.rest {
             let params = match (p.exchange, r.name) {
@@ -297,6 +301,7 @@ pub fn routes_at(catalog: &Catalog, unix_seconds: u64) -> Result<Vec<Route>, Err
         for r in p.rest.iter().filter(|r| r.name == "status") {
             result.push(route(
                 p,
+                symbol,
                 r.name,
                 Target::Excluded {
                     reason: "System status outside market data scope",
@@ -329,7 +334,7 @@ mod tests {
     #[test]
     fn each_candidate_is_plannable_and_gaps_are_inert() {
         let catalog = Catalog::load().unwrap();
-        let routes = routes_at(&catalog, 120).unwrap();
+        let routes = routes_at(&catalog, 120, FORMAT).unwrap();
         let mut variants = HashSet::new();
         let mut binary_trades = HashSet::new();
         let mut ws = 0;
@@ -441,9 +446,12 @@ mod tests {
     fn historical_routes_use_venue_units_and_public_apis() {
         let catalog = Catalog::load().unwrap();
         for bad in [59, u64::MAX] {
-            assert_eq!(routes_at(&catalog, bad).unwrap_err(), Error::InvalidRest);
+            assert_eq!(
+                routes_at(&catalog, bad, FORMAT).unwrap_err(),
+                Error::InvalidRest
+            );
         }
-        let routes = routes_at(&catalog, 179).unwrap();
+        let routes = routes_at(&catalog, 179, FORMAT).unwrap();
         let urls: Vec<_> = routes
             .iter()
             .filter_map(|r| match &r.target {
@@ -454,7 +462,7 @@ mod tests {
         for expected in [
             "https://api.gateio.ws/api/v4/futures/btc/trades?contract=BTC_USD&limit=20&from=60&to=119",
             "https://api.gateio.ws/api/v4/spot/trades?currency_pair=BTC_USDT&limit=20",
-            "https://api.bitget.com/api/v2/mix/market/fills-history?symbol=BTCUSD&productType=COIN-FUTURES&limit=20&startTime=60000&endTime=119999",
+            "https://api.bitget.com/api/v2/mix/market/fills-history?symbol=BTCUSD_CM&productType=COIN-FUTURES&limit=20&startTime=60000&endTime=119999",
             "https://api.bitget.com/api/v2/spot/market/fills-history?symbol=BTCUSDT&limit=20&startTime=60000&endTime=119999",
             "https://openapi.okx.com/api/v5/market/history-trades?instId=BTC-USDT-SWAP&limit=20&type=2&after=120000",
             "https://dapi.binance.com/dapi/v1/aggTrades?symbol=BTCUSD_PERP&limit=20&startTime=60000&endTime=119999",

@@ -42,3 +42,11 @@ Use one owner per exchange across every market and transport, with one outstandi
 | [Gate](https://www.gate.com/docs/developers/apiv4/en/) | At most 300 connections per IP. Stay below the [catalog](../components/connectivity/exchanges/README.md) public budget of 200 requests per ten seconds per endpoint even where newer limits are higher. |
 
 Run `cargo test --locked -p marketforge-fixtures routes::tests` for offline coverage of request planning, exclusions, history units and priority.
+
+## Inventory revisions
+
+Run formats 1 and 2 retain the rejected Bitget inverse `BTCUSD` request for
+reproducible replay. Format 2 adds an unfiltered public COIN-FUTURES
+instrument directory. Its 2026-12-14 response identified the online
+BTC perpetual as `BTCUSD_CM`, used from format 3. Recheck listing status
+before new captures. A product-only acknowledgment cannot establish symbol filtering.

@@ -68,7 +68,7 @@ struct Run<'a> {
 impl Run<'_> {
     async fn attempt(&self, r: &Route, number: usize) -> Result<Manifest> {
         let id = format!("{number:04}");
-        let limit = Duration::from_secs(if !self.selected.is_empty() {
+        let limit = Duration::from_secs(if !self.selected.is_empty() && r.priority <= 1 {
             60
         } else if r.priority <= 2 {
             8
@@ -159,15 +159,16 @@ impl Run<'_> {
 async fn acquire(root: &Path, trades: bool, selected: &[String]) -> Result<()> {
     let catalog = Catalog::load().map_err(catalog_error)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
-    let routes = routes::inventory(&catalog, now.as_secs(), 2).map_err(catalog_error)?;
-    if selected.len() > 16
+    let routes =
+        routes::inventory(&catalog, now.as_secs(), routes::FORMAT).map_err(catalog_error)?;
+    if selected.len() > 32
         || selected.iter().any(|key| {
             !routes
                 .iter()
                 .any(|r| r.variant == *key && !matches!(r.target, Target::Excluded { .. }))
         })
     {
-        return Err("select one to sixteen public variant IDs from list".into());
+        return Err("select one to 32 public variant IDs from list".into());
     }
     if !git(&["status", "--porcelain"])?.is_empty() {
         return Err("capture requires a clean checkout".into());
@@ -177,7 +178,7 @@ async fn acquire(root: &Path, trades: bool, selected: &[String]) -> Result<()> {
     if parent.starts_with(&checkout) || env::current_dir()? != checkout {
         return Err("run at repository root with a new directory outside the checkout".into());
     }
-    let source = json!({"format":2,"selected":selected,"start_ns":u64::try_from(now.as_nanos())?,
+    let source = json!({"format":routes::FORMAT,"selected":selected,"start_ns":u64::try_from(now.as_nanos())?,
         "catalog":REVISION,"revision":git(&["rev-parse","HEAD"])?,
         "executable_sha256":digest(&env::current_exe()?)?,"trades_only":trades,
         "max_seconds":SECONDS,"attempts_per_venue":ATTEMPTS});
@@ -258,7 +259,7 @@ mod tests {
         let catalog = Catalog::load().unwrap();
         let (blocked, _) = peer().await;
         let (failing, _) = peer().await;
-        let mut routes = routes::routes_at(&catalog, 120).unwrap();
+        let mut routes = routes::routes_at(&catalog, 120, routes::FORMAT).unwrap();
         routes.truncate(2);
         routes[0].exchange = Exchange::Bitget;
         routes[0].target = Target::Get {
