@@ -99,6 +99,7 @@ type Result<T> = std::result::Result<T, Error>;
 type ActiveGeneration = Option<watch::Receiver<u64>>;
 
 pub trait Profile: Venue {
+    const TIMING: Option<(Duration, Duration)> = None;
     type Heart: for<'a> Heartbeat<
             Time = Duration,
             Request = Cow<'static, str>,
@@ -111,13 +112,11 @@ macro_rules! active {
     ($venue:ident,$interval:literal,$budget:literal) => {
         impl Profile for sub::$venue {
             type Heart = Active<hb::$venue>;
+            const TIMING: Option<(Duration, Duration)> =
+                Some((Duration::from_secs($interval), Duration::from_secs($budget)));
             fn heartbeat(rule: HeartbeatRule) -> Result<Self::Heart> {
-                Ok(Active::new(
-                    rule,
-                    Duration::ZERO,
-                    Duration::from_secs($interval),
-                    Duration::from_secs($budget),
-                )?)
+                let (interval, budget) = Self::TIMING.ok_or(Error::Configuration)?;
+                Ok(Active::new(rule, Duration::ZERO, interval, budget)?)
             }
         }
     };
@@ -258,13 +257,47 @@ impl<V: Profile, const N: usize> Protocol<V, N> {
     }
 }
 
-/// Consume a whole borrowed frame synchronously. Return false before any
-/// effects if the consumer has no room. A failure retires the connection.
-pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
-    mut config: Config,
-    settings: [Settings<'_, P, Q>; N],
-    mut consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
-) -> Result<Report> {
+/// Validate and bind the same static connection before any exchange I/O.
+pub struct Prepared<V: Profile, const N: usize> {
+    pub plan: Plan<V, N>,
+    pub heart: V::Heart,
+    pub endpoint: String,
+    pub extension: Option<&'static str>,
+}
+
+pub fn selection(
+    route: marketforge_trades::Route<'_>,
+    encoding: Encoding,
+) -> Result<Selection<'_>> {
+    use Feed::*;
+    let name = match route.feed {
+        BinanceTrade => "trade",
+        BinanceAggregate => "aggTrade",
+        BybitTrade | BitgetTrade | BitgetUsdcTrade => "publicTrade",
+        OkxTrades | GateTrades => "trades",
+        OkxAll => "trades-all",
+        _ => return Err(Error::Configuration),
+    };
+    Ok(Selection {
+        encoding,
+        product: (route.feed == BitgetUsdcTrade).then_some("usdc-futures"),
+        interval_ms: (route.feed == BinanceAggregate && route.market != Market::Spot)
+            .then_some(100),
+        ..Selection::new(name, route.symbol)
+    })
+}
+
+pub fn subscription_config(config: &Config) -> sub::Config {
+    sub::Config {
+        ack_timeout: config.ack_timeout,
+        ..Default::default()
+    }
+}
+
+pub fn prepare<V: Profile, P: Field, Q: Quantity, const N: usize>(
+    config: &Config,
+    settings: &[Settings<'_, P, Q>; N],
+) -> Result<Prepared<V, N>> {
     let market = settings.first().ok_or(Error::Configuration)?.route().market;
     if config.frame_limit == Some(0) || Instant::now().checked_add(config.ack_timeout).is_none() {
         return Err(Error::Configuration);
@@ -275,32 +308,10 @@ pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
         if setting.instrument().exchange != V::EXCHANGE || route.market != market {
             return Err(Error::Configuration);
         }
-        use Feed::*;
-        let name = match route.feed {
-            BinanceTrade => "trade",
-            BinanceAggregate => "aggTrade",
-            BybitTrade | BitgetTrade | BitgetUsdcTrade => "publicTrade",
-            OkxTrades | GateTrades => "trades",
-            OkxAll => "trades-all",
-            _ => return Err(Error::Configuration),
-        };
-        *slot = Selection {
-            encoding: config.encoding,
-            product: (route.feed == BitgetUsdcTrade).then_some("usdc-futures"),
-            interval_ms: (route.feed == BinanceAggregate && market != Market::Spot).then_some(100),
-            ..Selection::new(name, route.symbol)
-        };
+        *slot = selection(route, config.encoding)?;
     }
     let catalog = Catalog::load().map_err(|_| Error::Configuration)?;
-    let plan = Plan::<V, N>::new(
-        &catalog,
-        market,
-        selections,
-        sub::Config {
-            ack_timeout: config.ack_timeout,
-            ..Default::default()
-        },
-    )?;
+    let plan = Plan::<V, N>::new(&catalog, market, selections, subscription_config(config))?;
     let first = selections[0];
     let rule = catalog
         .websocket(
@@ -329,13 +340,34 @@ pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
         }
         _ => return Err(Error::Configuration),
     };
-    let generation = config.generation;
-    let active = &mut config.active;
-    current(active, generation)?;
     let extension = (V::EXCHANGE == marketforge_exchanges::Exchange::GateIo
         && market != Market::Spot
         && config.encoding == Encoding::Json)
         .then_some("X-Gate-Size-Decimal");
+    Ok(Prepared {
+        plan,
+        heart,
+        endpoint,
+        extension,
+    })
+}
+
+/// Consume a whole borrowed frame synchronously. Return false before any
+/// effects if the consumer has no room. A failure retires the connection.
+pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
+    mut config: Config,
+    settings: [Settings<'_, P, Q>; N],
+    mut consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
+) -> Result<Report> {
+    let Prepared {
+        plan,
+        heart,
+        endpoint,
+        extension,
+    } = prepare::<V, _, _, N>(&config, &settings)?;
+    let generation = config.generation;
+    let active = &mut config.active;
+    current(active, generation)?;
     let mut socket = tokio::select! {
         biased;
         _=retired(active)=>return Err(Error::Retired),

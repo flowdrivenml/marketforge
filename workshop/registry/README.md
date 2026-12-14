@@ -112,3 +112,9 @@ its linked sample, reports only C01.1 as verified and rolls the operation back.
 ```sh
 python -m workshop.registry.verify_cents "$manifest" "$verification_id" "$sample_id"
 ```
+
+The [initial Builder](../builder/README.md) selects additional typed
+trade bindings through `Inventory(trades=...)`. Its read-only assessment
+uses `Assessment.references` to expose exact case digests, UUIDs and
+outcomes, including unlinked adverse results. The existing `results`
+field continues to include linked results only.

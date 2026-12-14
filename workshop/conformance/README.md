@@ -98,3 +98,9 @@ linear and binary vector stores with emission off and on. They compare
 full images and absolute updates with unchanged Shared BookStore under
 uncapped historical limits. Relative results use hand-computed expectations.
 A preflight pass alone cannot verify another numerical type, setting or build.
+
+[CatalogVerification](catalog.py) runs the two required B03.1 inventory
+cases independently of Registry contents and supplies exact scopes for
+the [trade plan](../builder/README.md). The verification target is the
+release inventory test. The tests cover the compiled catalog, including
+schema exclusions. They do not contact an exchange.
