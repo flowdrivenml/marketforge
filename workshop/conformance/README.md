@@ -46,6 +46,11 @@ positive control before approving any snapshot change. A missing test or
 broken toolchain supplies no passing evidence. Use the [public fixture runner](../fixtures/README.md) separately for
 authentic captures. These cases cannot establish native support.
 
+## Simulated account boundaries
+
+Run `cargo test --locked -p marketforge-conformance --features http --test execution`.
+The [development cases](tests/execution.rs) exercise G01 session fencing and G02.3 account isolation with a scripted [wallet delta](https://bybit-exchange.github.io/docs/v5/websocket/private/wallet). A loopback GET demonstrates uncertain transmission. A separate scripted acknowledgment and [execution](https://bybit-exchange.github.io/docs/v5/websocket/private/execution) establish distinct request and fill facts. No credential lookup, order operation or native verification occurs.
+
 ## Evidence
 
 [Scope](evidence.py) identifies one case, requirement, fixture, candidate

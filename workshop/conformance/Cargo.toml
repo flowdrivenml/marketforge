@@ -18,6 +18,9 @@ tokio-tungstenite = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 
 [dev-dependencies]
+marketforge-auth = { workspace = true, features = ["websocket"] }
+marketforge-execution.workspace = true
+marketforge-http.workspace = true
 marketforge-declarations = { workspace = true, features = ["numerical"] }
 marketforge-numerical.workspace = true
 serde_json.workspace = true
@@ -27,3 +30,7 @@ marketforge-engine = { path = "../../engine", default-features = false }
 [[test]]
 name = "books"
 required-features = ["books"]
+
+[[test]]
+name = "execution"
+required-features = ["http"]

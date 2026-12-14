@@ -1957,10 +1957,13 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "http",
+ "marketforge-auth",
  "marketforge-books",
  "marketforge-declarations",
  "marketforge-depth",
  "marketforge-engine",
+ "marketforge-execution",
+ "marketforge-http",
  "marketforge-numerical",
  "marketforge-sdk",
  "serde_json",
