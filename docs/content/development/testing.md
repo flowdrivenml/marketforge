@@ -265,6 +265,34 @@ Run the [book policy comparison](https://github.com/flowdrivenml/marketforge/blo
 only after builds, tests and fixture acquisition finish. Retain the tested checkout,
 build environment and external run manifests for replay.
 
+### Typed Live trades and depth recovery
+
+Run the executable and component checks against local peers. The same
+aggregate arrives twice in `trade_consumers`. With admission enabled the
+consumer suppresses the second copy. With causal conversion enabled it
+checks the quote amount using the execution price. Both options are
+independent of the socket and subscription code.
+
+```bash
+cargo test --locked -p marketforge-live --features live-trades --test live_trades
+for selection in live-trades live-trades,admission live-trades,causal live-trades,admission,causal
+do
+    cargo test --locked -p marketforge-live --features "$selection" --test trade_consumers
+done
+cargo test --locked -p marketforge-live --features admission --test admission
+cargo test --locked -p marketforge-live --features causal --test causal
+cargo test --locked -p marketforge-live --features recovery --test recovery
+```
+
+[Admission](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/admission/README.md)
+fences connection generations independently of retained financial identities.
+[Conversion](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/conversion/README.md)
+checks both event time and when each price became available.
+[Depth recovery](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/recovery/README.md)
+restores current book authority within the reconciled coverage. Gaps in the
+observation history remain. The scripted peers establish local behavior.
+Separate captures of snapshots and updates cannot prove a native bridge.
+
 ## Workshop Registry
 
 Use the Forge environment from the repository root. The first check

@@ -122,7 +122,7 @@ cargo tree --locked -p marketforge-sdk --edges normal,build,features
 ## Standalone Live startup
 
 The `marketforge-live` package under `engine/src/live/` builds independently
-of Engine and the archived prototype. It prints
+of Engine and the archived prototype. With default features it prints
 `MarketForge Live: offline startup complete` and exits successfully.
 It takes no configuration, credentials or runtime services. It does not
 connect to exchanges or exercise a Workshop component pipeline.
@@ -138,9 +138,11 @@ an empty directory and checks its output and exit status with a five-second time
 
 ## Live component checks
 
-Live's optional features enable separate integration tests. They do not
-change the default executable or choose a backend at runtime. Run these
-commands from the repository root after installing the Rust toolchain.
+The `live-trades` feature enables the [current trade path](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/live/README.md). It binds the instrument revision and numerical settings per subscription.
+The [loopback checks](testing.md#typed-live-trades-and-depth-recovery) exercise
+that path without exchange access. Admission and reference selection are
+optional consumers. Depth recovery runs independently.
+Run these commands from the repository root after installing the Rust toolchain.
 The TLS builds use rustls with AWS-LC and need a native C toolchain.
 
 | Feature | Workshop package | What the Live check exercises |
@@ -156,6 +158,10 @@ The TLS builds use rustls with AWS-LC and need a native C toolchain.
 | `integrity` | `marketforge-integrity` | Generation-bound depth updates and invalidation |
 | `observations` | `marketforge-observations` | Independent public observations without L2 storage |
 | `books` | `marketforge-books` | Static substitution of tree, dense and sorted-vector stores |
+| `live-trades` | WebSocket, subscription, heartbeat and normalized trades | Dedicated and multiplexed typed delivery |
+| `admission` | `marketforge-admission` | Trade and liquidation identity and ordering checks |
+| `causal` | `marketforge-conversion` with `causal` | Execution price and reference selection at a decision boundary |
+| `recovery` | `marketforge-recovery` | REST snapshot reconciliation with buffered depth updates |
 
 ```bash
 cargo test --locked -p marketforge-live --features websocket --test websocket
@@ -166,7 +172,7 @@ cargo test --locked -p marketforge-live --features depth,numerical --test depth
 cargo test --locked -p marketforge-live --all-features --tests
 ```
 
-The combined test uses Bybit spot paths and two ephemeral loopback
+The `connectivity` test uses Bybit spot paths and two ephemeral loopback
 destinations. It releases a pending HTTP response only after Live receives
 and decodes a WebSocket price. The test supplies synthetic field values and
 metadata. It never uses an exchange address for a connection.

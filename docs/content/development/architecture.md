@@ -37,7 +37,7 @@ Forge requests archive listings and downloads over HTTP, stores managed copies, 
 
 The historical pipeline runs Acquisition, Normalization, and Merge with an optional Conversion stage. Normalize consumes pinned raw copies. Merge consumes registered normalized files. Conversion uses the exact registered merge with optional reference publications. The parent pipeline retains its plan and attempts and resumes from that evidence. [Pipeline guide](../workflows/pipeline.md) · [Prepared contracts](../reference/data-formats/prepared.md)
 
-The historical Engine is also called Lab. Its public Rust imports and Cargo feature retain the name `historical`. The former Live prototype under `engine/src/live_legacy/` is reference material. Cargo excludes its source, tests and examples from active builds. The standalone Live executable starts offline. Its [optional integration tests](setup.md#live-component-checks) compose Workshop transports, exchange definitions and numerical decoders independently of Lab. Canonical financial definitions remain in `engine/src/shared/`.
+The historical Engine is also called Lab. Its public Rust imports and Cargo feature retain the name `historical`. The former Live prototype under `engine/src/live_legacy/` is reference material. Cargo excludes its source, tests and examples from active builds. Live starts offline by default. Its [optional trade path](setup.md#live-component-checks) composes Workshop transport, protocol and financial components independently of Lab. Trade admission, causal conversion and depth recovery can each be tested separately. Canonical financial definitions remain in `engine/src/shared/`.
 
 ### Stage window boundary
 
