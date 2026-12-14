@@ -138,6 +138,7 @@ sqlx = {
 }
 
 [dev-dependencies]
+toml = "1.1.8"
 tempfile = "3.27.0"
 
 [[bin]]
