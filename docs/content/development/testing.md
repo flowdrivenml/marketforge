@@ -293,6 +293,47 @@ restores current book authority within the reconciled coverage. Gaps in the
 observation history remain. The scripted peers establish local behavior.
 Separate captures of snapshots and updates cannot prove a native bridge.
 
+### Ordering and operational measurements
+
+Run these checks with local peers. The trade test compares the same
+two-row messages with diagnostics disabled and enabled. A tie in the
+exchange timestamp exercises source ranking while each message keeps
+its original availability. The depth test observes recovery and passes
+complete publications to the ordering component.
+
+```bash
+cargo test --locked -p marketforge-live --features live-depth --test live_depth
+cargo test --locked -p marketforge-live --features ordering,live-trades,decode,causal --test ordering
+cargo test --locked -p marketforge-live --features ordering,diagnostics,live-trades --test live_trades
+cargo test --locked -p marketforge-live --features ordering,diagnostics,live-depth --test live_depth
+cargo test --locked -p marketforge-ordering -p marketforge-observability --all-features
+```
+
+[Ordering](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/ordering/README.md)
+can wait for every source or release under a bounded policy. A silent
+source can resume with older events. Check the selected policy before
+interpreting delivery order as chronology.
+[Diagnostics](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/observability/README.md)
+are independent of required receipt metadata and protocol deadlines.
+Run [overhead measurements](https://github.com/flowdrivenml/marketforge/blob/main/workshop/benchmarking/observe/README.md)
+separately from builds and other tests. On Linux x86-64, run the inspection
+first. Keep the allocation test separate from the timed workload.
+
+```bash
+bash workshop/benchmarking/observe/inspect.sh
+cargo test --locked --release -p marketforge-benchmarking --test observability -- --nocapture
+cargo bench --locked -p marketforge-benchmarking --bench observability
+```
+
+### Trade plan compatibility
+
+The [Builder example](https://github.com/flowdrivenml/marketforge/blob/main/workshop/builder/README.md)
+uses the same preflight as the diagnostic trade session. Run
+`python -m pytest -c forge/pyproject.toml workshop/builder -m 'not database'`
+to check plans offline. Run the database selection with the guarded
+[Registry setup](#workshop-registry). A verified feed selection covers
+the exact catalog checks only. The composition remains experimental.
+
 ## Workshop Registry
 
 Use the Forge environment from the repository root. The first check

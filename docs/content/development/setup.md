@@ -141,7 +141,8 @@ an empty directory and checks its output and exit status with a five-second time
 The `live-trades` feature enables the [current trade path](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/live/README.md). It binds the instrument revision and numerical settings per subscription.
 The [loopback checks](testing.md#typed-live-trades-and-depth-recovery) exercise
 that path without exchange access. Admission and reference selection are
-optional consumers. Depth recovery runs independently.
+optional consumers. The independent [depth path](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/live/DEPTH.md)
+combines depth integrity, recovery and a selected book store.
 Run these commands from the repository root after installing the Rust toolchain.
 The TLS builds use rustls with AWS-LC and need a native C toolchain.
 
@@ -162,6 +163,10 @@ The TLS builds use rustls with AWS-LC and need a native C toolchain.
 | `admission` | `marketforge-admission` | Trade and liquidation identity and ordering checks |
 | `causal` | `marketforge-conversion` with `causal` | Execution price and reference selection at a decision boundary |
 | `recovery` | `marketforge-recovery` | REST snapshot reconciliation with buffered depth updates |
+| `live-depth` | WebSocket, subscription, heartbeat, depth decoding, integrity, recovery and books | Complete publications and loss of authority |
+| `ordering` | `marketforge-ordering` | Delivery of whole messages across sources |
+| `diagnostics` | `marketforge-observability` | Local counters, gauges and health |
+| `observability` | `marketforge-observability` with `distribution` | Optional bounded timing distributions for trades |
 
 ```bash
 cargo test --locked -p marketforge-live --features websocket --test websocket
