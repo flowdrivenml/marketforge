@@ -114,10 +114,18 @@ pub struct Quantity<'a, T, P> {
     pub provenance: P,
 }
 
+// Match Shared Currency::new without linking the historical Engine.
+fn currency_code(code: &str) -> bool {
+    !code.is_empty()
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
 impl<'a> Instrument<'a> {
     fn check(&self) -> Result<()> {
-        if self.base.trim().is_empty()
-            || self.quote.trim().is_empty()
+        if !currency_code(self.base)
+            || !currency_code(self.quote)
             || self.symbol.trim().is_empty()
             || self.base == self.quote
             || self.contract.is_some_and(|c| {
@@ -293,7 +301,7 @@ pub fn path<'a, D: DecodeNumber<Error = Numeric>, const N: usize>(
             .map_err(|_| Error::Overflow)?;
         currency = end;
     }
-    if currency != to || to.trim().is_empty() {
+    if currency != to || (N == 0 && !currency_code(to)) {
         return Err(Error::Path(N));
     }
     Ok(Converted {

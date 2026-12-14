@@ -57,7 +57,9 @@ passthrough in the caller when conversion is unnecessary.
   ratio cache. Paths are explicit simple chains with direct or inverse
   directions and preserved per-leg provenance. No graph search occurs.
 
-Arithmetic accepts exact Decimal amounts and rates. It reduces rational
+Currency codes follow [Shared](../../../engine/src/shared/domain/instrument/currency.rs)
+and require one or more uppercase ASCII letters or digits, even for an
+identity path. Arithmetic accepts exact Decimal amounts and rates. It reduces rational
 factors across a path before requiring an exact final value. Checked i128
 intermediates can overflow even for a representable final answer. Choose
 a Decimal, fixed-point or tick decoder for the result. The ordinary i64

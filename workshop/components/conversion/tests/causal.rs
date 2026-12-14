@@ -606,3 +606,41 @@ fn bounded_selection_matches_visible_prefix_of_arrival_log() {
         }
     }
 }
+
+#[test]
+fn pairs_and_identity_paths_require_canonical_currency_codes() {
+    let d = as_of(3, 5);
+    for code in ["", "BTC ", " BTC", "btc", "B-TC", "ＢTC"] {
+        for pair in [
+            Instrument { base: code, ..BTC },
+            Instrument { quote: code, ..BTC },
+        ] {
+            assert_eq!(
+                pair.execution(1.into(), Base, Quote, 2.into(), d.event, &decimal()),
+                Err(Error::InvalidTerms)
+            );
+        }
+        assert_eq!(
+            path(1.into(), code, code, d, [], &decimal()),
+            Err(Error::Path(0))
+        );
+    }
+    let valid = Instrument {
+        base: "1INCH",
+        symbol: "1INCHUSDT",
+        ..BTC
+    };
+    assert_eq!(
+        valid
+            .execution(1.into(), Base, Quote, 2.into(), d.event, &decimal())
+            .unwrap()
+            .value,
+        Decimal::TWO
+    );
+    assert_eq!(
+        path(1.into(), "1INCH", "1INCH", d, [], &decimal())
+            .unwrap()
+            .value,
+        Decimal::ONE
+    );
+}
