@@ -9,6 +9,7 @@ import pytest
 
 from forge.cli.main import main
 from forge.shared.database.migrations import MigrationError, MigrationResult
+from forge.shared.database.status import DatabaseStatus
 
 
 @pytest.fixture
@@ -110,3 +111,22 @@ def test_reports_migration_failure(
 
     payload = json.loads(captured.err)
     assert payload["error"]["message"] == "Migration history mismatch."
+
+
+@pytest.mark.parametrize("missing", [(), ("workshop_conformance",), ("workshop_benchmarking",)])
+def test_current_history_requires_all_schemas(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    missing: tuple[str, ...],
+) -> None:
+    def inspect(*, testing: bool, project_root: Path) -> DatabaseStatus:
+        assert testing and project_root == workspace
+        return DatabaseStatus("marketforge_test", True, "fixture", "testing", (25, 26), (), missing)
+
+    monkeypatch.setattr("forge.cli.commands.database.inspect_database", inspect)
+    assert main(["--project-root", str(workspace), "database", "status", "--testing"]) == 0
+    output = capsys.readouterr().out
+    assert ("Database is up to date." in output) == (not missing)
+    if missing:
+        assert f"Missing schemas: {missing[0]}" in output

@@ -194,7 +194,7 @@ def verify() -> tuple[Scope, Outcome]:
     return scope, Outcome.EXECUTION_ERROR
 
 
-def measure(root: Path) -> Measurement:
+def measure(root: Path, scope: Scope) -> Measurement:
     run_id = uuid4()
     directory = (root / str(run_id)).resolve()
     directory.mkdir(parents=True, exist_ok=False)
@@ -236,6 +236,7 @@ def measure(root: Path) -> Measurement:
     mean = Estimates.model_validate_json((run / "estimates.json").read_bytes()).mean
     interval = mean.confidence_interval
     return Measurement(
+        scope_sha256=scope.digest(),
         artifacts=artifacts,
         benchmark_settings_sha256=build_identity(bench=True),
         benchmark_build=cargo_build(result.stdout.splitlines(), bench=True),
@@ -287,7 +288,7 @@ def main() -> None:
     if outcome != Outcome.PASSED:
         raise RuntimeError("No matching successful verification")
     root = Path(options.artifacts).resolve()
-    sample = measure(root)
+    sample = measure(root, scope)
     sample.validate_evidence(scope)
     if (
         revision() != scope.revision

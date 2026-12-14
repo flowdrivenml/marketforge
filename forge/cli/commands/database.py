@@ -102,5 +102,5 @@ def show_database_status(
     if status.pending:
         pending = ", ".join(str(version) for version in status.pending)
         console.print(f"Pending migrations: {pending}", style="mf.warning")
-    else:
+    elif status.initialized and not status.missing_schemas:
         console.print("Database is up to date.", style="mf.success")

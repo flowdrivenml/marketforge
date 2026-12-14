@@ -96,6 +96,7 @@ representation inherits this evidence. The comparison helper accepts
 only repeated runs with the same scope, workload, builds and measurement
 settings. Artifact UUIDs and observed values can vary between runs.
 
+Each measurement binds the exact canonical verification scope by SHA-256.
 The release test and bench target have separate executable and numerical
 library digests. Their dependency graphs can produce different archives.
 Linkage requires matching common build settings and Cargo-reported

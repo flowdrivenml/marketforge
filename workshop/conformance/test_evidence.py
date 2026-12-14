@@ -49,6 +49,7 @@ SCOPE = Scope(
     environment="synthetic",
 )
 SAMPLE = Measurement(
+    scope_sha256=SCOPE.digest(),
     benchmark_build=MEASURED,
     benchmark_settings_sha256="f" * 64,
     artifacts=Artifacts(run=uuid4(), sha256={"sample.json": "a" * 64}),
@@ -165,6 +166,9 @@ async def test_guarded_history_and_comparison() -> None:
         ):
             with pytest.raises(ValueError, match="correctness"):
                 await attach(connection, first, changed, SAMPLE)
+            other = await record(connection, changed, Outcome.PASSED, "another case")
+            with pytest.raises(ValueError, match="scope"):
+                await attach(connection, other, changed, SAMPLE)
         with pytest.raises(LookupError):
             await attach(connection, uuid4(), SCOPE, SAMPLE)
 

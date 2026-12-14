@@ -1,5 +1,6 @@
 """Development-only requirement evidence. Obtain connections through Forge's testing guard."""
 
+import hashlib
 import json
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -58,6 +59,9 @@ class Scope(BaseModel, frozen=True):
     def canonical(self) -> str:
         # Python considers True, 1 and 1.0 equal. Typed settings must stay distinct.
         return json.dumps(self.model_dump(), sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+    def digest(self) -> str:
+        return hashlib.sha256(self.canonical().encode()).hexdigest()
 
 
 async def record(

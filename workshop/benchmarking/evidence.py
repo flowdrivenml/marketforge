@@ -42,6 +42,7 @@ class Measurement(BaseModel, frozen=True):
     confidence: float = Field(gt=0, lt=1)
 
     # Retain read access to historical rows without granting eligibility.
+    scope_sha256: Sha256 | None = None
     benchmark_build: Build | None = None
     benchmark_settings_sha256: Sha256 | None = None
     artifacts: Artifacts | None = None
@@ -60,6 +61,8 @@ class Measurement(BaseModel, frozen=True):
             or verified.component_profile != measured.component_profile
         ):
             raise ValueError("Missing or incompatible build evidence")
+        if self.scope_sha256 != scope.digest():
+            raise ValueError("Measurement belongs to a different verification scope")
         if self.artifacts is None:
             raise ValueError("Missing benchmark artifacts")
         if not self.lower <= self.mean <= self.upper:

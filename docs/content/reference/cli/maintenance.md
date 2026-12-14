@@ -119,6 +119,8 @@ mf database migrate [-h] (--production | --testing)
 mf database status [-h] [--testing | --production]
 ```
 
+Status reports missing schemas even when migration history is current. The success message requires an initialized registry, all required schemas and no pending migrations.
+
 | Argument or option | Parser contract |
 | --- | --- |
 | `--testing`, `--production` | Mutually exclusive. Defaults to production. |
