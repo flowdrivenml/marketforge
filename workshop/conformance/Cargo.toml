@@ -5,10 +5,12 @@ edition = "2024"
 publish = false
 
 [features]
+books = ["dep:marketforge-depth"]
 http = ["dep:http", "dep:tokio"]
 websocket = ["dep:tokio-tungstenite", "dep:tokio", "dep:futures-util"]
 
 [dependencies]
+marketforge-depth = { workspace = true, optional = true }
 marketforge-sdk.workspace = true
 http = { version = "1.6", optional = true }
 tokio = { workspace = true, features = ["rt", "net", "io-util", "macros", "time"], optional = true }

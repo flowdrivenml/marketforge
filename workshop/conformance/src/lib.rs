@@ -1,4 +1,6 @@
 //! Reusable contract cases. Construction and representation adapters live with each implementation.
+#[cfg(feature = "books")]
+pub mod books;
 #[cfg(feature = "http")]
 pub mod http;
 #[cfg(feature = "websocket")]
