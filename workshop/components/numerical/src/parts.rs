@@ -73,6 +73,17 @@ impl Parts {
         })
     }
 
+    pub(super) fn exponent(mantissa: i64, exponent: i8) -> Self {
+        if exponent < 0 {
+            Self::reduced(mantissa.into(), u32::from(exponent.unsigned_abs()))
+        } else {
+            Self {
+                coefficient: mantissa.into(),
+                scale: -i64::from(exponent),
+            }
+        }
+    }
+
     pub(super) fn scaled(mantissa: i64, scale: u32) -> Result<Self, Error> {
         if scale > Decimal::MAX_SCALE {
             return Err(Error::InvalidScale);

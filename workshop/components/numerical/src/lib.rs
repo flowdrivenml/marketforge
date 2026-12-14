@@ -3,7 +3,7 @@
 
 mod parts;
 
-use marketforge_sdk::numerical::DecodeNumber;
+use marketforge_sdk::numerical::{DecodeExponent, DecodeNumber};
 use parts::Parts;
 pub use rust_decimal::Decimal;
 use thiserror::Error;
@@ -195,5 +195,23 @@ impl DecodeNumber for IntegerTickDecoder {
 
     fn decode_scaled(&self, mantissa: i64, scale: u32) -> Result<TickIndex, Error> {
         self.decode(Parts::scaled(mantissa, scale)?)
+    }
+}
+
+impl DecodeExponent for FixedPointDecoder {
+    fn decode_exponent(&self, mantissa: i64, exponent: i8) -> Result<Self::Output, Error> {
+        self.decode(Parts::exponent(mantissa, exponent))
+    }
+}
+
+impl DecodeExponent for IntegerTickDecoder {
+    fn decode_exponent(&self, mantissa: i64, exponent: i8) -> Result<Self::Output, Error> {
+        self.decode(Parts::exponent(mantissa, exponent))
+    }
+}
+
+impl DecodeExponent for DecimalDecoder {
+    fn decode_exponent(&self, mantissa: i64, exponent: i8) -> Result<Self::Output, Error> {
+        self.decode(Parts::exponent(mantissa, exponent))
     }
 }

@@ -16,3 +16,9 @@ pub trait DecodeNumber {
     /// The exact value is `mantissa * 10^(-scale)`.
     fn decode_scaled(&self, mantissa: i64, scale: u32) -> Result<Self::Output, Self::Error>;
 }
+
+/// Resolve a native signed exponent after the caller validates schema
+/// sentinels. The value is exactly `mantissa * 10^exponent`.
+pub trait DecodeExponent: DecodeNumber {
+    fn decode_exponent(&self, mantissa: i64, exponent: i8) -> Result<Self::Output, Self::Error>;
+}

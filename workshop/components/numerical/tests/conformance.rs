@@ -189,3 +189,33 @@ fn divisibility_matches_integer_lattice_in_both_directions() {
         }
     }
 }
+
+#[test]
+fn signed_binary_exponents() {
+    use marketforge_sdk::numerical::DecodeExponent;
+    let cents = FixedPointDecoder::new(2, Domain::Signed).unwrap();
+    let quarter = IntegerTickDecoder::new(Some(Decimal::new(25, 2)), Domain::Signed).unwrap();
+    let decimal = DecimalDecoder::new(Domain::NonNegative);
+    for (m, e, units) in [
+        (125, -2, 125),
+        (-1250, -3, -125),
+        (37, 0, 3700),
+        (-32, 2, -320000),
+    ] {
+        assert_eq!(cents.decode_exponent(m, e).unwrap().units(), units);
+        assert_eq!(quarter.decode_exponent(m, e).unwrap().ticks(), units / 25);
+        assert_eq!(
+            decimal.decode_exponent(m.abs(), e),
+            Ok(Decimal::new(units.abs(), 2))
+        );
+    }
+    assert_eq!(quarter.decode_exponent(1, -2), Err(Error::Inexact));
+    assert_eq!(cents.decode_exponent(1, i8::MIN), Err(Error::Inexact));
+    assert_eq!(decimal.decode_exponent(-1, 0), Err(Error::Negative));
+    assert_eq!(decimal.decode_exponent(10, -29), Ok(Decimal::new(1, 28)));
+    for e in [i8::MAX, i8::MIN] {
+        assert_eq!(decimal.decode_exponent(0, e), Ok(Decimal::ZERO));
+    }
+    assert_eq!(cents.decode_exponent(1, i8::MAX), Err(Error::Overflow));
+    assert_eq!(quarter.decode_exponent(i64::MAX, 0), Err(Error::Overflow));
+}
