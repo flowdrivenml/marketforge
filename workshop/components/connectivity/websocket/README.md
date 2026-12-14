@@ -77,5 +77,8 @@ connections. It pre-encodes bursts of 16 small binary messages or two
 the steady-state sample. Total TCP and WebSocket handshake time is separate.
 Latency runs from the start of a peer burst to each complete payload.
 Throughput includes local peer work, scheduling and payload checks.
-The reported sample percentiles are descriptive only. This workload
+Each of three repetitions checks the warm-up burst payload before sampling.
+A bounded three-significant-digit [Shared histogram](../../../../engine/src/shared/measurement/)
+records latencies in nanoseconds outside the timed interval. The reported
+percentiles describe closed-loop bursts only. This workload
 does not measure exchange latency or TLS throughput.

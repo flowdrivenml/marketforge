@@ -2,6 +2,7 @@
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt, future::join_all};
+use marketforge_measurement::Latencies;
 use marketforge_sdk::websocket::WebSocket;
 use marketforge_websocket::{Connection, Message};
 use tokio::{io::AsyncWriteExt, net::TcpListener, time::timeout};
@@ -31,7 +32,7 @@ fn burst(bytes: usize, fragments: usize, messages: usize) -> Vec<u8> {
     frames
 }
 
-async fn sample<C>(connections: usize, bytes: usize, fragments: usize, per_burst: usize)
+async fn sample<C>(run: u32, connections: usize, bytes: usize, fragments: usize, per_burst: usize)
 where
     C: WebSocket,
     C::Config: Default,
@@ -55,9 +56,9 @@ where
         pairs.push((client.unwrap(), server));
     }
     let rounds = if fragments == 1 { 64 } else { 16 };
-    let mut times = Vec::with_capacity(rounds * per_burst * connections);
+    let mut times = Latencies::new(Duration::from_secs(30)).unwrap();
     let mut elapsed = Duration::ZERO;
-    for _ in 0..rounds {
+    for round in 0..=rounds {
         let jobs = pairs.iter_mut().map(|(client, peer)| {
             let mut offsets = Vec::with_capacity(per_burst);
             let wire = &wire;
@@ -68,10 +69,14 @@ where
                     async {
                         for _ in 0..per_burst {
                             let frame: Message = client.receive().await.unwrap().into();
-                            offsets.push(sent.elapsed().as_nanos());
+                            offsets.push(sent.elapsed());
                             assert!(frame.is_binary());
                             assert_eq!(frame.len(), bytes);
-                            std::hint::black_box(frame);
+                            if round == 0 {
+                                assert!(frame.into_data().iter().all(|&b| b == 0x41));
+                            } else {
+                                std::hint::black_box(frame);
+                            }
                         }
                     }
                 );
@@ -81,8 +86,13 @@ where
         let jobs = join_all(jobs);
         let start = Instant::now();
         let results = jobs.await;
-        elapsed += start.elapsed();
-        times.extend(results.into_iter().flatten());
+        // Omit one warm-up burst. Record histograms outside the timed interval.
+        if round > 0 {
+            elapsed += start.elapsed();
+            for offset in results.into_iter().flatten() {
+                times.record(offset).unwrap();
+            }
+        }
     }
     for (client, mut peer) in pairs {
         let (result, ()) = tokio::join!(client.close(), async {
@@ -91,14 +101,15 @@ where
         });
         result.unwrap();
     }
-    times.sort_unstable();
-    let count = times.len();
+    let summary = times.summary().unwrap();
+    let count = summary.count;
+    assert_eq!(count as usize, rounds * per_burst * connections);
     let rate = count as f64 / elapsed.as_secs_f64();
     println!(
-        "connections={connections} bytes={bytes} fragments={fragments} burst={per_burst} messages={count} total_handshake_us={} burst_to_payload_ns_p50={} p99={} messages/s={rate:.0} bytes/s={:.0}",
+        "run={run} connections={connections} bytes={bytes} fragments={fragments} burst={per_burst} messages={count} total_handshake_us={} burst_to_payload_ns_p50={} p99={} messages/s={rate:.0} bytes/s={:.0}",
         handshake.as_micros(),
-        times[count / 2],
-        times[(count * 99 / 100).min(count - 1)],
+        summary.p50.as_nanos(),
+        summary.p99.as_nanos(),
         rate * bytes as f64
     );
 }
@@ -106,9 +117,11 @@ where
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     timeout(Duration::from_secs(30), async {
-        for connections in [1, 2] {
-            sample::<Connection>(connections, 96, 1, 16).await;
-            sample::<Connection>(connections, 256 * 1024, 8, 2).await;
+        for run in 1..=3 {
+            for connections in [1, 2] {
+                sample::<Connection>(run, connections, 96, 1, 16).await;
+                sample::<Connection>(run, connections, 256 * 1024, 8, 2).await;
+            }
         }
     })
     .await

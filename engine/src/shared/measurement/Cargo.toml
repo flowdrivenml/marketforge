@@ -1,0 +1,9 @@
+[package]
+name = "marketforge-measurement"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+hdrhistogram = { version = "7.6.0", default-features = false }
+thiserror.workspace = true
