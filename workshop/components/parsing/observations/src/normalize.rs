@@ -66,7 +66,9 @@ pub struct Bbo<P, Q> {
     pub timestamp_ns: Option<i128>,
 }
 #[derive(Clone, Copy, Debug)]
-pub struct Liquidation<P, Q> {
+pub struct Liquidation<'a, P, Q> {
+    pub symbol: &'a str,
+    pub observation_ns: Option<i128>,
     pub kind: Field,
     pub price: P,
     pub quantity: Q,
@@ -106,7 +108,7 @@ pub struct Ticker<T, const N: usize> {
     pub window: Option<Window>,
     pub patch: bool,
 }
-impl Row<'_> {
+impl<'a> Row<'a> {
     /// Ratio outputs are dimensionless. Native access keeps percentage tokens unchanged.
     pub fn normalize<D: Decoder>(&self, field: Field, d: &D) -> Result<Value<D::Output>> {
         check(self.selected & field.mask() != 0)?;
@@ -167,6 +169,14 @@ impl Row<'_> {
         if instrument.exchange != self.route.exchange
             || instrument.symbol != self.symbol
             || instrument.market != self.route.market
+            || instrument.contract.is_some_and(|c| {
+                c.amount <= Decimal::ZERO
+                    || !matches!(
+                        (instrument.market, c.unit),
+                        (Market::Linear, Denomination::Base)
+                            | (Market::Inverse, Denomination::Quote)
+                    )
+            })
             || (instrument.market == Market::Spot
                 && (instrument.contract.is_some() || target == Denomination::Contracts))
         {
@@ -287,7 +297,7 @@ impl Row<'_> {
         kind: Field,
         p: &P,
         q: &Q,
-    ) -> Result<Liquidation<P::Output, Q::Output>> {
+    ) -> Result<Liquidation<'a, P::Output, Q::Output>> {
         check(matches!(
             kind,
             OrderPrice | ExecutionPrice | LiquidationPrice | LiquidationMark | BankruptcyPrice
@@ -304,6 +314,11 @@ impl Row<'_> {
             return Err(Error::Message);
         };
         Ok(Liquidation {
+            symbol: self.symbol,
+            observation_ns: self
+                .observation_us
+                .map(|v| i128::from(v) * 1000)
+                .or_else(|| self.observation_ms.map(|v| i128::from(v) * 1_000_000)),
             kind,
             price,
             quantity,
@@ -346,6 +361,7 @@ pub struct State<'a, D: Decoder, const N: usize> {
     values: Option<[Value<D::Output>; N]>,
     last_ns: Option<i128>,
     sequence: Option<u64>,
+    cross: Option<u64>,
 }
 impl<'a, D: Decoder, const N: usize> State<'a, D, N>
 where
@@ -359,6 +375,7 @@ where
             values: None,
             last_ns: None,
             sequence: None,
+            cross: None,
         }
     }
     pub fn apply(
@@ -367,15 +384,22 @@ where
         fresh: Option<(i128, u64)>,
     ) -> Result<[Value<D::Output>; N]> {
         let event = row.nanos();
+        let restart = self.route.exchange == Exchange::Bybit
+            && self.route.name == "orderbook"
+            && !row.patch
+            && row.sequence == Some(1)
+            && row.cross_sequence > self.cross;
         if self.route != row.route
             || row.symbol != self.route.symbol
             || (row.patch && self.values.is_none())
             || self
                 .last_ns
                 .is_some_and(|last| event.is_none_or(|t| t < last))
-            || self
-                .sequence
-                .is_some_and(|last| row.sequence.is_none_or(|s| s < last))
+            || row.cross_sequence < self.cross
+            || !restart
+                && self
+                    .sequence
+                    .is_some_and(|last| row.sequence.is_none_or(|s| s < last))
             || fresh.is_some_and(|(now, max)| {
                 event
                     .and_then(|ts| now.checked_sub(ts))
@@ -398,6 +422,7 @@ where
         self.values = Some(next);
         self.last_ns = event;
         self.sequence = row.sequence;
+        self.cross = row.cross_sequence;
         Ok(next)
     }
 }

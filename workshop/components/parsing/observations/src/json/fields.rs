@@ -207,7 +207,9 @@ pub(super) fn populate<'a, const MASK: u64>(row: &mut Row<'a>, v: &Object<'a>) -
                 Bitget => "seq",
                 _ => "seqId",
             })?);
-            if r.exchange != Bybit {
+            if r.exchange == Bybit {
+                row.cross_sequence = Some(v.required("seq")?);
+            } else {
                 row.timestamp_ms = Some(v.required("ts")?)
             }
             return level::<MASK>(row, v);

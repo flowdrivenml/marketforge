@@ -33,6 +33,8 @@ fn product_sampling_keeps_both_positions_and_symbols() {
             row.liquidation(LiquidationPrice, &decimal(), &decimal())
         })
         .unwrap();
+    assert_eq!((normalized[0].symbol, normalized[1].symbol), ("A", "B"));
+    assert_eq!(normalized[1].observation_ns, Some(12_000_000));
     assert_eq!(normalized[0].position, Some(Position::Long));
     assert_eq!(normalized[1].position, Some(Position::Short));
     assert_eq!(normalized[0].unit, Quote);
@@ -364,4 +366,75 @@ fn gate_sbe_per_record_scales_symbol_order_and_late_error() {
     assert!(plan.project::<{ u64::MAX }, _>(&bytes, project).is_err());
     bytes.truncate(bytes.len() - 1);
     assert!(plan.project::<{ Last.mask() }, _>(&bytes, project).is_err());
+}
+
+#[test]
+fn incompatible_multipliers_fail_even_for_native_requests() {
+    for (market, wrong) in [(Market::Linear, Quote), (Market::Inverse, Base)] {
+        let r = Route {
+            market,
+            ..route(Okx, "open-interest", "X")
+        };
+        let f=r.decode(br#"{"arg":{"channel":"open-interest","instId":"X"},"data":[{"instId":"X","ts":"10","oi":"20"}]}"#).unwrap();
+        for (amount, unit) in [(2, wrong), (0, Base), (0, Quote)] {
+            let i = Instrument {
+                exchange: Okx,
+                market,
+                symbol: "X",
+                revision: 1,
+                contract: Some(Contract {
+                    amount: amount.into(),
+                    unit,
+                }),
+            };
+            for target in [Native, wrong] {
+                assert!(
+                    f.rows[0]
+                        .quantity(OpenInterest, target, i, None, &decimal())
+                        .is_err()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn reject_conflicting_binance_pair_and_market() {
+    let r = route(Binance, "bookTicker", "BTCUSDT");
+    let frame = r#"{"e":"bookTicker","u":1,"s":"BTCUSDT","E":9,"b":"2","B":"1","a":"3","A":"2","ps":"BTCUSDT","st":1}"#;
+    r.decode(frame.as_bytes()).unwrap();
+    assert!(
+        r.decode(frame.replace(r#""st":1"#, r#""st":2"#).as_bytes())
+            .is_err()
+    );
+    let combined = format!(r#"{{"stream":"btcusdt@bookTicker","data":{frame}}}"#);
+    assert!(
+        r.decode(
+            combined
+                .replace(r#""ps":"BTCUSDT""#, r#""ps":"OTHER""#)
+                .as_bytes()
+        )
+        .is_err()
+    );
+    assert!(route(Binance,"forceOrder","BTCUSDT").decode(br#"{"e":"forceOrder","E":9,"st":2,"o":{"s":"BTCUSDT","S":"SELL","p":"1","q":"2","T":8}}"#).is_err());
+}
+
+#[test]
+fn fresh_bybit_restart_replaces_the_level_one_baseline() {
+    let r = route(Bybit, "orderbook", "X");
+    let mut state = State::new(r, [Bid], decimal());
+    let mut apply = |id, seq, time| {
+        let data = format!(
+            r#"{{"topic":"orderbook.1.X","type":"snapshot","ts":{time},"data":{{"s":"X","u":{id},"seq":{seq},"a":[],"b":[["12","4"]]}}}}"#
+        );
+        let frame = r.decode(data.as_bytes()).unwrap();
+        assert_eq!(frame.rows[0].cross_sequence, Some(seq));
+        state.apply(&frame.rows[0], None)
+    };
+    apply(9, 30, 10).unwrap();
+    assert!(apply(1, 29, 11).is_err());
+    assert!(apply(1, 31, 9).is_err());
+    apply(1, 31, 11).unwrap();
+    apply(2, 32, 12).unwrap();
+    assert!(apply(10, 30, 13).is_err());
 }

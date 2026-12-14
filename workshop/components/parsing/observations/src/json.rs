@@ -94,6 +94,19 @@ struct Header<'a> {
     patch: bool,
     sequence: Option<u64>,
 }
+fn binance_markers(r: Route<'_>, body: &Object<'_>) -> Result<()> {
+    check(
+        body.optional("ps")?
+            .is_none_or(|ps| r.symbol.split('_').next() == Some(ps))
+            && body
+                .optional("pair")?
+                .is_none_or(|ps| r.symbol.split('_').next() == Some(ps))
+            && body.uint("st")?.is_none_or(|st| {
+                matches!((r.market, st), (Market::Linear, 1) | (Market::Inverse, 2))
+            }),
+    )
+}
+
 fn envelope<'a>(r: Route<'a>, raw: Raw<'a>) -> Result<(Header<'a>, Raw<'a>)> {
     use Exchange::*;
     let mut h = Header::default();
@@ -145,6 +158,7 @@ fn envelope<'a>(r: Route<'a>, raw: Raw<'a>) -> Result<(Header<'a>, Raw<'a>)> {
         Binance => {
             let mut payload = raw;
             if let Some(stream) = body.optional("stream")? {
+                binance_markers(r, &body)?;
                 let (symbol, topic) = stream.split_once('@').ok_or(Error::Route)?;
                 check(
                     symbol.eq_ignore_ascii_case(r.symbol)
@@ -166,6 +180,7 @@ fn envelope<'a>(r: Route<'a>, raw: Raw<'a>) -> Result<(Header<'a>, Raw<'a>)> {
             h.sent = body.uint("E")?;
             check(expected.is_none() || h.sent.is_some())?;
             if r.name == "forceOrder" {
+                binance_markers(r, &body)?;
                 body.raw("o")?
             } else {
                 payload
@@ -272,6 +287,9 @@ pub(super) fn decode<'a, const MASK: u64, T>(
     }
     for raw in entries(data)? {
         let record = Object::parse(raw)?;
+        if r.exchange == Binance {
+            binance_markers(r, &record)?;
+        }
         let symbol = match (r.exchange, r.name) {
             (Binance, "ticker-rest" | "interest-rest") | (Bybit, "tickers" | "ticker-rest") => {
                 record.text("symbol")?
