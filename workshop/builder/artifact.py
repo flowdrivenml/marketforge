@@ -1,0 +1,210 @@
+"""Locally committed generated trade binaries and independent plan assessments."""
+
+import asyncio
+import fcntl
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from uuid import uuid4
+
+from workshop.builder.compile import (
+    BINARY,
+    Compiler,
+    Recipe,
+    compile_release,
+    fingerprints,
+    prepare,
+    sources,
+)
+from workshop.builder.generate import validate
+from workshop.builder.inputs import ROOT, current, file_digest
+from workshop.builder.plan import Plan, resolve
+from workshop.conformance.catalog import CatalogVerification
+from workshop.conformance.evidence import canonical
+from workshop.registry.catalog import digest
+from workshop.registry.store import Connection
+
+
+@dataclass(frozen=True)
+class Artifact:
+    plan: Plan
+    build: str
+    executable: Path
+    sha256: str
+    assessment: Path
+    reused: bool
+
+    def command(self, peer: str) -> tuple[str, ...]:
+        """Only deployment parameters are runtime arguments. C04 enforces loopback or catalog."""
+        spec = self.plan.specification
+        limit = "none" if spec.frame_limit is None else str(spec.frame_limit)
+        if file_digest(self.executable) != self.sha256:
+            raise ValueError("Executable changed after validation")
+        return str(self.executable), peer, str(spec.ack_ms), limit
+
+
+def _open_store(store: Path) -> int:
+    if store.resolve() != store.absolute():
+        raise ValueError("Expected private local artifact storage")
+    store.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if store.stat().st_uid != os.getuid() or store.stat().st_mode & 0o077:
+        raise ValueError("Artifact storage must be private")
+    return os.open(store, os.O_DIRECTORY | os.O_NOFOLLOW)
+
+
+@asynccontextmanager
+async def _writer(store: Path) -> AsyncGenerator[None]:
+    fd = _open_store(store)
+    try:
+        async with asyncio.timeout(900):
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    await asyncio.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _manifest(recipe: Recipe, sha: str) -> str:
+    return canonical({"recipe": recipe.model_dump(), "build": recipe.identity, "executable": sha})
+
+
+def _validate(folder: Path, recipe: Recipe) -> str:
+    expected = {f"source/{p}": sha for p, sha in recipe.files.items()}
+    files: set[str] = set()
+    for path in folder.rglob("*"):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise ValueError("Invalid artifact member")
+        if path.is_file():
+            files.add(str(path.relative_to(folder)))
+    if folder.is_symlink() or files != {*expected, BINARY, "manifest.json"}:
+        raise ValueError("Incomplete artifact")
+    binary = folder / BINARY
+    sha = file_digest(binary)
+    if (
+        not os.access(binary, os.X_OK)
+        or (folder / "manifest.json").read_text() != _manifest(recipe, sha)
+        or any(file_digest(folder / p) != value for p, value in expected.items())
+    ):
+        raise ValueError("Invalid committed build contents")
+    return sha
+
+
+def _stage(store: Path, staging: Path, plan: Plan) -> tuple[Recipe, str, bool]:
+    source = staging / "source"
+    recipe = prepare(source, plan.specification)
+    entries = list(store.glob(f"{recipe.identity}-*"))
+    if entries:
+        if len(entries) != 1:
+            raise ValueError("Ambiguous artifact cache")
+        entry = entries[0]
+        sha = _validate(entry, recipe)
+        if entry.name != f"{recipe.identity}-{sha}":
+            raise ValueError("Mismatched cached binary")
+        return recipe, sha, True
+
+    # Private Cargo intermediates are never hard-linked into immutable artifacts.
+    cache = store / "intermediate" / digest(recipe.compiler.model_dump())
+    binary = staging / BINARY
+    shutil.copyfile(compile_release(source, recipe, cache), binary)
+    binary.chmod(0o500)
+    (staging / "manifest.json").write_text(_manifest(recipe, file_digest(binary)))
+    sha = _validate(staging, recipe)
+    probe = subprocess.run(
+        [binary],
+        cwd=staging,
+        env={},
+        capture_output=True,
+        timeout=10,
+        text=True,
+    )
+    if probe.returncode != 1 or "expected PEER ACK_MS FRAME_LIMIT" not in probe.stderr:
+        raise ValueError("Unexpected generated entry point")
+    return recipe, sha, False
+
+
+def _publish(source: Path, final: Path) -> None:
+    if final.exists() or final.is_symlink():
+        raise ValueError("Artifact already exists")
+    source.rename(final)
+
+
+def _commit(
+    store: Path, staging: Path, plan: Plan, recipe: Recipe, sha: str, reused: bool
+) -> Artifact:
+    expected = fingerprints(sources(plan.specification))
+    if (
+        expected != {k: v for k, v in recipe.files.items() if k != "Cargo.lock"}
+        or Compiler.host(staging / "source") != recipe.compiler
+        or current() != plan.inputs
+    ):
+        raise ValueError("Compilation inputs changed during construction")
+    folder = store / f"{recipe.identity}-{sha}"
+    if _validate(folder if reused else staging, recipe) != sha:
+        raise ValueError("Artifact changed before commitment")
+    if not reused:
+        _publish(staging, folder)
+
+    # Re-assessment never mutates the executable, manifest or any earlier finding.
+    assessment = {
+        "selection": plan.identity,
+        "plan": plan.model_dump(mode="json"),
+        "artifact": folder.name,
+        "compiled": True,
+        "composition": plan.composition,
+    }
+    receipt = store / f"assessment-{digest(assessment)}.json"
+    contents = canonical(assessment)
+    if receipt.exists():
+        if receipt.is_symlink() or receipt.read_text() != contents:
+            raise ValueError("Corrupt assessment")
+    else:
+        temp = staging.parent / "assessment.json"
+        temp.write_text(contents)
+        _publish(temp, receipt)
+    return Artifact(plan, recipe.identity, folder / BINARY, sha, receipt, reused)
+
+
+async def build(
+    plan: Plan,
+    *,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+    store: Path = ROOT / "target/workshop/trades",
+) -> Artifact:
+    """Only return a binary in the context of a freshly accepted plan."""
+    store = ROOT / store
+    imported = plan.snapshot()
+    async with _writer(store):
+        fresh = await resolve(plan.specification, db=db, catalog=catalog, imported=imported)
+        if fresh.status != "experimental" or fresh.rejected:
+            raise ValueError(f"Requirements unsatisfied: {fresh.rejected}")
+        validate(fresh)
+        with tempfile.TemporaryDirectory(dir=store, prefix=".pending-") as directory:
+            staging = Path(directory) / "artifact"
+            worker = asyncio.create_task(asyncio.to_thread(_stage, store, staging, fresh))
+            try:
+                recipe, sha, reused = await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                # The worker may still be writing. Never publish from the worker.
+                await asyncio.gather(worker, return_exceptions=True)
+                raise
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                report = {
+                    "plan": fresh.identity,
+                    "bindings": {k: v.identity for k, v in fresh.nodes.items()},
+                    "error": type(exc).__name__,
+                    "diagnostic": str(exc.stderr)[-16384:],
+                }
+                (store / f"failure-{uuid4()}.json").write_text(canonical(report))
+                raise
+            checked = await resolve(fresh.specification, db=db, catalog=catalog, imported=imported)
+            return _commit(store, staging, checked, recipe, sha, reused)

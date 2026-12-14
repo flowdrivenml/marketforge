@@ -874,3 +874,6 @@ async fn transport_timeout_signals_stall_before_disconnect() {
     .await
     .unwrap()
 }
+
+#[path = "combined/generated.rs"]
+mod generated;
