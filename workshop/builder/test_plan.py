@@ -207,3 +207,21 @@ async def test_registry_required_cases_and_vetoes() -> None:
             Outcome.FAILED,
         )
         assert contrary.rejected == ("0.feed B03.1: failed current case",)
+
+
+@pytest.mark.asyncio
+async def test_nested_edits_cannot_reuse_plan_identity_or_evidence() -> None:
+    plan = await resolve(SPEC)
+    price = plan.nodes["0.price"]
+    price.candidate.binding.configuration["domain"] = "signed"
+    assert price.identity != price.candidate.identity
+    with pytest.raises(ValueError, match="modified"):
+        _ = plan.identity
+    with pytest.raises(ValueError, match="modified"):
+        plan.snapshot()
+
+    fresh = await resolve(SPEC)
+    finding = fresh.nodes["0.feed"].requirements["B03.1"]
+    finding.evidence[UUID(int=0)] = ("invented", Outcome.PASSED)
+    with pytest.raises(ValueError, match="modified"):
+        fresh.snapshot()

@@ -87,15 +87,30 @@ class Plan(Record):
     native_support: Literal["unverified"] = "unverified"
     composition: Literal["unverified"] = "unverified"
 
+    # Frozen records still contain writable Registry configuration and evidence
+    # maps. Bind the entire resolution, including verdicts, before exposing it.
+    _resolved_digest: str = ""
+
+    def model_post_init(self, context: object) -> None:
+        self._resolved_digest = digest(self.model_dump(mode="json"))
+
+    def _checked(self) -> dict[str, object]:
+        data = self.model_dump(mode="json")
+        if digest(data) != self._resolved_digest:
+            raise ValueError("Resolved plan modified after discovery")
+        return data
+
     @property
     def identity(self) -> str:
         """Plan identity survives evidence updates for the same exact selection."""
-        resolved = self.model_dump(mode="json", exclude={"nodes", "status", "rejected"})
+        resolved = self._checked()
+        for key in ("nodes", "status", "rejected"):
+            del resolved[key]
         resolved["bindings"] = {role: node.identity for role, node in self.nodes.items()}
         return digest(resolved)
 
     def snapshot(self) -> str:
-        return canonical(self.model_dump(mode="json"))
+        return canonical(self._checked())
 
 
 def _select(bindings: Iterable[Binding], spec: Trades) -> dict[str, Binding]:

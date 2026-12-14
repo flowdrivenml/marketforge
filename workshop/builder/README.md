@@ -49,7 +49,9 @@ types, while scales, domains and instruments stay per subscription.
 The [development exporter](../components/declarations/examples/registry/trades.rs)
 calls the same [preflight](../../engine/src/live/live_trades.rs) as Live.
 It resolves requests at epoch zero to show their structure. Gate supplies
-the actual Unix time when sending. JSON shares typed inspection with
+the actual Unix time when sending. The subscription settings `max_batch`
+and `max_subscriptions` are local ceilings. Venue limits can be stricter.
+Use `requests_at_epoch` to see the effective request grouping. JSON shares typed inspection with
 projection. Binary frames use the subscription classifier. Control frames
 stay distinct from financial output. No Rust emission or executable build
 is part of the plan.
@@ -83,7 +85,9 @@ Rust sources and manifests, including the development declarations.
 A changed checkout, profile, target directory or graph can invalidate
 an earlier binding. The verification executable and component library
 have their own hashes. Imported snapshots must exactly match fresh
-canonical output, including evidence UUIDs.
+canonical output, including evidence UUIDs. The identity and snapshot
+accessors reject nested edits to settings or findings after resolution.
+Resolve a fresh plan to change a selection.
 
 ## Verification
 
