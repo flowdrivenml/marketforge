@@ -129,7 +129,22 @@ pub fn routes(catalog: &Catalog) -> Result<Vec<Route>, Error> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::InvalidRest)?;
-    routes_at(catalog, now.as_secs())
+    inventory(catalog, now.as_secs(), 2)
+}
+
+/// Keep the initial inventory reproducible. Later runs also sample the
+/// complete coin-futures directory to detect stale instrument assumptions.
+pub fn inventory(catalog: &Catalog, unix_seconds: u64, format: u64) -> Result<Vec<Route>, Error> {
+    let mut routes = routes_at(catalog, unix_seconds)?;
+    if format == 2 {
+        let p = catalog.profile(Exchange::Bitget, Market::Inverse)?;
+        let metadata = catalog.rest(p.exchange, p.market, "instruments")?;
+        let url = format!("{}{}?category=COIN-FUTURES", metadata.base, metadata.path);
+        let mut directory = route(p, "instruments-all", Target::Get { url });
+        directory.symbol = "*";
+        routes.push(directory);
+    }
+    Ok(routes)
 }
 
 /// Use the last complete UTC minute for bounded historical trades where supported.

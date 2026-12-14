@@ -52,12 +52,23 @@ fn refusal(value: &Value) -> bool {
         })
 }
 
+// A venue may reject a subscription without returning its correlation
+// fields. Preserve that response separately from B04 acknowledgment state.
+fn protocol_error(value: &Value) -> bool {
+    value["event"] == "error"
+        || value["success"] == false
+        || value.get("error").is_some_and(|e| !e.is_null())
+        || value
+            .get("code")
+            .is_some_and(|c| c != 0 && c != "0" && c != "00000")
+}
+
 fn ws<V: Venue>(
     catalog: &Catalog,
     r: &Route,
     m: &Manifest,
     bytes: &[Vec<u8>],
-) -> Result<(usize, bool)> {
+) -> Result<(usize, bool, Vec<Value>)> {
     let Target::Ws { selection, .. } = r.target else {
         return Err("unexpected REST route".into());
     };
@@ -66,6 +77,7 @@ fn ws<V: Venue>(
         return Err("wrong WS endpoint".into());
     }
     let mut classified = 0;
+    let mut errors = Vec::new();
     let mut refused = false;
     for (record, data) in m.records.iter().zip(bytes) {
         if record.direction != "in" {
@@ -78,6 +90,10 @@ fn ws<V: Venue>(
                     continue;
                 };
                 refused |= refusal(&value);
+                if protocol_error(&value) {
+                    let code = value.get("code").or_else(|| value["error"].get("code"));
+                    errors.push(json!({"ordinal":record.ordinal,"code":code}));
+                }
                 parsed = value;
                 Frame::Json(&parsed)
             }
@@ -89,7 +105,7 @@ fn ws<V: Venue>(
             classified += 1;
         }
     }
-    Ok((classified, refused))
+    Ok((classified, refused, errors))
 }
 
 fn rest(exchange: Exchange, body: &Value) -> &'static str {
@@ -121,7 +137,7 @@ pub(super) fn observations(
     let mut restricted = matches!(m.status, Some(401 | 403 | 418 | 429 | 451));
     let payload = match &r.target {
         Target::Ws { .. } => {
-            let (matches, refused) = match r.exchange {
+            let (matches, refused, errors) = match r.exchange {
                 Exchange::Binance => ws::<Binance>(catalog, r, m, bytes),
                 Exchange::Bybit => ws::<Bybit>(catalog, r, m, bytes),
                 Exchange::Bitget => ws::<Bitget>(catalog, r, m, bytes),
@@ -129,7 +145,7 @@ pub(super) fn observations(
                 Exchange::Okx => ws::<Okx>(catalog, r, m, bytes),
             }?;
             restricted |= refused;
-            json!({"classified_messages":matches})
+            json!({"classified_messages":matches,"protocol_errors":errors})
         }
         Target::Get { url } => {
             if &m.endpoint != url {
@@ -144,11 +160,16 @@ pub(super) fn observations(
             if let Some(value) = &body {
                 restricted |= refusal(value)
             }
-            let envelope = match (m.status, body) {
-                (Some(200..=299), Some(value)) => rest(r.exchange, &value),
+            let code = body.as_ref().and_then(|b| {
+                b.get("code")
+                    .or_else(|| b.get("retCode"))
+                    .or_else(|| b.get("label"))
+            });
+            let envelope = match (m.status, &body) {
+                (Some(200..=299), Some(value)) => rest(r.exchange, value),
                 _ => "unconfirmed",
             };
-            json!({"rest_envelope":envelope})
+            json!({"rest_envelope":envelope,"response_code":code})
         }
         Target::Excluded { .. } => return Err("excluded target".into()),
     };
@@ -167,12 +188,14 @@ fn read_index(path: &Path) -> Result<Value> {
 
 pub(super) fn verify(root: &Path) -> Result<()> {
     let run = read_index(&root.join("run.json"))?;
-    if run["format"] != 1 || run["catalog"] != REVISION {
+    let format = run["format"].as_u64().ok_or("missing run version")?;
+    if !matches!(format, 1 | 2) || run["catalog"] != REVISION {
         return Err("incompatible catalog".into());
     }
     let start = run["start_ns"].as_u64().ok_or("missing run timestamp")?;
     let catalog = Catalog::load().map_err(catalog_error)?;
-    let routes = routes::routes_at(&catalog, start / 1_000_000_000).map_err(catalog_error)?;
+    let routes =
+        routes::inventory(&catalog, start / 1_000_000_000, format).map_err(catalog_error)?;
     let matrix = read_index(&root.join("matrix.json"))?;
     let mut entries = BTreeMap::new();
     for row in matrix.as_array().ok_or("invalid matrix")? {
@@ -181,7 +204,7 @@ pub(super) fn verify(root: &Path) -> Result<()> {
             return Err("duplicate variant".into());
         }
     }
-    let mut count = 0;
+    let mut audit = Vec::new();
     for (i, r) in routes.iter().enumerate() {
         let row = entries.remove(r.variant.as_str()).ok_or("missing route")?;
         let mut expected = describe(r);
@@ -203,7 +226,14 @@ pub(super) fn verify(root: &Path) -> Result<()> {
             expected["connection"] = json!(id);
             expected["fixture_sha256"] = json!(digest(&directory.join("manifest.json"))?);
             expected["observation"] = observations(&catalog, r, &m, &bytes)?;
-            count += 1;
+            audit.push(expected.clone());
+            if format == 1 {
+                // Older matrices did not separately index venue errors.
+                if let Some(fields) = expected["observation"]["payload"].as_object_mut() {
+                    fields.remove("protocol_errors");
+                    fields.remove("response_code");
+                }
+            }
         }
         if &expected != row {
             return Err(format!("matrix mismatch for {}", r.variant).into());
@@ -212,13 +242,26 @@ pub(super) fn verify(root: &Path) -> Result<()> {
     if !entries.is_empty() {
         return Err("unexpected routes".into());
     }
-    println!("Verified {count} attempts across {} entries", routes.len());
+    eprintln!(
+        "Verified {} attempts across {} entries",
+        audit.len(),
+        routes.len()
+    );
+    println!("{}", serde_json::to_string_pretty(&audit)?);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn uncorrelated_rejection_is_distinct_from_silence() {
+        let message = json!({"event":"error","code":30001,"msg":"product does not exist"});
+        assert!(protocol_error(&message));
+        assert!(!refusal(&message));
+        assert!(!protocol_error(&json!({"event":"subscribe","arg":{}})));
+        assert!(!protocol_error(&json!({"event":"update","error":null})));
+    }
     #[test]
     fn application_errors_do_not_establish_payload_compatibility() {
         let error = json!({"retCode":10006,"result":{"list":[{}]}});

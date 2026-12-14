@@ -62,12 +62,19 @@ struct Run<'a> {
     source: Value,
     deadline: Instant,
     trades: bool,
+    selected: &'a [String],
 }
 
 impl Run<'_> {
     async fn attempt(&self, r: &Route, number: usize) -> Result<Manifest> {
         let id = format!("{number:04}");
-        let limit = Duration::from_secs(if r.priority <= 2 { 8 } else { 4 });
+        let limit = Duration::from_secs(if !self.selected.is_empty() {
+            60
+        } else if r.priority <= 2 {
+            8
+        } else {
+            4
+        });
         let duration = limit.min(self.deadline.saturating_duration_since(Instant::now()));
         let capture = Capture {
             directory: self.root.join(&id),
@@ -110,6 +117,8 @@ impl Run<'_> {
             let mut row = describe(r);
             let skip = if let Target::Excluded { reason, .. } = r.target {
                 Some(reason)
+            } else if !self.selected.is_empty() && !self.selected.contains(&r.variant) {
+                Some("outside selected variants")
             } else if self.trades && r.priority > 2 {
                 Some("outside trade selection")
             } else if attempts >= ATTEMPTS {
@@ -147,10 +156,19 @@ impl Run<'_> {
     }
 }
 
-async fn acquire(root: &Path, trades: bool) -> Result<()> {
+async fn acquire(root: &Path, trades: bool, selected: &[String]) -> Result<()> {
     let catalog = Catalog::load().map_err(catalog_error)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
-    let routes = routes::routes_at(&catalog, now.as_secs()).map_err(catalog_error)?;
+    let routes = routes::inventory(&catalog, now.as_secs(), 2).map_err(catalog_error)?;
+    if selected.len() > 16
+        || selected.iter().any(|key| {
+            !routes
+                .iter()
+                .any(|r| r.variant == *key && !matches!(r.target, Target::Excluded { .. }))
+        })
+    {
+        return Err("select one to sixteen public variant IDs from list".into());
+    }
     if !git(&["status", "--porcelain"])?.is_empty() {
         return Err("capture requires a clean checkout".into());
     }
@@ -159,7 +177,7 @@ async fn acquire(root: &Path, trades: bool) -> Result<()> {
     if parent.starts_with(&checkout) || env::current_dir()? != checkout {
         return Err("run at repository root with a new directory outside the checkout".into());
     }
-    let source = json!({"format":1,"start_ns":u64::try_from(now.as_nanos())?,
+    let source = json!({"format":2,"selected":selected,"start_ns":u64::try_from(now.as_nanos())?,
         "catalog":REVISION,"revision":git(&["rev-parse","HEAD"])?,
         "executable_sha256":digest(&env::current_exe()?)?,"trades_only":trades,
         "max_seconds":SECONDS,"attempts_per_venue":ATTEMPTS});
@@ -172,18 +190,25 @@ async fn acquire(root: &Path, trades: bool) -> Result<()> {
         source,
         deadline: Instant::now() + Duration::from_secs(SECONDS),
         trades,
+        selected,
     };
+    collect(&run).await
+}
+
+async fn collect(run: &Run<'_>) -> Result<()> {
     use Exchange::*;
-    let (a, b, c, d, e) = tokio::join!(
+    let (a, b, c, d, e) = tokio::try_join!(
         run.venue(Bitget),
         run.venue(GateIo),
         run.venue(Binance),
         run.venue(Bybit),
         run.venue(Okx)
-    );
-    let rows: Vec<_> = [a?, b?, c?, d?, e?].into_iter().flatten().collect();
-    let matrix = root.join("matrix.json");
-    fs::write(&matrix, serde_json::to_vec_pretty(&rows)?)?;
+    )?;
+    let rows: Vec<_> = [a, b, c, d, e].into_iter().flatten().collect();
+    let matrix = run.root.join("matrix.json");
+    let pending = run.root.join("matrix.pending");
+    fs::write(&pending, serde_json::to_vec_pretty(&rows)?)?;
+    fs::rename(pending, &matrix)?;
     println!("{}  matrix.json", digest(&matrix)?);
     Ok(())
 }
@@ -193,7 +218,10 @@ async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
         [mode, dir] if mode == "trades" || mode == "all" => {
-            acquire(Path::new(dir), mode == "trades").await
+            acquire(Path::new(dir), mode == "trades", &[]).await
+        }
+        [mode, dir, keys @ ..] if mode == "select" && !keys.is_empty() => {
+            acquire(Path::new(dir), false, keys).await
         }
         [mode, dir] if mode == "replay" => inspect::verify(Path::new(dir)),
         [mode] if mode == "list" => {
@@ -205,11 +233,74 @@ async fn main() -> Result<()> {
             Ok(())
         }
         _ => Err(
-            "usage: marketforge-fixtures list | trades NEW_DIR | all NEW_DIR | replay DIR".into(),
+            "usage: marketforge-fixtures list | trades NEW_DIR | all NEW_DIR | select NEW_DIR VARIANT... | replay DIR".into(),
         ),
     }
 }
 
 fn catalog_error(error: marketforge_exchanges::Error) -> String {
     format!("invalid acquisition inventory: {error:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use marketforge_conformance::{
+        http::head,
+        websocket::{accept, peer},
+    };
+    use tokio::{io::AsyncWriteExt, time::timeout};
+
+    #[tokio::test]
+    async fn storage_failure_cancels_other_venues_without_publishing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let catalog = Catalog::load().unwrap();
+        let (blocked, _) = peer().await;
+        let (failing, _) = peer().await;
+        let mut routes = routes::routes_at(&catalog, 120).unwrap();
+        routes.truncate(2);
+        routes[0].exchange = Exchange::Bitget;
+        routes[0].target = Target::Get {
+            url: format!("http://{}/first", blocked.local_addr().unwrap()),
+        };
+        routes[1].exchange = Exchange::GateIo;
+        routes[1].target = Target::Get {
+            url: format!("http://{}/second", failing.local_addr().unwrap()),
+        };
+        let run = Run {
+            catalog: &catalog,
+            routes: &routes,
+            root,
+            source: json!({}),
+            deadline: Instant::now() + Duration::from_secs(30),
+            trades: false,
+            selected: &[],
+        };
+        let serve = async {
+            let mut stalled = accept(&blocked).await;
+            head(&mut stalled).await;
+            let mut other = accept(&failing).await;
+            head(&mut other).await;
+            // Collide with the next exclusive payload create after both GETs reached the peers.
+            fs::write(root.join("0001/1.bin"), b"occupied").unwrap();
+            other
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                .await
+                .unwrap();
+            stalled
+        };
+        let (result, _stalled) = timeout(Duration::from_secs(3), async {
+            tokio::join!(collect(&run), serve)
+        })
+        .await
+        .unwrap();
+        assert!(result.is_err());
+        assert!(!root.join("matrix.json").exists());
+        for id in ["0000", "0001"] {
+            let path = root.join(id);
+            assert!(path.join("pending.json").exists());
+            assert!(replay(&path).is_err());
+        }
+    }
 }
