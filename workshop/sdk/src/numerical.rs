@@ -22,3 +22,12 @@ pub trait DecodeNumber {
 pub trait DecodeExponent: DecodeNumber {
     fn decode_exponent(&self, mantissa: i64, exponent: i8) -> Result<Self::Output, Self::Error>;
 }
+
+/// Native preserves an unresolved wire unit. It cannot participate in conversion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Denomination {
+    Native,
+    Base,
+    Quote,
+    Contracts,
+}
