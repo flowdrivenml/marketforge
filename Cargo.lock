@@ -1894,8 +1894,10 @@ name = "marketforge-benchmarking"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "marketforge-book-analytics",
  "marketforge-books",
  "marketforge-conformance",
+ "marketforge-conversion",
  "marketforge-depth",
  "marketforge-exchanges",
  "marketforge-measurement",
@@ -1906,6 +1908,18 @@ dependencies = [
  "marketforge-trades",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "marketforge-book-analytics"
+version = "0.1.0"
+dependencies = [
+ "marketforge-books",
+ "marketforge-conversion",
+ "marketforge-depth",
+ "marketforge-depth-decoding",
+ "marketforge-numerical",
+ "marketforge-sdk",
 ]
 
 [[package]]
@@ -2103,6 +2117,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "marketforge-admission",
+ "marketforge-book-analytics",
  "marketforge-books",
  "marketforge-conversion",
  "marketforge-depth",

@@ -1029,3 +1029,6 @@ async fn sustained_socket_input_progresses_with_http_and_only_releases_final_bas
 #[cfg(all(feature = "ordering", feature = "diagnostics"))]
 #[path = "combined/depth.rs"]
 mod combined;
+
+#[path = "combined/analytics.rs"]
+mod analytics;
