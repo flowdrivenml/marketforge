@@ -1,5 +1,6 @@
 """Opt-in integration tests. All writes, including pending Workshop DDL, roll back."""
 
+from pathlib import Path
 from uuid import uuid4
 
 import psycopg
@@ -8,11 +9,29 @@ import pytest
 from forge.shared.database.migrations import load_migrations
 from forge.shared.database.testing import testing_connection as guarded_connection
 from forge.shared.database.testing import testing_dsn as guarded_dsn
-from workshop.benchmarking.evidence import Measurement, attach, comparable, read_sample
-from workshop.benchmarking.verify_cents import build_identity
-from workshop.conformance.evidence import Outcome, Scope, read_result, record
+from workshop.benchmarking.evidence import Artifacts, Measurement, attach, comparable, read_sample
+from workshop.benchmarking.verify_cents import build_identity, digest
+from workshop.conformance.evidence import Build, Outcome, Scope, read_result, record
 
+VERIFIED = Build(
+    role="verification",
+    target="test:cents:release",
+    common_settings_sha256="a" * 64,
+    executable_sha256="b" * 64,
+    component_sha256="c" * 64,
+    component_profile={"opt_level": "3"},
+    component_features=(),
+)
+MEASURED = VERIFIED.model_copy(
+    update={
+        "role": "benchmark",
+        "target": "bench:fields:bench",
+        "executable_sha256": "d" * 64,
+        "component_sha256": "e" * 64,
+    }
+)
 SCOPE = Scope(
+    verification_build=VERIFIED,
     implementation="marketforge-numerical.fixed",
     revision="test-revision",
     contract="numerical.decode",
@@ -30,6 +49,9 @@ SCOPE = Scope(
     environment="synthetic",
 )
 SAMPLE = Measurement(
+    benchmark_build=MEASURED,
+    benchmark_settings_sha256="f" * 64,
+    artifacts=Artifacts(run=uuid4(), sha256={"sample.json": "a" * 64}),
     workload="fixture",
     backend="synthetic",
     boundary="10 tokens",
@@ -44,12 +66,49 @@ SAMPLE = Measurement(
 
 
 def test_build_identity(monkeypatch: pytest.MonkeyPatch) -> None:
-    initial = build_identity()
+    common = build_identity(bench=False)
+    initial = build_identity(bench=True)
     monkeypatch.setenv("CARGO_PROFILE_BENCH_LTO", "test-only-setting")
-    altered = build_identity()
+    assert build_identity(bench=False) == common
+    altered = build_identity(bench=True)
     assert altered != initial
     monkeypatch.setenv("RUSTFLAGS", "test-only-flags")
-    assert build_identity() != altered
+    assert build_identity(bench=True) != altered
+    assert build_identity(bench=False) != common
+
+
+def test_artifact_integrity(tmp_path: Path) -> None:
+    run = uuid4()
+    path = tmp_path / str(run) / "sample.json"
+    path.parent.mkdir()
+    path.write_text("original")
+    artifacts = Artifacts(run=run, sha256={"sample.json": digest(path)})
+    saved = Artifacts.model_validate_json(artifacts.model_dump_json())
+    saved.verify(tmp_path)
+    path.write_text("changed")
+    with pytest.raises(ValueError, match="Invalid artifact"):
+        saved.verify(tmp_path)
+    path.unlink()
+    with pytest.raises(FileNotFoundError):
+        saved.verify(tmp_path)
+
+
+def test_build_compatibility() -> None:
+    SAMPLE.validate_evidence(SCOPE)
+    for build in (
+        None,
+        VERIFIED,
+        MEASURED.model_copy(update={"component_features": ("different",)}),
+        MEASURED.model_copy(update={"component_profile": {"opt_level": "1"}}),
+        MEASURED.model_copy(update={"common_settings_sha256": "1" * 64}),
+    ):
+        with pytest.raises(ValueError, match="build"):
+            SAMPLE.model_copy(update={"benchmark_build": build}).validate_evidence(SCOPE)
+    with pytest.raises(ValueError, match="artifacts"):
+        SAMPLE.model_copy(update={"artifacts": None}).validate_evidence(SCOPE)
+    old = Scope.model_validate(SCOPE.model_dump(exclude={"verification_build"}))
+    with pytest.raises(ValueError, match="build"):
+        SAMPLE.validate_evidence(old)
 
 
 def test_typed_scope() -> None:
@@ -110,9 +169,18 @@ async def test_guarded_history_and_comparison() -> None:
             await attach(connection, uuid4(), SCOPE, SAMPLE)
 
         a = await attach(connection, first, SCOPE, SAMPLE)
-        b = await attach(connection, second, SCOPE, SAMPLE)
+        repeat = SAMPLE.model_copy(
+            update={"artifacts": Artifacts(run=uuid4(), sha256={"sample.json": "2" * 64})}
+        )
+        b = await attach(connection, second, SCOPE, repeat)
+        rebuilt = SAMPLE.model_copy(
+            update={"benchmark_build": MEASURED.model_copy(update={"executable_sha256": "3" * 64})}
+        )
+        d = await attach(connection, second, SCOPE, rebuilt)
+        with pytest.raises(ValueError, match="Non-equivalent"):
+            await comparable(connection, a, d)
         c = await attach(connection, second, SCOPE, SAMPLE.model_copy(update={"workload": "other"}))
-        assert await comparable(connection, a, b) == (SAMPLE, SAMPLE)
+        assert await comparable(connection, a, b) == (SAMPLE, repeat)
         with pytest.raises(ValueError, match="Non-equivalent"):
             await comparable(connection, a, c)
 

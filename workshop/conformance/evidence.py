@@ -2,11 +2,12 @@
 
 import json
 from enum import StrEnum
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from psycopg import AsyncConnection
 from psycopg.rows import TupleRow
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
 class Outcome(StrEnum):
@@ -15,6 +16,22 @@ class Outcome(StrEnum):
     NOT_VERIFIED = "not_verified"
     NOT_APPLICABLE = "not_applicable"
     EXECUTION_ERROR = "execution_error"
+
+
+Sha256 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class Build(BaseModel, frozen=True):
+    """Actual Cargo outputs and settings for one independently built target."""
+
+    model_config = ConfigDict(extra="forbid", str_min_length=1)
+    role: Literal["verification", "benchmark"]
+    target: str
+    common_settings_sha256: Sha256
+    executable_sha256: Sha256
+    component_sha256: Sha256
+    component_features: tuple[str, ...]
+    component_profile: dict[str, JsonValue]
 
 
 class Scope(BaseModel, frozen=True):
@@ -36,6 +53,7 @@ class Scope(BaseModel, frozen=True):
     features: str
     toolchain: str
     environment: str
+    verification_build: Build | None = None  # Older records lack build evidence.
 
     def canonical(self) -> str:
         # Python considers True, 1 and 1.0 equal. Typed settings must stay distinct.
