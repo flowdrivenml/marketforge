@@ -231,3 +231,48 @@ async fn rejected_handshake_is_not_a_subscription() {
     .await
     .unwrap()
 }
+
+#[tokio::test]
+async fn binary_trade_batch_replays_with_unmodified_header_after_text_control() {
+    timeout(Duration::from_secs(3), async {
+        let temp=tempdir().unwrap();
+        let (listener, url)=peer().await;
+        let build=|| Plan::<sub::Bitget,1>::new(&Catalog::load().unwrap(),Market::Spot,[Selection{
+            encoding:marketforge_exchanges::Encoding::Sbe{schema_id:1,version:5},
+            ..Selection::new("publicTrade","BTCUSDT")
+        }],Config::default()).unwrap();
+        // UTA v1:5 template 1003, signed exponents, timestamp and two entries.
+        let mut batch=vec![16,0,235,3,1,0,5,0,0xfe,0xf9];
+        batch.extend(77_u64.to_le_bytes());
+        batch.extend([0;6]);
+        batch.extend([40,0,2,0]);
+        batch.extend([1;40]);
+        batch.extend([2;40]);
+        batch.extend(b"\x07BTCUSDT");
+        let control=r#"{"event":"subscribe","arg":{"instType":"spot","topic":"publicTrade","symbol":"BTCUSDT"}}"#;
+        let server=async {
+            let mut ws=accept_async(accept(&listener).await).await.unwrap();
+            assert!(ws.next().await.unwrap().unwrap().is_text());
+            ws.send(Message::text(control)).await.unwrap();
+            ws.send(Message::binary(batch.clone())).await.unwrap();
+            ws.close(None).await.unwrap();
+            assert!(ws.next().await.unwrap().unwrap().is_close());
+        };
+        let j=Journal::open(capture(temp.path(),0),&url).unwrap();
+        let heart=Active::<probe::Bitget>::new(HeartbeatRule::Bitget,Duration::ZERO,Duration::from_secs(30),Duration::from_secs(5)).unwrap();
+        let (result,())=tokio::join!(connect(j,build(),heart),server);
+        assert_eq!(result.unwrap().states,["Accepted"]);
+        let (m,data)=replay(&temp.path().join("0")).unwrap();
+        assert_eq!(data[1],control.as_bytes());
+        assert_eq!(data[2],batch);
+        assert_eq!(m.records[2].annotation["hits"],json!([0,0]));
+        let mut seen=Vec::new();
+        build().classify(Frame::Binary(&data[2]),|hit|{
+            let sub::Metadata::Sbe{exponents,timestamps,..}=hit.metadata else {panic!()};
+            assert_eq!(exponents,Some(sub::Exponents{price:-2,size:-7}));
+            assert_eq!(timestamps,sub::Timestamps::Bitget{sts:77,ts:None});
+            seen.push(hit.ordinal)
+        }).unwrap();
+        assert_eq!(seen,[0,1]);
+    }).await.unwrap()
+}
