@@ -1,5 +1,7 @@
 # Bootstrap Lifecycle and Steady-State Execution
 
+Status: Design agreed. Implementation pending.
+
 ## 1. Architecture
 
 Maintain two independently compiled instances:
@@ -11,7 +13,7 @@ Maintain two independently compiled instances:
 
 Bootstrap is a temporary initialization subsystem within the Live executable, not an independently executing service.
 
-Recorder and Live communicate indirectly through committed Parquet segments and coverage manifests.
+Live discovers and pins committed Parquet segments through the filesystem contract in [Recording and State Initialization](recording-bootstrap.md). The collector rotates independently. Live waits for eligible commits within its startup budget.
 
 ## 2. Bootstrap Inputs
 
@@ -21,9 +23,15 @@ Compose three observation sources:
 - Committed recorder datasets.
 - Incoming live observations.
 
-Reconcile historical-to-recorder and recorder-to-live boundaries according to applicable financial identity, ordering, coverage and reconstruction contracts.
+Determine required historical coverage and validity criteria from downstream component initialization requirements. Start Live admission on its final executor and buffer incoming observations before selecting the replay splice.
 
-Determine required historical coverage from downstream component initialization requirements.
+### Financial reconciliation
+
+Validate Historical-to-recorder and recorder-to-Live continuity independently for each input. Check identity scope, event granularity, ordering, canonical financial equivalence, required coverage, and applicable reconstruction rules. Recorder positions and Live admission positions belong to independent acquisition sessions. Use native feed semantics for the join.
+
+Matching overlap proves agreement on common observations. Exact initialization also requires evidence of completeness across the required interval from the feed contract or verified backfill. Timestamp proximity, identity equality, or numeric adjacency alone cannot establish that evidence. Reuse the applicable [integrity](../integrity/trade-liquidation-integrity.md) and [recovery](../recovery/recovery.md) policies. Reject conflicting identities.
+
+Once the recorder-to-Live join is verified, fix a per-input financial cut `C`. Replay committed recorder data through `C` and apply the Live suffix after `C`. Treat overlapping observations as duplicates only under the verified join. Before removing startup reconciliation, establish that a late observation at or before `C` is excluded by the feed's ordering contract or handled by ordinary feed integrity.
 
 ## 3. Lifecycle Specialization
 
@@ -70,7 +78,7 @@ Preserve applicable ordering, causality and state ownership requirements.
 
 Catch-up processing must sustain throughput greater than incoming live observation throughput.
 
-Bound temporary buffers and handle capacity exhaustion explicitly.
+Bound temporary buffers by bytes and event count. Size them for acquisition during historical replay, collector commit delay, overlap verification, and catch-up. Track peak backlog, effective replay rate, and the attempt deadline.
 
 ## 5. Runtime Affinity
 
@@ -84,19 +92,15 @@ Do not weaken steady-state specialization merely to accommodate bootstrap concur
 
 ## 6. Handover Requirements
 
-Before transitioning into steady-state execution:
+A single serialized Live admission owner controls the change from startup buffering to ordinary delivery. This is a Live-local transition. It requires no collector seal request or shutdown signal.
 
-1. Establish required historical coverage.
-2. Complete historical-to-recorder reconciliation.
-3. Complete recorder-to-live reconciliation.
-4. Process buffered observations without loss or duplicate admission.
-5. Establish required market-state and indicator validity.
-6. Transfer ownership of initialized components.
-7. Terminate initialization-specific workers.
-8. Release initialization-specific buffers, readers and synchronization resources.
-9. Enable strategy and execution components.
+1. Establish required coverage and complete both financial joins. Apply replay and catch-up to the state instance that will continue in Live.
+2. Near the end of catch-up, capture boundary `H` in Live admission order. Retain all later admissions in order under the same owner.
+3. Account for every admission through `H` as applied or a verified replay duplicate. Establish the consumer's readiness. Drain the later admissions in order while strategy effects remain gated.
+4. At a serialized owner turn with the startup backlog empty, switch to ordinary delivery at the first unapplied admission. Keep connectivity on its final executor and transfer initialized state into the steady-state composition.
+5. Join initialization workers and release replay pins, readers, buffers, and initialization-only synchronization. Keep filesystem work and blocking worker cleanup off the admission path. Enable strategy and execution effects after handover and cleanup.
 
-Do not expose partially initialized state as ready.
+Fail the attempt before activation on unproven required coverage, conflicting data, incompatible generation changes, buffer exhaustion, or timeout. Fence in-flight results by attempt and generation. Retry from clean state with verified recovery, or use extended warm-up or approximate initialization only when the consumer contract permits it. Report the splice evidence, buffer peak, catch-up rate, and failure reason.
 
 ## 7. Zero Steady-State Bootstrap Overhead
 
@@ -133,7 +137,9 @@ Generate concrete initialization and steady-state compositions without a univers
 
 ## 9. Acceptance Criteria
 
-Verify initialization correctness, historical continuity, live handover, resource cleanup and ownership compatibility.
+Start with one verified trade feed, independent collector and Live acquisitions, and one stateful consumer. Compare the full applied event trace and final state against an uninterrupted reference. Verify depth reconstruction and multi-input or Derived continuation before enabling those paths.
+
+Cover delayed commitment, interrupted writes, restart and generation changes, concurrent replay and retention, reader exit, valid sparse identities, a gap missed by both feeds, conflicting duplicates, late observations, buffer exhaustion, stale completions, and arrivals at the activation boundary. Assert that failed attempts keep strategy effects gated and that successful handover releases initialization resources.
 
 Compare otherwise equivalent steady-state instances initialized with and without bootstrap.
 
