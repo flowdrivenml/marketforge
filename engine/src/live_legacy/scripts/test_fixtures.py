@@ -119,10 +119,10 @@ class FixturesTest(unittest.TestCase):
         self.assertFalse((self.root / service).exists())
 
     def test_workspace_relative_import_from_another_directory(self):
-        script = self.base / "workspace/scripts/engine/live/fixtures.py"
+        script = self.base / "workspace/engine/src/live_legacy/scripts/fixtures.py"
         script.parent.mkdir(parents=True)
         shutil.copyfile(fixtures.__file__, script)
-        workspace = script.parents[3]
+        workspace = script.parents[4]
         relative = fixtures.REQUIRED[0]
         original = write(workspace / "legacy", relative)
         result = subprocess.run(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the native captures consumed by offline MarketForge Live tests."""
+"""Inspect or import archived prototype captures offline."""
 
 import argparse
 import fcntl
@@ -12,7 +12,7 @@ import sys
 import tempfile
 from typing import NamedTuple
 
-WORKSPACE = Path(__file__).resolve().parents[3]
+WORKSPACE = Path(__file__).resolve().parents[4]
 ROOT = WORKSPACE / "data/tests/live"
 PROFILES = tuple(
     f"{exchange}_{market}"
@@ -333,27 +333,17 @@ def main():
     commands.add_parser("check", help="validate the required local fixture inventory")
     importer = commands.add_parser("import", help="reuse an existing tree of native captures")
     importer.add_argument("--from", dest="source", type=Path, required=True)
-    collector = commands.add_parser("collect", help="collect missing fixtures from public exchanges")
-    collector.add_argument("--rest-weight", action="append", default=[], metavar="PROFILE=CAPACITY/SECONDS",
-                           help="verified Binance REST request-weight budget (repeat per profile)")
-    for command in (importer, collector):
-        command.add_argument("--replace", action="store_true", help="replace valid fixtures only with validated input")
+    importer.add_argument("--replace", action="store_true", help="replace valid fixtures only with validated input")
     args = parser.parse_args()
     if args.command == "check":
         return 0 if check(ROOT) else 1
-    if args.command == "import":
-        source = args.source
-        if not source.is_absolute():
-            source = WORKSPACE / source
-        if not source.is_dir():
-            parser.error(f"fixture source directory does not exist: {source}")
-        imported = import_fixtures(ROOT, source, args.replace)
-        return 0 if check(ROOT) and imported else 1
-    try:
-        weights = read_weights(args.rest_weight)
-    except ValueError as error:
-        parser.error(str(error))
-    return 0 if collect(ROOT, args.replace, weights) else 1
+    source = args.source
+    if not source.is_absolute():
+        source = WORKSPACE / source
+    if not source.is_dir():
+        parser.error(f"fixture source directory does not exist: {source}")
+    imported = import_fixtures(ROOT, source, args.replace)
+    return 0 if check(ROOT) and imported else 1
 
 
 if __name__ == "__main__":
