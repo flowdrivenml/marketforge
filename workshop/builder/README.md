@@ -1,4 +1,4 @@
-# Inspect the handwritten Live trade plan
+# Inspect and build a typed Live trade composition
 
 From the repository root, use the Forge environment and the locked local
 Cargo cache. Planning opens no sockets and performs no database writes.
@@ -53,8 +53,7 @@ the actual Unix time when sending. The subscription settings `max_batch`
 and `max_subscriptions` are local ceilings. Venue limits can be stricter.
 Use `requests_at_epoch` to see the effective request grouping. JSON shares typed inspection with
 projection. Binary frames use the subscription classifier. Control frames
-stay distinct from financial output. No Rust emission or executable build
-is part of the plan.
+stay distinct from financial output. Planning and compilation are separate operations.
 
 ## Requirements and proof
 
@@ -89,6 +88,65 @@ canonical output, including evidence UUIDs. The identity and snapshot
 accessors reject nested edits to settings or findings after resolution.
 Resolve a fresh plan to change a selection.
 
+## Build a standalone diagnostic executable
+
+Use the plan above from the repository root on Linux with rustup, Cargo,
+the local dependency cache, standard native build tools and the Forge
+environment. The build performs no exchange requests.
+
+```python
+from workshop.builder.artifact import build
+
+artifact = asyncio.run(build(plan))
+print(artifact.build, artifact.sha256, artifact.reused)
+print(artifact.assessment)
+print(artifact.command("127.0.0.1:8080"))
+```
+
+[Builder](artifact.py) requires a fresh, identical C05 snapshot before
+construction and again before publication or reuse. Supply the same
+`db` and `catalog` used for an evidence-backed plan. Changed evidence
+requires resolving again, even on an executable cache hit. Mandatory
+verification requirements still apply.
+
+[Generation](generate.py) binds one venue, symbol array, feed, encoding,
+instrument revisions, native units, decoder types, scales and domains.
+The emitted Rust calls C04 directly with a synchronous diagnostic consumer.
+Each accepted frame writes its generation, index and complete typed Debug
+value to stdout. Drain stdout promptly. Output can block and a write failure
+retires the connection. This diagnostic format has no persistence or stable
+wire contract. The three arguments are the peer (loopback address or
+`catalog`), acknowledgment timeout in milliseconds and frame limit
+(positive count or `none`). Use the command from the assessed artifact.
+Changing runtime parameters can invalidate evidence. The binary alone
+requires no repository, Registry, configuration files or Python.
+
+[Compilation](compile.py) copies the selected local Rust inputs into a
+private workspace and removes development targets and dependencies.
+Cargo prunes the repository lock offline. New external pins are rejected.
+The release build uses the resulting lock and host target with standard
+CPU settings. Ambient Rust flags, profile overrides and wrappers are
+excluded. Cargo configuration files on the generated path are unsupported.
+This local model trusts the installed toolchain, system libraries and Cargo
+registry cache. It does not promise byte-identical cross-host compilation.
+
+The default private store is `target/workshop/trades/`. One writer holds
+the store lock. A completed directory named by build and executable SHA-256
+contains the source workspace, manifest and executable. Its manifest records
+file hashes, unified normal and build features, locked dependencies, target,
+compiler and native tool identities. Intermediate Cargo files, temporary
+stages and failed compiler diagnostics are separate. A rename publishes
+the validated directory. An interrupted association can leave reusable
+compiled bytes without a plan receipt. Reassessment is still required.
+Corrupt committed entries fail closed and remain available for diagnosis.
+
+`assessment-*.json` binds immutable plan and selection identities to exact
+artifacts. `case-*.json` records individual differential checks using the
+actual test driver, fixture, suite, assessment, build and executable hashes.
+These historical records establish only scoped local behavior. Compiled
+plans remain experimental and do not claim native acceptance or deployment
+eligibility.
+
 ## Verification
 
 ```sh
@@ -96,6 +154,17 @@ python -m pytest -c forge/pyproject.toml workshop/builder -m 'not database'
 python -m pytest -c forge/pyproject.toml workshop/builder workshop/registry -m database
 cargo test --locked -p marketforge-live --features live-trades --test live_trades
 ```
+
+The non-database suite builds eight Bitget spot selections covering JSON
+and SBE, one and two subscriptions, Decimal and fixed fields. It invokes
+the [artifact-dependent Rust peer test](../../engine/src/live/tests/combined/generated.rs)
+explicitly for each executable. Ordinary Cargo runs ignore this one test
+because they lack the selected binaries. The harness compares accepted
+frames, early rows, malformed tails, rejection and close behavior against
+C04, independently checking values and bounding variable clocks. Run pytest
+with `-s` to print the case identities. Use `nm -C` and `objdump -Cd` on
+the returned executable to inspect the selected protocol specialization,
+preflight and direct projection calls.
 
 The database cases require migrated, guarded `marketforge_test` storage.
 They roll back every change.

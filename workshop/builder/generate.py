@@ -1,0 +1,120 @@
+"""Static bindings for the one C04 topology. No user-supplied Rust fragments."""
+
+from workshop.builder.plan import Plan, Trades
+
+_FEEDS = {
+    "binance-trade": ("Binance", "BinanceTrade"),
+    "binance-aggregate": ("Binance", "BinanceAggregate"),
+    "bybit": ("Bybit", "BybitTrade"),
+    "bitget": ("Bitget", "BitgetTrade"),
+    "bitget-usdc": ("Bitget", "BitgetUsdcTrade"),
+    "gate": ("GateIo", "GateTrades"),
+    "okx": ("Okx", "OkxTrades"),
+    "okx-all": ("Okx", "OkxAll"),
+}
+
+
+def validate(plan: Plan) -> None:
+    """A new provider or declaration revision needs an explicit generation mapping."""
+    roles = {
+        "socket": ("marketforge-websocket", "websocket"),
+        "requests": ("marketforge-subscription", "Plan::new"),
+        "ack": ("marketforge-subscription", "Plan::new"),
+        "heartbeat": ("marketforge-heartbeat", "Profile::heartbeat"),
+        "projection": ("marketforge-trades", "normalize::Settings::new"),
+    }
+    spec = plan.specification
+    if spec.encoding == "sbe":
+        roles["classifier"] = ("marketforge-subscription", "Plan::classify")
+    for i, sub in enumerate(spec.subscriptions):
+        roles[f"{i}.feed"] = ("marketforge-exchanges", "feed")
+        for field, scale in (("price", sub.price_scale), ("quantity", sub.quantity_scale)):
+            decoder = "decimal" if scale is None else "fixed"
+            roles[f"{i}.{field}"] = (f"marketforge-numerical.{decoder}", decoder)
+    if roles.keys() != plan.nodes.keys():
+        raise ValueError("Unsupported static composition")
+    for role, binding in roles.items():
+        declaration = plan.nodes[role].candidate.binding.declaration
+        if (
+            (declaration.implementation, declaration.constructor) != binding
+            or declaration.version != "1"
+            or declaration.revision != "1"
+        ):
+            raise ValueError(f"Unsupported implementation for {role}")
+
+
+def _literal(value: str) -> str:
+    # Rust Unicode escapes also cover delimiters, newlines and non-BMP scalars.
+    return '"' + "".join(f"\\u{{{ord(c):x}}}" for c in value) + '"'
+
+
+def _decoder(scale: int | None, signed: bool) -> str:
+    domain = "Domain::Signed" if signed else "Domain::NonNegative"
+    if scale is None:
+        return f"marketforge_numerical::DecimalDecoder::new({domain})"
+    return f"marketforge_numerical::FixedPointDecoder::new({scale}, {domain})?"
+
+
+def emit(spec: Trades) -> str:
+    """Called only after fresh C05 discovery, which checks all types and ranges."""
+    venue, feed = _FEEDS[spec.feed]
+    encoding = "Encoding::Json"
+    if spec.encoding == "sbe":
+        version = {"bitget": 5, "bitget-usdc": 5, "gate": 1}[spec.feed]
+        encoding = f"Encoding::Sbe {{ schema_id: 1, version: {version} }}"
+    settings: list[str] = []
+    for i, sub in enumerate(spec.subscriptions):
+        settings.append(f"""        // {i}.feed, {i}.price, {i}.quantity
+        {{
+            let symbol = {_literal(sub.symbol)};
+            Settings::new(
+                Route {{ symbol, market, feed: Feed::{feed} }},
+                Instrument {{ symbol, market, exchange: Exchange::{venue}, revision: {sub.revision},
+                    native: Denomination::{sub.native.title()}, contract: None }},
+                {_decoder(sub.price_scale, False)},
+                Native({_decoder(sub.quantity_scale, sub.signed_size)}),
+            )?
+        }},""")
+    return f"""// Generated C04 diagnostic composition. Rust infers P and Q from Settings.
+mod live_trades;
+use live_trades::{{Config, run}};
+use marketforge_exchanges::{{Encoding, Exchange, Market}};
+use marketforge_numerical::Domain;
+use marketforge_subscription::{venue};
+use marketforge_trades::{{
+    Feed, Route,
+    normalize::{{Denomination, Instrument, Native, Settings}},
+}};
+use std::{{io::Write, time::Duration}};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {{
+    let args: Vec<_> = std::env::args_os().skip(1)
+        .map(|s| s.into_string().map_err(|_| "non-UTF8 argument"))
+        .collect::<Result<_, _>>()?;
+    let [peer, ack, limit] = args.as_slice() else {{
+        return Err("expected PEER ACK_MS FRAME_LIMIT".into());
+    }};
+    let config = Config {{
+        peer: if peer == "catalog" {{ None }} else {{ Some(peer.parse()?) }},
+        encoding: {encoding},
+        frame_limit: if limit == "none" {{ None }} else {{ Some(limit.parse()?) }},
+        ack_timeout: Duration::from_millis(ack.parse()?),
+        ..Default::default()
+    }};
+    let market = Market::{spec.market.title()};
+    let settings = [
+{chr(10).join(settings)}
+    ];
+    // One socket owner, borrowed projection, no queue or runtime dispatch.
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let mut out = std::io::stdout().lock();
+    let report = runtime.block_on(run::<{venue}, _, _, {len(settings)}>(
+        config, settings, |generation, index, batch| {{
+            writeln!(out, "{{generation}} {{index}} {{batch:?}}").is_ok()
+        }},
+    ))?;
+    writeln!(out, "frames={{}} rows={{}} early={{}} ns={{}}",
+        report.frames, report.rows, report.early_rows, report.processing.as_nanos())?;
+    Ok(())
+}}
+"""

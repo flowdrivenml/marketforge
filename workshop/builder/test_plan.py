@@ -10,6 +10,7 @@ import pytest
 
 from forge.shared.database.testing import testing_connection as guarded_connection
 from forge.shared.database.testing import testing_dsn as guarded_dsn
+from workshop.builder.artifact import build
 from workshop.builder.plan import Subscription, Trades, resolve
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import Outcome, record
@@ -167,7 +168,12 @@ async def test_reordered_discovery_and_fresh_import(monkeypatch: pytest.MonkeyPa
 
 @pytest.mark.database
 @pytest.mark.asyncio
-async def test_registry_required_cases_and_vetoes() -> None:
+async def test_registry_required_cases_and_vetoes(tmp_path: Path) -> None:
+    # Compile before opening the transaction. This selection lacks catalog proof.
+    store = tmp_path / "builds"
+    experimental = await build(await resolve(SPEC), store=store)
+    original = experimental.assessment.read_bytes()
+
     # Positive rows are backed by both actual independent catalog tests.
     suite = await asyncio.to_thread(CatalogVerification)
     spec = SPEC.model_copy(update={"require_verified": ("B03.1",)})
@@ -198,6 +204,21 @@ async def test_registry_required_cases_and_vetoes() -> None:
             assert finding.status == ("unresolved" if i == 0 else "verified")
             assert checked.status == ("incompatible" if i == 0 else "experimental")
             assert checked.composition == "unverified" and checked.native_support == "unverified"
+        proven = await resolve(spec, db=db, catalog=suite)
+        admitted = await build(proven, db=db, catalog=suite, store=store)
+        assert admitted.reused and admitted.build == experimental.build
+        assert admitted.sha256 == experimental.sha256
+        assert admitted.assessment != experimental.assessment
+        assert experimental.assessment.read_bytes() == original
+        proof = admitted.assessment.read_bytes()
+        assert admitted.plan.nodes["0.feed"].requirements["B03.1"].status == "verified"
+        assert admitted.plan.composition == "unverified"
+        # Removing the independent suite cannot carry the stronger finding forward.
+        with pytest.raises(ValueError, match="Imported plan"):
+            await build(proven, db=db, store=store)
+        missing = await resolve(spec, db=db)
+        with pytest.raises(ValueError, match="Requirements unsatisfied"):
+            await build(missing, db=db, store=store)
         # Deliberately unlinked contradiction for the exact current build.
         failed = await record(db, cases[1], Outcome.FAILED, "synthetic contradiction")
         contrary = await resolve(SPEC, db=db, catalog=suite)
@@ -207,6 +228,12 @@ async def test_registry_required_cases_and_vetoes() -> None:
             Outcome.FAILED,
         )
         assert contrary.rejected == ("0.feed B03.1: failed current case",)
+        with pytest.raises(ValueError, match="Imported plan"):
+            await build(proven, db=db, catalog=suite, store=store)
+        with pytest.raises(ValueError, match="Requirements unsatisfied"):
+            await build(contrary, db=db, catalog=suite, store=store)
+        assert admitted.assessment.read_bytes() == proof
+        assert experimental.assessment.read_bytes() == original
 
 
 @pytest.mark.asyncio

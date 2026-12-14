@@ -1,0 +1,294 @@
+"""Real release binaries on deterministic C04 peers, plus construction failure probes."""
+
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Literal
+
+import pytest
+
+from workshop.builder import artifact
+from workshop.builder.artifact import Artifact, build
+from workshop.builder.compile import Recipe
+from workshop.builder.generate import emit
+from workshop.builder.inputs import file_digest
+from workshop.builder.plan import Subscription, Trades, resolve
+from workshop.conformance.evidence import canonical
+from workshop.registry.catalog import digest
+
+
+def selection(encoding: Literal["json", "sbe"], fixed: bool, n: int) -> Trades:
+    return Trades(
+        feed="bitget",
+        market="spot",
+        encoding=encoding,
+        frame_limit=n,
+        subscriptions=tuple(
+            Subscription(
+                symbol=symbol,
+                revision=scale if fixed else 7,
+                native="base",
+                price_scale=scale if fixed else None,
+                quantity_scale=scale + 1 if fixed else None,
+                signed_size=not fixed,
+            )
+            for symbol, scale in (("BTCUSDT", 2), ("ETHUSDT", 4))[:n]
+        ),
+    )
+
+
+BASE = selection("json", False, 1)
+
+
+def inspect(a: Artifact) -> None:
+    folder = a.executable.parent
+    source = (folder / "source/src/main.rs").read_text()
+    assert source == emit(a.plan.specification)
+    assert f"run::<Bitget, _, _, {len(a.plan.specification.subscriptions)}>" in source
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert manifest["build"] == digest(manifest["recipe"]) == a.build
+    assert manifest["executable"] == a.sha256 == file_digest(a.executable)
+    graph = "\n".join(manifest["recipe"]["graph"])
+    assert "marketforge-trades v0.1.0 (./workshop/components/parsing/trades) normalize" in graph
+    for name in (
+        "conformance",
+        "declarations",
+        "live",
+        "engine",
+        "measurement",
+        "http",
+        "auth",
+        "execution",
+        "benchmarking",
+    ):
+        assert f"marketforge-{name} " not in graph
+    receipt = json.loads(a.assessment.read_text())
+    assert receipt["artifact"] == folder.name
+    assert receipt["plan"] == json.loads(a.plan.snapshot())
+    assert receipt["compiled"] and receipt["composition"] == "unverified"
+    symbols = subprocess.check_output(["nm", "-C", a.executable], text=True)
+    assert "generated_trades::live_trades::prepare" in symbols
+    assert "trade_command" not in symbols
+    assert "marketforge_subscription::Bybit," not in symbols
+
+
+def peer(a: Artifact, binding: str) -> None:
+    # Capture the actual independent test executable as well as both fixture sources.
+    metadata = subprocess.check_output(
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "marketforge-live",
+            "--features",
+            "live-trades",
+            "--test",
+            "live_trades",
+            "--no-run",
+            "--message-format=json",
+        ],
+        text=True,
+        timeout=300,
+    )
+    messages = [json.loads(line) for line in metadata.splitlines()]
+    (driver,) = (
+        m["executable"]
+        for m in messages
+        if m.get("executable") and m["target"]["name"] == "live_trades"
+    )
+    report = {
+        "case": "generated::differential",
+        "binding": binding,
+        "fixture": file_digest("engine/src/live/tests/live_trades.rs"),
+        "suite": file_digest("engine/src/live/tests/combined/generated.rs"),
+        "driver": file_digest(driver),
+        "assessment": file_digest(a.assessment),
+        "plan": a.plan.identity,
+        "build": a.build,
+        "executable": a.sha256,
+    }
+    result = subprocess.run(
+        [driver, "--exact", "generated::differential", "--ignored"],
+        env={
+            "MARKETFORGE_GENERATED_TRADES": str(a.executable),
+            "C06_BINDING": binding,
+            "C06_ENCODING": a.plan.specification.encoding,
+        },
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    passed = (
+        result.returncode == 0
+        and "1 passed; 0 failed" in result.stdout
+        and file_digest(driver) == report["driver"]
+        and file_digest(a.executable) == report["executable"]
+    )
+    record = canonical({**report, "passed": passed})
+    print(record)
+    with tempfile.NamedTemporaryFile(dir=a.assessment.parent, mode="w") as staging:
+        staging.write(record)
+        staging.flush()
+        target = a.assessment.parent / f"case-{digest(record)}.json"
+        try:
+            os.link(staging.name, target)
+        except FileExistsError:
+            assert target.read_text() == record
+    assert passed, (result.stdout, result.stderr)
+
+
+@pytest.mark.parametrize("encoding", ["json", "sbe"])
+@pytest.mark.parametrize("n", [1, 2])
+@pytest.mark.parametrize("fixed", [False, True])
+def test_release(encoding: Literal["json", "sbe"], n: int, fixed: bool) -> None:
+    spec = selection(encoding, fixed, n)
+    plan = asyncio.run(resolve(spec))
+
+    async def race() -> tuple[Artifact, Artifact]:
+        return await asyncio.gather(build(plan), build(plan))
+
+    first, second = asyncio.run(race())
+    assert first.reused or second.reused
+    assert first.executable == second.executable
+    assert first.assessment == second.assessment
+    inspect(first)
+    peer(first, ("fixed" if fixed else "decimal") + str(n))
+
+
+def test_source_and_assessment_independence() -> None:
+    plan = asyncio.run(resolve(BASE))
+    artifact = asyncio.run(build(plan))
+    revision = BASE.model_copy(update={"ack_ms": 2000, "frame_limit": None})
+    adjusted = asyncio.run(build(asyncio.run(resolve(revision))))
+    assert adjusted.reused and adjusted.executable == artifact.executable
+    assert adjusted.assessment != artifact.assessment
+    assert adjusted.command("127.0.0.1:123")[1:] == ("127.0.0.1:123", "2000", "none")
+    assert emit(revision) == emit(BASE)
+    assert emit(selection("json", True, 1)) != emit(BASE)
+    assert emit(selection("sbe", False, 1)) != emit(BASE)
+    mandatory = asyncio.run(resolve(BASE.model_copy(update={"require_verified": ("B03.1",)})))
+    with pytest.raises(ValueError, match="unsatisfied"):
+        asyncio.run(build(mandatory))
+    edited = plan.model_copy(update={"dispatch": "registry interpreter"})
+    with pytest.raises(ValueError, match="modified"):
+        asyncio.run(build(edited))
+    stale = plan.model_copy(update={"inputs": plan.inputs.model_copy(update={"source": "old"})})
+    with pytest.raises(ValueError, match="differs"):
+        asyncio.run(build(type(plan).model_validate_json(stale.model_dump_json())))
+    symbol = '"; panic!(); // 💥'
+    source = emit(
+        BASE.model_copy(
+            update={"subscriptions": (BASE.subscriptions[0].model_copy(update={"symbol": symbol}),)}
+        )
+    )
+    assert "panic!" not in source and r"\u{1f4a5}" in source
+
+
+@pytest.mark.parametrize(
+    "file", ["generated-trades", "manifest.json", "source/src/main.rs", "source/Cargo.lock"]
+)
+def test_corrupt_copy_never_promoted(tmp_path: Path, file: str) -> None:
+    plan = asyncio.run(resolve(BASE))
+    original = asyncio.run(build(plan))
+    store = tmp_path / "private"
+    store.mkdir(mode=0o700)
+    folder = original.executable.parent
+    damaged = shutil.copytree(folder, store / folder.name) / file
+    damaged.chmod(0o700)
+    damaged.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="Invalid committed"):
+        asyncio.run(build(plan, store=store))
+    assert damaged.read_bytes() == b"corrupt"
+    assert not list(store.glob("assessment-*"))
+    assert file_digest(original.executable) == original.sha256
+
+
+def test_compilation_and_commit_interruptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = asyncio.run(resolve(BASE))
+    original = asyncio.run(build(plan))
+    store = tmp_path / "private"
+
+    def fail(_root: Path, _recipe: Recipe, _cache: Path) -> Path:
+        raise subprocess.CalledProcessError(1, "cargo", stderr="binding failed")
+
+    monkeypatch.setattr(artifact, "compile_release", fail)
+    with pytest.raises(subprocess.CalledProcessError):
+        asyncio.run(build(plan, store=store))
+    (report,) = store.glob("failure-*")
+    assert (
+        json.loads(report.read_text())["bindings"]["projection"]
+        == plan.nodes["projection"].identity
+    )
+
+    def changed(root: Path, _recipe: Recipe, _cache: Path) -> Path:
+        (root / "src/session.rs").write_text("interrupted source")
+        return original.executable
+
+    monkeypatch.setattr(artifact, "compile_release", changed)
+    with pytest.raises(ValueError, match="Invalid committed"):
+        asyncio.run(build(plan, store=store))
+
+    def stand_in(_root: Path, _recipe: Recipe, _cache: Path) -> Path:
+        return original.executable
+
+    def interrupt(_source: Path, _final: Path) -> None:
+        raise InterruptedError
+
+    monkeypatch.setattr(artifact, "compile_release", stand_in)
+    monkeypatch.setattr(artifact, "_publish", interrupt)
+    with pytest.raises(InterruptedError):
+        asyncio.run(build(plan, store=store))
+    assert list(store.iterdir()) == [report]
+    monkeypatch.undo()
+    assert asyncio.run(build(plan)).executable == original.executable
+
+
+def test_cancel_and_interrupted_assessment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    plan = asyncio.run(resolve(BASE))
+    original = asyncio.run(build(plan))
+    store = tmp_path / "private"
+    started = threading.Event()
+    release = threading.Event()
+
+    def compile_barrier(_root: Path, _recipe: Recipe, _cache: Path) -> Path:
+        started.set()
+        assert release.wait(5)
+        return original.executable
+
+    async def cancel() -> None:
+        task = asyncio.create_task(build(plan, store=store))
+        assert await asyncio.to_thread(started.wait, 15)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    monkeypatch.setattr(artifact, "compile_release", compile_barrier)
+    asyncio.run(cancel())
+    assert not list(store.iterdir())
+
+    def interrupt_receipt(source: Path, final: Path) -> Path:
+        if final.name.startswith("assessment-"):
+            raise InterruptedError
+        return source.rename(final)
+
+    monkeypatch.setattr(artifact, "_publish", interrupt_receipt)
+    with pytest.raises(InterruptedError):
+        asyncio.run(build(plan, store=store))
+    (complete,) = store.iterdir()
+    assert (complete / "manifest.json").is_file()
+    assert file_digest(complete / original.executable.name) == original.sha256
+    monkeypatch.undo()
+    refreshed = asyncio.run(build(plan, store=store))
+    assert refreshed.reused
+    inspect(refreshed)

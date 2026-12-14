@@ -1,0 +1,217 @@
+//! C06 runs this harness once per generated artifact from the Builder tests.
+use super::*;
+use marketforge_numerical::{Decimal, DecimalDecoder};
+use marketforge_trades::normalize::Field;
+use std::{
+    env,
+    fmt::Debug,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Clone, Copy)]
+enum Scenario {
+    Accepted,
+    Rejected,
+    Malformed,
+}
+
+async fn serve(peer: TcpListener, symbols: &[&str], encoding: Encoding, case: Scenario) {
+    let mut ws = accept(peer, symbols).await;
+    ws.send(trade(A, encoding)).await.unwrap();
+    match case {
+        Scenario::Accepted => {
+            for s in symbols.iter().rev() {
+                ws.send(confirm(s)).await.unwrap();
+                ws.send(trade(s, encoding)).await.unwrap();
+            }
+            assert!(ws.next().await.unwrap().unwrap().is_close());
+            ws.flush().await.unwrap();
+        }
+        Scenario::Rejected => {
+            ws.send(Message::text(
+                json!({"event":"error","arg":arg(A)}).to_string(),
+            ))
+            .await
+            .unwrap();
+        }
+        Scenario::Malformed => {
+            ws.send(confirm(A)).await.unwrap();
+            let bad = if encoding == SBE {
+                let mut frame = trade(A, SBE).into_data().to_vec();
+                frame[28 + 40 + 32] = 9;
+                Message::binary(frame)
+            } else {
+                Message::text(
+                    trade(A, encoding)
+                        .to_text()
+                        .unwrap()
+                        .replace("12.35", "not-price"),
+                )
+            };
+            ws.send(bad).await.unwrap();
+        }
+    }
+}
+
+fn decimal(symbol: &'static str) -> Settings<'static, DecimalDecoder, Native<DecimalDecoder>> {
+    let original = setting(symbol, 2);
+    Settings::new(
+        original.route(),
+        Instrument {
+            revision: 7,
+            ..original.instrument()
+        },
+        DecimalDecoder::new(Domain::NonNegative),
+        Native(DecimalDecoder::new(Domain::Signed)),
+    )
+    .unwrap()
+}
+
+fn clock() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
+fn check_receipt(line: &str, start: u128) -> String {
+    let (a, stamp) = line.split_once("received_ns: Some(").unwrap();
+    let (ns, b) = stamp.split_once(')').unwrap();
+    assert!((start..=clock()).contains(&ns.parse().unwrap()));
+    format!("{a}{b}")
+}
+
+async fn compare<D: Field + Debug, const N: usize>(
+    executable: &Path,
+    encoding: Encoding,
+    settings: [Settings<'static, D, Native<D>>; N],
+    case: Scenario,
+) where
+    D::Output: Debug,
+{
+    let symbols = settings.map(|s| s.instrument().symbol);
+    let start = clock();
+    let (peer, mut config) = listener(encoding).await;
+    config.frame_limit = Some(N);
+    let mut expected = Vec::new();
+    let client = run::<Bitget, _, _, N>(config, settings, |generation, i, batch| {
+        assert_eq!((generation, i), (0, N - 1 - expected.len()));
+        assert_eq!(batch.sent_ns, Some(16_000_000));
+        assert_eq!(batch.settings().instrument(), settings[i].instrument());
+        assert_eq!(batch.frame().trades.len(), 2);
+        let (p, Native(q)) = settings[i].fields();
+        for (k, row) in batch.frame().trades.iter().enumerate() {
+            assert_eq!(
+                p.decimal(row.price).unwrap(),
+                Decimal::new(1234 + k as i64, 2)
+            );
+            assert_eq!(
+                q.decimal(row.quantity).unwrap(),
+                Decimal::new(123 + k as i64, 3)
+            );
+            assert_eq!(row.event_ns, (14 + k as i128) * 1_000_000);
+            assert_eq!(row.side, [Side::Sell, Side::Buy][k]);
+            assert_eq!(
+                row.metadata.id,
+                if encoding == SBE {
+                    Id::Number(1 + k as u64)
+                } else {
+                    Id::Text(["1", "2"][k])
+                }
+            );
+        }
+        expected.push(check_receipt(&format!("{generation} {i} {batch:?}"), start));
+        true
+    });
+    let ((), result) = tokio::join!(serve(peer, &symbols, encoding, case), client);
+    let (peer, config) = listener(encoding).await;
+    let mut child = Command::new(executable)
+        .env_clear()
+        .current_dir("/")
+        .args([
+            config.peer.unwrap().to_string(),
+            "10000".into(),
+            N.to_string(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    if timeout(LIMIT, async {
+        serve(peer, &symbols, encoding, case).await;
+        while child.try_wait().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .is_err()
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("generated connection stalled")
+    }
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    match case {
+        Scenario::Accepted => {
+            let report = result.unwrap();
+            assert_eq!(
+                (report.frames, report.rows, report.early_rows),
+                (N, 2 * N, 2)
+            );
+            assert!(output.status.success(), "{stderr}");
+            let mut lines = stdout.lines();
+            for frame in expected {
+                assert_eq!(check_receipt(lines.next().unwrap(), start), frame);
+            }
+            let stats = lines
+                .next()
+                .unwrap()
+                .strip_prefix(&format!("frames={N} rows={} early=2 ns=", 2 * N))
+                .unwrap();
+            assert!(stats.parse::<u128>().unwrap() < LIMIT.as_nanos());
+            assert!(lines.next().is_none());
+        }
+        Scenario::Rejected | Scenario::Malformed => {
+            let err = result.unwrap_err();
+            assert!(
+                matches!(
+                    (case, &err),
+                    (Scenario::Rejected, Error::Rejected(0))
+                        | (Scenario::Malformed, Error::Decode(_))
+                ),
+                "{err:?}"
+            );
+            assert!(expected.is_empty() && stdout.is_empty());
+            assert!(!output.status.success());
+            assert_eq!(stderr.trim(), format!("Error: {err:?}"));
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a C06 artifact, exercised by workshop/builder/test_artifact.py"]
+async fn differential() {
+    let binary = env::var("MARKETFORGE_GENERATED_TRADES").unwrap();
+    let exe = Path::new(&binary);
+    let encoding = match env::var("C06_ENCODING").unwrap().as_str() {
+        "json" => Encoding::Json,
+        "sbe" => SBE,
+        _ => panic!(),
+    };
+    for case in [Scenario::Accepted, Scenario::Rejected, Scenario::Malformed] {
+        timeout(3 * LIMIT, async {
+            match env::var("C06_BINDING").unwrap().as_str() {
+                "decimal1" => compare(exe, encoding, [decimal(A)], case).await,
+                "decimal2" => compare(exe, encoding, [decimal(A), decimal(B)], case).await,
+                "fixed1" => compare(exe, encoding, [setting(A, 2)], case).await,
+                "fixed2" => compare(exe, encoding, [setting(A, 2), setting(B, 4)], case).await,
+                _ => panic!(),
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
