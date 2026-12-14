@@ -87,6 +87,14 @@ pub struct Terms<'a> {
     pub lot: Decimal,
 }
 
+fn valid_currency(code: &str) -> bool {
+    // Shared Currency::new semantics without allocating an owned code.
+    !code.is_empty()
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
 impl Terms<'_> {
     fn okx(&self) -> bool {
         self.instrument.account.environment == Environment::OkxDemo
@@ -98,7 +106,7 @@ impl Terms<'_> {
         if id.account.id.trim().is_empty() || id.symbol.trim().is_empty() {
             return Err(Error::Identity);
         }
-        if self.base.trim().is_empty() || self.quote.trim().is_empty() || self.base == self.quote {
+        if !valid_currency(self.base) || !valid_currency(self.quote) || self.base == self.quote {
             return Err(Error::Currency);
         }
         if self.okx() == (self.mode == AccountMode::BybitUnified) {
@@ -264,7 +272,7 @@ impl<P: DecodeNumber<Error = Numeric>, Q: DecodeNumber<Error = Numeric>> Binding
             return Err(Error::Identity);
         }
         let fee = match input.fee {
-            Some(f) if f.asset == fee_asset && !fee_asset.trim().is_empty() => Some(Fee {
+            Some(f) if f.asset == fee_asset && valid_currency(fee_asset) => Some(Fee {
                 asset: f.asset,
                 amount: money.decode_text(f.amount.as_bytes())?,
             }),

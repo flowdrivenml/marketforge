@@ -91,7 +91,7 @@ fn asset(account: Account<'_>, currency: &str, actual: Account<'_>, asset: &str)
     if account.id.trim().is_empty() || account != actual {
         return Err(Error::Identity);
     }
-    if asset.trim().is_empty() || asset != currency {
+    if !valid_currency(asset) || asset != currency {
         return Err(Error::Currency);
     }
     Ok(())
@@ -155,7 +155,7 @@ impl<P, Q: DecodeNumber<Error = Numeric>> Binding<'_, P, Q> {
             let ticks = IntegerTickDecoder::new(Some(self.terms.lot), domain)?
                 .decode_text(quantity.value.as_bytes())?
                 .ticks();
-            if !self.terms.okx() && input.side == PositionSide::Net && ticks != 0 {
+            if !self.terms.okx() && (input.side == PositionSide::Net) != (ticks == 0) {
                 return Err(Error::Status);
             }
             Ok(Quantity {

@@ -426,6 +426,13 @@ fn fills_and_repeated_reports() {
                 },
             }),
         };
+        for asset in ["usd", "USD ", "A-B", "€"] {
+            let fee = Some(Fee { asset, amount: "1" });
+            assert_eq!(
+                b.fill(Fill { fee, ..native }, asset, &money),
+                Err(Error::Currency)
+            );
+        }
         let fill = b.fill(native, "USDT", &money).unwrap();
         assert_eq!(fill.price.ticks(), 427);
         assert_eq!(fill.incremental.value.units(), 375);
@@ -709,6 +716,16 @@ fn sparse_account_facts_and_signed_positions() {
             initial: Unchanged,
             maintenance: Value("1.234"),
         };
+        for asset in ["usd", " USD", "A.B", "ü"] {
+            assert_eq!(
+                balance(account, asset, Balance { asset, ..wallet }, &d),
+                Err(Error::Currency)
+            );
+            assert_eq!(
+                margin(account, asset, Margin { asset, ..delta }, &d),
+                Err(Error::Currency)
+            );
+        }
         let m = margin(account, "USD", delta, &d).unwrap();
         assert_eq!(
             (m.initial, m.maintenance),
@@ -984,4 +1001,59 @@ fn okx_definitive_envelopes_must_agree_with_items() {
         ],
         [Err(Error::Status); 5]
     );
+}
+
+#[test]
+fn currency_codes_match_shared() {
+    for env in ENVIRONMENTS {
+        for asset in ["btc", "USD ", "A-B", "é"] {
+            for t in [
+                Terms {
+                    base: asset,
+                    ..spot(env)
+                },
+                Terms {
+                    quote: asset,
+                    ..spot(env)
+                },
+            ] {
+                assert!(matches!(
+                    Binding::new(t, DecimalDecoder::new(Signed), DecimalDecoder::new(Signed)),
+                    Err(Error::Currency)
+                ));
+            }
+        }
+        exact(Terms {
+            base: "1INCH",
+            ..spot(env)
+        });
+    }
+}
+#[test]
+fn bybit_explicit_flat_requires_net() {
+    use Change::*;
+    for env in [BybitDemo, BybitTestnet] {
+        let t = contract(env, false, true);
+        for side in [PositionSide::Long, PositionSide::Short, PositionSide::Net] {
+            for size in [
+                Absent,
+                Unchanged,
+                Value(quantity("0", Base)),
+                Value(quantity("1", Base)),
+            ] {
+                let p = Position {
+                    instrument: t.instrument,
+                    time_ms: 1,
+                    kind: Update::Delta,
+                    side,
+                    size,
+                };
+                let valid = match size {
+                    Value(q) => (q.value == "0") == (side == PositionSide::Net),
+                    _ => true,
+                };
+                assert_eq!(exact(t).position(p).is_ok(), valid);
+            }
+        }
+    }
 }
