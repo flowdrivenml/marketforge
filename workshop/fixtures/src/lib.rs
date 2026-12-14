@@ -2,7 +2,7 @@
 //! Complete payloads are persisted before any optional interpretation.
 mod http;
 mod socket;
-pub use http::{get, instrument, ticker_url};
+pub use http::{derivative_sample, get, instrument, ticker_url};
 pub use socket::websocket;
 
 use std::{

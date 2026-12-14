@@ -3,7 +3,7 @@ use marketforge_exchanges::{Catalog, Encoding, Error, Exchange, Market, Profile}
 use marketforge_subscription::Selection;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const FORMAT: u64 = 4;
+pub const FORMAT: u64 = 5;
 
 const BITGET_XML: &str = "ca3c54ec37ffa790314df48b9e9c995710a7f35a59542987d5e8c92b51a8e99f";
 const GATE_XML: &str = "0d781bcc0959c200edbbb5b99f6e6909022ad8a5f9280511872f24c49ec36b06";
@@ -137,6 +137,14 @@ pub fn inventory(catalog: &Catalog, unix_seconds: u64, format: u64) -> Result<Ve
             let symbol = instrument(p.exchange, p.market, format);
             let url = marketforge_fixtures::ticker_url(p, symbol);
             routes.push(route(p, symbol, "ticker-rest", Target::Get { url }));
+        }
+    }
+    if format >= 5 {
+        for p in catalog.profiles() {
+            let symbol = instrument(p.exchange, p.market, format);
+            if let Some((name, url)) = marketforge_fixtures::derivative_sample(p, symbol) {
+                routes.push(route(p, symbol, name, Target::Get { url }));
+            }
         }
     }
     Ok(routes)

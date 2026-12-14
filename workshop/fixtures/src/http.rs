@@ -52,7 +52,10 @@ fn public_url(url: &str) -> bool {
     }
     Catalog::load().is_ok_and(|catalog| {
         catalog.profiles().iter().any(|p| {
-            if ticker_url(p, instrument(p.exchange, p.market, 4)) == url {
+            let symbol = instrument(p.exchange, p.market, 5);
+            if ticker_url(p, symbol) == url
+                || derivative_sample(p, symbol).is_some_and(|(_, target)| target == url)
+            {
                 return true;
             }
             let Some(path) = base.strip_prefix(p.rest_base) else {
@@ -212,4 +215,44 @@ fn public_ticker_only() {
         assert!(public_url(&url));
         assert!(!public_url(&format!("{url}&limit=1000")));
     }
+}
+
+/// Supplemental public samples for fields missing from the quoted ticker.
+pub fn derivative_sample(p: &Profile, symbol: &str) -> Option<(&'static str, String)> {
+    let base = p.rest_base;
+    let inverse = match p.market {
+        Market::Spot => return None,
+        Market::Linear => false,
+        Market::Inverse => true,
+    };
+    match p.exchange {
+        Exchange::Binance => {
+            let prefix = if inverse { "dapi" } else { "fapi" };
+            Some((
+                "interest-rest",
+                format!("{base}/{prefix}/v1/openInterest?symbol={symbol}"),
+            ))
+        }
+        Exchange::GateIo => {
+            let settlement = if inverse { "btc" } else { "usdt" };
+            Some((
+                "liquidations-rest",
+                format!("{base}/api/v4/futures/{settlement}/liq_orders?contract={symbol}&limit=10"),
+            ))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn derivative_gets_are_bounded() {
+    let mut count = 0;
+    for p in Catalog::load().unwrap().profiles() {
+        if let Some((_, url)) = derivative_sample(p, instrument(p.exchange, p.market, 5)) {
+            count += 1;
+            assert!(public_url(&url));
+            assert!(!public_url(&format!("{url}&limit=1000")));
+        }
+    }
+    assert_eq!(count, 4);
 }
