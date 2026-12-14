@@ -84,11 +84,19 @@ pub struct Window<T> {
     remaining: usize,
 }
 
+fn check_deadline(now: u64, delay: Option<u64>) -> Result<(), Error> {
+    if delay.is_some_and(|ns| now.checked_add(ns).is_none()) {
+        return Err(Error::Clock);
+    }
+    Ok(())
+}
+
 impl<T: Retained> Window<T> {
     pub fn new(count: usize, settings: Settings, start: u64) -> Result<Self, Error> {
         if settings.per_source == 0 || settings.idle_ns == Some(0) {
             return Err(Error::Configuration);
         }
+        check_deadline(start, settings.idle_ns)?;
         let mut sources = reserve(count)?;
         for _ in 0..count {
             let mut queue = VecDeque::new();
@@ -161,6 +169,8 @@ impl<T: Retained> Window<T> {
             if s.finished {
                 return Err(Error::Finished);
             }
+            check_deadline(now, self.settings.idle_ns)?;
+            check_deadline(now, self.settings.max_wait_ns)?;
             let charge = message.payload.retained_bytes();
             if s.queue.len() >= self.settings.per_source || charge > self.remaining {
                 return Err(Error::Capacity);

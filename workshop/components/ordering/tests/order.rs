@@ -227,6 +227,7 @@ fn deadline_ties_favor_oldest_admission_and_clock_does_not_wrap() {
         Settings {
             gate: Gate::Watermark,
             max_wait_ns: Some(4),
+            idle_ns: None,
             ..settings()
         },
         0,
@@ -242,6 +243,7 @@ fn deadline_ties_favor_oldest_admission_and_clock_does_not_wrap() {
     assert_eq!(w.poll(6), Ok(Outcome::Ready(a)));
     assert_eq!(w.poll(6), Ok(Outcome::Late(b)));
     let c = frame(0, 16, 3);
+    assert_eq!(w.push(u64::MAX - 3, c), Err((Error::Clock, c)));
     w.push(u64::MAX - 4, c).unwrap();
     assert_eq!(w.poll(u64::MAX), Ok(Outcome::Ready(c)));
 }
@@ -282,4 +284,22 @@ fn head_ties_follow_declared_basis_and_tie_policy() {
     assert_eq!(w.poll(0), Ok(Outcome::Ready(a)));
     w.push(1, b).unwrap();
     assert_eq!(w.poll(1), Ok(Outcome::Late(b)));
+}
+
+#[test]
+fn inactivity_deadlines_must_fit_at_start_and_on_resume() {
+    assert!(matches!(
+        Window::<u64>::new(1, settings(), u64::MAX - 4),
+        Err(Error::Clock)
+    ));
+    let mut w = Window::new(1, settings(), 0).unwrap();
+    assert_eq!(w.poll(5), Ok(Outcome::Pending));
+    assert_eq!(w.status(0), Ok(Status::Inactive));
+    let m = frame(0, 3, 1);
+    assert_eq!(w.push(u64::MAX - 4, m), Err((Error::Clock, m)));
+    assert_eq!(w.status(0), Ok(Status::Inactive));
+    w.push(u64::MAX - 5, m).unwrap();
+    assert_eq!(w.poll(u64::MAX - 5), Ok(Outcome::Ready(m)));
+    assert_eq!(w.poll(u64::MAX), Ok(Outcome::Pending));
+    assert_eq!(w.status(0), Ok(Status::Inactive));
 }
