@@ -1882,8 +1882,14 @@ name = "marketforge-benchmarking"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "marketforge-books",
+ "marketforge-conformance",
+ "marketforge-depth",
+ "marketforge-measurement",
  "marketforge-numerical",
  "marketforge-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
