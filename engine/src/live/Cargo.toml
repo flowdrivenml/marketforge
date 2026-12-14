@@ -9,6 +9,7 @@ name = "marketforge-live"
 path = "main.rs"
 
 [features]
+trades = ["numerical", "dep:marketforge-trades"]
 books = ["depth", "dep:marketforge-books"]
 default = []
 depth = ["dep:marketforge-depth", "dep:marketforge-sdk"]
@@ -23,6 +24,7 @@ exchanges = ["dep:marketforge-exchanges"]
 numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
 
 [dependencies]
+marketforge-trades = { workspace = true, optional = true }
 marketforge-books = { workspace = true, optional = true }
 marketforge-depth = { workspace = true, optional = true }
 marketforge-subscription = { workspace = true, optional = true }
@@ -76,3 +78,7 @@ required-features = ["depth", "numerical"]
 [[test]]
 name = "books"
 required-features = ["books"]
+
+[[test]]
+name = "trades"
+required-features = ["trades"]
