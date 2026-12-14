@@ -251,3 +251,34 @@ fn permuted_grid() {
     transitions(SortedVecBook::<Fields>::new(UNITS, 129).unwrap());
     transitions(SortedVecBook::<Fields, i64, i64, (), true>::new(UNITS, 129).unwrap());
 }
+
+#[test]
+fn optional_counts() {
+    type Count = Option<u32>;
+    let project = |edits: &[marketforge_books::Change<i64, i64, Count>]| {
+        edits
+            .iter()
+            .map(|c| (c.before, c.after))
+            .collect::<Vec<_>>()
+    };
+    counts(
+        &mut BTreeBook::<Fields, i64, i64, Count, true>::new(UNITS),
+        project,
+    );
+    counts(
+        &mut DenseBook::<Fields, i64, i64, Count, false, true>::new(UNITS, 1, 200, 1).unwrap(),
+        project,
+    );
+    counts(
+        &mut DenseBook::<Fields, i64, i64, Count, true, true>::new(UNITS, 1, 200, 1).unwrap(),
+        project,
+    );
+    counts(
+        &mut SortedVecBook::<Fields, i64, i64, Count, false, true>::new(UNITS, 4).unwrap(),
+        project,
+    );
+    counts(
+        &mut SortedVecBook::<Fields, i64, i64, Count, true, true>::new(UNITS, 4).unwrap(),
+        project,
+    );
+}

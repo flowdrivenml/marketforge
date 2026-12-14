@@ -230,6 +230,74 @@ where
     book.clear();
 }
 
+pub type CountedEntry = Level<i64, i64, Option<u32>>;
+pub type Counted<O> = Batch<O, Header<Fields, i64>, Flat<Vec<(Side, CountedEntry)>>>;
+
+fn counted<O>(operation: O, values: &[(i64, i64, Option<u32>)]) -> Counted<O> {
+    let rows = values
+        .iter()
+        .map(|&(price, quantity, metadata)| {
+            (
+                Bid,
+                Level {
+                    price,
+                    quantity,
+                    metadata,
+                },
+            )
+        })
+        .collect();
+    Batch::new(operation, message(Snapshot, &[]).header, Flat(rows))
+}
+
+/// D06.9. Count metadata is part of an effective edit. The inspector
+/// projects the store's changes in their original order.
+pub fn counts<B>(
+    book: &mut B,
+    inspect: impl for<'a> Fn(
+        <B as Apply<Counted<Absolute>>>::Changes<'a>,
+    ) -> Vec<(Option<CountedEntry>, Option<CountedEntry>)>,
+) where
+    B: Best
+        + Exact<i64>
+        + Top
+        + PriceRange<i64>
+        + Apply<Counted<Snapshot>>
+        + Apply<Counted<Absolute>>
+        + Apply<Counted<Relative>>
+        + for<'a> View<Level<'a> = CountedEntry>
+        + 'static,
+{
+    let level = |metadata| Level {
+        price: 100,
+        quantity: 8,
+        metadata,
+    };
+    assert!(book.apply(&counted(Snapshot, &[(100, 8, None)])).is_ok());
+    let edit = counted(Absolute, &[(100, 8, Some(3))]);
+    let Ok(changes) = book.apply(&edit) else {
+        panic!("valid count change rejected")
+    };
+    assert_eq!(
+        inspect(changes),
+        [(Some(level(None)), Some(level(Some(3))))]
+    );
+    assert!(book.apply(&counted(Relative, &[(100, 0, Some(0))])).is_ok());
+    assert_eq!(book.best(Bid), Present(level(Some(3))));
+    assert!(
+        book.apply(&counted(Absolute, &[(100, 8, None), (99, -1, Some(4))]))
+            .is_err()
+    );
+    assert_eq!(book.best(Bid), Present(level(Some(3))));
+    assert_eq!(book.exact(Bid, &100), Present(level(Some(3))));
+    assert_eq!(book.exact(Bid, &99), Absent);
+    let top = book.top(Bid, 2);
+    let range = book.range(Bid, 99..=100);
+    assert!(top.complete && range.complete);
+    assert_eq!(top.levels.collect::<Vec<_>>(), [level(Some(3))]);
+    assert_eq!(range.levels.collect::<Vec<_>>(), [level(Some(3))]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

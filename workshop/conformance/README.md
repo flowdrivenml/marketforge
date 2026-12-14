@@ -90,6 +90,7 @@ narrow access and rejects unsupported capabilities and overlapping borrows.
 | D06.6 policy tests | Effective changes in source order, unchanged and rejected rows excluded |
 | D06.7 physical_limits_and_final_occupancy | Per-side capacity at commit and atomic rejection outside the dense span |
 | D06.8 permuted_grid | Independent 129-slot oracle after each step across both bitmap word boundaries |
+| D06.9 counts | Optional count-only edits, zero deltas and late rejection with retained metadata |
 
 The [shared cases](src/books.rs) use a synthetic whole-unit base context.
 The [bindings](tests/books.rs) exercise tree, linear and bitmap dense,
