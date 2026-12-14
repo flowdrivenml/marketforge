@@ -9,6 +9,7 @@ name = "marketforge-live"
 path = "main.rs"
 
 [features]
+normalize = ["trades", "marketforge-trades/normalize"]
 integrity = ["decode", "books", "dep:marketforge-integrity"]
 decode = ["depth", "numerical", "dep:marketforge-depth-decoding"]
 trades = ["numerical", "dep:marketforge-trades"]
@@ -98,3 +99,7 @@ required-features = ["books", "decode"]
 [[test]]
 name = "integrity"
 required-features = ["integrity"]
+
+[[test]]
+name = "normalize"
+required-features = ["normalize"]
