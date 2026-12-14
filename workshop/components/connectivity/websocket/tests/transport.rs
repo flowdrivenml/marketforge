@@ -91,6 +91,15 @@ async fn invalid_settings_and_insecure_destinations_fail_before_io() {
     }
     let invalid = [
         Config {
+            read_timeout: Duration::MAX,
+            ..Config::default()
+        },
+        Config {
+            max_message_bytes: 1,
+            max_read_ahead: isize::MAX as usize,
+            ..Config::default()
+        },
+        Config {
             max_read_ahead: 0,
             ..Config::default()
         },
@@ -264,9 +273,37 @@ async fn failed_upgrade_and_abrupt_loss() {
 }
 
 #[tokio::test]
-async fn cancellation_and_operation_deadlines_release_socket() {
+async fn idle_receive_can_yield_to_send_and_resume_in_order() {
     timeout(LIMIT, async {
-        for action in ["cancel", "read", "close", "handshake"] {
+        let (listener, url) = peer().await;
+        let server = async {
+            let mut ws = accept_async(accept(&listener).await).await.unwrap();
+            assert_eq!(ws.next().await.unwrap().unwrap(), Message::text("request"));
+            ws.send(Message::text("first")).await.unwrap();
+            ws.send(Message::text("second")).await.unwrap();
+            assert!(ws.next().await.unwrap().unwrap().is_close());
+            ws.flush().await.unwrap();
+        };
+        let client = async {
+            let mut ws = Connection::connect(&url, Config::default()).await.unwrap();
+            let mut read = Box::pin(ws.receive());
+            assert!(futures_util::poll!(read.as_mut()).is_pending());
+            drop(read);
+            ws.send(Message::text("request")).await.unwrap();
+            assert_eq!(ws.receive().await.unwrap(), Message::text("first"));
+            assert_eq!(ws.receive().await.unwrap(), Message::text("second"));
+            ws.close().await.unwrap();
+        };
+        tokio::join!(server, client);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn operation_deadlines_release_socket() {
+    timeout(LIMIT, async {
+        for action in ["read", "close", "handshake"] {
             let (listener, url) = peer().await;
             let server = async {
                 let tcp = accept(&listener).await;
@@ -277,7 +314,7 @@ async fn cancellation_and_operation_deadlines_release_socket() {
                 };
                 let mut sent = vec![];
                 stream.read_to_end(&mut sent).await.unwrap();
-                assert_eq!(sent.is_empty(), matches!(action, "read" | "cancel"));
+                assert_eq!(sent.is_empty(), action == "read");
             };
             let client = async {
                 let deadline = Duration::from_millis(75);
@@ -296,11 +333,6 @@ async fn cancellation_and_operation_deadlines_release_socket() {
                 }
                 let mut ws = Connection::connect(&url, config).await.unwrap();
                 match action {
-                    "cancel" => {
-                        let mut read = Box::pin(ws.receive());
-                        assert!(futures_util::poll!(read.as_mut()).is_pending());
-                        drop(read);
-                    }
                     "read" => assert!(matches!(ws.receive().await, Err(Error::Timeout("read")))),
                     _ => {
                         assert!(matches!(ws.close().await, Err(Error::Timeout("close"))));

@@ -27,8 +27,9 @@ Cleartext `ws` is limited to loopback IP literals for local peers.
 | `max_write_bytes` | 4 MiB | Outgoing frame buffer including 145 bytes reserved for masking, framing and a control reply |
 | `max_read_ahead` | 4 | Complete incoming messages buffered during a stalled send |
 
-Deadlines and capacities must be positive, and the write limit must exceed
-the reserve. These limits apply at the WebSocket layer. TLS, protocol read
+Deadlines and capacities must be positive and representable on the host.
+The write limit must exceed the reserve. These limits apply at the WebSocket
+layer. TLS, protocol read
 buffers and kernel socket buffers have their own storage. Compression and
 automatic retries are absent.
 
@@ -46,8 +47,12 @@ automatic retries are absent.
   the session. A closed connection also returns `Transmission::NotSent`.
   Once accepted for writing, failure is `Transmission::Uncertain`. Local
   flush does not establish peer processing.
-- Cancelling an in-progress operation drops the socket. Dropping a polled
-  send leaves delivery uncertain. Do not retry blindly. Timeouts and wire
+- Dropping a pending receive preserves partial frames and control messages
+  awaiting a flush. The owner can send while the peer is idle and resume
+  receiving in order. Each new receive starts a fresh deadline. If a Close
+  reply is pending, sends are rejected. Resume receiving or close to flush.
+- Cancelling a pending send drops the socket and leaves delivery uncertain.
+  Do not retry blindly. Timeouts and wire
   errors are terminal. Repeated use after termination yields `Closed`,
   and closing an already released session is a no-op.
 

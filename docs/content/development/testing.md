@@ -140,8 +140,10 @@ cargo bench --locked -p marketforge-numerical --bench decode
 ```
 
 Check ordering, control frames and bounded read-ahead during WebSocket
-writes. Cancellation after a connection operation starts can retire that
-connection. HTTP permits one request at a time per handle. A cancelled
+writes. Cancelling a pending WebSocket receive preserves partial frames
+and pending control replies so the caller can send and resume reading.
+Cancelling a pending send closes the connection and leaves delivery
+uncertain. HTTP permits one request at a time per handle. A cancelled
 exchange discards its leased connection. Inspect `failed_transmission()`
 before starting the next operation. Test oversized responses both with and
 without a declared length.

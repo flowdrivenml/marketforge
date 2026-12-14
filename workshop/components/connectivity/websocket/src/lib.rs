@@ -15,7 +15,7 @@ use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
-    time::timeout,
+    time::{Instant, timeout},
 };
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::{
@@ -94,6 +94,7 @@ const WRITE_RESERVE: usize = 14 + 6 + 125;
 
 impl Config {
     pub fn validate(&self) -> Result<(), Error> {
+        let now = Instant::now();
         if [
             self.connect_timeout,
             self.handshake_timeout,
@@ -102,14 +103,17 @@ impl Config {
             self.close_timeout,
         ]
         .iter()
-        .any(Duration::is_zero)
+        .any(|d| d.is_zero() || now.checked_add(*d).is_none())
         {
-            return Err(Error::Configuration("deadlines must be positive"));
+            return Err(Error::Configuration(
+                "deadlines must be positive and representable",
+            ));
         }
         if self.max_frame_bytes == 0
             || self.max_message_bytes == 0
             || self.max_write_bytes <= WRITE_RESERVE
             || self.max_read_ahead == 0
+            || self.max_read_ahead > isize::MAX as usize / size_of::<Message>()
             || self.max_frame_bytes > isize::MAX as usize - 14
             || self.max_write_bytes > isize::MAX as usize
             || self
@@ -159,6 +163,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
             || message.len() > config.max_write_bytes - WRITE_RESERVE
         {
             return Err(rejected(Error::Rejected));
+        }
+        // A cancelled receive may still owe the peer a Close reply.
+        if slot
+            .as_ref()
+            .and_then(|s| s.pending.front())
+            .is_some_and(Message::is_close)
+        {
+            return Err(rejected(Error::Closed));
         }
         // Ownership moves into the future. Cancellation or failure drops the
         // physical socket, so a later operation cannot flush uncertain bytes.
@@ -214,14 +226,23 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     }
 
     async fn next(&mut self) -> Result<Message, Error> {
-        if let Some(message) = self.pending.pop_front() {
-            return Ok(message);
+        if self.pending.is_empty() {
+            let message = self.wire.next().await.ok_or(Error::Closed)??;
+            if !matches!(message, Message::Ping(_) | Message::Close(_)) {
+                return Ok(message);
+            }
+            // Keep the control event in the session across cancellation while
+            // Tungstenite flushes its automatic reply. Partial frames already
+            // live in the codec.
+            self.pending.push_back(message);
         }
-        let message = self.wire.next().await.ok_or(Error::Closed)??;
-        if matches!(message, Message::Ping(_) | Message::Close(_)) {
+        if matches!(
+            self.pending.front(),
+            Some(Message::Ping(_) | Message::Close(_))
+        ) {
             self.wire.flush().await?;
         }
-        Ok(message)
+        self.pending.pop_front().ok_or(Error::Closed)
     }
 }
 
@@ -303,20 +324,26 @@ impl WebSocket for Connection {
     }
 
     async fn receive(&mut self) -> Result<Message, Error> {
-        let mut session = self.session.take().ok_or(Error::Closed)?;
-        let message = timeout(self.config.read_timeout, session.next())
+        let session = self.session.as_mut().ok_or(Error::Closed)?;
+        let result = timeout(self.config.read_timeout, session.next())
             .await
-            .map_err(|_| Error::Timeout("read"))??;
-        if !message.is_close() {
-            self.session = Some(session);
+            .unwrap_or(Err(Error::Timeout("read")));
+        if !matches!(&result, Ok(message) if !message.is_close()) {
+            self.session = None;
         }
-        Ok(message)
+        result
     }
 
     async fn close(mut self) -> Result<(), Error> {
         let Some(mut session) = self.session.take() else {
             return Ok(());
         };
+        if session.pending.front().is_some_and(Message::is_close) {
+            return timeout(self.config.close_timeout, session.wire.flush())
+                .await
+                .map_err(|_| Error::Timeout("close"))?
+                .map_err(Error::from);
+        }
         if !session.pending.is_empty() {
             return Err(Error::Unread);
         }
@@ -362,6 +389,53 @@ mod tests {
 
     fn outgoing() -> Message {
         Message::binary(vec![42; 128])
+    }
+
+    #[tokio::test]
+    async fn interrupted_receive_preserves_partial_frame() {
+        let (mut slot, mut peer) = pipe().await;
+        let session = slot.as_mut().unwrap();
+        peer.write_all(b"\x81\x02a").await.unwrap();
+        let mut read = Box::pin(session.next());
+        assert!(futures_util::poll!(read.as_mut()).is_pending());
+        drop(read);
+        peer.write_all(b"b").await.unwrap();
+        assert_eq!(session.next().await.unwrap(), Message::text("ab"));
+    }
+
+    #[tokio::test]
+    async fn interrupted_control_flush_retains_event_and_reply() {
+        for close in [false, true] {
+            let (mut slot, mut peer) = pipe().await;
+            let config = Config::default();
+            // Masked header and payload exactly fill the return path.
+            let fill = Message::text("0123456789");
+            Session::send(&mut slot, &config, fill.clone())
+                .await
+                .unwrap();
+            peer.write_all(if close { b"\x88\x00" } else { b"\x89\x00" })
+                .await
+                .unwrap();
+            let mut read = Box::pin(slot.as_mut().unwrap().next());
+            assert!(futures_util::poll!(read.as_mut()).is_pending());
+            drop(read);
+            if close {
+                let error = Session::send(&mut slot, &config, outgoing())
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.outcome, Transmission::NotSent);
+                assert!(matches!(error.source, Error::Closed));
+            }
+            let mut reader = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+            assert_eq!(reader.next().await.unwrap().unwrap(), fill);
+            let event = slot.as_mut().unwrap().next().await.unwrap();
+            let reply = reader.next().await.unwrap().unwrap();
+            if close {
+                assert!(event.is_close() && reply.is_close());
+            } else {
+                assert!(event.is_ping() && reply.is_pong());
+            }
+        }
     }
 
     #[tokio::test]
