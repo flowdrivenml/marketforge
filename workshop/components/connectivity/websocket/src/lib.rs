@@ -246,17 +246,29 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     }
 }
 
-impl WebSocket for Connection {
-    type Config = Config;
-    type Error = Error;
-    type Inbound<'a> = Message;
-    type Outbound<'a> = Message;
-
-    async fn connect(endpoint: &str, config: Config) -> Result<Self, Error> {
+impl Connection {
+    /// Enable one static X- extension flag during upgrade. A fixed value of
+    /// "1" keeps user content and credentials out of the request.
+    pub async fn connect_with_flag(
+        endpoint: &str,
+        config: Config,
+        extension: Option<&'static str>,
+    ) -> Result<Self, Error> {
         config.validate()?;
-        let request = endpoint
+        let mut request = endpoint
             .into_client_request()
             .map_err(|_| Error::Endpoint)?;
+        if let Some(flag) = extension {
+            use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
+            let name = HeaderName::from_bytes(flag.as_bytes())
+                .map_err(|_| Error::Configuration("invalid extension header"))?;
+            if !name.as_str().starts_with("x-") {
+                return Err(Error::Configuration("expected extension header"));
+            }
+            request
+                .headers_mut()
+                .insert(name, HeaderValue::from_static("1"));
+        }
         let uri = request.uri();
         let authority = uri.authority().ok_or(Error::Endpoint)?;
         let host = authority
@@ -317,6 +329,17 @@ impl WebSocket for Connection {
             }),
             config,
         })
+    }
+}
+
+impl WebSocket for Connection {
+    type Config = Config;
+    type Error = Error;
+    type Inbound<'a> = Message;
+    type Outbound<'a> = Message;
+
+    async fn connect(endpoint: &str, config: Config) -> Result<Self, Error> {
+        Self::connect_with_flag(endpoint, config, None).await
     }
 
     async fn send(&mut self, message: Self::Outbound<'_>) -> Result<(), SendError<Error>> {

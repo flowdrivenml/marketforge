@@ -172,6 +172,44 @@ pub(super) fn verify(
         let input = decode(b).unwrap();
         let separated = input.normalize().unwrap();
         let direct = fused(b).unwrap();
+        if x["request"]["ws"].is_string() {
+            use marketforge_subscription::{Binance, Bybit, Okx};
+            use normalize::{Packet, binary_selected, text};
+            let bindings = [Settings::new(route, spec, p, Native(q)).unwrap()];
+            let inspected = if let Some(plan) = bit {
+                binary_selected(plan, &bindings, b, 123)
+            } else if let Some(plan) = gate {
+                binary_selected(plan, &bindings, b, 123)
+            } else {
+                match exchange {
+                    Exchange::Binance => text::<Binance, _, _, 1>(&bindings, b, 123),
+                    Exchange::Bybit => text::<Bybit, _, _, 1>(&bindings, b, 123),
+                    Exchange::Okx => text::<Okx, _, _, 1>(&bindings, b, 123),
+                    Exchange::Bitget => text::<Bitget, _, _, 1>(&bindings, b, 123),
+                    Exchange::GateIo => text::<GateIo, _, _, 1>(&bindings, b, 123),
+                }
+            };
+            if exchange == Exchange::GateIo && route.market != Market::Spot && gate.is_none() {
+                // Older captures used the integer wire form. C03 verifies
+                // those tokens. Live requires negotiated decimal sizes.
+                assert!(matches!(
+                    inspected,
+                    Err(Error::Field("Gate decimal size string"))
+                ));
+            } else {
+                let Packet::Data(0, batch) = inspected.unwrap() else {
+                    panic!("expected trade frame")
+                };
+                assert_eq!(batch.frame().header, direct.frame().header);
+                assert!(std::ptr::eq(batch.frame().bytes, b.as_slice()));
+                assert_eq!(batch.settings().instrument(), spec);
+                assert_eq!(batch.frame().trades, direct.frame().trades);
+                assert_eq!(
+                    (batch.sent_ns, batch.received_ns),
+                    (direct.sent_ns, Some(123))
+                );
+            }
+        }
         assert_eq!(direct.settings().instrument(), spec);
         assert_eq!(direct.settings().route(), route);
         assert_eq!(direct.frame().header, input.frame().header);

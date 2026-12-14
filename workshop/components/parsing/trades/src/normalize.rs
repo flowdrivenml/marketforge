@@ -245,7 +245,7 @@ impl<'a, P: Field, Q: Quantity, M: Metadata<'a>> Settings<'a, P, Q, M> {
         (self.price, self.quantity)
     }
 
-    fn project(&self, row: NativeRow<'a, P, Q>) -> Result<NormalizedRow<'a, P, Q, M>> {
+    pub(crate) fn project(&self, row: NativeRow<'a, P, Q>) -> Result<NormalizedRow<'a, P, Q, M>> {
         let (negative, quantity) =
             self.quantity
                 .normalize(self.instrument, self.price, row.price, row.size)?;
@@ -286,7 +286,7 @@ impl<'a, P: Field, Q: Quantity, M: Metadata<'a>> Settings<'a, P, Q, M> {
         })
     }
 
-    fn finish<T>(
+    pub(crate) fn finish<T>(
         &self,
         frame: Projection<'a, T>,
         received_ns: Option<i128>,
@@ -400,4 +400,47 @@ impl<'a, P: Field, Q: Quantity, M: Metadata<'a>> Separated<'a, P, Q, M> {
             self.received_ns,
         )
     }
+}
+
+/// One protocol control or one complete validated trade message.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The hot path returns data inline to avoid a per-message heap allocation"
+)]
+pub enum Packet<'a, P: Field, Q: Quantity> {
+    Control(serde_json::Value),
+    Data(usize, Output<'a, P, Q, Details<'a>>),
+}
+
+/// Bind one fixed set of subscriptions to their respective numeric settings.
+/// The caller keeps the plan and settings in the same order for this socket.
+pub fn text<'a, V: Venue, P: Field, Q: Quantity, const N: usize>(
+    settings: &[Settings<'a, P, Q>; N],
+    bytes: &'a [u8],
+    received_ns: i128,
+) -> Result<Packet<'a, P, Q>> {
+    json::inspect::<V, _, _, N>(settings, bytes, received_ns)
+}
+
+pub fn binary_selected<'a, V: Venue, P: Field, Q: Quantity, const N: usize>(
+    plan: &Plan<V, N>,
+    settings: &[Settings<'a, P, Q>; N],
+    bytes: &'a [u8],
+    received_ns: i128,
+) -> Result<Packet<'a, P, Q>> {
+    let mut binding = None;
+    let frame = sbe::inspect(plan, bytes, |index, row, exponents| {
+        let (_, selected, price, size) = binding.get_or_insert_with(|| {
+            let selected = settings[index].detailed();
+            let (price, quantity) = selected.fields();
+            (index, selected, price, quantity.input())
+        });
+        selected.project(sbe::record(row, exponents, price, size)?)
+    })?;
+    // Both eligible templates identify one instrument for the whole group.
+    let (index, selected, _, _) = binding.ok_or(Error::Binary)?;
+    Ok(Packet::Data(
+        index,
+        selected.finish(frame, Some(received_ns))?,
+    ))
 }

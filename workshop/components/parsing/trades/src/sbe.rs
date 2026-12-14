@@ -57,6 +57,16 @@ pub(super) fn project<'a, V: Venue, const N: usize, P: DecodeExponent, Q: Decode
     size: &Q,
     mut map: impl FnMut(Trade<'a, P::Output, Q::Output>) -> Result<T, Error>,
 ) -> Result<Projection<'a, T>, Error> {
+    inspect(plan, bytes, |_, row, exponents| {
+        record(row, exponents, price, size).and_then(&mut map)
+    })
+}
+
+pub(super) fn inspect<'a, V: Venue, const N: usize, T>(
+    plan: &Plan<V, N>,
+    bytes: &'a [u8],
+    mut decode: impl FnMut(usize, &'a [u8], Exponents) -> Result<T, Error>,
+) -> Result<Projection<'a, T>, Error> {
     let mut trades = Vec::new();
     let mut header = None;
     let mut failure = None;
@@ -100,7 +110,7 @@ pub(super) fn project<'a, V: Venue, const N: usize, P: DecodeExponent, Q: Decode
                 exponents,
             });
         }
-        match record(row, exponents, price, size).and_then(&mut map) {
+        match decode(hit.index, row, exponents) {
             Ok(trade) => trades.push(trade),
             Err(e) => failure = Some(e),
         }
@@ -115,7 +125,7 @@ pub(super) fn project<'a, V: Venue, const N: usize, P: DecodeExponent, Q: Decode
     })
 }
 
-fn record<P: DecodeExponent, Q: DecodeExponent>(
+pub(super) fn record<P: DecodeExponent, Q: DecodeExponent>(
     row: &[u8],
     e: Exponents,
     price: &P,

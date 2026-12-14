@@ -38,6 +38,12 @@ async fn invalid_settings_and_insecure_destinations_fail_before_io() {
             Err(Error::Endpoint)
         ));
     }
+    for flag in ["Host", "Authorization", "X-Invalid\r\nExtra"] {
+        assert!(matches!(
+            Connection::connect_with_flag("ws://127.0.0.1/", Config::default(), Some(flag)).await,
+            Err(Error::Configuration(_))
+        ));
+    }
     let invalid = [
         Config {
             read_timeout: Duration::MAX,

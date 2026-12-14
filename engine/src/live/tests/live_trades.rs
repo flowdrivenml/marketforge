@@ -1,0 +1,712 @@
+//! Deterministic C04 peer checks. No exchange connections.
+#[path = "../live_trades.rs"]
+mod live_trades;
+
+use futures_util::{SinkExt, StreamExt};
+use live_trades::{Config, Error, run};
+use marketforge_exchanges::{Encoding, Exchange, Market};
+use marketforge_numerical::{Domain, FixedPointDecoder};
+use marketforge_subscription::{Bitget, GateIo};
+use marketforge_trades::{
+    Feed, Id, Route,
+    normalize::{Denomination::*, Instrument, Native, Settings, Side},
+};
+use marketforge_websocket::Message;
+use serde_json::{Value, json};
+use std::{
+    process::{Command, Stdio},
+    time::Duration,
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::watch,
+    time::timeout,
+};
+use tokio_tungstenite::{WebSocketStream, accept_async};
+
+const SBE: Encoding = Encoding::Sbe {
+    schema_id: 1,
+    version: 5,
+};
+const A: &str = "BTCUSDT";
+const B: &str = "ETHUSDT";
+const LIMIT: Duration = Duration::from_secs(8);
+
+fn setting(symbol: &str, scale: u32) -> Settings<'_, FixedPointDecoder, Native<FixedPointDecoder>> {
+    let market = Market::Spot;
+    Settings::new(
+        Route {
+            feed: Feed::BitgetTrade,
+            symbol,
+            market,
+        },
+        Instrument {
+            exchange: Exchange::Bitget,
+            symbol,
+            market,
+            revision: scale.into(),
+            native: Base,
+            contract: None,
+        },
+        FixedPointDecoder::new(scale, Domain::NonNegative).unwrap(),
+        Native(FixedPointDecoder::new(scale + 1, Domain::NonNegative).unwrap()),
+    )
+    .unwrap()
+}
+
+fn arg(symbol: &str) -> Value {
+    json!({"instType":"spot","topic":"publicTrade","symbol":symbol})
+}
+
+fn confirm(symbol: &str) -> Message {
+    Message::text(json!({"event":"subscribe","arg":arg(symbol)}).to_string())
+}
+
+fn trade(symbol: &str, encoding: Encoding) -> Message {
+    if encoding == Encoding::Json {
+        return Message::text(
+            json!({
+                "action":"update","arg":arg(symbol),"ts":16,
+                "data":[{"symbol":symbol,"i":"1","T":"14","p":"12.34","v":"0.123","S":"sell"},
+                    {"symbol":symbol,"i":"2","T":"15","p":"12.35","v":"0.124","S":"buy"}]
+            })
+            .to_string(),
+        );
+    }
+    let mut b = vec![16, 0, 235, 3, 1, 0, 5, 0, 254, 253];
+    b.extend(16000u64.to_le_bytes());
+    b.extend([0; 6]);
+    b.extend([40, 0, 2, 0]);
+    for i in [0u64, 1] {
+        b.extend((14000 + i * 1000).to_le_bytes());
+        b.extend((1 + i).to_le_bytes());
+        b.extend((1234 + i).to_le_bytes());
+        b.extend((123 + i).to_le_bytes());
+        b.extend([1 - i as u8, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    b.push(symbol.len() as u8);
+    b.extend(symbol.as_bytes());
+    Message::binary(b)
+}
+
+async fn listener(encoding: Encoding) -> (TcpListener, Config) {
+    let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = Config {
+        peer: Some(peer.local_addr().unwrap()),
+        encoding,
+        ..Default::default()
+    };
+    (peer, config)
+}
+
+async fn accept(peer: TcpListener, symbols: &[&str]) -> WebSocketStream<TcpStream> {
+    let mut ws = accept_async(peer.accept().await.unwrap().0).await.unwrap();
+    let req = ws.next().await.unwrap().unwrap();
+    let args: Vec<_> = symbols.iter().map(|s| arg(s)).collect();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&req.into_data()).unwrap(),
+        json!({"op":"subscribe","args":args})
+    );
+    ws
+}
+
+#[tokio::test]
+async fn per_subscription_fields_order_early_data_and_control_frames() {
+    timeout(LIMIT, async {
+        for encoding in [Encoding::Json, SBE] {
+            let (peer, config) = listener(encoding).await;
+            let server = async {
+                let mut ws = accept(peer, &[A, B]).await;
+                ws.send(Message::Ping(vec![9].into())).await.unwrap();
+                assert_eq!(
+                    ws.next().await.unwrap().unwrap(),
+                    Message::Pong(vec![9].into())
+                );
+                for frame in [
+                    confirm(B),
+                    trade(A, encoding),
+                    trade(B, encoding),
+                    confirm(A),
+                    trade(A, encoding),
+                    Message::Close(None),
+                ] {
+                    ws.send(frame).await.unwrap();
+                }
+                assert!(ws.next().await.unwrap().unwrap().is_close());
+            };
+            let mut seen = vec![];
+            let client = run::<Bitget, _, _, 2>(
+                config,
+                [setting(A, 2), setting(B, 4)],
+                |generation, index, batch| {
+                    let scale = if index == 0 { 1 } else { 100 };
+                    assert_eq!(generation, 0);
+                    assert_eq!(
+                        batch.settings().instrument().revision,
+                        if index == 0 { 2 } else { 4 }
+                    );
+                    assert_eq!(batch.settings().instrument().native, Base);
+                    assert_eq!(batch.sent_ns, Some(16_000_000));
+                    assert!(batch.received_ns.is_some());
+                    let trades = &batch.frame().trades;
+                    assert_eq!(trades.len(), 2);
+                    for (i, t) in trades.iter().enumerate() {
+                        assert_eq!(t.price.units(), (1234 + i as i64) * scale);
+                        assert_eq!(t.quantity.units(), (123 + i as i64) * scale);
+                        assert_eq!(t.side, if i == 0 { Side::Sell } else { Side::Buy });
+                        assert_eq!(
+                            t.metadata.id,
+                            if encoding == SBE {
+                                Id::Number(i as u64 + 1)
+                            } else {
+                                Id::Text(["1", "2"][i])
+                            }
+                        );
+                        assert_eq!(t.event_ns, (14 + i as i128) * 1_000_000);
+                    }
+                    seen.push(index);
+                    true
+                },
+            );
+            let ((), result) = tokio::join!(server, client);
+            let report = result.unwrap();
+            assert_eq!(seen, [1, 0]);
+            assert_eq!((report.early_rows, report.rows, report.frames), (2, 4, 2));
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn executable_dedicated_and_multiplexed() {
+    if let Some(root) = std::env::var_os("MARKETFORGE_B04_FIXTURES") {
+        captured(root.into()).await;
+    }
+    for encoding in [Encoding::Json, SBE] {
+        for symbols in [&[A][..], &[A, B][..]] {
+            let (peer, config) = listener(encoding).await;
+            let mut child = Command::new(env!("CARGO_BIN_EXE_marketforge-live"))
+                .args([
+                    "trades",
+                    &config.peer.unwrap().to_string(),
+                    "bitget",
+                    "spot",
+                    if encoding == SBE { "sbe" } else { "json" },
+                    &symbols.len().to_string(),
+                ])
+                .args(symbols.iter().map(|s| format!("{s}@7")))
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let server = async {
+                let mut ws = accept(peer, symbols).await;
+                for s in symbols {
+                    ws.send(confirm(s)).await.unwrap()
+                }
+                for s in symbols {
+                    ws.send(trade(s, encoding)).await.unwrap()
+                }
+                assert!(ws.next().await.unwrap().unwrap().is_close());
+                ws.flush().await.unwrap();
+            };
+            if timeout(LIMIT, server).await.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("CLI stalled")
+            }
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success());
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            for s in symbols {
+                assert!(stdout.contains(&format!("{s}@7 Base rows=2")));
+            }
+            assert!(stdout.contains("price: 12.34, quantity: 0.123"));
+            assert!(stdout.contains("side: Sell, event_ns: 14000000"));
+        }
+    }
+}
+
+async fn failed(
+    encoding: Encoding,
+    frames: Vec<Message>,
+    limit: Option<usize>,
+    capacity: bool,
+) -> (Error, usize) {
+    timeout(LIMIT, async {
+        let (peer, mut config) = listener(encoding).await;
+        config.frame_limit = limit;
+        let server = async {
+            let mut ws = accept(peer, &[A, B]).await;
+            for frame in frames {
+                ws.send(frame).await.unwrap();
+            }
+            let _ = ws.next().await;
+        };
+        let mut published = 0;
+        let client = run::<Bitget, _, _, 2>(config, [setting(A, 2), setting(B, 4)], |_, _, _| {
+            if capacity {
+                published += 1
+            }
+            capacity
+        });
+        let ((), result) = tokio::join!(server, client);
+        (result.unwrap_err(), published)
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn malformed_tails_rejections_and_mixed_controls_publish_nothing() {
+    let t = trade(A, Encoding::Json);
+    let mut corrupt = trade(A, SBE).into_data().to_vec();
+    corrupt[28 + 40 + 32] = 9;
+    for (encoding, msg) in [
+        (SBE, Message::binary(corrupt)),
+        (SBE, t.clone()),
+        (Encoding::Json, trade(B, SBE)),
+        (Encoding::Json, trade("LTCUSDT", Encoding::Json)),
+        (
+            Encoding::Json,
+            Message::text(t.to_text().unwrap().replace("12.35", "12.355")),
+        ),
+        (
+            Encoding::Json,
+            Message::text(
+                t.to_text()
+                    .unwrap()
+                    .replacen('{', r#"{"event":"subscribe","#, 1),
+            ),
+        ),
+        (
+            Encoding::Json,
+            Message::text(
+                r#"{"event":"error","arg":{"instType":"spot","topic":"publicTrade","symbol":"ETHUSDT"}}"#,
+            ),
+        ),
+    ] {
+        let (err, n) = failed(encoding, vec![confirm(A), msg], None, true).await;
+        assert!(
+            matches!(
+                err,
+                Error::Rejected(1) | Error::Decode(_) | Error::Protocol(_)
+            ),
+            "{err:?}"
+        );
+        assert_eq!(n, 0)
+    }
+    let (err, n) = failed(Encoding::Json, vec![confirm(A), t.clone()], None, false).await;
+    assert!(matches!(err, Error::Backpressure));
+    assert_eq!(n, 0);
+    let (err, n) = failed(Encoding::Json, vec![confirm(A), t], Some(1), true).await;
+    assert!(matches!(err, Error::Incomplete));
+    assert_eq!(n, 1);
+}
+
+#[tokio::test]
+async fn gate_rows_must_agree_on_contract() {
+    let setting = |symbol| {
+        let market = Market::Linear;
+        let field = FixedPointDecoder::new(1, Domain::Signed).unwrap();
+        Settings::new(
+            Route {
+                feed: Feed::GateTrades,
+                symbol,
+                market,
+            },
+            Instrument {
+                exchange: Exchange::GateIo,
+                market,
+                symbol,
+                revision: 1,
+                native: Contracts,
+                contract: None,
+            },
+            field,
+            Native(field),
+        )
+        .unwrap()
+    };
+    let input=br#"{"channel":"futures.trades","event":"update","time_ms":42,"result":[{"id":1,"create_time":1,"create_time_ms":1000,"contract":"BTC_USDT","size":"1","price":"42"},{"id":2,"create_time":1,"create_time_ms":1000,"contract":"ETH_USDT","size":"2","price":"6"}]}"#;
+    let bindings = [setting("BTC_USDT"), setting("ETH_USDT")];
+    let packet = marketforge_trades::normalize::text::<GateIo, _, _, 2>(&bindings, input, 0);
+    assert!(matches!(packet, Err(marketforge_trades::Error::Identity)));
+}
+
+#[tokio::test]
+async fn stale_generation_interrupted_read_close_and_ack_expiry() {
+    timeout(LIMIT, async {
+        for during_close in [false, true] {
+            let (peer, mut config) = listener(Encoding::Json).await;
+            let (tx, rx) = watch::channel(7);
+            config.active = Some(rx);
+            config.generation = 7;
+            config.frame_limit = Some(1);
+            let server = async {
+                let mut ws = accept(peer, &[A]).await;
+                if during_close {
+                    ws.send(confirm(A)).await.unwrap();
+                    ws.send(trade(A, Encoding::Json)).await.unwrap();
+                    assert!(ws.next().await.unwrap().unwrap().is_close());
+                }
+                tx.send(8).unwrap();
+                let _ = ws.next().await;
+            };
+            let mut called = false;
+            let client = run::<Bitget, _, _, 1>(config, [setting(A, 2)], |generation, _, _| {
+                assert_eq!(generation, 7);
+                called = true;
+                true
+            });
+            let ((), result) = tokio::join!(server, client);
+            assert!(matches!(result, Err(Error::Retired)));
+            assert_eq!(called, during_close);
+        }
+        let (peer, mut config) = listener(Encoding::Json).await;
+        config.ack_timeout = Duration::from_millis(100);
+        let server = async {
+            let mut ws = accept(peer, &[A]).await;
+            let _ = ws.next().await;
+        };
+        let client = run::<Bitget, _, _, 1>(config, [setting(A, 2)], |_, _, _| panic!());
+        let ((), result) = tokio::join!(server, client);
+        assert!(matches!(result, Err(Error::Expired(0))));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn invalid_bindings_fail_before_dial() {
+    let result = run::<Bitget, _, _, 2>(
+        listener(Encoding::Json).await.1,
+        [setting(A, 2), setting(A, 4)],
+        |_, _, _| panic!(),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Protocol(marketforge_subscription::Error::Ambiguous))
+    ));
+}
+
+// Pair with the pinned trade replay for digest and independent financial
+// checks. Preserve ACK/data order, excluding unrelated heartbeat exchanges.
+async fn captured(root: std::path::PathBuf) {
+    use std::fs;
+    let read = |path| serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap();
+    let index = read(root.join("b04-trades.json"));
+    let mut total = [0u64; 4];
+    let mut ns = 0u128;
+    let mut rejected = 0;
+    for n in index["latest_attempt_index"].as_object().unwrap().values() {
+        let x = &index["attempts"][n.as_u64().unwrap() as usize];
+        if !x["request"]["ws"].is_string() {
+            continue;
+        }
+        let path = root
+            .join(x["run"].as_str().unwrap())
+            .join(x["connection"].as_str().unwrap());
+        let manifest = read(path.join("manifest.json"));
+        let mut frames = vec![];
+        let mut accepted = false;
+        let mut early = 0;
+        let mut rows = 0;
+        let mut delivered = 0;
+        for r in manifest["records"].as_array().unwrap() {
+            if r["annotation"]["ack"] == true {
+                accepted = true
+            } else if let Some(n) = r["annotation"]["count"].as_u64() {
+                if accepted {
+                    rows += n;
+                    delivered += 1
+                } else {
+                    early += n
+                }
+            } else {
+                continue;
+            }
+            let b = fs::read(path.join(format!("{}.bin", r["ordinal"]))).unwrap();
+            frames.push(if r["kind"] == "binary" {
+                Message::binary(b)
+            } else {
+                Message::text(String::from_utf8(b).unwrap())
+            });
+        }
+        let feed = match (x["exchange"].as_str().unwrap(), x["name"].as_str().unwrap()) {
+            ("Binance", "trade") => "binance-trade",
+            ("Binance", "aggTrade") => "binance-aggregate",
+            ("Bybit", _) => "bybit",
+            ("Bitget", _) => "bitget",
+            ("GateIo", _) => "gate",
+            ("Okx", "trades") => "okx",
+            ("Okx", "trades-all") => "okx-all",
+            _ => panic!(),
+        };
+        let peer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let symbol = x["symbol"].as_str().unwrap();
+        let integer_sizes =
+            feed == "gate" && x["market"] != "Spot" && !x["request"]["template"].is_number();
+        if integer_sizes {
+            frames.truncate(2)
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_marketforge-live"))
+            .args([
+                "trades",
+                &peer.local_addr().unwrap().to_string(),
+                feed,
+                &x["market"].as_str().unwrap().to_ascii_lowercase(),
+                if x["request"]["template"].is_number() {
+                    "sbe"
+                } else {
+                    "json"
+                },
+                &delivered.to_string(),
+                &format!("{symbol}@7"),
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let server = async {
+            let mut ws = tokio_tungstenite::accept_hdr_async(
+                peer.accept().await.unwrap().0,
+                GateFlag(integer_sizes),
+            )
+            .await
+            .unwrap();
+            let req = ws.next().await.unwrap().unwrap();
+            let mut request: Value = serde_json::from_slice(&req.into_data()).unwrap();
+            let mut expected = read(path.join("0.bin"));
+            if feed == "gate" {
+                request.as_object_mut().unwrap().remove("time");
+                expected.as_object_mut().unwrap().remove("time");
+            }
+            assert_eq!(request, expected);
+            for frame in frames {
+                ws.send(frame).await.unwrap()
+            }
+            if integer_sizes {
+                let _ = ws.next().await;
+            } else {
+                assert!(ws.next().await.unwrap().unwrap().is_close());
+                ws.flush().await.unwrap();
+            }
+        };
+        if timeout(LIMIT, server).await.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("capture replay stalled")
+        }
+        let output = child.wait_with_output().unwrap();
+        if integer_sizes {
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("Gate decimal size string"));
+            rejected += 1;
+            continue;
+        }
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains(&format!(
+            "frames={delivered} rows={rows} early_rows={early} "
+        )));
+        ns += stdout
+            .trim()
+            .split_once("processing_ns=")
+            .unwrap()
+            .1
+            .parse::<u128>()
+            .unwrap();
+        total[0] += 1;
+        total[1] += delivered;
+        total[2] += rows;
+        total[3] += early;
+    }
+    assert_eq!(rejected, 2);
+    assert_eq!(total, [21, 159, 224, 4]);
+    eprintln!("CLI B06 sessions/frames/rows/early {total:?}, decode + consume ns={ns}");
+}
+
+#[tokio::test]
+async fn stalled_websocket_write_loses_to_each_deadline_or_retirement() {
+    use live_trades::Deadlines;
+    use marketforge_sdk::Transmission;
+    use tokio::{
+        io::{AsyncReadExt, duplex},
+        time::Instant,
+    };
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    for (ack, heartbeat) in [(true, false), (false, true), (true, true), (false, false)] {
+        let (client, mut peer) = duplex(1);
+        let mut ws = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let (tx, rx) = watch::channel(0);
+        let duration = Duration::from_millis(50);
+        let deadlines = Deadlines {
+            origin: Instant::now(),
+            ack: ack.then_some(duration),
+            heartbeat: heartbeat.then_some(duration),
+        };
+        let mut active = Some(rx);
+        let mut sending = Box::pin(deadlines.send(&mut active, async {
+            ws.send(Message::text("ping")).await.unwrap();
+            panic!("one byte cannot hold a masked message")
+        }));
+        assert!(futures_util::poll!(sending.as_mut()).is_pending());
+        if !ack && !heartbeat {
+            tx.send(1).unwrap();
+        }
+        let error = timeout(LIMIT, sending).await.unwrap().unwrap_err();
+        assert!(matches!(error,Error::Interrupted{
+            outcome:Transmission::Uncertain,ack:a,heartbeat:h,retired
+        } if (a,h,retired)==(ack,heartbeat,!ack && !heartbeat)));
+        assert_eq!(timeout(LIMIT, peer.read_u8()).await.unwrap().unwrap(), 0x81);
+    }
+}
+
+use tokio_tungstenite::tungstenite::handshake::server::{
+    Callback, ErrorResponse, Request, Response,
+};
+struct GateFlag(bool);
+impl Callback for GateFlag {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        assert_eq!(
+            request
+                .headers()
+                .get("X-Gate-Size-Decimal")
+                .map(|v| v.as_bytes()),
+            self.0.then_some(b"1".as_slice())
+        );
+        Ok(response)
+    }
+}
+
+#[tokio::test]
+async fn gate_upgrade_requests_signed_fractional_contracts() {
+    let case = async {
+        let (peer, config) = listener(Encoding::Json).await;
+        let server = async {
+            let mut ws =
+                tokio_tungstenite::accept_hdr_async(peer.accept().await.unwrap().0, GateFlag(true))
+                    .await
+                    .unwrap();
+            let req = ws.next().await.unwrap().unwrap();
+            let req: Value = serde_json::from_slice(&req.into_data()).unwrap();
+            assert_eq!(req["channel"], "futures.trades");
+            assert_eq!(req["payload"], json!(["BTC_USDT"]));
+            ws.send(Message::text(r#"{"channel":"futures.trades","event":"subscribe","id":1,"result":{"status":"success"}}"#)).await.unwrap();
+            ws.send(Message::text(r#"{"channel":"futures.trades","event":"update","time_ms":42,"result":[{"id":1,"create_time":1,"create_time_ms":1000,"contract":"BTC_USDT","size":"-1.23","price":"42"}]}"#)).await.unwrap();
+            ws.send(Message::Close(None)).await.unwrap();
+            assert!(ws.next().await.unwrap().unwrap().is_close());
+        };
+        let market = Market::Linear;
+        let symbol = "BTC_USDT";
+        let field = FixedPointDecoder::new(2, Domain::Signed).unwrap();
+        let settings = Settings::new(
+            Route {
+                feed: Feed::GateTrades,
+                symbol,
+                market,
+            },
+            Instrument {
+                exchange: Exchange::GateIo,
+                market,
+                symbol,
+                revision: 1,
+                native: Contracts,
+                contract: None,
+            },
+            field,
+            Native(field),
+        )
+        .unwrap();
+        let client = run::<GateIo, _, _, 1>(config, [settings], |_, _, batch| {
+            let row = &batch.frame().trades[0];
+            assert_eq!((row.side, row.quantity.units()), (Side::Sell, 123));
+            true
+        });
+        let ((), result) = tokio::join!(server, client);
+        assert_eq!(result.unwrap().rows, 1);
+    };
+    timeout(LIMIT, case).await.unwrap()
+}
+
+// A shorter valid OKX idle interval keeps the peer deterministic without
+// reducing the production budget or waiting for the production cadence.
+struct LocalOkx;
+impl marketforge_subscription::Venue for LocalOkx {
+    const EXCHANGE: Exchange = Exchange::Okx;
+}
+impl live_trades::Profile for LocalOkx {
+    type Heart = marketforge_heartbeat::Active<marketforge_heartbeat::Okx>;
+    fn heartbeat(rule: marketforge_exchanges::HeartbeatRule) -> Result<Self::Heart, Error> {
+        let interval = Duration::from_secs(1);
+        Ok(Self::Heart::new(rule, Duration::ZERO, interval, interval)?)
+    }
+}
+
+#[tokio::test]
+async fn idle_read_interrupted_for_exchange_probe_keeps_ack_pending() {
+    let case = async {
+        let (peer, config) = listener(Encoding::Json).await;
+        let server = async {
+            let mut ws = accept_async(peer.accept().await.unwrap().0).await.unwrap();
+            let req = ws.next().await.unwrap().unwrap();
+            let request: Value = serde_json::from_slice(&req.into_data()).unwrap();
+            assert_eq!(request["id"], "1");
+            assert_eq!(ws.next().await.unwrap().unwrap(), Message::text("ping"));
+            ws.send(Message::Ping(vec![5].into())).await.unwrap();
+            assert_eq!(
+                ws.next().await.unwrap().unwrap(),
+                Message::Pong(vec![5].into())
+            );
+            ws.send(Message::text("pong")).await.unwrap();
+            let ack = json!({"id":"1","arg":request["args"][0],"event":"subscribe"});
+            ws.send(Message::text(ack.to_string())).await.unwrap();
+            let frame = json!({"arg":request["args"][0],"data":[{"tradeId":"3","px":"10","ts":"19","sz":"1.0","instId":"BTC-USDT","side":"buy","count":"7","source":"0"}]});
+            ws.send(Message::text(frame.to_string())).await.unwrap();
+            ws.send(Message::Close(None)).await.unwrap();
+            assert!(ws.next().await.unwrap().unwrap().is_close());
+        };
+        let market = Market::Spot;
+        let symbol = "BTC-USDT";
+        let field = FixedPointDecoder::new(1, Domain::NonNegative).unwrap();
+        let settings = Settings::new(
+            Route {
+                feed: Feed::OkxTrades,
+                symbol,
+                market,
+            },
+            Instrument {
+                exchange: Exchange::Okx,
+                market,
+                symbol,
+                revision: 7,
+                native: Base,
+                contract: None,
+            },
+            field,
+            Native(field),
+        )
+        .unwrap();
+        let client = run::<LocalOkx, _, _, 1>(config, [settings], |_, _, batch| {
+            assert_eq!(
+                batch.frame().trades[0].group,
+                marketforge_trades::Group::Okx {
+                    count: 7,
+                    source: Some("0")
+                }
+            );
+            true
+        });
+        let ((), result) = tokio::join!(server, client);
+        assert_eq!(result.unwrap().rows, 1);
+    };
+    timeout(LIMIT, case).await.unwrap()
+}

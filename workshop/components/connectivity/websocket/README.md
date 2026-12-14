@@ -13,6 +13,9 @@ Pass a typed `Config` and an absolute endpoint to `Connection::connect`.
 Use `wss` with certificate and host validation. The default trust store
 uses WebPKI roots. Explicit private roots are supported. Rustls uses AWS-LC.
 Cleartext `ws` is limited to loopback IP literals for local peers.
+The concrete `Connection::connect_with_flag` variant can set one static
+`X-` extension header with value `1` during upgrade. Live uses it for Gate
+futures decimal sizes. Ordinary `connect` sends no extension flag.
 
 | Setting | Default | Scope |
 |---|---:|---|

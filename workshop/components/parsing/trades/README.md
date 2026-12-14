@@ -126,3 +126,19 @@ verified there and cross-unit requests fail closed. The revision identifier
 is a local fixture index prefix, without a claim about exchange versioning.
 Eight preloaded passes time transformation, fused execution and consumption
 separately. These diagnostics do not establish comparative performance.
+
+## Multiplexed Live inspection
+
+With `normalize` enabled, `text` and `binary_selected` return a control
+projection or a validated frame with its subscription index. Keep settings
+in B04 plan order. Text uses one venue-specific Serde pass with borrowed
+trade fields. Only control fields need JSON values for B04/B05. Binary
+reuses B04's single classification and selects the decoders for that
+group. All rows must agree on one identity and validate before delivery.
+
+[Live](../../../../engine/src/live/README.md) negotiates
+`X-Gate-Size-Decimal: 1` for Gate futures JSON. Its trade inspection rejects
+numeric sizes because [integer pushes](https://www.gate.com/docs/developers/futures/ws/en/)
+can silently truncate fractional contracts. The original C02 and C03
+single-route decoders continue to preserve captured tokens exactly.
+Those integer fixtures cannot establish the untruncated contract quantity.

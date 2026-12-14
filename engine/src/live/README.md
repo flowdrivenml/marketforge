@@ -1,0 +1,84 @@
+# Live public trades
+
+Default startup stays offline and dependency-free. The `live-trades`
+feature adds a handwritten, single-connection [composition](live_trades.rs).
+It needs neither an admission policy nor a reference-price service.
+
+## Selecting a session
+
+Supply the following arguments to the feature-enabled `marketforge-live` binary.
+
+```text
+trades PEER FEED MARKET ENCODING FRAME_LIMIT SYMBOL@REVISION [SYMBOL@REVISION]
+```
+
+- `PEER` is a loopback socket address such as `127.0.0.1:8080`. The client
+  keeps the catalog path. The explicit value `catalog` contacts an external
+  exchange over WSS. Use only with separate network authorization, verified
+  instrument eligibility and available [venue budgets](../../../workshop/components/connectivity/exchanges/README.md).
+- Select `binance-trade`, `binance-aggregate`, `bybit`, `bitget`,
+  `bitget-usdc`, `okx`, `okx-all` or `gate`. Use the applicable `spot`,
+  `linear` or `inverse` market. Use `json` or eligible `sbe` (Bitget 1/v5
+  or Gate linear USDT 1/v1). Controls remain text.
+- Supply a positive frame limit and one or two native symbols with their
+  unsigned revision IDs. The command selects exact Decimal prices and
+  native quantities. It reports row counts and the first execution per
+  selection. It ends on peer Close or the frame limit, which bounds delivered
+  frames only. Silence and blocked I/O use separate transport deadlines.
+- The typed `run` call accepts one [C03 configuration](../../../workshop/components/parsing/trades/README.md#normalization)
+  per selection. Decoder types are static across the connection. Scales,
+  ticks, instrument revisions and compatible conversion settings may differ.
+  Each complete frame is delivered inline with its generation, selection
+  index, original bytes, header, normalized rows and receipt time sampled
+  when B01 returns the message. This time can include read-ahead delay.
+
+## Delivery and failure
+
+[Subscriptions](../../../workshop/components/connectivity/subscription/README.md)
+and [heartbeat](../../../workshop/components/connectivity/heartbeat/README.md)
+use the same monotonic origin. Acknowledgment expiry and probe deadlines
+interrupt reads and writes independently. A deadline wins ties with incoming
+data. Transport Ping/Pong stays in B01. Gate and Binance use transport
+controls only. Bitget, OKX and Bybit use B05 application probes.
+
+Count and drop valid rows received before their own acknowledgment. Admit
+the first eligible frame of each accepted selection immediately. A partial
+rejection terminates the connection. Previously published frames from
+accepted siblings remain delivered. Reaching the limit or closing with an
+outstanding confirmation fails the session. A malformed tail or a Gate
+frame mixing contracts fails the entire frame. Gate futures JSON requires
+the negotiated [decimal string size](https://www.gate.com/docs/developers/futures/ws/en/).
+Integer pushes can lose fractional contracts.
+
+Keep the synchronous consumer bounded. Return false before side effects if
+it cannot accept the complete frame. This retires the socket without a
+queue or automatic retry. An optional generation receiver fences the
+session. An initial mismatch, sender loss or any notification retires it.
+The last generation check precedes the synchronous delivery. Cancelled
+polled writes have uncertain transmission. Never replay them blindly.
+Dropping the future releases its socket. Normal local shutdown uses B01's
+bounded closing handshake.
+
+## Verification
+
+Run the deterministic [peers](tests/live_trades.rs) offline. The optional
+second pair uses existing B06 files and the trade replay's digest pins.
+
+```sh
+cargo run --locked -p marketforge-live
+cargo test --locked -p marketforge-live --features live-trades --test live_trades
+export MARKETFORGE_B04_FIXTURES="$HOME/.local/share/marketforge/fixtures"
+cargo run --locked --release -p marketforge-trades --features normalize --example replay -- "$MARKETFORGE_B04_FIXTURES"
+cargo test --locked --release -p marketforge-live --features live-trades --test live_trades -- --nocapture
+```
+
+The optional executable check plays original acknowledgments and trades
+in order, omitting unrelated heartbeat exchanges. Of 23 recorded WebSocket
+selections, 21 yield 159 delivered frames and 224 rows. Four early OKX
+rows are excluded. Both Gate futures JSON selections fail on the first
+integer size as intended. Their original wire values remain checked by C03.
+Negotiated fractional sizes are verified with a scripted peer only.
+The diagnostic duration sums decoding and inline consumption of delivered
+frames, including first-row formatting. It excludes socket waits, control
+processing, protocol scheduling and printing. These local runs establish
+no exchange availability or production latency guarantees.
