@@ -73,6 +73,21 @@ impl Run<'_> {
             300
         } else if !self.selected.is_empty() && r.priority <= 1 {
             60
+        } else if !self.selected.is_empty()
+            && matches!(
+                r.name,
+                "forceOrder"
+                    | "allLiquidation"
+                    | "liquidation"
+                    | "liquidation-orders"
+                    | "public_liquidates"
+            )
+        {
+            120
+        } else if !self.selected.is_empty() && r.name == "contract_stats" {
+            70
+        } else if !self.selected.is_empty() && matches!(r.name, "tickers" | "miniTicker") {
+            12
         } else if r.priority <= 2 {
             8
         } else {

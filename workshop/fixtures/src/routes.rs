@@ -3,7 +3,7 @@ use marketforge_exchanges::{Catalog, Encoding, Error, Exchange, Market, Profile}
 use marketforge_subscription::Selection;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub const FORMAT: u64 = 3;
+pub const FORMAT: u64 = 4;
 
 const BITGET_XML: &str = "ca3c54ec37ffa790314df48b9e9c995710a7f35a59542987d5e8c92b51a8e99f";
 const GATE_XML: &str = "0d781bcc0959c200edbbb5b99f6e6909022ad8a5f9280511872f24c49ec36b06";
@@ -144,6 +144,41 @@ pub fn inventory(catalog: &Catalog, unix_seconds: u64, format: u64) -> Result<Ve
         let metadata = catalog.rest(p.exchange, p.market, "instruments")?;
         let url = format!("{}{}?category=COIN-FUTURES", metadata.base, metadata.path);
         routes.push(route(p, "*", "instruments-all", Target::Get { url }));
+    }
+    if format >= 4 {
+        for p in catalog.profiles() {
+            let symbol = instrument(p.exchange, p.market, format);
+            let path = match p.exchange {
+                Exchange::Binance => {
+                    let prefix = match p.market {
+                        Market::Spot => "api/v3",
+                        Market::Linear => "fapi/v1",
+                        Market::Inverse => "dapi/v1",
+                    };
+                    format!("/{prefix}/ticker/24hr?symbol={symbol}")
+                }
+                Exchange::Bybit => format!(
+                    "/v5/market/tickers?category={}&symbol={symbol}",
+                    p.native_market
+                ),
+                Exchange::Bitget => {
+                    let category = match p.market {
+                        Market::Spot => "SPOT",
+                        Market::Linear => "USDT-FUTURES",
+                        Market::Inverse => "COIN-FUTURES",
+                    };
+                    format!("/api/v3/market/tickers?category={category}&symbol={symbol}")
+                }
+                Exchange::Okx => format!("/api/v5/market/ticker?instId={symbol}"),
+                Exchange::GateIo => match p.market {
+                    Market::Spot => format!("/api/v4/spot/tickers?currency_pair={symbol}"),
+                    Market::Linear => format!("/api/v4/futures/usdt/tickers?contract={symbol}"),
+                    Market::Inverse => format!("/api/v4/futures/btc/tickers?contract={symbol}"),
+                },
+            };
+            let url = format!("{}{path}", p.rest_base);
+            routes.push(route(p, symbol, "ticker-rest", Target::Get { url }));
+        }
     }
     Ok(routes)
 }
@@ -439,6 +474,28 @@ mod tests {
                 assert!(routes.iter().filter(matches).any(|r| r.name == gap.name
                     && matches!(r.target, Target::Excluded { binary, .. } if binary == gap.binary)));
             }
+        }
+    }
+
+    #[test]
+    fn ticker_inventory_preserves_prior_ordinals() {
+        let catalog = Catalog::load().unwrap();
+        let old = inventory(&catalog, 120, 3).unwrap();
+        let current = inventory(&catalog, 120, 4).unwrap();
+        assert_eq!(current.len(), old.len() + 15);
+        for (before, after) in old.iter().zip(&current) {
+            assert_eq!(before.variant, after.variant);
+        }
+        let mut urls = HashSet::new();
+        for r in &current[old.len()..] {
+            let Target::Get { url } = &r.target else {
+                panic!()
+            };
+            assert_eq!(r.name, "ticker-rest");
+            assert!(
+                url.starts_with("https://") && url.contains("/ticker") && url.ends_with(r.symbol)
+            );
+            assert!(urls.insert(url));
         }
     }
 

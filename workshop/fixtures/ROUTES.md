@@ -50,3 +50,7 @@ reproducible replay. Format 2 adds an unfiltered public COIN-FUTURES
 instrument directory. Its 2026-12-14 response identified the online
 BTC perpetual as `BTCUSD_CM`, used from format 3. Recheck listing status
 before new captures. A product-only acknowledgment cannot establish symbol filtering.
+
+## Supplemental ticker snapshots
+
+Inventory version 4 appends one public single-symbol GET per profile after all existing ordinals. Use the 24-hour ticker on [Binance spot](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md#24hr-ticker-price-change-statistics), [USDⓈ-M](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/24hr-Ticker-Price-Change-Statistics) and [COIN-M](https://developers.binance.com/docs/derivatives/coin-margined-futures/market-data/rest-api/24hr-Ticker-Price-Change-Statistics). Use category and symbol for [Bybit](https://bybit-exchange.github.io/docs/v5/market/tickers) and [Bitget](https://www.bitget.com/legacy-docs/uta/public/Tickers), instrument ID for [OKX](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-ticker), and the currency pair or settlement-specific contract for [Gate](https://www.gate.com/docs/developers/apiv4/en/). Each response is an independent sample. Compare only fields with matching definitions.

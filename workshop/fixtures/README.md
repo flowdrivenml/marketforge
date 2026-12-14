@@ -37,7 +37,7 @@ A run allows 840 seconds, five concurrent venues, at most 130 attempts
 per venue and zero retries. Each attempt allows 12 total records and
 4 MiB of application bytes plus bounded metadata. Budget eight seconds
 for trade routes and four for other routes. Selected WebSocket trade streams allow 60 seconds each,
-or 300 seconds when selecting only one quiet trade stream. Acquisition stops on detected
+or 300 seconds when selecting only one quiet trade stream. Selected liquidation streams allow 120 seconds, contract statistics 70 seconds and `tickers` or `miniTicker` 12 seconds. Acquisition stops on detected
 access or quota refusals at that venue. A fatal local error cancels
 remaining work and leaves the run without a published matrix.
 
