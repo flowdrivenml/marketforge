@@ -112,6 +112,15 @@ def test_build_compatibility() -> None:
         SAMPLE.validate_evidence(old)
 
 
+def test_profile_types_cannot_cross_builds() -> None:
+    verified = VERIFIED.model_copy(update={"component_profile": {"debug_assertions": False}})
+    scope = SCOPE.model_copy(update={"verification_build": verified})
+    measured = MEASURED.model_copy(update={"component_profile": {"debug_assertions": 0}})
+    sample = SAMPLE.model_copy(update={"scope_sha256": scope.digest(), "benchmark_build": measured})
+    with pytest.raises(ValueError, match="build"):
+        sample.validate_evidence(scope)
+
+
 def test_typed_scope() -> None:
     def key(value: bool | int | float) -> str:
         return SCOPE.model_copy(update={"configuration": {"scale": value}}).canonical()

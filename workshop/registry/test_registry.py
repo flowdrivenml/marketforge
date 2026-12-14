@@ -12,9 +12,9 @@ import pytest_asyncio
 from forge.shared.database.testing import testing_connection as guarded_connection
 from forge.shared.database.testing import testing_dsn as guarded_dsn
 from workshop.benchmarking.evidence import Artifacts, attach
-from workshop.conformance.evidence import Outcome, record
+from workshop.conformance.evidence import Outcome, Scope, canonical, record
 from workshop.conformance.test_evidence import SAMPLE, SCOPE, VERIFIED
-from workshop.registry.catalog import Binding, Inventory, Provenance, canonical
+from workshop.registry.catalog import Binding, Inventory, Provenance
 from workshop.registry.evidence import Manifest, assess, associate, measured
 from workshop.registry.store import Connection, Query, discover, register
 
@@ -63,6 +63,11 @@ def test_discovery_and_typed_validation(inventory: Inventory, cents: Binding) ->
     assert any(b.declaration.implementation == "example.cents" for b in user)
     with pytest.raises(ValueError, match="Conflicting"):
         Inventory(lambda: producer(SCOPE.implementation, "1"))
+    shadow = cents.declaration.model_copy(update={"version": "2", "constructor": "different"})
+    with pytest.raises(ValueError, match="Conflicting"):
+        Inventory(
+            lambda: canonical([cents.model_copy(update={"declaration": shadow}).model_dump()])
+        )
     with pytest.raises(ValueError, match="Unknown contract"):
         Inventory(lambda: producer("example.cents", "2"))
 
@@ -235,6 +240,63 @@ async def test_promotion(
                 status = await assess(db, identity, scopes)
                 assert status.incomplete == ("C01.1",)
                 assert status.results[key] == outcome
+
+
+@pytest.mark.database
+@pytest.mark.asyncio
+async def test_typed_build_assessment(
+    db: Connection, inventory: Inventory, cents: Binding, provenance: Provenance
+) -> None:
+    candidate = await register(db, inventory, provenance, cents)
+    required: list[Scope] = []
+    for index, requirement in enumerate(cents.declaration.requirements):
+        build = VERIFIED.model_copy(
+            update={"component_profile": {"debug_assertions": 0 if index else False}}
+        )
+        scope = SCOPE.model_copy(
+            update={
+                "revision": provenance.source,
+                "requirement": requirement,
+                "verification_build": build,
+            }
+        )
+        key = await record(db, scope, Outcome.PASSED, "typed build")
+        await associate(db, candidate.identity, key, scope)
+        required.append(scope)
+    with pytest.raises(ValueError, match="builds"):
+        await assess(db, candidate.identity, tuple(required))
+
+
+@pytest.mark.database
+@pytest.mark.asyncio
+async def test_ambiguous_historical_projection(
+    db: Connection, cents: Binding, provenance: Provenance
+) -> None:
+    def alternative(version: str, target: str) -> tuple[Inventory, Binding]:
+        declaration = cents.declaration.model_copy(
+            update={"implementation": "user.cents", "version": version}
+        )
+        compiler = cents.compiler.model_copy(update={"arch": target})
+        binding = cents.model_copy(update={"declaration": declaration, "compiler": compiler})
+        return Inventory(lambda: canonical([binding.model_dump()])), binding
+
+    inventory, binding = alternative("1", "x86_64")
+    candidate = await register(db, inventory, provenance, binding)
+    scope = SCOPE.model_copy(update={"revision": provenance.source, "implementation": "user.cents"})
+    original = await record(db, scope, Outcome.PASSED, "first")
+    await associate(db, candidate.identity, original, scope)
+    assert (await assess(db, candidate.identity, (scope,))).verified == ("C01.1",)
+    later = await record(db, scope, Outcome.PASSED, "unlinked")
+    for version, target in (("2", "x86_64"), ("1", "aarch64")):
+        async with db.transaction(force_rollback=True):
+            inventory, binding = alternative(version, target)
+            other = await register(db, inventory, provenance, binding)
+            for identity in (candidate.identity, other.identity):
+                with pytest.raises(ValueError, match="Ambiguous"):
+                    await associate(db, identity, later, scope)
+                with pytest.raises(ValueError, match="Ambiguous"):
+                    await assess(db, identity, (scope,))
+    assert original in (await assess(db, candidate.identity, (scope,))).results
 
 
 @pytest.mark.database

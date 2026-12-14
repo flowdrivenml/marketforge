@@ -3,6 +3,7 @@
 from psycopg import AsyncConnection
 from psycopg.rows import TupleRow
 
+from workshop.conformance.evidence import canonical
 from workshop.registry.catalog import (
     Binding,
     Candidate,
@@ -10,7 +11,6 @@ from workshop.registry.catalog import (
     Provenance,
     Record,
     Values,
-    canonical,
 )
 
 Connection = AsyncConnection[TupleRow]

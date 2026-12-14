@@ -14,7 +14,7 @@ from pydantic import BaseModel, JsonValue
 
 from forge.shared.database.testing import testing_connection, testing_dsn
 from workshop.benchmarking.evidence import Artifacts, Measurement, attach, read_sample
-from workshop.conformance.evidence import Build, Outcome, Scope, read_result, record
+from workshop.conformance.evidence import Build, Outcome, Scope, canonical, read_result, record
 
 
 class Declaration(BaseModel):
@@ -165,7 +165,7 @@ def verify() -> tuple[Scope, Outcome]:
     declaration = Declaration.model_validate_json(declarations[0])
     if (
         declaration.implementation != "marketforge-numerical.fixed"
-        or declaration.configuration != {"scale": 2, "domain": "signed"}
+        or canonical(declaration.configuration) != canonical({"scale": 2, "domain": "signed"})
         or "C01.1" not in declaration.requirements
     ):
         raise ValueError("Incompatible workload declaration")
@@ -268,7 +268,9 @@ async def save_measurement(key: UUID, scope: Scope, sample: Measurement) -> None
     async with testing_connection(testing_dsn()) as connection:
         sample_id = await attach(connection, key, scope, sample)
         saved, metrics = await read_sample(connection, sample_id)
-        if saved.canonical() != scope.canonical() or metrics != sample:
+        if saved.canonical() != scope.canonical() or canonical(
+            metrics.model_dump(mode="json")
+        ) != canonical(sample.model_dump(mode="json")):
             raise RuntimeError("Measurement round trip failed")
         print("Saved verification", key, "and measurement", sample_id)
 

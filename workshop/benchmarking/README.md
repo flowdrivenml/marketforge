@@ -100,7 +100,8 @@ Each measurement binds the exact canonical verification scope by SHA-256.
 The release test and bench target have separate executable and numerical
 library digests. Their dependency graphs can produce different archives.
 Linkage requires matching common build settings and Cargo-reported
-numerical features and profile. The benchmark has its own settings digest
+numerical features and profile. Build profile comparisons preserve JSON
+scalar types, so a Boolean cannot match an integer. The benchmark has its own settings digest
 including bench overrides. This checks compatibility without claiming
 binary identity. Older records without these fields remain readable but
 cannot qualify for new comparisons.

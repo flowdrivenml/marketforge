@@ -5,9 +5,9 @@ from pathlib import Path
 from uuid import UUID
 
 from workshop.benchmarking.evidence import Measurement, read_sample
-from workshop.conformance.evidence import Outcome, Scope, read_result
-from workshop.registry.catalog import Candidate, Record, canonical
-from workshop.registry.store import Connection, discover
+from workshop.conformance.evidence import Outcome, Scope, canonical, read_result
+from workshop.registry.catalog import Candidate, Record
+from workshop.registry.store import Connection, Query, discover
 
 
 def _check(candidate: Candidate, scope: Scope) -> None:
@@ -34,7 +34,26 @@ async def _candidate(connection: Connection, identity: str) -> Candidate:
     rows = await discover(connection, identity=identity)
     if not rows:
         raise LookupError("Unknown binding")
-    return rows[0]
+    candidate = rows[0]
+    # B09 predates Registry and omits implementation version, declaration
+    # digest and compiler target. Never guess which immutable binding it meant.
+    binding = candidate.binding
+    d = binding.declaration
+    projection = Query(
+        implementation=d.implementation,
+        contract=d.contract,
+        revision=d.revision,
+        representation=d.representation,
+        parameters=binding.configuration,
+    )
+    for other in await discover(connection, projection):
+        if (
+            other.identity != identity
+            and other.provenance == candidate.provenance
+            and canonical(other.binding.configuration) == canonical(binding.configuration)
+        ):
+            raise ValueError("Ambiguous historical verification identity")
+    return candidate
 
 
 async def associate(
@@ -74,16 +93,14 @@ async def assess(connection: Connection, identity: str, required: tuple[Scope, .
     requirements = candidate.binding.declaration.requirements
     if not required:
         return Assessment(verified=(), incomplete=requirements, eligible=False, results={})
+    build_fields = {"verification_build", "toolchain", "environment"}
     first = required[0]
+    build = canonical(first.model_dump(include=build_fields))
     missing: dict[str, set[str]] = {key: set() for key in requirements}
     requested: set[str] = set()
     for case in required:
         _check(candidate, case)
-        if (
-            case.toolchain != first.toolchain
-            or case.environment != first.environment
-            or case.verification_build != first.verification_build
-        ):
+        if canonical(case.model_dump(include=build_fields)) != build:
             raise ValueError("Incompatible builds or environments")
         missing[case.requirement].add(case.digest())
         requested.add(case.digest())

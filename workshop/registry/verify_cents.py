@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 from forge.shared.database.testing import testing_connection, testing_dsn
+from workshop.conformance.evidence import canonical
 from workshop.registry.catalog import Binding, Inventory, Provenance
 from workshop.registry.evidence import Manifest, assess, associate, measured
 from workshop.registry.store import register
@@ -41,7 +42,7 @@ def reconcile(manifest: Manifest) -> tuple[Inventory, Provenance, Binding]:
         b
         for b in inventory
         if b.declaration.implementation == "marketforge-numerical.fixed"
-        and b.configuration == {"domain": "signed", "scale": 2}
+        and canonical(b.configuration) == canonical({"domain": "signed", "scale": 2})
     )
     provenance = Provenance(
         source=scope.revision, dependencies=scope.dependencies, features=scope.features
@@ -67,7 +68,12 @@ async def check(path: Path, verification: UUID, sample: UUID) -> None:
             manifest.measurement.workload,
             path.parent.parent,
         )
-        if status.verified != ("C01.1",) or status.eligible or captured != manifest.measurement:
+        if (
+            status.verified != ("C01.1",)
+            or status.eligible
+            or canonical(captured.model_dump(mode="json"))
+            != canonical(manifest.measurement.model_dump(mode="json"))
+        ):
             raise ValueError("Unexpected historical evidence")
         print(status.model_dump_json())
         print("Validated sample", sample, "for historical binding", candidate.identity)

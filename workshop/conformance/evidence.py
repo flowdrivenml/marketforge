@@ -11,6 +11,11 @@ from psycopg.rows import TupleRow
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
+def canonical(value: object) -> str:
+    """Preserve bool, int and float distinctions across JSON and PostgreSQL."""
+    return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+
 class Outcome(StrEnum):
     PASSED = "passed"
     FAILED = "failed"
@@ -57,8 +62,7 @@ class Scope(BaseModel, frozen=True):
     verification_build: Build | None = None  # Older records lack build evidence.
 
     def canonical(self) -> str:
-        # Python considers True, 1 and 1.0 equal. Typed settings must stay distinct.
-        return json.dumps(self.model_dump(), sort_keys=True, allow_nan=False, separators=(",", ":"))
+        return canonical(self.model_dump())
 
     def digest(self) -> str:
         return hashlib.sha256(self.canonical().encode()).hexdigest()
