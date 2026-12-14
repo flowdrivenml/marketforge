@@ -1,0 +1,24 @@
+[package]
+name = "marketforge-admission"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+trades = ["dep:marketforge-trades", "dep:marketforge-numerical"]
+liquidations = ["dep:marketforge-observations"]
+
+[dependencies]
+marketforge-sdk.workspace = true
+marketforge-trades = { workspace = true, optional = true, features = ["normalize"] }
+marketforge-numerical = { workspace = true, optional = true }
+marketforge-observations = { workspace = true, optional = true }
+
+[dev-dependencies]
+marketforge-measurement.workspace = true
+marketforge-numerical.workspace = true
+sha2 = "0.11"
+
+[[example]]
+name = "verify_admission"
+required-features = ["trades", "liquidations"]

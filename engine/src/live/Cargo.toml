@@ -9,6 +9,7 @@ name = "marketforge-live"
 path = "main.rs"
 
 [features]
+admission = ["normalize", "observations", "dep:marketforge-admission"]
 causal = ["numerical", "dep:marketforge-conversion", "marketforge-conversion/causal"]
 observations = ["numerical", "dep:marketforge-observations"]
 normalize = ["trades", "marketforge-trades/normalize"]
@@ -29,6 +30,7 @@ exchanges = ["dep:marketforge-exchanges"]
 numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
 
 [dependencies]
+marketforge-admission = { workspace = true, optional = true, features = ["trades", "liquidations"] }
 marketforge-conversion = { workspace = true, optional = true }
 marketforge-observations = { workspace = true, optional = true }
 marketforge-integrity = { workspace = true, optional = true }
@@ -115,3 +117,7 @@ required-features = ["observations"]
 [[test]]
 name = "causal"
 required-features = ["causal"]
+
+[[test]]
+name = "admission"
+required-features = ["admission"]

@@ -1878,6 +1878,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketforge-admission"
+version = "0.1.0"
+dependencies = [
+ "marketforge-measurement",
+ "marketforge-numerical",
+ "marketforge-observations",
+ "marketforge-sdk",
+ "marketforge-trades",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "marketforge-benchmarking"
 version = "0.1.0"
 dependencies = [
@@ -2072,6 +2084,7 @@ name = "marketforge-live"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "marketforge-admission",
  "marketforge-books",
  "marketforge-conversion",
  "marketforge-depth",

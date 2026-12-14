@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "workshop/components/admission",
     "workshop/components/parsing/observations",
     "workshop/components/integrity",
     "workshop/components/conversion",
@@ -26,6 +27,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+marketforge-admission = { path = "workshop/components/admission" }
 marketforge-observations = { path = "workshop/components/parsing/observations" }
 crc32fast = "1.5.2"
 marketforge-integrity = { path = "workshop/components/integrity" }
