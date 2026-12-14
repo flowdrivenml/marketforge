@@ -1,12 +1,45 @@
 # Batch 09 execution result
 
-**VERIFIED** within the [evidence limits](#evidence-limits). The [independent reviews](REVIEW.md) closed all seven findings. No intermediate review or benchmark result establishes native exchange acceptance.
-
 - Original baseline `dd2acc8c04ef7ea41e374a170c72768eb80e6a3c`.
-- Implementation, tested and locally integrated revision `a27895633626ccfdb30bf2176bf01150a69e85cd`. Four isolated implementation branches integrated on `batch09/stage`. Local `main` fast-forwarded. Reports committed separately. No push, publication or deployment.
+- Initial implementation, tested and locally integrated revision `a27895633626ccfdb30bf2176bf01150a69e85cd`. Four isolated implementation branches integrated on `batch09/stage`. Local `main` fast-forwarded. Reports committed separately. No push, publication or deployment.
 - [Cargo.lock](../../../Cargo.lock) SHA-256 `c30a7fde093d71ca751e75d9b45296463e718fbd9483352b8227e8bebcbf90bf`. All 448 external package versions and checksums preserved.
 
-## Acceptance
+## Latest revision
+
+**VERIFIED locally** for G01-R3, G01-R4, G02-R4 and G02-R5. Both [independent reviews](REVIEW.md#additional-findings-and-re-review) accepted the corrections before commit. No deferred findings. No native exchange acceptance, authenticated requests, credential access, database work, deployment or remote push.
+
+- Previous implementation `a27895633626ccfdb30bf2176bf01150a69e85cd`. Reviewed HEAD `0ecaef1eddf6026cb8d6a5ec1a67303395c0963c`.
+- Parallel corrections `95f498ff` (G01) and `539f35e2` (G02). Combined, tested and locally integrated implementation `ab88b3e9cdc8de429aaaa4022303d5f0d3a5a4ed`. Local `main` fast-forwarded from the reviewed HEAD. The reports follow in a separate commit. Unrelated staged and unstaged work was preserved.
+- [G01](../../../workshop/components/connectivity/auth/README.md) requires exact OKX subscription confirmation arguments while preserving private push metadata and generation checks. UTF-8 and JSON validation precede quota, signing and transmission. Valid POSTs keep the original bytes.
+- [G02](../../../workshop/components/execution/README.md#interpreting-observations) treats Bybit 170007 as unresolved for both environments and guards known timeout codes at both levels. Definitive OKX outcomes must agree with the envelope. Bybit mixed results, unresolved items and empty lists retain independent semantics.
+
+### Revision verification
+
+The workers ran failing regressions before correction. Replaying only the final test changes on `0ecaef1e` with `cargo test --locked --no-fail-fast -p marketforge-auth -p marketforge-execution --all-features` independently reproduced the failures. Authentication had 25 passes and two failures. Execution had 11 passes and four failures. Both Bybit environments admitted contradictory item and envelope outcomes and all five contradictory OKX combinations passed validation incorrectly.
+
+After review, all positive checks below exited 0 on the integration branch and local `main`. Counts overlap across feature selections. No selected tests were skipped. Existing Engine dead-code and pytest-asyncio fixture-scope warnings remain.
+
+| Check | Debug | Release |
+|---|---|---|
+| `cargo test --locked -p marketforge-auth --no-default-features` with no features, `http`, `websocket`, then both | 3, 15, 16, 27 passed | 3, 15, 16, 27 passed |
+| `cargo test --locked -p marketforge-execution -p marketforge-sdk` | 15 financial cases and 3 SDK suites passed | 15 financial cases and 3 SDK suites passed |
+| `cargo test --locked -p marketforge-conformance --features http --test execution` | 2 passed | 2 passed |
+
+- SDK suites exercised three positive and four negative compile probes per selection. The standalone SDK consumer and wallet example passed. The deliberate `cargo check --locked --release -p marketforge-auth --features websocket,log/release_max_level_trace` negative check failed with E0080 at the production guard as required.
+- `cargo tree --locked -e normal,build` confirmed independent transport selections, no G01/G02 cross-dependency, dependency-free SDK and default Live, and unchanged production isolation. `python -m pytest -q scripts/engine/testing/test_live_startup.py` passed. Cargo manifests, lockfile and SDK were unchanged.
+- `cargo fmt --all -- --check`, Git whitespace checks, Clippy on all affected targets and feature selections with warnings denied, strict rustdoc, strict Zensical build and `python docs/check_links.py` passed across 158 HTML pages. Component guides were updated. The four missing documentation standards remain unavailable.
+- C06 and E03 source, fixtures and measurement inputs were unchanged. Rechecked the eight existing artifact identities and all 389 analytics evidence checksums. No regeneration or retiming. The original measurements, coverage and limitations below remain scoped to `a2789563`.
+
+### Revision attachments
+
+Generated from Git with full object IDs and five context lines. Both diffs reconstruct implementation-only tree `edfc7aded5606034a328b33cffe1d3008e162724` in temporary indexes and pass reverse application checks. Only the two earlier report files were removed from the comparison tree. The incremental patch also matches the diff from the reviewed HEAD byte for byte.
+
+| Local file | Comparison | SHA-256 |
+|---|---|---|
+| `CHANGES.diff` | `dd2acc8c..ab88b3e9` excluding reports, 54 files | `44d4e6ae9e38a84f7d9229fda482afd1a395dfbffcf64c58a7fa76ee042f0434` |
+| `REVISION.diff` | `a2789563..ab88b3e9` excluding reports, 8 files | `47bdb949d605ef3cf1ed88f4cb5229334b867979659ba8da4a1f1db07c9a703b` |
+
+## Initial acceptance
 
 | Assignment | Result and supporting evidence |
 |---|---|
@@ -16,7 +49,7 @@
 | [G02](../../../workshop/components/execution/README.md) · `58aa69a2`, `865f7032`, `b83367e3`, `10398e6c` | PASS locally. Separate venue intents and typed financial projections for the documented spot, linear and inverse perpetual and expiry, and option subsets. Exact grids, independent numeric fields, restrictions, category and revision binding, sparse account changes, mixed items and repeated reports covered. Standalone consumer returned 1,050 cents. Negative probes check static separation of transport, reply, fill and account facts. |
 | [Joint test](../../../workshop/conformance/tests/execution.rs) · `18380e06` | PASS. Shared SDK account and environment identities with independent packages. A scripted wallet delta and execution pass through private channel admission. A loopback GET lost its response after receipt. A separate scripted acknowledgment supplies no fill quantity. Account, environment, request and generation mismatches fail. |
 
-## Verification
+## Initial verification
 
 Successful selections below exited 0. Workspace, Live, merge, startup, graph, Python, static and documentation checks passed again on local `main`. Counts overlap. Offline Cargo used the existing local cache. An initial unfiltered metadata command requested uncached Windows `winapi-util` and stopped offline. Filtering metadata to the tested Linux host resolved integration without downloading packages.
 
@@ -114,6 +147,6 @@ The scope is synthetic, fully covered BTreeBook with i64 spot units. Three spaci
 | prefix-d64-s12-w64-mixed1 | 629.5 [628.6, 630.4] | 1.589 | 640 | 651 | 0 | 0 | 0 |
 | prefix-d64-s12-w64-mixed16 | 1373.9 [1366.4, 1380.2] | 0.728 | 1340 | 1710 | 0 | 0 | 0 |
 
-## Attachment
+## Original attachment history
 
-Local `CHANGES.diff` covers the implementation from the baseline through `a2789563`, excluding these reports and unrelated edits. Its 54 files reconstruct the exact tested Git tree in a temporary index and pass reverse application checks. SHA-256 `86b6c9c19aac03ed099a8d33f6f48414fac8a5151b74df6e8582f48da31a7ac3`. The initial temporary index exhausted the system temporary quota. Repeating in private local cache storage succeeded.
+The previous `CHANGES.diff` covered the implementation from the baseline through `a2789563`, excluding these reports and unrelated edits. Its 54 files reconstructed the exact tested Git tree in a temporary index and passed reverse application checks. Original SHA-256 `86b6c9c19aac03ed099a8d33f6f48414fac8a5151b74df6e8582f48da31a7ac3`. The initial temporary index exhausted the system temporary quota. Repeating in private local cache storage succeeded.
