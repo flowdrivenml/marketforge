@@ -115,3 +115,20 @@ the dependencies from the repository root.
 cargo build --locked -p marketforge-sdk --no-default-features
 cargo tree --locked -p marketforge-sdk --edges normal,build,features
 ```
+
+## Standalone Live startup
+
+The `marketforge-live` package under `engine/src/live/` builds independently
+of Engine and the archived prototype. It prints
+`MarketForge Live: offline startup complete` and exits successfully.
+It takes no configuration, credentials or runtime services. It does not
+connect to exchanges or exercise a Workshop component pipeline.
+
+```bash
+cargo build --locked -p marketforge-live
+./target/debug/marketforge-live
+uv run --project forge --locked --group dev python -m pytest scripts/engine/testing/test_live_startup.py
+```
+
+The test builds in a temporary directory, copies just the executable to
+an empty directory and checks its output and exit status with a five-second timeout.
