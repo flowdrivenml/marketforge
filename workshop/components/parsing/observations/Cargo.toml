@@ -1,0 +1,15 @@
+[package]
+name = "marketforge-observations"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-conversion.workspace = true
+marketforge-sdk.workspace = true
+marketforge-exchanges.workspace = true
+marketforge-numerical.workspace = true
+marketforge-subscription.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+thiserror.workspace = true
