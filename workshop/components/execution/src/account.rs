@@ -10,7 +10,32 @@ pub fn check_reply(expected: Request<'_>, reply: &Reply<'_>) -> Result<()> {
     {
         return Err(Error::Identity);
     }
+    let okx = expected.account.environment == Environment::OkxDemo;
+    match (okx, reply.timing) {
+        (
+            true,
+            ReplyTime::Okx {
+                in_us: Some(start),
+                out_us: Some(end),
+            },
+        ) if end < start => return Err(Error::Status),
+        (true, ReplyTime::Okx { .. }) | (false, ReplyTime::Bybit { .. }) => {}
+        _ => return Err(Error::Identity),
+    }
+    let timeout = |code: &str| {
+        if okx {
+            code == "50004"
+        } else {
+            matches!(code, "10000" | "170146" | "170147" | "170310")
+        }
+    };
     for item in reply.items {
+        if !okx && item.time_ms.is_some() {
+            return Err(Error::Identity);
+        }
+        if timeout(reply.code) && !matches!(item.result, ItemResult::Unresolved { .. }) {
+            return Err(Error::Status);
+        }
         if item.symbol.trim().is_empty() {
             return Err(Error::Identity);
         }
@@ -19,10 +44,12 @@ pub fn check_reply(expected: Request<'_>, reply: &Reply<'_>) -> Result<()> {
             ItemResult::Acknowledged { order_id } if order_id.trim().is_empty() => {
                 return Err(Error::Identity);
             }
-            ItemResult::Rejected { code, .. } if code.trim().is_empty() || code == "0" => {
+            ItemResult::Rejected { code, .. }
+                if code.trim().is_empty() || code == "0" || timeout(code) =>
+            {
                 return Err(Error::Status);
             }
-            ItemResult::Unresolved { code, .. } if code.trim().is_empty() => {
+            ItemResult::Unresolved { code, .. } if code.trim().is_empty() || code == "0" => {
                 return Err(Error::Status);
             }
             _ => {}

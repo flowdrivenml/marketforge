@@ -561,36 +561,106 @@ fn mixed_envelope_and_fencing() {
             generation: 7,
             id: "r1",
         };
+        let okx = environment == OkxDemo;
+        let timeout = if okx { "50004" } else { "170146" };
         let first = Item {
+            time_ms: okx.then_some(1000),
             category: Category::Spot,
             symbol: "BTC",
             client_id: Some("001"),
             result: ItemResult::Acknowledged { order_id: "00005" },
         };
         let second = Item {
+            time_ms: okx.then_some(1001),
             client_id: Some("002"),
             result: ItemResult::Rejected {
-                code: "51008",
+                code: if okx { "51008" } else { "170131" },
                 reason: "insufficient",
             },
             ..first
         };
         let third = Item {
+            time_ms: None,
             client_id: Some("003"),
             result: ItemResult::Unresolved {
-                code: "50004",
+                code: timeout,
                 reason: "timeout",
             },
             ..first
         };
         let reply = Reply {
             request: expected,
-            time_ms: 1,
+            timing: if okx {
+                ReplyTime::Okx {
+                    in_us: Some(999_999),
+                    out_us: Some(1_001_123),
+                }
+            } else {
+                ReplyTime::Bybit {
+                    time_ms: Some(1001),
+                }
+            },
             code: if environment == OkxDemo { "2" } else { "0" },
             items: &[first, second, third],
         };
         check_reply(expected, &reply).unwrap();
         assert_eq!(reply.items, [first, second, third]);
+        if let ReplyTime::Okx { in_us, out_us } = reply.timing {
+            assert_eq!((in_us, out_us), (Some(999_999), Some(1_001_123)));
+            assert_eq!(
+                [first, second, third].map(|i| i.time_ms),
+                [Some(1000), Some(1001), None]
+            );
+        }
+        for result in [
+            ItemResult::Rejected {
+                code: timeout,
+                reason: "timeout",
+            },
+            ItemResult::Unresolved {
+                code: "0",
+                reason: "",
+            },
+        ] {
+            let items = [Item { result, ..third }];
+            assert_eq!(
+                check_reply(
+                    expected,
+                    &Reply {
+                        items: &items,
+                        ..reply
+                    }
+                ),
+                Err(Error::Status)
+            );
+        }
+        assert_eq!(
+            check_reply(
+                expected,
+                &Reply {
+                    code: timeout,
+                    ..reply
+                }
+            ),
+            Err(Error::Status)
+        );
+        assert_eq!(
+            check_reply(
+                expected,
+                &Reply {
+                    timing: if okx {
+                        ReplyTime::Bybit { time_ms: None }
+                    } else {
+                        ReplyTime::Okx {
+                            in_us: None,
+                            out_us: None,
+                        }
+                    },
+                    ..reply
+                }
+            ),
+            Err(Error::Identity)
+        );
         for bad in [
             Request {
                 generation: 8,
@@ -735,6 +805,7 @@ fn reject_malformed_reply_without_rewriting_items() {
         id: "Q1",
     };
     let item = Item {
+        time_ms: None,
         category: Category::Spot,
         symbol: "BTC-USDT",
         client_id: None,
@@ -742,7 +813,10 @@ fn reject_malformed_reply_without_rewriting_items() {
     };
     let mut reply = Reply {
         request,
-        time_ms: 1,
+        timing: ReplyTime::Okx {
+            in_us: None,
+            out_us: None,
+        },
         code: "0",
         items: &[item],
     };
@@ -756,4 +830,30 @@ fn reject_malformed_reply_without_rewriting_items() {
     }];
     reply.items = &items;
     assert_eq!(check_reply(request, &reply), Err(Error::Status));
+}
+
+#[test]
+fn linear_settlement_is_a_supported_stablecoin_pair() {
+    for env in ENVIRONMENTS {
+        for expiry in [true, false] {
+            for (quote, asset, allowed) in [
+                ("ETH", "ETH", false),
+                ("USD", "USD", false),
+                ("USDT", "USDC", false),
+                ("USDC", "USDC", true),
+                ("USD", "USDC", env == OkxDemo),
+                ("USD", "USDG", env == OkxDemo),
+            ] {
+                let mut terms = contract(env, false, expiry);
+                terms.quote = quote;
+                match &mut terms.product {
+                    Product::Perpetual(s) | Product::Future { settlement: s, .. } => {
+                        s.asset = asset
+                    }
+                    _ => unreachable!(),
+                }
+                assert_eq!(Binding::new(terms, (), ()).is_ok(), allowed, "{terms:?}");
+            }
+        }
+    }
 }

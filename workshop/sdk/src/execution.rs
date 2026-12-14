@@ -35,10 +35,24 @@ pub enum ItemResult<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Item<'a> {
+    /// OKX item processing timestamp, distinct from gateway timestamps.
+    pub time_ms: Option<u64>,
     pub category: Category,
     pub symbol: &'a str,
     pub client_id: Option<&'a str>,
     pub result: ItemResult<'a>,
+}
+
+/// Preserve native clocks where supplied. Never substitute local receipt time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReplyTime {
+    Bybit {
+        time_ms: Option<u64>,
+    },
+    Okx {
+        in_us: Option<u64>,
+        out_us: Option<u64>,
+    },
 }
 
 /// Preserve native envelope code and item order, including mixed success.
@@ -46,7 +60,7 @@ pub struct Item<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Reply<'a> {
     pub request: Request<'a>,
-    pub time_ms: u64,
+    pub timing: ReplyTime,
     pub code: &'a str,
     pub items: &'a [Item<'a>],
 }

@@ -138,8 +138,12 @@ impl Terms<'_> {
         let unit = settlement.multiplier.unit;
         let allowed = match unit {
             Base if id.category == Category::Linear => {
-                settlement.asset == self.quote
-                    || (self.quote == "USD" && matches!(settlement.asset, "USDC" | "USDT"))
+                matches!(
+                    (self.quote, settlement.asset),
+                    ("USDT", "USDT") | ("USDC", "USDC")
+                ) || (self.okx()
+                    && self.quote == "USD"
+                    && matches!(settlement.asset, "USDC" | "USDG"))
             }
             Quote if id.category == Category::Inverse => {
                 self.quote == "USD" && settlement.asset == self.base
