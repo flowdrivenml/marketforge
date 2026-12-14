@@ -310,6 +310,18 @@ fn signed_sbe_scales_nulls_and_boundaries() {
     assert_eq!(x.header.sequence.previous, Some(6));
     assert_eq!(x.rows.0[0].1.price, 12000);
     assert_eq!(x.rows.0[0].1.quantity, 340);
+    // 51 updates may touch more prices than a 50-level snapshot.
+    let mut expanded = data[..52].to_vec();
+    expanded[50] = 51;
+    for price in 12_i64..63 {
+        expanded.extend(price.to_le_bytes());
+        expanded.extend(34_i64.to_le_bytes());
+    }
+    expanded.extend(&data[68..]);
+    assert_eq!(d.decode(&expanded).unwrap().rows.len(), 51);
+    expanded[43] = 0;
+    assert!(d.decode(&expanded).is_err());
+    assert!(d.normalize(&expanded, &fixed()).is_err());
     for n in 0..data.len() {
         assert!(d.decode(&data[..n]).is_err());
     }
@@ -422,4 +434,24 @@ fn gate_sbe_rpi_matches_equivalent_json_image() {
         null[i..i + 8].copy_from_slice(&i64::MIN.to_le_bytes());
         assert!(sbe.decode(&null).is_err());
     }
+}
+
+#[test]
+fn binance_images_reject_control_fields_wrong_market_and_excess_depth() {
+    let d = ws(Exchange::Binance, "partialDepth", 5, 100);
+    let valid = r#"{"lastUpdateId":10,"bids":[["9","1"],["8","1"],["7","1"],["6","1"],["5","1"]],"asks":[["11","1"]]}"#;
+    assert_eq!(d.decode(valid.as_bytes()).unwrap().rows.len(), 6);
+    for marker in [
+        r#""result":null,"id":1"#,
+        r#""error":null"#,
+        r#""code":null"#,
+        r#""st":2"#,
+    ] {
+        let bad = valid.replacen('{', &format!("{{{marker},"), 1);
+        assert!(d.decode(bad.as_bytes()).is_err());
+        assert!(snapshot().normalize(bad.as_bytes(), &fixed()).is_err());
+    }
+    let too_deep = valid.replace(r#"["5","1"]"#, r#"["5","1"],["4","1"]"#);
+    assert!(d.normalize(too_deep.as_bytes(), &fixed()).is_err());
+    assert!(snapshot().normalize(too_deep.as_bytes(), &fixed()).is_ok());
 }

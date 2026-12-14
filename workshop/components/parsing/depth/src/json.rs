@@ -133,9 +133,20 @@ struct Body<'a> {
     stream: Option<&'a str>,
     #[serde(borrow)]
     data: Option<Raw<'a>>,
-    code: Option<serde::de::IgnoredAny>,
-    error: Option<serde::de::IgnoredAny>,
-    result: Option<serde::de::IgnoredAny>,
+    // A null result is still an acknowledgment. Do not lose field
+    // presence through Option deserialization.
+    #[serde(
+        default,
+        alias = "code",
+        alias = "error",
+        alias = "result",
+        deserialize_with = "reject_control"
+    )]
+    _control: (),
+}
+
+fn reject_control<'de, D: serde::Deserializer<'de>>(_: D) -> std::result::Result<(), D::Error> {
+    Err(serde::de::Error::custom("control field inside depth body"))
 }
 
 #[derive(Clone, Copy)]
@@ -357,7 +368,6 @@ impl<'a> Decoder<'a> {
                 }
             }
         };
-        check(body.code.is_none() && body.error.is_none() && body.result.is_none())?;
         let (asks, bids) = if long {
             check(body.a.is_none() && body.b.is_none())?;
             (body.asks, body.bids)
@@ -454,13 +464,7 @@ impl<'a> Decoder<'a> {
         let r = self.route;
         let mut b: Body = from_slice(meta.bytes)?;
         if let Some(stream) = b.stream {
-            check(
-                !r.rest
-                    && stream == self.channel
-                    && b.code.is_none()
-                    && b.error.is_none()
-                    && b.result.is_none(),
-            )?;
+            check(!r.rest && stream == self.channel)?;
             b = from_str(b.data.ok_or(Error::Message)?.get())?;
         }
         check(b.stream.is_none() && b.data.is_none())?;
@@ -472,14 +476,14 @@ impl<'a> Decoder<'a> {
                 && b.symbol.is_none_or(|s| s == r.symbol)
                 && b.ps.is_none_or(|ps| r.symbol.split('_').next() == Some(ps)),
         )?;
+        check(b.st.is_none_or(|st| {
+            matches!((st, r.market), (1, Market::Linear) | (2, Market::Inverse))
+        }))?;
         if long {
             check(b.e.is_none())?;
             meta.sequence.last = Some(required(b.last)?.into());
         } else {
             check(b.s == Some(r.symbol) && b.e == Some("depthUpdate"))?;
-            check(b.st.is_none_or(|st| {
-                matches!((st, r.market), (1, Market::Linear) | (2, Market::Inverse))
-            }))?;
             meta.sequence.first = Some(required(b.first)?.into());
             meta.sequence.last = Some(required(b.u)?.into());
             meta.sequence.previous = b.pu.map(uint).transpose()?.map(i128::from);

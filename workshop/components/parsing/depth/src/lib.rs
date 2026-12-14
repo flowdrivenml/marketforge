@@ -309,7 +309,7 @@ impl<'a> Decoder<'a> {
     fn read(
         &self,
         bytes: &'a [u8],
-        emit: impl FnMut(Row<'a>) -> Result<()>,
+        mut emit: impl FnMut(Row<'a>) -> Result<()>,
     ) -> Result<Metadata<'a>> {
         let mut meta = Metadata {
             route: self.route,
@@ -323,10 +323,22 @@ impl<'a> Decoder<'a> {
             service: None,
             max_depth: None,
         };
+        let mut sides = [0_usize; 2];
+        let count = |row: Row<'a>| {
+            sides[usize::from(row.side == Side::Ask)] += 1;
+            emit(row)
+        };
         match &self.wire {
-            Wire::Json => self.json(&mut meta, emit)?,
-            Wire::Bitget(plan) => sbe::read(plan, &mut meta, emit)?,
-            Wire::Gate(plan) => sbe::read(plan, &mut meta, emit)?,
+            Wire::Json => self.json(&mut meta, count)?,
+            Wire::Bitget(plan) => sbe::read(plan, &mut meta, count)?,
+            Wire::Gate(plan) => sbe::read(plan, &mut meta, count)?,
+        }
+        // A depth subscription limits an image per side. One delta can
+        // remove old levels and insert their replacements in the same frame.
+        if meta.kind != Kind::Absolute
+            && let Some(limit) = self.route.depth
+        {
+            check(sides.into_iter().all(|n| n <= usize::from(limit)))?;
         }
         if meta
             .sequence
