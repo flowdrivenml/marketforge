@@ -152,6 +152,9 @@ The TLS builds use rustls with AWS-LC and need a native C toolchain.
 | `depth,numerical` | `marketforge-depth` | Borrowed L2 snapshot, instrument context and bounded coverage |
 | `trades` | `marketforge-trades` | Native public trades with independently selected numerical fields |
 | `decode` | `marketforge-depth-decoding` | Native book messages and normalization to typed L2 batches |
+| `normalize` | `marketforge-trades` with `normalize` | Typed execution fields and exact quantity selection |
+| `integrity` | `marketforge-integrity` | Generation-bound depth updates and invalidation |
+| `observations` | `marketforge-observations` | Independent public observations without L2 storage |
 | `books` | `marketforge-books` | Static substitution of tree, dense and sorted-vector stores |
 
 ```bash

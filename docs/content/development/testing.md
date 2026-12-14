@@ -244,6 +244,27 @@ synchronization and recovery remain outside these checks. The
 [book workloads](https://github.com/flowdrivenml/marketforge/blob/main/workshop/benchmarking/README.md#book-workloads)
 measure validated operations in separate development binaries.
 
+### Normalization, integrity and comparison
+
+Run each optional consumer separately to detect accidental feature dependencies.
+
+```bash
+cargo test --locked -p marketforge-live --features normalize --test normalize
+cargo test --locked -p marketforge-live --features integrity --test integrity
+cargo test --locked -p marketforge-live --features observations --test observations
+```
+
+The [trade normalization replay](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/parsing/trades/README.md)
+checks exact execution values against captured messages. The
+[depth integrity checks](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/integrity/README.md)
+separate native sequence evidence from scripted snapshot reconciliation.
+[Observation coverage](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/parsing/observations/COVERAGE.md)
+distinguishes captured financial fields from accepted subscriptions without data.
+
+Run the [book policy comparison](https://github.com/flowdrivenml/marketforge/blob/main/workshop/benchmarking/README.md#comparing-book-policies)
+only after builds, tests and fixture acquisition finish. Retain the tested checkout,
+build environment and external run manifests for replay.
+
 ## Workshop Registry
 
 Use the Forge environment from the repository root. The first check
