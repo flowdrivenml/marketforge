@@ -1915,6 +1915,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketforge-depth"
+version = "0.1.0"
+dependencies = [
+ "marketforge-engine",
+ "marketforge-numerical",
+ "marketforge-sdk",
+]
+
+[[package]]
 name = "marketforge-engine"
 version = "0.1.0"
 dependencies = [
@@ -2007,6 +2016,7 @@ name = "marketforge-live"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "marketforge-depth",
  "marketforge-exchanges",
  "marketforge-heartbeat",
  "marketforge-http",

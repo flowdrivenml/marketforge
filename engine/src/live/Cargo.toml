@@ -10,6 +10,7 @@ path = "main.rs"
 
 [features]
 default = []
+depth = ["dep:marketforge-depth", "dep:marketforge-sdk"]
 subscription = ["websocket", "exchanges", "dep:marketforge-subscription", "dep:serde_json"]
 heartbeat = ["websocket", "exchanges", "dep:marketforge-heartbeat", "dep:serde_json"]
 websocket = [
@@ -21,6 +22,7 @@ exchanges = ["dep:marketforge-exchanges"]
 numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
 
 [dependencies]
+marketforge-depth = { workspace = true, optional = true }
 marketforge-subscription = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 marketforge-heartbeat = { workspace = true, optional = true }
@@ -64,3 +66,7 @@ required-features = ["subscription"]
 [[test]]
 name = "protocols"
 required-features = ["subscription", "heartbeat"]
+
+[[test]]
+name = "depth"
+required-features = ["depth", "numerical"]
