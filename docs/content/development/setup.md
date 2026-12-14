@@ -192,3 +192,23 @@ For example, `12.35` is exactly 247 ticks of `0.05`, while `12.36` is
 inexact and must be rejected. Keep integer results paired with their
 original field configuration. Shared remains authoritative for financial
 units and canonical Decimal values.
+
+### Subscription and heartbeat policies
+
+Enable `subscription` and `heartbeat` independently or together for
+[protocol checks](testing.md#protocol-and-contract-verification). Both
+use the WebSocket and exchange components. Bind the catalog profile,
+instrument choices and connection limits before opening the connection.
+The compiled subscription set can contain one or multiple identities.
+One native frame can yield several ordered observations. Keep the
+original frame or parsed document alive while using borrowed results.
+
+Track acceptance separately for each subscription. Replace the connection
+generation and reset heartbeat state when replacing a socket. Use one
+monotonic clock and wake at the earliest applicable deadline, including
+during interrupted I/O. Transport Ping/Pong belongs to the WebSocket
+component. An exchange may also require text or JSON probes on binary feeds.
+
+Development-only declarations describe effective settings and constraints.
+They cannot establish verified guarantees. The default Live executable
+requires no declarations, database, test runner or measurement backend.

@@ -72,3 +72,19 @@ histogram has no summary. Recording, synchronization and reporting are
 absent from ordinary transport builds. Percentiles summarize each of three
 closed-loop repetitions. Use their spread to assess variation. No
 open-loop queueing or exchange latency is measured.
+
+## Scoped development evidence
+
+On a clean checkout, run `python -m workshop.benchmarking.verify_cents`
+from the repository root using the Forge environment. It checks the
+declared fixed-point configuration against independent expectations
+and runs a fresh Criterion workload. Temporary samples are discarded.
+Use the command above with an explicit results directory to retain raw files.
+
+With Forge test credentials and core migrations 25 and 26 installed on
+the guarded testing database, append `--persist-test` to store the check
+and the linked fixed-point measurement. Database work stays outside the
+timed interval. The verification and measurement use separate transactions.
+A failed measurement leaves the independent case history intact. No other
+representation inherits this evidence. The comparison helper accepts
+only repeated runs with the same scope, workload and measurement settings.

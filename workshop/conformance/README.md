@@ -1,0 +1,67 @@
+# Contract verification
+
+Use ordinary Rust tests and the implementation's construction adapter.
+The [shared cases](src/lib.rs) exercise SDK interfaces. Enable only
+the transport feature needed by a test. Keep backend-specific
+failures, resource limits and initialization checks beside the component.
+
+## Requirement index
+
+These revision 1 guarantees are scoped to the listed cases. The case ID
+includes the package, target and Rust test name. Pin the suite and fixture
+content at the tested source revision. Rows are independent. An exact match
+for one row establishes no result for another.
+
+| Requirement | Contract | Case in the corresponding component or Live | Scope and oracle |
+|---|---|---|---|
+| B01.1 | websocket.transport | transport / ordered_fragments_and_controls | Ordered bytes across fragments and Ping on an ephemeral peer |
+| B01.2 | websocket.transport | transport / size_limits_reject_complete_and_fragmented_input | Local frame and message capacities |
+| B01.3 | websocket.transport | transport / idle_receive_can_yield_to_send_and_resume_in_order | Interrupted receive preserves the socket and unread data |
+| B01.3 | websocket.transport | SDK composition / transport_ownership | Rust accepts release of the borrow and rejects overlapping operations with E0499 |
+| B02.1 | http.transport | conformance / exact_bytes_status_and_reuse_without_redirect_or_transform | A loopback peer sees the exact attempts and returns encoded bytes |
+| B02.2 | http.transport | conformance / size_and_framing_failures_retire_the_socket_without_replay | Rejected bodies retire the connection |
+| B03.1 | exchanges.websocket | inventory / all_variants_round_trip_without_substitution, binary_families_require_the_documented_schema | Catalog keys and documented exclusions only |
+| B04.1 | subscription.requests | protocol / every_catalog_variant_can_prepare_a_request | Fixed subscription preparation against the pinned catalog |
+| B04.2 | subscription.acknowledgments | protocol / independent_absolute_deadlines_and_replacement | Scripted confirmation windows and generation changes |
+| B04.3 | subscription.classify | Live subscription / dedicated_and_multiplexed | Ordered per-row identity on synthetic Bybit frames |
+| B04.3 | subscription.classify | sbe / gate_tickers_preserve_multiple_subscription_identities, bitget_mixed_controls_and_trade_records | Ordered identifiers and record boundaries from synthetic schema layouts |
+| B05.1 | heartbeat | periodic_public_probes_match_exact_controls | Specification-derived requests and matched responses |
+| B05.2 | heartbeat | expiry_has_priority_and_is_terminal | Deterministic absolute clock and timeout priority |
+| B04.2, B04.3, B05.2 | Live composition | protocols / independent_deadlines_and_shared_frames | Bitget text controls, JSON and SBE observations, partial acceptance and independent expiry |
+| B04.2, B05.2 | Live composition | protocols / acknowledgment_expiry_during_heartbeat_backpressure | Separate absolute deadlines with an unresolved write |
+| C01.1 | numerical.decode | conformance package cents / signed_fixed_cents | Synthetic hand-calculated cents for signed scale two. See [other numerical guarantees](../components/numerical/README.md). |
+
+Run from the root after installing locked dependencies.
+
+```sh
+cargo test --locked -p marketforge-sdk --test composition
+cargo test --locked -p marketforge-conformance -p marketforge-numerical -p marketforge-websocket -p marketforge-http --all-features
+cargo test --locked -p marketforge-exchanges -p marketforge-heartbeat -p marketforge-subscription -p marketforge-live --all-features
+```
+
+Compiler diagnostics depend on the toolchain. Inspect the error and the
+positive control before approving any snapshot change. A missing test or
+broken toolchain supplies no passing evidence. No authentic exchange
+captures are included. These cases cannot establish native support.
+
+## Evidence
+
+[Scope](evidence.py) identifies one case, requirement, fixture, candidate
+revision, typed settings, dependencies and environment. Use a digest or
+immutable external reference for large inputs. Keep confidential values
+out of evidence. Append a fresh result for each run. Prior results remain
+historical when any scope input changes. Distinguish failed assertions,
+unverified requirements, inapplicable cases and execution errors.
+Database errors propagate separately. No registration or promotion occurs.
+
+The [database integration test](test_evidence.py) uses the Forge testing
+guard and rolls back test rows and pending Workshop DDL. It requires the
+existing testing database and test credentials. Run explicitly.
+
+```sh
+python -m pytest -c forge/pyproject.toml workshop/conformance/test_evidence.py
+```
+
+The [worked example](../benchmarking/verify_cents.py) emits only C01.1
+evidence for the declared fixed-point configuration. Other cases above
+remain ordinary tests until explicitly recorded with their own scopes.

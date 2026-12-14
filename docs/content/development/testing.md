@@ -154,3 +154,30 @@ count and failures. Separate setup from steady-state transfer and successful
 decoding from rejection. Catalog loading measures initialization only.
 See [Live component checks](setup.md#live-component-checks) for the combined
 test and its evidence limits.
+
+### Protocol and contract verification
+
+Run the following checks from the repository root. They use local peers,
+synthetic messages and controlled monotonic deadlines.
+
+```bash
+cargo test --locked -p marketforge-live --features subscription --test subscription
+cargo test --locked -p marketforge-live --features heartbeat --test heartbeat
+cargo test --locked -p marketforge-live --features subscription,heartbeat --test protocols
+cargo test --locked -p marketforge-sdk --test composition
+cargo test --locked -p marketforge-declarations -p marketforge-conformance --all-features
+cargo test --locked -p marketforge-measurement -p marketforge-benchmarking
+```
+
+The compiler checks include an intentionally invalid overlapping borrow.
+The combined case distinguishes transport Pong from an application reply
+and checks that traffic cannot extend a pending subscription deadline.
+Synthetic schema fixtures establish no native subscription acceptance.
+
+Use the Forge environment on a clean checkout to run
+`python -m workshop.benchmarking.verify_cents`. It verifies a signed
+scale-two field before running bounded Criterion samples. The mean and
+confidence interval cover a batch of ten fields. The default command
+requires no database. Optional testing-only evidence storage is described
+in `workshop/benchmarking/README.md`. Measurements apply only to the
+recorded workload, build, configuration and host.
