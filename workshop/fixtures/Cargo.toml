@@ -1,0 +1,25 @@
+[package]
+name = "marketforge-fixtures"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-exchanges.workspace = true
+marketforge-heartbeat.workspace = true
+marketforge-http.workspace = true
+marketforge-sdk.workspace = true
+marketforge-subscription.workspace = true
+marketforge-websocket.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+sha2 = "0.11"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+tokio-tungstenite.workspace = true
+
+[dev-dependencies]
+marketforge-conformance = { workspace = true, features = ["websocket","http"] }
+futures-util.workspace = true
+tempfile = "3.27.0"
+tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
