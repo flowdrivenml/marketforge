@@ -74,9 +74,9 @@ Read:
 
 Applies to all repository modifications.
 
-Completed and verified implementation changes must be committed and pushed to `origin/main` automatically.
+Commit completed and verified implementation changes locally according to the Git standard.
 
-Do not request routine approval before committing or pushing verified changes.
+Integration into another branch and remote publication require explicit authorization. Do not request routine approval for authorized local commits.
 
 Never:
 
@@ -89,15 +89,9 @@ Never:
 
 ### Documentation
 
-Read:
+Follow §7, the applicable repository standards and established documentation conventions.
 
-`.agents/standards/documentation.md`
-
-For documentation changes, additionally read and follow:
-
-- `.agents/standards/documentation-style.md`
-- `.agents/standards/documentation-structure.md`
-- `.agents/standards/documentation-publishing.md`
+Use the specialized `documentation` skill only when explicitly selected. Its absence does not exempt ordinary task-related documentation updates.
 
 Documentation is part of implementation.
 
@@ -241,9 +235,9 @@ For implementation tasks, follow this sequence:
 11. Execute appropriate verification.
 12. Review the final implementation and diff.
 13. Commit task-related changes.
-14. Integrate and push changes to `origin/main`.
-15. Verify remote integration.
-16. Verify documentation publishing when applicable.
+14. Integrate changes into another branch only when authorized; repeat affected verification.
+15. Publish remotely only when authorized and verify remote integration if performed.
+16. Verify documentation publishing when applicable to authorized publication.
 
 Do not skip mandatory verification.
 
@@ -304,9 +298,8 @@ An implementation task is complete only when:
 - Required documentation is synchronized.
 - Applicable documentation validation succeeds.
 - Task-related changes are committed.
-- Changes are pushed to `origin/main`.
-- Remote integration is verified.
-- Documentation publishing is verified when applicable.
+- Required authorized integration and remote publication are complete and verified.
+- Documentation publishing is verified when applicable to authorized publication.
 
 If any requirement cannot be satisfied, explicitly report the blocker.
 

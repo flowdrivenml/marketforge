@@ -231,7 +231,7 @@ Retain only metadata required for operational behavior, diagnostics and provenan
 2. Register representative existing and new implementations.
 3. Implement discovery and configuration schema extraction.
 4. Establish revision identity and metadata validation.
-5. Generate a local queryable registry index.
+5. Implement indexed discovery using the existing PostgreSQL infrastructure and `workshop_registry` schema (§11).
 6. Integrate conformance and benchmark evidence.
 7. Expose candidate discovery to Builder.
 

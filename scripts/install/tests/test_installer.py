@@ -76,6 +76,9 @@ def test_arguments_and_nonmutating_commands(
     assert result.returncode == code
     assert expected in result.stdout + result.stderr
     assert before == sorted(workspace.rglob("*"))
+    if "--dry-run" in arguments:
+        assert "managed normalize/merge/convert" in result.stdout
+        assert "initialize missing Live general configuration" not in result.stdout
     if "--skip-postgres" in arguments:
         assert "skip PostgreSQL packages and provisioning" in result.stdout
         assert "skip market initialization" in result.stdout

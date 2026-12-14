@@ -179,8 +179,9 @@ Implement the smallest coherent solution satisfying the assignment.
 - Report significant architectural decisions.
 - Avoid unrelated refactoring and speculative functionality.
 
-Documentation workflows require explicit authorization through the
-assignment or user request.
+Complete necessary task-related documentation updates under `AGENTS.md`.
+Unrelated documentation work and specialized skill activation require
+explicit authorization.
 
 Do not independently activate additional specialized skills.
 
