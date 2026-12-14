@@ -25,7 +25,7 @@ pub trait Field: Copy + Eq {
     type Value: Copy + Ord + Default + std::fmt::Debug;
     fn read(self, n: Number<'_>) -> Result<Self::Value>;
     fn sum(self, organic: Number<'_>, rpi: Number<'_>) -> Result<Self::Value> {
-        total(Size::Split { organic, rpi })?.read(self)
+        self.read(Number::Text(&total(Size::Split { organic, rpi })?.text()?))
     }
 }
 
@@ -99,10 +99,12 @@ impl Field for ExactDecimal {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Contract {
-    pub amount: Decimal,
-    pub unit: Denomination,
+pub use marketforge_conversion::Contract;
+use marketforge_conversion::{ConversionError, Ratio};
+impl From<ConversionError> for Error {
+    fn from(_: ConversionError) -> Self {
+        Error::Conversion
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Instrument<'a> {
@@ -156,17 +158,7 @@ impl<P, Q, M> Settings<P, Q, M> {
         self
     }
     pub fn convert(mut self, target: Denomination, contract: Option<Contract>) -> Result<Self> {
-        use Denomination::*;
-        if self.native != target
-            && (self.native == Native
-                || target == Native
-                || ((self.native == Contracts || target == Contracts) && contract.is_none()))
-        {
-            return Err(Error::Conversion);
-        }
-        if contract.is_some_and(|c| c.amount <= Decimal::ZERO || !matches!(c.unit, Base | Quote)) {
-            return Err(Error::Conversion);
-        }
+        marketforge_conversion::validate(self.native, target, contract)?;
         self.target = target;
         self.contract = contract;
         Ok(self)
@@ -185,71 +177,16 @@ impl Counts for Option<u64> {
     }
 }
 
-// Only denomination conversion and split-liquidity addition enter this path.
-// No rounded Decimal arithmetic. Cancel common factors before multiplication,
-// then require a finite, exactly representable base-ten result.
-struct Ratio(i128, i128);
-fn gcd(mut a: i128, mut b: i128) -> i128 {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a
-}
-fn mul(a: i128, b: i128) -> Result<i128> {
-    a.checked_mul(b).ok_or(Error::Conversion)
-}
-impl Ratio {
-    fn decimal(d: Decimal) -> Self {
-        let d = d.normalize();
-        Self(d.mantissa(), 10_i128.pow(d.scale()))
-    }
-    fn factor(self, d: Decimal, divide: bool) -> Result<Self> {
-        if d <= Decimal::ZERO {
-            return Err(Error::Conversion);
-        }
-        let Self(a, b) = Self::decimal(d);
-        let (a, b) = if divide { (b, a) } else { (a, b) };
-        let x = gcd(self.0, b);
-        let y = gcd(a, self.1);
-        Ok(Self(mul(self.0 / x, a / y)?, mul(self.1 / y, b / x)?))
-    }
-    fn read<Q: Field>(self, q: Q) -> Result<Q::Value> {
-        let d = gcd(self.0, self.1);
-        let (mut n, mut m) = (self.0 / d, self.1 / d);
-        let mut scale = 0;
-        while m > 1 {
-            let k = gcd(m, 10);
-            if k == 1 {
-                return Err(Error::Conversion);
-            }
-            m /= k;
-            n = mul(n, 10 / k)?;
-            scale += 1;
-        }
-        q.read(Number::Text(&format!("{n}e-{scale}")))
-    }
-}
-
 fn total(size: Size<'_>) -> Result<Ratio> {
     let d = ExactDecimal;
     Ok(match size {
-        Size::Single(n) => Ratio::decimal(d.read(n)?),
+        Size::Single(n) => Ratio::new(d.read(n)?)?,
         Size::Consolidated { total, organic } => {
             let value = d.read(total)?;
             check(d.read(organic)? <= value)?;
-            Ratio::decimal(value)
+            Ratio::new(value)?
         }
-        Size::Split { organic, rpi } => {
-            let Ratio(a, b) = Ratio::decimal(d.read(organic)?);
-            let Ratio(c, e) = Ratio::decimal(d.read(rpi)?);
-            let m = b.max(e);
-            Ratio(
-                mul(a, m / b)?
-                    .checked_add(mul(c, m / e)?)
-                    .ok_or(Error::Conversion)?,
-                m,
-            )
-        }
+        Size::Split { organic, rpi } => Ratio::sum(d.read(organic)?, d.read(rpi)?)?,
     })
 }
 
@@ -269,7 +206,6 @@ pub enum Depth<'a, P: Field, Q: Field, M = ()> {
 
 impl<P: Field, Q: Field, M: Counts> Settings<P, Q, M> {
     fn amount(&self, row: Row<'_>) -> Result<Q::Value> {
-        use Denomination::*;
         if self.native == self.target {
             match row.quantity {
                 Size::Single(n) => return self.quantity.read(n),
@@ -281,27 +217,13 @@ impl<P: Field, Q: Field, M: Counts> Settings<P, Q, M> {
                 Size::Split { organic, rpi } => return self.quantity.sum(organic, rpi),
             }
         }
-        let mut size = total(row.quantity)?;
-        if self.native != self.target {
-            let mut from = self.native;
-            if from == Contracts {
-                let c = self.contract.ok_or(Error::Conversion)?;
-                from = c.unit;
-                size = size.factor(c.amount, false)?;
-            }
-            let target = if self.target == Contracts {
-                self.contract.ok_or(Error::Conversion)?.unit
-            } else {
-                self.target
-            };
-            if from != target {
-                size = size.factor(ExactDecimal.read(row.price)?, from == Quote)?;
-            }
-            if self.target == Contracts {
-                size = size.factor(self.contract.ok_or(Error::Conversion)?.amount, true)?;
-            }
-        }
-        size.read(self.quantity)
+        let size = total(row.quantity)?.convert(
+            self.native,
+            self.target,
+            Some(ExactDecimal.read(row.price)?),
+            self.contract,
+        )?;
+        self.quantity.read(Number::Text(&size.text()?))
     }
 
     fn level(&self, row: Row<'_>) -> Result<Decoded<P, Q, M>> {

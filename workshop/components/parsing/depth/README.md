@@ -31,7 +31,7 @@ checksum verification and recovery stay upstream or downstream.
 - Native units can pass through unchanged. To convert, specify the original
   unit, desired unit and a positive base- or quote-denominated contract
   multiplier whenever contracts participate. Use the actual specification
-  revision and per-level price. Conversion uses exact Decimal inputs and
+  revision and per-level price. [Conversion](../../conversion/README.md) uses exact Decimal inputs and
   checked i128 ratios, rejecting overflow, recurring decimals and inexact
   output. A failed operation never publishes a rounded amount.
 

@@ -5,13 +5,7 @@ use marketforge_sdk::depth::{Side, Visit};
 use std::cmp::Ordering;
 use std::ops::Deref;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Denomination {
-    Native,
-    Base,
-    Quote,
-    Contracts,
-}
+pub use marketforge_sdk::numerical::Denomination;
 
 /// Keep field settings once per batch. I identifies the venue, market,
 /// instrument and specification revision. P and Q identify the exact price

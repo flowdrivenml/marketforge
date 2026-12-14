@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+marketforge-conversion.workspace = true
 marketforge-sdk.workspace = true
 marketforge-depth.workspace = true
 marketforge-exchanges.workspace = true
