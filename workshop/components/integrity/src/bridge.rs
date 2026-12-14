@@ -55,13 +55,22 @@ impl<'a, B, P, Q, K> Stream<'a, B, P, Q, K> {
     // Bybit full update IDs can restart while the matching engine sequence
     // advances. Other REST bridges order by their final update ID alone.
     fn recovery_position(&self) -> Option<(u64, i128)> {
-        let baseline = self.baseline?;
+        self.position(self.baseline?)
+    }
+
+    fn position(&self, baseline: Baseline) -> Option<(u64, i128)> {
         let epoch = if self.policy == Policy::BybitFull {
             baseline.cross?
         } else {
             0
         };
         Some((epoch, baseline.last))
+    }
+
+    // A validated wire position can rule out an older replacement even if
+    // its mutations could not be applied. It never advances the book baseline.
+    pub(super) fn observe_position(&mut self, next: Baseline) {
+        self.recovery_floor = self.recovery_floor.max(self.position(next));
     }
 
     /// Invalidate this subscription for a new REST attempt. The transport
@@ -81,7 +90,7 @@ impl<'a, B, P, Q, K> Stream<'a, B, P, Q, K> {
         // Pending data may belong to a forgotten guard. Failed attempts
         // discard their candidate and retain the prior publication floor.
         if self.status != Status::Pending && self.baseline.is_some() {
-            self.recovery_floor = self.recovery_position();
+            self.recovery_floor = self.recovery_floor.max(self.recovery_position());
         }
         self.baseline = None;
         self.coverage = None;
@@ -362,6 +371,8 @@ where
         if self.stream.policy == Policy::GateRange && f.metadata.kind == Kind::Snapshot {
             // A fresh full push supersedes the REST baseline, even before the first link.
             if self.stream.process(f, received)? == Decision::Image {
+                self.stream
+                    .observe_position(self.stream.baseline.ok_or(Error::Sequence)?);
                 p.matched = true;
             }
             return Ok(());
@@ -370,6 +381,9 @@ where
             return Err(Error::Sequence);
         }
         let n = Baseline::from_meta(f.metadata)?;
+        // A subsequent attempt on this socket must also cover the updates
+        // observed during a failed reconciliation.
+        self.stream.observe_position(n);
         if self.stream.policy == Policy::BybitFull && !p.matched {
             if n.last == 1 {
                 return Err(Error::Reset);

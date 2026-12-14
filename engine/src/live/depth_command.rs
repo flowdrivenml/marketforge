@@ -125,7 +125,10 @@ pub fn execute() -> Result<(), Box<dyn std::error::Error>> {
         ),
         _ => return Err("expected HTTP LIMIT WEIGHT".into()),
     };
-    let mut last = String::new();
+    // One static route emits either authoritative books or observations.
+    // Copy bounded fields only and format the diagnostic after shutdown.
+    let mut image = None;
+    let mut observation = None;
     let mut invalidations = 0usize;
     let mut recoveries = 0usize;
     let mut unverified = 0usize;
@@ -139,13 +142,15 @@ pub fn execute() -> Result<(), Box<dyn std::error::Error>> {
                 recovered,
                 changes,
             } => {
-                last = format!(
-                    "{id:?} recovered={recovered} header={:?} bid={:?} ask={:?} changes={:?}",
-                    book.header(),
+                image = Some((
+                    id,
+                    recovered,
+                    book.header()
+                        .map(|h| marketforge_depth::Header { context, ..*h }),
                     book.best(Side::Bid),
                     book.best(Side::Ask),
-                    changes.map(<[_]>::len)
-                );
+                    changes.map(<[_]>::len),
+                ));
             }
             Event::Observation {
                 id,
@@ -153,12 +158,13 @@ pub fn execute() -> Result<(), Box<dyn std::error::Error>> {
                 rows,
                 received_ns,
             } => {
-                last = format!(
-                    "{id:?} observation={} rows={} received_ns={received_ns} first={:?}",
+                observation = Some((
+                    id,
                     baseline.last,
                     rows.len(),
-                    rows.first()
-                );
+                    received_ns,
+                    rows.first().copied(),
+                ));
             }
             Event::Unverified(id) => {
                 debug_assert_eq!(id.subscription, 0);
@@ -193,6 +199,15 @@ pub fn execute() -> Result<(), Box<dyn std::error::Error>> {
         Exchange::Bybit => launch!(Bybit),
         Exchange::Okx => launch!(Okx),
     }?;
+    let last = match (image, observation) {
+        (Some((id, recovered, header, bid, ask, changes)), None) => format!(
+            "{id:?} recovered={recovered} header={header:?} bid={bid:?} ask={ask:?} changes={changes:?}"
+        ),
+        (None, Some((id, position, rows, received_ns, first))) => format!(
+            "{id:?} observation={position} rows={rows} received_ns={received_ns} first={first:?}"
+        ),
+        _ => return Err("expected one depth publication family".into()),
+    };
     println!(
         "published={published} recoveries={recoveries} unverified={unverified} invalidations={invalidations} last={last}"
     );

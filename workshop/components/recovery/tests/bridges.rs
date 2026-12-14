@@ -627,8 +627,29 @@ async fn post_response_link_and_current_generation_only() {
 }
 
 #[tokio::test]
+async fn failed_link_cannot_retry_past_an_unexamined_buffered_tail() {
+    let mut s = spot();
+    let (result, budget, _) = exchange(
+        &mut s,
+        Limits {
+            attempts: 2,
+            ..limits()
+        },
+        vec![input(BAD), input(b"malformed tail")],
+        ok(IMAGE),
+    )
+    .await;
+    assert!(matches!(
+        result.unwrap_err().error,
+        Error::Integrity(Integrity::Unmatched)
+    ));
+    assert_eq!(budget.costs.len(), 1);
+    unavailable(&s);
+}
+
+#[tokio::test]
 async fn fresh_buffer_and_request_on_retry_or_exhaustion() {
-    for valid in [true, false] {
+    for (valid, catch_up) in [(true, true), (true, false), (false, false)] {
         let (listener, _) = peer().await;
         let mut s = spot();
         let mut c = client(
@@ -642,6 +663,11 @@ async fn fresh_buffer_and_request_on_retry_or_exhaustion() {
         tx.try_send(input(BAD)).unwrap();
         let mut b = Ledger {
             after: Some(tx),
+            // BAD exposed update 14. Even a fresh link through 11 alone
+            // cannot cover that position on this subscription.
+            tail: catch_up.then(|| {
+                input(br#"{"s":"X","e":"depthUpdate","E":9,"U":12,"u":14,"b":[["10","9"]],"a":[]}"#)
+            }),
             ..Default::default()
         };
         let mut u = stream::poll_fn(|cx| rx.poll_recv(cx));
@@ -661,9 +687,9 @@ async fn fresh_buffer_and_request_on_retry_or_exhaustion() {
         assert_eq!(b.costs.len(), 2);
         assert_ne!(b.costs[0].0.request, b.costs[1].0.request);
         assert_eq!(b.costs[1].0.number, 2);
-        if valid {
+        if catch_up {
             assert_eq!(result.unwrap(), b.costs[1].0);
-            assert_levels(&s, 11, 300);
+            assert_levels(&s, 14, 900);
         } else {
             assert!(matches!(
                 result.unwrap_err().error,
@@ -961,6 +987,8 @@ async fn bybit_full_recovery_compares_engine_sequence_across_resets() {
         (13, 29, false),
         (2, 30, false),
         (2, 32, true),
+        (20, 33, false),
+        (2, 34, true),
     ] {
         let image = format!(
             r#"{{"retCode":0,"result":{{"s":"X","ts":70,"u":{id},"seq":{seq},"b":[["10","2"]],"a":[["12","4"]]}}}}"#
@@ -982,6 +1010,26 @@ async fn bybit_full_recovery_compares_engine_sequence_across_resets() {
         if ok_expected {
             result.unwrap();
             assert_levels(&s, id, 200);
+            if seq == 32 {
+                // A reset may decrease u, but the next bridge cannot predate seq 34.
+                let r = route(Bybit, Spot);
+                let decoder = Decoder::websocket(
+                    &Catalog::load().unwrap(),
+                    Bybit,
+                    Spot,
+                    Selection {
+                        interval_ms: r.interval_ms,
+                        ..Selection::new(r.name, r.symbol)
+                    },
+                )
+                .unwrap();
+                let reset = br#"{"topic":"orderbook.full.X","type":"delta","ts":72,"data":{"s":"X","u":1,"seq":34,"b":[],"a":[]}}"#;
+                assert_eq!(
+                    s.receive(ID.generation, decoder.decode(reset), 900),
+                    Err(Integrity::Reset)
+                );
+                assert!(s.authoritative().is_none());
+            }
         } else {
             assert!(matches!(
                 result.unwrap_err().error,

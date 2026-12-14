@@ -835,7 +835,7 @@ async fn executable_b06_original_order_and_application_boundaries() {
 #[tokio::test]
 async fn same_socket_gap_reacquires_with_shared_budget_and_monotone_floor() {
     timeout(LIMIT, async {
-        for action in ["fresh", "stale", "refused"] {
+        for action in ["fresh", "stale", "behind_gap", "refused"] {
             let (peer, config) = listener(2).await;
             let (http, mut recovery) = snapshot(50).await;
             let mut budget = Units(if action == "refused" { 5 } else { 10 });
@@ -857,11 +857,15 @@ async fn same_socket_gap_reacquires_with_shared_budget_and_monotone_floor() {
                     let socket = request(&http, PATH).await;
                     let image = if action == "fresh" {
                         IMAGE.replace(":10,", ":16,")
+                    } else if action == "behind_gap" {
+                        IMAGE.replace(":10,", ":12,")
                     } else {
                         IMAGE.replace(":10,", ":7,")
                     };
                     let frame = if action == "fresh" {
                         FIRST.replace(":9,", ":16,").replace(":11,", ":17,")
+                    } else if action == "behind_gap" {
+                        FIRST.replace(":9,", ":12,").replace(":11,", ":13,")
                     } else {
                         FIRST.replace(":9,", ":7,").replace(":11,", ":8,")
                     };
@@ -915,7 +919,7 @@ async fn same_socket_gap_reacquires_with_shared_budget_and_monotone_floor() {
                             }),
                         )
                         | (
-                            "stale",
+                            "stale" | "behind_gap",
                             Error::Recovery(recovery::Failure {
                                 error: recovery::Error::Integrity(Integrity::Unmatched),
                                 ..

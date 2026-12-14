@@ -211,7 +211,19 @@ where
             }
             Kind::Absolute => {
                 let old = self.baseline.ok_or(Error::MissingImage)?;
-                self.policy.delta(old, next, f.rows.is_empty())?
+                let decision = self.policy.delta(old, next, f.rows.is_empty());
+                if matches!(decision, Err(Error::Gap | Error::Reset))
+                    && matches!(
+                        self.policy,
+                        Policy::SpotRange
+                            | Policy::FuturesRange
+                            | Policy::GateRange
+                            | Policy::BybitFull
+                    )
+                {
+                    self.observe_position(next);
+                }
+                decision?
             }
         };
         if decision == Decision::Stale {

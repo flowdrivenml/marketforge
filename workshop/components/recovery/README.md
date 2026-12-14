@@ -59,7 +59,8 @@ inspect `failed_transmission()` before starting the next operation.
   govern polling. A slow peer can still exhaust the buffer or deadline.
 - A single monotonic deadline covers all attempts, backoff, acquisition,
   waiting for a matching delta and replay. Each attempt starts with a fresh
-  buffer. The queue charges actual vector capacities for payloads and slots.
+  buffer. If an attempt fails with unread frames in its buffer, recovery
+  stops. Retrying could silently discard a newer position or an invalid tail. The queue charges actual vector capacities for payloads and slots.
   HTTP body size is bounded separately by `Config.max_response_bytes`.
   Transport buffers, decoder scratch for one message and D08 book state are
   separate from the queue budget.
@@ -69,8 +70,9 @@ inspect `failed_transmission()` before starting the next operation.
 - Publish only after a compatible image and the entire buffered tail pass.
   Drain immediately ready updates and interruptions through the first pending
   poll after linking. Within a generation the final position must reach the
-  last accepted update, even after failed attempts. An older image may catch
-  up through replay. Bybit full uses cross-sequence first to allow a restart
+  last accepted update and the update that revealed a gap or reset.
+  Decoded update positions during reconciliation also constrain retries.
+  They do not establish valid state. An older image may catch up through replay. Bybit full uses cross-sequence first to allow a restart
   with lower update IDs. A new generation clears this comparison.
   A newer Gate full push can replace the candidate. A Bybit full reset needs
   a fresh baseline. Use `authoritative()` within the occupied edges only.

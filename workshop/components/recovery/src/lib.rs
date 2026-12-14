@@ -12,6 +12,7 @@ use marketforge_sdk::{
 };
 use plan::Plan;
 use std::{
+    collections::VecDeque,
     net::SocketAddr,
     time::{Duration, Instant, SystemTime},
 };
@@ -138,7 +139,7 @@ struct Frame {
 }
 
 struct Buffer {
-    slots: Vec<Frame>,
+    slots: VecDeque<Frame>,
     payload_bytes: usize,
     id: StreamId,
     limits: marketforge_integrity::Limits,
@@ -190,7 +191,7 @@ impl Buffer {
             return Err(Error::Overflow);
         }
         self.payload_bytes = bytes;
-        self.slots.push(f);
+        self.slots.push_back(f);
         Ok(())
     }
 
@@ -331,6 +332,12 @@ impl Recovery {
                 request: self.counter,
                 number,
             };
+            let mut buffer = Buffer {
+                slots: VecDeque::new(),
+                payload_bytes: 0,
+                id,
+                limits,
+            };
             let result = async {
                 let mut bridge = stream.recover(id.generation, Instant::now(), limits)?;
                 self.counter = self.counter.checked_add(1).ok_or(Error::Bounds)?;
@@ -341,12 +348,6 @@ impl Recovery {
                     route: instrument.route,
                     path: plan.path,
                     weight: plan.weight,
-                };
-                let mut buffer = Buffer {
-                    slots: Vec::new(),
-                    payload_bytes: 0,
-                    id,
-                    limits,
                 };
                 if number > 1 {
                     buffer
@@ -393,13 +394,16 @@ impl Recovery {
                 };
                 bridge.begin_rest(id.generation, Instant::now(), image)?;
                 drop(response);
-                replay(&mut bridge, &plan.ws, buffer, input).await
+                replay(&mut bridge, &plan.ws, &mut buffer, input).await
             }
             .await;
             match result {
                 Ok(()) => return Ok(attempt),
                 Err(e)
                     if number < self.limits.attempts
+                        // An unread tail may contain a newer position, a gap or
+                        // malformed input. Never discard it to start a retry.
+                        && buffer.slots.is_empty()
                         && e.retryable()
                         && Instant::now() < limits.deadline =>
                 {
@@ -437,7 +441,7 @@ fn validate(response: &Response<Vec<u8>>) -> Result<(), Error> {
 async fn replay<'a, B, P, Q, K>(
     bridge: &mut Bridge<'_, 'a, '_, B, P, Q, K>,
     decoder: &Decoder<'_>,
-    mut buffer: Buffer,
+    buffer: &mut Buffer,
     input: &mut (impl Updates<Item = Input> + Unpin),
 ) -> Result<(), Error>
 where
@@ -453,9 +457,11 @@ where
         Ok::<_, Error>(bridge.advance(generation, Instant::now(), native, frame.received_ns)?)
     };
     let mut linked = false;
-    for frame in std::mem::take(&mut buffer.slots) {
+    while let Some(frame) = buffer.slots.pop_front() {
         linked = advance(frame)?;
     }
+    // Release slot backing before admitting a separately budgeted live frame.
+    buffer.slots = VecDeque::new();
     while !linked {
         linked = advance(buffer.next(input).await?)?;
     }
@@ -493,7 +499,7 @@ mod tests {
                 bytes: 128,
                 deadline: Instant::now() + Duration::from_secs(2),
             },
-            slots: Vec::new(),
+            slots: VecDeque::new(),
             payload_bytes: 0,
         };
         let polls = Cell::new(0);

@@ -81,6 +81,8 @@ Binance differential and Bybit full require a compatible REST owner.
 Gate V1 can use REST or wait for a full push. Other routes use WebSocket
 admission. On a gap or reset, revoke authority before another acquisition.
 D09 owns attempt limits, same-generation freshness and ready-tail checks.
+A replacement must reach the position that revealed the discontinuity.
+Bybit full compares cross-sequence before update ID across a service reset.
 Budget refusal, exhausted attempts, malformed input or retention overflow
 fail closed. Recovery restores a current view only.
 
