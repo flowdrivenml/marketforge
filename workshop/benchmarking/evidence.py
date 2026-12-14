@@ -27,7 +27,7 @@ async def attach(
     connection: AsyncConnection[TupleRow], verification: UUID, scope: Scope, result: Measurement
 ) -> UUID:
     actual, outcome, _ = await read_result(connection, verification)
-    if actual != scope or outcome != Outcome.PASSED:
+    if actual.canonical() != scope.canonical() or outcome != Outcome.PASSED:
         raise ValueError("Missing or incompatible correctness evidence")
     if not result.lower <= result.mean <= result.upper:
         raise ValueError("Invalid confidence interval")
@@ -63,6 +63,8 @@ async def comparable(
     scope, a = await read_sample(connection, left)
     other, b = await read_sample(connection, right)
     metrics = {"mean", "lower", "upper"}
-    if scope != other or a.model_dump(exclude=metrics) != b.model_dump(exclude=metrics):
+    if scope.canonical() != other.canonical() or a.model_dump(exclude=metrics) != b.model_dump(
+        exclude=metrics
+    ):
         raise ValueError("Non-equivalent experiments")
     return a, b

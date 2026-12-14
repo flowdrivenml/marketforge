@@ -9,6 +9,7 @@ from forge.shared.database.migrations import load_migrations
 from forge.shared.database.testing import testing_connection as guarded_connection
 from forge.shared.database.testing import testing_dsn as guarded_dsn
 from workshop.benchmarking.evidence import Measurement, attach, comparable, read_sample
+from workshop.benchmarking.verify_cents import build_identity
 from workshop.conformance.evidence import Outcome, Scope, read_result, record
 
 SCOPE = Scope(
@@ -40,6 +41,28 @@ SAMPLE = Measurement(
     upper=13,
     confidence=0.95,
 )
+
+
+def test_build_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    initial = build_identity()
+    monkeypatch.setenv("CARGO_PROFILE_BENCH_LTO", "test-only-setting")
+    altered = build_identity()
+    assert altered != initial
+    monkeypatch.setenv("RUSTFLAGS", "test-only-flags")
+    assert build_identity() != altered
+
+
+def test_typed_scope() -> None:
+    def key(value: bool | int | float) -> str:
+        return SCOPE.model_copy(update={"configuration": {"scale": value}}).canonical()
+
+    assert len({key(True), key(1), key(1.0)}) == 3
+    with pytest.raises(ValueError):
+        key(float("nan"))
+    assert (
+        SCOPE.canonical()
+        == SCOPE.model_copy(update={"configuration": {"domain": "signed", "scale": 2}}).canonical()
+    )
 
 
 @pytest.mark.database
@@ -75,6 +98,8 @@ async def test_guarded_history_and_comparison() -> None:
         assert (await read_result(connection, second))[2] == "second"
         for changed in (
             SCOPE.model_copy(update={"fixture": "other"}),
+            SCOPE.model_copy(update={"features": "different-build"}),
+            SCOPE.model_copy(update={"configuration": {"domain": "signed", "scale": 2.0}}),
             SCOPE.model_copy(update={"configuration": {"scale": 3, "domain": "signed"}}),
             SCOPE.model_copy(update={"requirement": "C01.2"}),
             SCOPE.model_copy(update={"revision": "other"}),

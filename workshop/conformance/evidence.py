@@ -1,5 +1,6 @@
 """Development-only requirement evidence. Obtain connections through Forge's testing guard."""
 
+import json
 from enum import StrEnum
 from uuid import UUID, uuid4
 
@@ -36,6 +37,10 @@ class Scope(BaseModel, frozen=True):
     toolchain: str
     environment: str
 
+    def canonical(self) -> str:
+        # Python considers True, 1 and 1.0 equal. Typed settings must stay distinct.
+        return json.dumps(self.model_dump(), sort_keys=True, allow_nan=False, separators=(",", ":"))
+
 
 async def record(
     connection: AsyncConnection[TupleRow], scope: Scope, outcome: Outcome, detail: str
@@ -45,7 +50,7 @@ async def record(
     await connection.execute(
         """INSERT INTO workshop_conformance.results(id, scope, outcome, detail)
            VALUES (%s, %s::jsonb, %s, %s)""",
-        (key, scope.model_dump_json(), outcome.value, detail),
+        (key, scope.canonical(), outcome.value, detail),
     )
     return key
 
