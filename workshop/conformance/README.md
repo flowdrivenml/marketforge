@@ -43,8 +43,8 @@ cargo test --locked -p marketforge-exchanges -p marketforge-heartbeat -p marketf
 
 Compiler diagnostics depend on the toolchain. Inspect the error and the
 positive control before approving any snapshot change. A missing test or
-broken toolchain supplies no passing evidence. No authentic exchange
-captures are included. These cases cannot establish native support.
+broken toolchain supplies no passing evidence. Use the [public fixture runner](../fixtures/README.md) separately for
+authentic captures. These cases cannot establish native support.
 
 ## Evidence
 
@@ -54,7 +54,8 @@ immutable external reference for large inputs. Keep confidential values
 out of evidence. Append a fresh result for each run. Prior results remain
 historical when any scope input changes. Distinguish failed assertions,
 unverified requirements, inapplicable cases and execution errors.
-Database errors propagate separately. No registration or promotion occurs.
+Database errors propagate separately. The [Registry](../registry/README.md) can associate existing evidence
+with an immutable binding. Recording alone grants no promotion.
 
 The [database integration test](test_evidence.py) uses the Forge testing
 guard and rolls back test rows and pending Workshop DDL. It requires the

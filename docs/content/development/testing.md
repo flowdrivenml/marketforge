@@ -189,3 +189,40 @@ separately and binds the measurement to its verified case.
 Optional testing-only evidence storage is described
 in `workshop/benchmarking/README.md`. Measurements apply only to the
 recorded workload, build, configuration and host.
+
+## Depth and fixture checks
+
+Run these checks offline. Depth tests compare supported behavior with
+Shared and independently calculated states. The Live case consumes a
+bounded image without a book storage implementation. Unknown liquidity
+outside the image cannot be treated as an empty price level.
+
+```bash
+cargo test --locked -p marketforge-sdk --test depth
+cargo test --locked -p marketforge-depth -p marketforge-fixtures
+cargo test --locked -p marketforge-live --features depth,numerical --test depth
+cargo run --locked -p marketforge-fixtures -- list
+```
+
+Only explicit acquisition commands contact exchanges. Follow the
+[fixture guide](https://github.com/flowdrivenml/marketforge/blob/main/workshop/fixtures/README.md)
+for public route selection, limits and offline replay. Keep the matrix
+and original application bytes outside Git. Check transport outcomes,
+subscription replies and observed records separately.
+
+## Workshop Registry
+
+Use the Forge environment from the repository root. The first check
+discovers typed declarations without PostgreSQL. The second requires
+the verified testing database with core migration 0027 installed.
+
+```bash
+python -m pytest -c forge/pyproject.toml workshop/registry -m 'not database'
+python -m pytest -c forge/pyproject.toml workshop/registry -m database
+```
+
+The [Registry guide](https://github.com/flowdrivenml/marketforge/blob/main/workshop/registry/README.md)
+explains immutable implementation revisions, configuration snapshots
+and evidence links. Eligibility requires complete, consistent evidence
+for the requested scope. The historical signed cents example verifies
+one requirement and cannot promote the full numerical contract.

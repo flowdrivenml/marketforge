@@ -25,4 +25,4 @@ verification and static composition. Running Live instances require no Registry 
 [Conformance](../conformance/README.md) and [Benchmarking](../benchmarking/README.md)
 produce evidence. [Builder](../builder/README.md) resolves compatible compositions.
 
-Registry implementation remains planned.
+The [development Registry](../../../workshop/registry/README.md) supports typed discovery, immutable revisions and scoped evidence assessment. Builder selection remains planned.

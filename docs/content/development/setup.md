@@ -149,12 +149,14 @@ The TLS builds use rustls with AWS-LC and need a native C toolchain.
 | `http` | `marketforge-http` | An HTTP/1.1 request and response with a local peer |
 | `exchanges` | `marketforge-exchanges` | Offline endpoint and feed selection |
 | `numerical` | `marketforge-numerical` | Exact decimal, fixed-point and tick decoding for independent fields |
+| `depth,numerical` | `marketforge-depth` | Borrowed L2 snapshot, instrument context and bounded coverage |
 
 ```bash
 cargo test --locked -p marketforge-live --features websocket --test websocket
 cargo test --locked -p marketforge-live --features http --test http
 cargo test --locked -p marketforge-live --features exchanges --test exchanges
 cargo test --locked -p marketforge-live --features numerical --test numerical
+cargo test --locked -p marketforge-live --features depth,numerical --test depth
 cargo test --locked -p marketforge-live --all-features --tests
 ```
 
