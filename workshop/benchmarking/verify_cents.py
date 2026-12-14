@@ -93,20 +93,26 @@ class CargoArtifact(BaseModel):
     executable: Path | None
 
 
-def cargo_build(lines: list[str], *, bench: bool) -> Build:
+def cargo_build(
+    lines: list[str],
+    *,
+    bench: bool,
+    target_name: str | None = None,
+    component_name: str = "marketforge_numerical",
+) -> Build:
     artifacts: list[CargoArtifact] = []
     for line in lines:
         if line.startswith("{"):
             message = json.loads(line)
             if message.get("reason") == "compiler-artifact":
                 artifacts.append(CargoArtifact.model_validate(message))
-    name = "fields" if bench else "cents"
+    name = target_name or ("fields" if bench else "cents")
     (target,) = (a for a in artifacts if a.target.name == name and a.executable)
-    (component,) = (a for a in artifacts if a.target.name == "marketforge_numerical")
+    (component,) = (a for a in artifacts if a.target.name == component_name)
     (library,) = (p for p in component.filenames if p.suffix == ".rlib")
     assert target.executable is not None
     return Build(
-        target="bench:fields:bench" if bench else "test:cents:release",
+        target=f"bench:{name}:bench" if bench else f"test:{name}:release",
         role="benchmark" if bench else "verification",
         common_settings_sha256=build_identity(bench=False),
         executable_sha256=digest(target.executable),
