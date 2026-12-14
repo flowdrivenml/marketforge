@@ -1,0 +1,16 @@
+[package]
+name = "marketforge-integrity"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-sdk.workspace = true
+marketforge-depth.workspace = true
+marketforge-depth-decoding.workspace = true
+marketforge-books.workspace = true
+crc32fast.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true

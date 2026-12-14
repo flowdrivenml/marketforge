@@ -5,24 +5,8 @@ use marketforge_numerical::Decimal;
 use serde::Deserialize;
 use std::{collections::BTreeMap, hint::black_box, io::BufRead, time::Instant};
 
-#[derive(Deserialize)]
-struct Request {
-    get: Option<String>,
-    template: Option<u16>,
-    depth: Option<u16>,
-    interval_ms: Option<u32>,
-    product: Option<String>,
-}
-#[derive(Deserialize)]
-struct Source {
-    variant: String,
-    exchange: String,
-    market: String,
-    name: String,
-    symbol: String,
-    request: Request,
-}
-
+mod common;
+use common::{Source, decoder};
 #[derive(Deserialize)]
 struct Expected {
     kind: String,
@@ -42,52 +26,6 @@ struct Case {
     received: i128,
     expected: Expected,
 }
-fn decoder<'a>(c: &Catalog, src: &'a Source) -> Decoder<'a> {
-    let market = match src.market.as_str() {
-        "Spot" => Market::Spot,
-        "Linear" => Market::Linear,
-        "Inverse" => Market::Inverse,
-        _ => panic!("unknown market"),
-    };
-    let venue = match src.exchange.as_str() {
-        "Binance" => Exchange::Binance,
-        "Bybit" => Exchange::Bybit,
-        "GateIo" => Exchange::GateIo,
-        "Bitget" => Exchange::Bitget,
-        "Okx" => Exchange::Okx,
-        _ => panic!("unknown venue"),
-    };
-    let req = &src.request;
-    if req.get.is_some() {
-        return Decoder::rest(c, venue, market, &src.name, &src.symbol).unwrap();
-    }
-    let encoding = match req.template {
-        Some(1001 | 1002) => Encoding::Sbe {
-            schema_id: 1,
-            version: 5,
-        },
-        Some(3..=5) => Encoding::Sbe {
-            schema_id: 1,
-            version: 1,
-        },
-        None => Encoding::Json,
-        _ => panic!("unexpected template"),
-    };
-    Decoder::websocket(
-        c,
-        venue,
-        market,
-        Selection {
-            depth: req.depth,
-            interval_ms: req.interval_ms,
-            product: req.product.as_deref(),
-            encoding,
-            ..Selection::new(&src.name, &src.symbol)
-        },
-    )
-    .unwrap()
-}
-
 fn main() {
     let catalog = Catalog::load().unwrap();
     let mut variants = BTreeMap::new();
