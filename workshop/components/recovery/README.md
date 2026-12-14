@@ -57,6 +57,10 @@ inspect `failed_transmission()` before starting the next operation.
   After eight such inputs with the operation still pending, recovery yields
   to the runtime so socket I/O and cancellation can progress. These bounds
   govern polling. A slow peer can still exhaust the buffer or deadline.
+- Replay, waiting for linkage and draining the ready tail also yield
+  after bounded work, including ignored generations. After yielding,
+  recovery polls the source again. Only a pending input poll after linkage
+  permits publication.
 - A single monotonic deadline covers all attempts, backoff, acquisition,
   waiting for a matching delta and replay. Each attempt starts with a fresh
   buffer. If an attempt fails with unread frames in its buffer, recovery

@@ -1094,3 +1094,85 @@ async fn continuously_ready_updates_allow_http_to_complete_before_replay() {
     assert_eq!(ledger.complete, 1);
     assert_levels(&s, 12, 500);
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stop {
+    Interrupt,
+    Cancel,
+    Expire,
+}
+
+async fn retired_flood(linked: bool, stop: Stop) {
+    use std::{cell::Cell, task::Poll};
+    let (listener, _) = peer().await;
+    let mut s = spot();
+    let mut l = limits();
+    if stop == Stop::Expire {
+        l.total = Duration::from_millis(250);
+    }
+    let mut c = client(&listener, l);
+    let (tx, rx) = mpsc::channel(2);
+    let mut ledger = Ledger {
+        after: Some(tx),
+        ..Default::default()
+    };
+    let polls = Cell::new(0);
+    let progressed = Cell::new(false);
+    let mut updates = stream::poll_fn(|_| {
+        if rx.is_empty() {
+            return Poll::Pending;
+        }
+        let n = polls.get();
+        polls.set(n + 1);
+        assert!(progressed.get() || n < 512, "unbounded ready burst");
+        Poll::Ready(Some(if linked && n == 0 {
+            input(FIRST)
+        } else if progressed.get() && stop == Stop::Interrupt {
+            Input::Interrupt(ID)
+        } else {
+            Input::Interrupt(StreamId {
+                generation: ID.generation - 1,
+                ..ID
+            })
+        }))
+    });
+    let image = ok(IMAGE);
+    let peer = async {
+        serve(&listener, &image).await;
+        while polls.get() == 0 {
+            tokio::task::yield_now().await
+        }
+        progressed.set(true);
+        if stop != Stop::Cancel {
+            std::future::pending::<()>().await
+        }
+    };
+    timeout(DEADLINE, async {
+        tokio::select! {
+            result = c.run(&mut s, ID, &mut updates, &mut ledger) => {
+                match (stop, result.unwrap_err().error) {
+                    (Stop::Interrupt, Error::Interrupted) | (Stop::Expire, Error::Expired) => (),
+                    (_, e) => panic!("unexpected recovery failure {e:?}"),
+                }
+            },
+            () = peer => assert!(stop == Stop::Cancel),
+        }
+    })
+    .await
+    .unwrap();
+    assert!(progressed.get());
+    unavailable(&s);
+}
+
+#[tokio::test]
+async fn retired_while_linking() {
+    for stop in [Stop::Interrupt, Stop::Cancel, Stop::Expire] {
+        retired_flood(false, stop).await
+    }
+}
+#[tokio::test]
+async fn retired_after_link() {
+    for stop in [Stop::Interrupt, Stop::Cancel, Stop::Expire] {
+        retired_flood(true, stop).await
+    }
+}

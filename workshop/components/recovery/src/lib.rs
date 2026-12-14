@@ -145,6 +145,16 @@ struct Buffer {
     limits: marketforge_integrity::Limits,
 }
 
+const BURST: usize = 8;
+
+async fn cooperate(ready: &mut usize) {
+    *ready += 1;
+    if *ready == BURST {
+        tokio::task::yield_now().await;
+        *ready = 0;
+    }
+}
+
 impl Buffer {
     fn check(&self) -> Result<(), Error> {
         if Instant::now() >= self.limits.deadline {
@@ -206,7 +216,6 @@ impl Buffer {
         // A ready interrupt wins the first poll. After each accepted or
         // ignored input, give the pinned operation a poll with our waker.
         // Bound synchronous work even for streams without cooperative I/O.
-        const BURST: usize = 8;
         let mut ready = 0;
         loop {
             self.check()?;
@@ -226,18 +235,19 @@ impl Buffer {
                 self.check()?;
                 return Ok(value);
             }
-            ready += 1;
-            if ready == BURST {
-                tokio::task::yield_now().await;
-                ready = 0;
-            }
+            cooperate(&mut ready).await;
         }
     }
 
-    async fn next(&self, input: &mut (impl Updates<Item = Input> + Unpin)) -> Result<Frame, Error> {
+    async fn next(
+        &self,
+        ready: &mut usize,
+        input: &mut (impl Updates<Item = Input> + Unpin),
+    ) -> Result<Frame, Error> {
         let clock = sleep_until(self.limits.deadline.into());
         tokio::pin!(clock);
         loop {
+            cooperate(ready).await;
             self.check()?;
             tokio::select! {
                 _ = &mut clock => return Err(Error::Expired),
@@ -457,18 +467,23 @@ where
         Ok::<_, Error>(bridge.advance(generation, Instant::now(), native, frame.received_ns)?)
     };
     let mut linked = false;
+    let mut ready = 0;
     while let Some(frame) = buffer.slots.pop_front() {
+        cooperate(&mut ready).await;
+        buffer.check()?;
         linked = advance(frame)?;
     }
     // Release slot backing before admitting a separately budgeted live frame.
     buffer.slots = VecDeque::new();
     while !linked {
-        linked = advance(buffer.next(input).await?)?;
+        linked = advance(buffer.next(&mut ready, input).await?)?;
     }
     // A link may arrive alongside further updates or an interruption,
     // including while parsing the response. Publish at the first Pending
     // boundary after the link. End of input is a loss of authority.
     loop {
+        // Yield outside the readiness probe. Only input Pending ends the drain.
+        cooperate(&mut ready).await;
         buffer.check()?;
         let Some(item) = input.next().now_or_never() else {
             break;
