@@ -1,6 +1,19 @@
 # Batch 03 implementation review
 
-## Reviewed revision
+## Latest independent review
+
+**ACCEPTABLE** for `f377f29659f2f66a23f716dcb663ac30f37a3c50` against previous implementation `6c436d34012327fcd4c88969bc5ea5edbf1d57a4`. Reviewers inspected the incremental changes and affected contracts. The original review follows.
+
+The protocol reviewer checked all nine XML layouts, Bitget request and reply scope, row identities, precision and the pending transport operations. All 27 targeted cases passed independently. The final change hoisted argument extraction ahead of candidate scanning on both control and data paths. The reviewer accepted it after 16 additional passing cases. Native behavior remains unverified.
+
+The evidence reviewer checked 12 artifact hashes and reproduced two issues. Both were corrected in `b0ae021e` and independently accepted on recheck.
+
+- **REV-E1, resolved.** Human database status could print success alongside a missing Workshop schema. Success now requires initialization, complete schemas and current migrations. CLI tests cover each missing namespace and the healthy case.
+- **REV-E2, resolved.** A measurement could be reused with a different successful case with compatible builds. The canonical scope digest now binds verification identity, configuration and revision. Negative cases include valid alternate database keys. Old rows remain readable and ineligible for comparisons.
+
+The coordinator verified persistence and reran combined checks. Existing workflow fixture type diagnostics are unchanged. Registry backup coverage was outside the requested status checks. Local benchmark files must be retained separately. No outstanding required corrections.
+
+## Original reviewed revision
 
 Baseline `6360c63e15cf507628a9a6c0cbe2128edf1c409b`. Integrated implementation `6c436d34012327fcd4c88969bc5ea5edbf1d57a4`. Two independent reviewers covered the protocol and development-tooling changes. The coordinator consolidated the findings and performed final verification.
 
