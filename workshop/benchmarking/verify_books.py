@@ -6,14 +6,17 @@ import json
 import math
 import os
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from statistics import fmean
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from workshop.benchmarking.evidence import Artifacts, Measurement
 from workshop.benchmarking.verify_cents import (
+    Estimate,
     Estimates,
     Samples,
     build_identity,
@@ -156,7 +159,9 @@ def validate_repeat(left: Result, right: Result, commit: str) -> None:
         raise ValueError("Non-equivalent book workloads")
 
 
-def run(directory: Path, *, bench: bool) -> tuple[Build, list[str]]:
+def run(
+    directory: Path, *, bench: bool, comparison: bool = False, build_only: bool = False
+) -> tuple[Build, list[str]]:
     target = "books" if bench else "book_traces"
     command = [
         "cargo",
@@ -172,17 +177,27 @@ def run(directory: Path, *, bench: bool) -> tuple[Build, list[str]]:
         command.extend(
             ["--release", "--test", target, "--", "--exact", "verified_traces", "--nocapture"]
         )
+    if build_only:
+        command.insert(2, "--no-run")
+    env = {**os.environ, "CRITERION_HOME": str(directory)}
+    env.pop("MARKETFORGE_D11", None)
+    if comparison:
+        env["MARKETFORGE_D11"] = "1"
     result = subprocess.run(
         command,
         text=True,
         stdout=subprocess.PIPE,
         timeout=600,
         check=True,
-        env={**os.environ, "CRITERION_HOME": str(directory)},
+        env=env,
     )
     lines = result.stdout.splitlines()
     build = cargo_build(lines, bench=bench, target_name=target, component_name="marketforge_books")
-    if not bench and not any("test result: ok. 1 passed;" in line for line in lines):
+    if (
+        not build_only
+        and not bench
+        and not any("test result: ok. 1 passed;" in line for line in lines)
+    ):
         raise ValueError("Missing successful trace test")
     return build, lines
 
@@ -204,23 +219,36 @@ def hash_sources(*paths: Path) -> str:
     return hashlib.sha256(canonical([digest(path) for path in paths]).encode()).hexdigest()
 
 
-def read_case(
-    directory: Path, run_id: UUID, scope: Scope, build: Build, probe: Memory, timing: Latency
-) -> Result:
-    path = directory / "books" / probe.id / "new"
+def criterion(path: Path, probe: Memory) -> Estimate:
     data = json.loads((path / "benchmark.json").read_bytes())
-    if data["full_id"] != f"books/{probe.id}" or data["throughput"] != {
-        "Elements": probe.case.operations
-    }:
+    if (
+        data["full_id"] != f"books/{probe.id}"
+        or data["group_id"] != "books"
+        or data["function_id"] != probe.id
+        or data["directory_name"] != data["full_id"]
+        or canonical(data["throughput"]) != canonical({"Elements": probe.case.operations})
+    ):
         raise ValueError("Unexpected Criterion trace")
     samples = Samples.model_validate_json((path / "sample.json").read_bytes())
     if (
         len(samples.times) != 10
         or len(samples.times) != len(samples.iters)
         or any(t <= 0 for t in samples.times + samples.iters)
+        or any(not n.is_integer() for n in samples.iters)
     ):
         raise ValueError("Invalid book samples")
     mean = Estimates.model_validate_json((path / "estimates.json").read_bytes()).mean
+    observed = fmean(t / n for t, n in zip(samples.times, samples.iters, strict=True))
+    if not math.isclose(mean.point_estimate, observed, rel_tol=1e-12):
+        raise ValueError("Criterion mean does not match raw times")
+    return mean
+
+
+def read_case(
+    directory: Path, run_id: UUID, scope: Scope, build: Build, probe: Memory, timing: Latency
+) -> Result:
+    path = directory / "books" / probe.id / "new"
+    mean = criterion(path, probe)
     interval = mean.confidence_interval
     evidence = path / "verification.json"
     with evidence.open("x") as stream:
@@ -239,7 +267,7 @@ def read_case(
         backend="Criterion 0.8.2 and HdrHistogram 7.6.0",
         boundary=f"books/{probe.id}, two phases, full validation and commit",
         warmup_ms=25,
-        samples=len(samples.times),
+        samples=10,
         unit="ns/cycle",
         mean=mean.point_estimate,
         lower=interval.lower_bound,
@@ -256,27 +284,29 @@ def read_case(
     )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--artifacts", type=Path, default=Path.home() / ".local/share/marketforge/benchmarks"
-    )
-    options = parser.parse_args()
+def host_identity(comparison: bool) -> str:
+    host = environment()
+    if comparison:
+        host += f" affinity={sorted(os.sched_getaffinity(0))}"
+    return host
+
+
+def capture(root: Path, *, comparison: bool = False) -> Path:
     commit = revision()
     run_id = uuid4()
-    directory = (Path(options.artifacts) / str(run_id)).resolve()
+    directory = (root / str(run_id)).resolve()
     directory.mkdir(parents=True, exist_ok=False)
     started = datetime.now(UTC)
-    verified, lines = run(directory, bench=False)
+    verified, lines = run(directory, bench=False, comparison=comparison)
     memory = records(lines, "book_memory=", Memory)
     if revision() != commit:
         raise RuntimeError("Revision changed after verification")
-    measured, lines = run(directory, bench=True)
+    measured, lines = run(directory, bench=True, comparison=comparison)
     latency = records(lines, "book_latency=", Latency)
     if latency.keys() != memory.keys() or revision() != commit:
         raise ValueError("Verification and measurement inventories differ")
     results: list[Result] = []
-    host, toolchain = environment(), output("rustc", "-Vv")
+    host, toolchain = host_identity(comparison), output("rustc", "-Vv")
     for identity, probe in memory.items():
         configuration: dict[str, JsonValue] = probe.case.model_dump(mode="json")
         scope = Scope(
@@ -310,7 +340,20 @@ def main() -> None:
             indent=2,
             sort_keys=True,
         )
-    print(f"{len(results)} verified trace measurements at {manifest}")
+    print(
+        f"{len(results)} verified trace measurements at {manifest}",
+        file=sys.stderr if comparison else sys.stdout,
+    )
+    return manifest
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--artifacts", type=Path, default=Path.home() / ".local/share/marketforge/benchmarks"
+    )
+    options = parser.parse_args()
+    capture(options.artifacts)
 
 
 if __name__ == "__main__":

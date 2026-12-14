@@ -1,7 +1,7 @@
 //! Shared synthetic D01 traces for the correctness and measurement binaries.
 //! A cycle restores the initial financial state with real, measured operations.
 use marketforge_books::{BTreeBook, DenseBook, SortedVecBook};
-use marketforge_conformance::books::{UNITS, preflight};
+use marketforge_conformance::books::{UNITS, preflight, rejection};
 use marketforge_depth::{Batch, Context, Coverage, Flat, Header, Level, Sequence};
 use marketforge_sdk::depth::{
     Absolute, Apply, Best, Exact, Liquidity, Ordered, PriceRange, Relative, Side, Snapshot, Top,
@@ -250,14 +250,17 @@ pub fn suite(runner: &mut impl Runner) {
     // D06 covers i64 quantities. Do not infer this conformance for i32 probes.
     macro_rules! verify {
         (i32, $make:ident, $emit:tt) => {};
-        (i64, $make:ident, false) => {
-            preflight(&mut $make())
-        };
+        (i64, $make:ident, false) => {{
+            let mut book = $make();
+            preflight(&mut book);
+            rejection(&mut book, |b| b.header().copied());
+        }};
         (i64, $make:ident, true) => {{
             use marketforge_books::Change;
             use marketforge_conformance::books::{entry, message};
             let mut book = $make();
             preflight(&mut book);
+            rejection(&mut book, |b| b.header().copied());
             let one = [(Side::Bid, 100, 1)];
             let two = [(Side::Bid, 100, 2)];
             book.apply(&message(marketforge_sdk::depth::Snapshot, &one))
@@ -281,7 +284,7 @@ pub fn suite(runner: &mut impl Runner) {
         }};
     }
     macro_rules! policies {
-        ($q:ident, $emit:tt, $depth:literal, $stride:literal, $batch:literal, $kinds:expr) => {{
+        ($q:ident, $emit:tt, $depth:expr, $stride:expr, $batch:expr, $kinds:expr) => {{
             let depth = $depth;
             let stride = $stride;
             let span = 2 * depth as i64 * stride;
@@ -361,6 +364,31 @@ pub fn suite(runner: &mut impl Runner) {
         4,
         [Snapshot, Absolute, Relative, Lookup, Traversal, Mixed]
     );
-    policies!(i32, false, 64, 3, 4, [Absolute, Mixed]);
+    if std::env::var_os("MARKETFORGE_D11").is_some() {
+        // Constant density, with interior depth samples between the endpoints.
+        for depth in [8, 16, 24, 32, 48, 96, 128] {
+            policies!(
+                i64,
+                false,
+                depth,
+                3,
+                1,
+                [Absolute, Lookup, Traversal, Mixed]
+            );
+        }
+        // Hold depth fixed and vary batch width, then tick spacing.
+        for rows in [1, 2, 8, 16, 32, 64] {
+            policies!(i64, false, 64, 3, rows, [Absolute]);
+        }
+        policies!(i64, false, 64, 1, 1, [Lookup, Traversal]);
+        for stride in [2, 4, 6, 12] {
+            policies!(i64, false, 64, stride, 1, [Traversal, Mixed]);
+        }
+        // Constant span of 384 ticks at depths 16, 32 and 64.
+        policies!(i64, false, 16, 12, 1, [Traversal, Mixed]);
+        policies!(i64, false, 32, 6, 1, [Traversal, Mixed]);
+    } else {
+        policies!(i32, false, 64, 3, 4, [Absolute, Mixed]);
+    }
     policies!(i64, true, 64, 3, 4, [Snapshot, Absolute]);
 }

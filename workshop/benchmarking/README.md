@@ -164,3 +164,65 @@ source and lock hashes, both builds, work per cycle, memory and latency
 to the recorded revision. Recheck each measurement's artifact digests
 after transfer. Only equivalent verified repeats pass `validate_repeat`.
 This bounded sample provides no ranking or Registry promotion.
+
+## Comparing book policies
+
+The [D11 runner](evaluate_books.py) uses the D07 drivers and the same timing
+boundaries. On the original Linux host, audit the [Batch 05 evidence](../../.agents/tasks/05-decoding-and-order-books/RESULT.md#local-measurement-evidence)
+separately. The pinned manifest identifies both original executables and
+the component archives. The audit checks the historical source, lockfile,
+declaration mapping, host, compiler, all 75 configurations and all 375
+referenced JSON files. It recomputes means from raw durations divided by
+iteration counts, checks throughput and allocation accounting, and matches
+intervals and HDR summaries to their files. Individual HDR timings and
+Criterion bootstrap resamples are unavailable. The historical data never
+enters a new comparison. All ten i32 probes lack matching D06 verification.
+
+Use a clean checkout and the Forge environment. Choose an available CPU
+and keep the same affinity and build environment for replay. Complete
+compilation and stop other build, test and acquisition workloads before
+the three serial trials. Select an external report path.
+
+```sh
+python -m workshop.benchmarking.evaluate_books --audit
+MARKETFORGE_D11=1 cargo test --locked --release -p marketforge-benchmarking --test book_traces
+cargo bench --locked -p marketforge-benchmarking --bench books --no-run
+cpu=$(python -c 'import os; print(min(os.sched_getaffinity(0)))')
+report=$(mktemp "$HOME/d11-XXXXXXXX.md")
+taskset -c "$cpu" python -m workshop.benchmarking.evaluate_books --run > "$report"
+sha256sum "$report"
+```
+
+Record the report hash separately. Each report lists three UUID:SHA256
+pins for manifests under the default external root or `--artifacts DIR`.
+On the tested revision, replace `--run` with `--replay PIN1 PIN2 PIN3` and
+write to a fresh path. Replay checks Cargo output identities with
+`--no-run`, rejects duplicate raw samples and requires the complete
+inventory. It repeats no timings. File digests depend on trusted pins.
+
+There are 61 profiles × five policies. All use exact i64 ticks, base
+amounts at scale zero, unit ticks, no level metadata and D06's test
+instrument. Every concrete configuration passes D06 preflight and atomic
+rejection checks including overflow and context mismatches. Change-enabled
+profiles verify effective snapshot and absolute edits. Each driver also
+checks all levels and reads against independent expected states.
+
+Within each profile the admissible domain is full financial coverage,
+positive in-grid prices, and a final depth at most d per side. All prices
+lie in a span of 2 × d × stride ticks starting at max(1, 101 − d × stride).
+The tree is dynamic, dense arrays provide the entire span **per side**,
+and vectors hold d occupied levels each. Mixed edits temporarily name
+d + 1 prices on one side while the validated final depth remains d.
+No comparison implies interchangeability outside this domain. Each pair
+retains separate verification digests and physical capacities. Only the
+implementation, traversal or lookup policy and that capacity may differ.
+The original repeat check still requires identical policies.
+
+The depth sweep samples 8 through 128 levels per side at stride 3, with
+interior points at 16, 24, 32, 48, 64 and 96. Other slices vary stride at
+depth 64, hold span at 384 ticks or vary absolute batch width from one
+edit to all 64 bid levels. Compare pure reads, writes and mixed cycles
+separately. Differences between classes also reflect operation type.
+The report brackets reversals between separated observations. Overlap
+and unsampled intermediate points limit resolution. These synthetic
+trials support neither automated policy selection nor Registry promotion.
