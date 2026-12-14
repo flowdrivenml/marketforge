@@ -1,0 +1,12 @@
+[package]
+name = "marketforge-ordering"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-merge-core.workspace = true
+marketforge-sdk.workspace = true
+
+[dev-dependencies]
+marketforge-measurement.workspace = true
