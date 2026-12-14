@@ -85,6 +85,7 @@ impl<'d> LiquidationGate<'d> {
                     || instrument.exchange != self.route.exchange
                     || instrument.symbol != row.symbol
                     || instrument.market == Market::Spot
+                    || !instrument.valid_contract()
                     || (self.route.exchange != Exchange::Okx
                         && instrument.market != self.route.market)
                     || row.reporting != Some(self.reporting)

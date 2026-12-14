@@ -38,6 +38,21 @@ pub struct Instrument<'a> {
     pub revision: u64,
     pub contract: Option<Contract>,
 }
+
+impl Instrument<'_> {
+    /// Validate optional terms against the resolved instrument, including
+    /// on subscriptions spanning both linear and inverse instruments.
+    pub fn valid_contract(&self) -> bool {
+        self.contract.is_none_or(|c| {
+            c.amount > Decimal::ZERO
+                && matches!(
+                    (self.market, c.unit),
+                    (Market::Linear, Denomination::Base) | (Market::Inverse, Denomination::Quote)
+                )
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReferenceKind {
     Mark,
@@ -169,16 +184,8 @@ impl<'a> Row<'a> {
         if instrument.exchange != self.route.exchange
             || instrument.symbol != self.symbol
             || instrument.market != self.route.market
-            || instrument.contract.is_some_and(|c| {
-                c.amount <= Decimal::ZERO
-                    || !matches!(
-                        (instrument.market, c.unit),
-                        (Market::Linear, Denomination::Base)
-                            | (Market::Inverse, Denomination::Quote)
-                    )
-            })
-            || (instrument.market == Market::Spot
-                && (instrument.contract.is_some() || target == Denomination::Contracts))
+            || !instrument.valid_contract()
+            || (instrument.market == Market::Spot && target == Denomination::Contracts)
         {
             return Err(Error::Conversion);
         }

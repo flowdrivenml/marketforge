@@ -87,3 +87,85 @@ fn wildcard_resolves_each_actual_instrument_and_keeps_equal_samples() {
         .is_err()
     );
 }
+
+#[test]
+fn product_wide_orders_validate_terms_in_each_resolved_market() {
+    use marketforge_numerical::Decimal;
+    use marketforge_observations::{
+        Contract as Terms,
+        Denomination::{Base, Quote},
+    };
+    let route = Route {
+        exchange: Exchange::Okx,
+        market: Market::Linear,
+        name: "liquidation-orders",
+        symbol: "SWAP",
+        rest: false,
+        sbe: false,
+    };
+    let frame = route.decode(br#"{"arg":{"channel":"liquidation-orders","instType":"SWAP"},"data":[
+        {"instId":"BTC-USDT-SWAP","instType":"SWAP","details":[{"side":"buy","posSide":"short","ts":"2","bkPx":"20000","sz":"11"}]},
+        {"instId":"BTC-USD-SWAP","instType":"SWAP","details":[{"side":"sell","posSide":"long","ts":"3","bkPx":"21000","sz":"14"}]}]}"#).unwrap();
+    let gate = LiquidationGate::new(route, 0, 2).unwrap();
+    let d = DecimalDecoder::new(Domain::NonNegative);
+    let linear = Instrument {
+        exchange: Exchange::Okx,
+        market: Market::Linear,
+        symbol: "BTC-USDT-SWAP",
+        revision: 5,
+        contract: Some(Terms {
+            amount: Decimal::new(1, 2),
+            unit: Base,
+        }),
+    };
+    let inverse = Instrument {
+        market: Market::Inverse,
+        symbol: "BTC-USD-SWAP",
+        contract: Some(Terms {
+            amount: 100.into(),
+            unit: Quote,
+        }),
+        ..linear
+    };
+    let admit = |first, second| {
+        gate.admit(0, &frame, Field::LiquidationMark, &d, &d, |s| {
+            Some(if s == linear.symbol { first } else { second })
+        })
+    };
+    let rows = admit(linear, inverse).unwrap();
+    assert_eq!(
+        rows.iter().map(|r| r.instrument).collect::<Vec<_>>(),
+        [linear, inverse]
+    );
+    for amount in [Decimal::ZERO, -Decimal::ONE] {
+        let invalid = Instrument {
+            contract: Some(Terms {
+                amount,
+                unit: Quote,
+            }),
+            ..inverse
+        };
+        assert!(matches!(admit(linear, invalid), Err(Error::Domain)));
+    }
+    assert!(matches!(
+        admit(
+            Instrument {
+                contract: inverse.contract,
+                ..linear
+            },
+            inverse
+        ),
+        Err(Error::Domain)
+    ));
+    assert!(matches!(
+        admit(
+            linear,
+            Instrument {
+                contract: linear.contract,
+                ..inverse
+            }
+        ),
+        Err(Error::Domain)
+    ));
+    assert_eq!(admit(linear, inverse).unwrap().len(), 2);
+}
