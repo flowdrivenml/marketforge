@@ -5,7 +5,65 @@ use super::*;
 mod socket;
 use marketforge_sdk::numerical::DecodeNumber;
 use serde::Deserialize;
+use serde::de::{MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer};
 use serde_json::{from_slice, value::RawValue};
+
+// Serde's derived struct decoder also accepts positional arrays. Native
+// envelopes, argument objects and each record require named JSON fields.
+struct Record<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Record<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Named<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
+            type Value = Record<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Record)
+            }
+        }
+        d.deserialize_map(Named(std::marker::PhantomData))
+    }
+}
+
+#[cfg(feature = "normalize")]
+fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<T>>, D::Error> {
+    named_rows(d).map(Some)
+}
+
+fn named_rows<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<T>, D::Error> {
+    struct Rows<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Rows<T> {
+        type Value = Vec<T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an array of trade objects")
+        }
+        fn visit_seq<S: SeqAccess<'de>>(self, seq: S) -> std::result::Result<Vec<T>, S::Error> {
+            read_rows(seq)
+        }
+    }
+    d.deserialize_seq(Rows(std::marker::PhantomData))
+}
+
+fn read_rows<'de, T: Deserialize<'de>, S: SeqAccess<'de>>(
+    mut seq: S,
+) -> std::result::Result<Vec<T>, S::Error> {
+    let mut rows = vec![];
+    while let Some(Record(row)) = seq.next_element()? {
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
 #[cfg(feature = "normalize")]
 pub(crate) use socket::inspect;
 
@@ -244,7 +302,7 @@ struct Bitget<'a> {
     ts: u64,
     #[serde(borrow)]
     arg: BitgetArg<'a>,
-    #[serde(borrow)]
+    #[serde(borrow, deserialize_with = "named_rows")]
     data: Vec<BitgetRow<'a>>,
     #[serde(
         default,
@@ -645,13 +703,13 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
             }
         }
         BitgetRecent | BitgetHistorical => {
-            let f: Page<BitgetFill> = from_slice(bytes)?;
+            let f: Page<Record<BitgetFill>> = from_slice(bytes)?;
             if f.code != Some("00000") {
                 return Err(Error::Response);
             }
             request_ms = f.request_time;
             require(f.arg.is_none())?;
-            for r in f.data.ok_or(Error::Response)? {
+            for Record(r) in f.data.ok_or(Error::Response)? {
                 let id = match (feed, r.exec_id, r.trade_id) {
                     (BitgetRecent, Some(i), None) if r.symbol.is_none_or(|s| s == symbol) => i,
                     (BitgetHistorical, None, Some(i)) if r.symbol == Some(symbol) => i,
@@ -769,7 +827,11 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
                     create_time_ms: timestamp(r.create_time_ms)?,
                 };
                 let id = if r.id.get().starts_with('"') {
-                    text_id(scalar(r.id))?
+                    // RawValue retains escapes. Borrow only a literal string so
+                    // two spellings cannot enter identity history separately.
+                    let id = scalar(r.id);
+                    require(!id.contains('\\'))?;
+                    text_id(id)?
                 } else {
                     Id::Number(integer(r.id.get())?)
                 };

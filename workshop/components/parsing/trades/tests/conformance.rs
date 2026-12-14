@@ -358,3 +358,53 @@ fn optional_row_identity_must_agree_with_the_request() {
         ));
     }
 }
+
+#[test]
+fn bitget_named_trade_fields_only() {
+    let d = DecimalDecoder::new(Domain::NonNegative);
+    let wire=br#"{"action":"update","arg":{"instType":"spot","topic":"publicTrade","symbol":"BTCUSDT"},"data":[[null,null,null,"1","10","1","11","buy"]],"ts":13}"#;
+    assert!(
+        json(
+            Route {
+                feed: Feed::BitgetTrade,
+                ..COINS
+            },
+            wire,
+            &d,
+            &d
+        )
+        .is_err()
+    );
+}
+#[test]
+fn gate_escaped_identifiers_cannot_alias_opaque_ids() {
+    let d = DecimalDecoder::new(Domain::Signed);
+    let route = Route {
+        feed: Feed::GateRecent,
+        market: Market::Linear,
+        symbol: "BTC_USDT",
+    };
+    let wire = r#"[{"contract":"BTC_USDT","id":"X01","price":"1","size":"2","create_time":0,"create_time_ms":"1"}]"#;
+    assert_eq!(
+        json(route, wire.as_bytes(), &d, &d).unwrap().trades[0].id,
+        Id::Text("X01")
+    );
+    assert!(json(route, wire.replace("X01", r"X0\u0031").as_bytes(), &d, &d).is_err());
+}
+#[test]
+fn bitget_rest_requires_named_rows() {
+    let d = DecimalDecoder::new(Domain::NonNegative);
+    for (feed, wire) in [
+        (
+            Feed::BitgetRecent,
+            br#"{"code":"00000","data":[[null,null,"7",null,null,"2","1","buy","11"]]}"#.as_slice(),
+        ),
+        (
+            Feed::BitgetHistorical,
+            br#"{"code":"00000","data":[[null,null,null,"7","BTCUSDT","2","1","buy","11"]]}"#
+                .as_slice(),
+        ),
+    ] {
+        assert!(json(Route { feed, ..COINS }, wire, &d, &d).is_err());
+    }
+}

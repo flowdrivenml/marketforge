@@ -7,29 +7,6 @@ use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, Error>;
 
-// Serde's derived struct decoder also accepts positional arrays. Native
-// envelopes, argument objects and each record require named JSON fields.
-struct Record<T>(T);
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Record<T> {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        struct Named<T>(std::marker::PhantomData<T>);
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
-            type Value = Record<T>;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a JSON object")
-            }
-            fn visit_map<M: MapAccess<'de>>(
-                self,
-                map: M,
-            ) -> std::result::Result<Self::Value, M::Error> {
-                T::deserialize(MapAccessDeserializer::new(map)).map(Record)
-            }
-        }
-        d.deserialize_map(Named(std::marker::PhantomData))
-    }
-}
-
 fn envelope<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T> {
     Ok(from_slice::<Record<T>>(bytes)?.0)
 }
@@ -38,32 +15,6 @@ fn argument<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<Argument<'de>>, D::Error> {
     Record::deserialize(d).map(|arg| Some(arg.0))
-}
-
-fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<Option<Vec<T>>, D::Error> {
-    struct Rows<T>(std::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for Rows<T> {
-        type Value = Vec<T>;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("an array of trade objects")
-        }
-        fn visit_seq<S: SeqAccess<'de>>(self, seq: S) -> std::result::Result<Vec<T>, S::Error> {
-            read_rows(seq)
-        }
-    }
-    d.deserialize_seq(Rows(std::marker::PhantomData)).map(Some)
-}
-
-fn read_rows<'de, T: Deserialize<'de>, S: SeqAccess<'de>>(
-    mut seq: S,
-) -> std::result::Result<Vec<T>, S::Error> {
-    let mut rows = vec![];
-    while let Some(Record(row)) = seq.next_element()? {
-        rows.push(row);
-    }
-    Ok(rows)
 }
 
 /// Preserve a present null (notably Binance success) and reject duplicate

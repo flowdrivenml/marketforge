@@ -226,3 +226,80 @@ fn gate_market_growth_and_range_are_only_local_evidence() {
         })
     ));
 }
+
+#[test]
+fn gate_futures_literal_identity_matches_sbe_without_aliases() {
+    let market = Market::Linear;
+    let symbol = "BTC_USDT";
+    let route = Route {
+        feed: Feed::GateTrades,
+        market,
+        symbol,
+    };
+    let instrument = Instrument {
+        exchange: Exchange::GateIo,
+        market,
+        symbol,
+        revision: 7,
+        native: Denomination::Contracts,
+        contract: None,
+    };
+    let cfg = Settings::new(
+        route,
+        instrument,
+        DecimalDecoder::new(Domain::NonNegative),
+        Native(DecimalDecoder::new(Domain::Signed)),
+    )
+    .unwrap()
+    .detailed();
+    let mut gate = TradeGate::new(
+        route,
+        instrument,
+        1,
+        1,
+        ContentAwareWindow::<TradeContent>::new(4, 64, Eviction::Fifo).unwrap(),
+        Unordered,
+        RejectInvalid,
+    )
+    .unwrap();
+    let wire = r#"{"channel":"futures.trades","event":"update","time_ms":501,"result":[{"id":"3","create_time":0,"create_time_ms":"500","contract":"BTC_USDT","size":"-9","price":"20"}]}"#;
+    let batch = cfg.json(wire.as_bytes(), None).unwrap();
+    assert_eq!(gate.admit(1, &batch).unwrap()[0].action, Action::Accept);
+    assert!(
+        cfg.json(wire.replace("\"3\"", r#""\u0033""#).as_bytes(), None)
+            .is_err()
+    );
+    let plan =
+        marketforge_trades::gate(&marketforge_trades::Catalog::load().unwrap(), symbol).unwrap();
+    let mut b = vec![11, 0, 2, 0, 1, 0, 1, 0];
+    b.extend(501000i64.to_le_bytes());
+    b.extend([2, 0, 255, 32, 0, 1, 0]);
+    b.extend(500000i64.to_le_bytes());
+    b.extend(3u64.to_le_bytes());
+    b.extend((-90i64).to_le_bytes());
+    b.extend(20i64.to_le_bytes());
+    b.extend(b"\x0efutures.trades\x08BTC_USDT");
+    assert_eq!(
+        gate.admit(1, &cfg.binary(&plan, &b, None).unwrap())
+            .unwrap()[0]
+            .action,
+        Action::Suppress
+    );
+    for id in ["03", "X03"] {
+        let other = wire.replace("\"3\"", &format!("\"{id}\""));
+        assert_eq!(
+            gate.admit(1, &cfg.json(other.as_bytes(), None).unwrap())
+                .unwrap()[0]
+                .action,
+            Action::Accept
+        );
+    }
+}
+
+#[test]
+fn bitget_positional_row_never_reaches_history() {
+    let cfg = config(Feed::BitgetTrade, Exchange::Bitget, "BTCUSDT").detailed();
+    let wire=br#"{"action":"update","arg":{"instType":"spot","topic":"publicTrade","symbol":"BTCUSDT"},"data":[[null,null,null,"1","10","1","11","buy"]],"ts":13}"#;
+    assert!(cfg.native_json(wire, None).is_err());
+    assert!(cfg.json(wire, None).is_err());
+}

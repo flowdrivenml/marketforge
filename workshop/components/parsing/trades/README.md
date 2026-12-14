@@ -34,6 +34,10 @@ nor exchange-wide support.
 | [OKX](https://www.okx.com/docs-v5/en/#websocket-api-public-channel-trades-channel) | Grouped trades retain count, source and last ID. Keep trades-all and REST pages distinct. |
 | [Gate](https://www.gate.com/docs/developers/apiv4/ws/en/) | Spot ranges, market IDs and signed futures sizes. Preserve both native time tokens. Captured futures REST create_time_ms repeats fractional seconds from create_time. |
 
+Bitget JSON trades and fills require named fields in each object.
+Gate string IDs must be literal JSON strings without escapes.
+Opaque IDs retain their spelling, including leading zeroes.
+
 For Bitget 1/v5 template 1003 and [Gate USDT 1/v1 template 2](https://raw.githubusercontent.com/gate/gatews/master/sbe/schemas/prod/gate_fex_ws_latest.xml),
 [B04](../../connectivity/subscription/README.md#classification) checks
 framing and produces borrowed record slices, root timestamps and signed
