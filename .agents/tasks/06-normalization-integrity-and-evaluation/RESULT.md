@@ -1,10 +1,22 @@
 # Batch 06 execution result
 
-**Implemented and verified within the bounds below.** Independent [review](REVIEW.md) closed eight findings. Native coverage is partial.
+**Implemented and verified within the bounds below.** Independent [review](REVIEW.md) accepted the original batch and the Bybit correction. Native coverage is partial.
 
 - Original baseline `18a7d62e30161f7439b60d63e0e9c1cde5e7fac1`.
-- Implementation, tested, measured and locally integrated revision `439ab472e0dbdb443c4fef927790895e8d2b8cd5`. Four concurrent worktrees integrated on `batch06/stage` and fast-forwarded to local `main`. Separate report commit. No push or publication.
-- Local `CHANGES.diff` covers 61 files, 7,499 insertions and 227 deletions. SHA-256 `ebb57ad1e73a4736561987a0e3c5df63cd4bbfa27d51abda9de6f252d7913cbd`. Applying it to the baseline index reproduced the implementation tree. Reverse check passed. Reports and external data are excluded.
+- Original tested, measured and locally integrated revision `439ab472e0dbdb443c4fef927790895e8d2b8cd5`. Four concurrent worktrees integrated on `batch06/stage` and fast-forwarded to local `main`. Separate report commit. No push or publication.
+- Revised implementation tested on local main at `56cc6aaf4e6587d58cd617cc5b3996ea038ce4f1`. No push.
+- Local cumulative `CHANGES.diff` SHA-256 `01890af33135b27baa4b2b44294398aa76c27e55e2ad2b0a17c907860d3f7a7c`. Incremental `REVISION.diff` from `439ab472` SHA-256 `bf6cf1e8ff7e3453910967b5921a395248d30943780fc7b2178f845ae030100c`. Both reproduced the revised implementation tree from their respective baselines and passed reverse checks. Generated reports and external data are excluded.
+
+## Latest revision
+
+D08 and D12 now reject obsolete Bybit restarts. The [D08 rules](../../../workshop/components/integrity/README.md#bybit-replacement-admission) share image ordering between Observer and Stream while preserving separate full-depth invalidation. The [D12 state](../../../workshop/components/parsing/observations/README.md#composition) checks selected values independently. Custom state decoders need comparable outputs (`PartialEq`). A rising cross-sequence permits a restart with lower update ID. Independent nonregression checks on engine and service clocks are local freshness safeguards. D08 retains generation fencing. D12 callers still bind a new State per generation.
+
+All revision checks exited 0. No selected failures or skips.
+
+- `cargo test --locked` for integrity, observations and depth decoding passed 21, 16 and 10 tests respectively. Isolated Live integrity and observations passed one and two cases. `cargo test --locked -p marketforge-live --all-features --tests` passed 17 including those consumers.
+- Rustfmt, strict Clippy for all targets of those four packages, strict rustdoc for the two changed packages, dependency isolation, local links and Git whitespace checks passed.
+- Regenerated both pinned oracles and ran release examples `verify_integrity` and `verify_observations`. The original frame, field and decision counts below were unchanged. The 185 recorded Bybit depth messages include the 30 level-one observations. None had `u=1`. Restart evidence is scripted.
+- D11 remains specific to `439ab472`. The report and three manifest SHA-256 pins matched. Book implementations, benchmark sources and Cargo.lock are unchanged. No comparative measurements were repeated or attributed to the revision.
 
 ## Acceptance and evidence
 
@@ -27,7 +39,7 @@ All five original runs, the Batch 05 supplement and three new public runs replay
 - D12 verified payloads on 60 JSON streams, five SBE streams and 18 GETs. Twenty-three attempted variants lack financial evidence. Subscription acceptance alone provides none. Bitget linear uses USDT. The OKX SWAP subscription spans instruments, so cross-unit liquidation conversion is disabled.
 - Bitget inverse trade history returned 40034. The captured Gate inverse multiplier was zero. Native contract quantities were verified there, cross-unit conversions were unavailable.
 
-## Verification
+## Original verification at `439ab472`
 
 All final commands exited 0 on the integrated worktree and again on local main at the same implementation revision. The isolated measurement campaign ran once on the integrated worktree. Focused repeats overlap the combined counts. No selected tests failed or were ignored.
 
@@ -43,6 +55,8 @@ All final commands exited 0 on the integrated worktree and again on local main a
 | `zensical build --strict` and `python docs/check_links.py` | Passed across 158 pages. Setup and testing guidance updated. The referenced documentation, style, structure and publishing standards are absent under `.agents/standards/`. No replacement policy introduced |
 
 ## D11 local measurement evidence
+
+Original benchmark revision `439ab472e0dbdb443c4fef927790895e8d2b8cd5`.
 
 Use `~/.local/share/marketforge/benchmarks/`. Full matrix and 100 pairwise sweeps in `d11-439ab472-20261214T200701Z.md`, SHA-256 `c32f802b93edab2ae984e61a2131088d58179d6474916da37795cdbfe86f41b4`. Each pin gives the directory UUID and SHA-256 of its `manifest.json`. These manifests bind the verification and timing executables separately, configuration, workload, case, conformance, source, environment and five files per case.
 

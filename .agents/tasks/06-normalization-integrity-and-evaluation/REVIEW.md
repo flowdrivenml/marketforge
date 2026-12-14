@@ -10,3 +10,9 @@
 | D11 `46179426` | No required change. Reviewed D06 admission, two build identities, historical pins, artifact checks, comparison eligibility and crossover method. | Exact lookups hit the third occupied level. Conclusions exclude arbitrary lookup ranks. Duplicate checks require trusted pins. Historic HDR samples and bootstrap resamples are unavailable. |
 
 The D11 reviewer separately checked the measured report at `439ab472` after timing. All three manifest pins, 4,575 artifact hashes, 915 distinct raw samples, 305 report rows, 100 sweeps and nine crossover brackets matched. The coordinator reproduced the report byte for byte. See [results](RESULT.md) for measured scope, test counts and unresolved native evidence.
+
+## Bybit correction
+
+**ACCEPTABLE after re-review** at `56cc6aaf` relative to `439ab472`. An independent reviewer checked restart admission, timestamps, generation boundaries and regression cases against Bybit's [ordinary](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook), [RPI](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook-rpi) and [full-depth](https://bybit-exchange.github.io/docs/v5/websocket/public/full-ob) rules.
+
+The reviewer found that a conflicting level-one repeat could advance D12 clocks and sequence while retaining old prices. That could block the next legitimate restart. The correction rejects the conflict before committing any metadata. Both D08 and D12 tests exercise a valid restart after rejection. Re-review found no remaining blockers. The coordinator ran [affected verification](RESULT.md#latest-revision). The earlier D11 review and measurements remain scoped to their original revision.
