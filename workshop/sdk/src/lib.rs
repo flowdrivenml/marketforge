@@ -7,6 +7,7 @@ pub mod depth;
 pub mod heartbeat;
 pub mod http;
 pub mod numerical;
+pub mod ordering;
 pub mod subscription;
 pub mod websocket;
 

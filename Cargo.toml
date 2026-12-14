@@ -1,5 +1,7 @@
 [workspace]
 members = [
+    "engine/src/shared/merge",
+    "workshop/components/ordering",
     "workshop/components/recovery",
     "workshop/components/admission",
     "workshop/components/parsing/observations",
@@ -28,6 +30,8 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+marketforge-merge-core = { path = "engine/src/shared/merge" }
+marketforge-ordering = { path = "workshop/components/ordering" }
 marketforge-recovery = { path = "workshop/components/recovery" }
 marketforge-admission = { path = "workshop/components/admission" }
 marketforge-observations = { path = "workshop/components/parsing/observations" }

@@ -97,7 +97,8 @@ impl<E> HeadQueue<E> {
             validate_global_order: true,
         })
     }
-    pub(crate) fn available_heads(source_count: usize) -> Result<Self, MergeError> {
+    /// Historical available-head strategy. The caller owns global order validation.
+    pub fn available_heads(source_count: usize) -> Result<Self, MergeError> {
         let mut queue = Self::new(source_count, false)?;
         queue.validate_global_order = false;
         Ok(queue)
@@ -114,19 +115,17 @@ impl<E> HeadQueue<E> {
         if key.stream_rank as usize != source_index {
             return Err(MergeError::RankMismatch(source_index));
         }
-        if self.validate_source_order {
-            if let Some(previous) = self
+        if self.validate_source_order
+            && let Some(previous) = self
                 .previous_key
                 .filter(|previous| previous.stream_rank as usize == source_index)
-            {
-                if key < previous {
-                    return Err(MergeError::SourceRegression {
-                        source_index,
-                        previous,
-                        current: key,
-                    });
-                }
-            }
+            && key < previous
+        {
+            return Err(MergeError::SourceRegression {
+                source_index,
+                previous,
+                current: key,
+            });
         }
         *slot = Slot::Ready(event);
         self.awaiting -= 1;
@@ -159,13 +158,13 @@ impl<E> HeadQueue<E> {
         if !matches!(self.pending.get(index), Some(Slot::Ready(_))) {
             return Err(MergeError::MissingHead(index));
         }
-        if let Some(previous) = self.previous_key.filter(|_| self.validate_global_order) {
-            if entry.key < previous {
-                return Err(MergeError::GlobalRegression {
-                    previous,
-                    current: entry.key,
-                });
-            }
+        if let Some(previous) = self.previous_key.filter(|_| self.validate_global_order)
+            && entry.key < previous
+        {
+            return Err(MergeError::GlobalRegression {
+                previous,
+                current: entry.key,
+            });
         }
         let events_emitted = self
             .events_emitted
