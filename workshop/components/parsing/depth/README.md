@@ -48,7 +48,7 @@ fractional size may have been discarded before transmission.
 |---|---|
 | [Binance](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md) | Partial depth gives bounded observations. Differential and USD-M RPI messages carry absolute sizes and update ranges. |
 | [Bybit](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook) | Level one is an observation. Preserve update ID and cross sequence. Full-stream deltas require an external baseline. |
-| [Bitget](https://www.bitget.com/docs/uta/websocket/sbe/sbe-intro) | Depth-one, five and RPI fifty give bounded observations. For books and ordinary fifty use snapshot/update actions and retain previous sequence. |
+| [Bitget](https://www.bitget.com/docs/uta/websocket/sbe/sbe-intro) | Depth-one, five and RPI fifty give bounded observations. [Ordinary](https://www.bitget.com/docs/uta/websocket/public/Order-Book-Channel) and [RPI](https://www.bitget.com/docs/uta/websocket/public/RPI-OrderBook-Channel) JSON require `seq`. Only `books`, `books50` and `rpi-books` require `pseq` on snapshots and updates. Preserve `maxDepth` when supplied. |
 | [OKX](https://www.okx.com/docs-v5/en/) | Five-level observations, ordinary and RPI images and absolute updates. Preserve order counts, checksum inputs and previous sequence, including −1. |
 | [Gate](https://www.gate.com/docs/developers/futures/ws/en/) | Preserve full indicators and update ranges. OBU and RPI OBU deltas may omit an unchanged side or send an empty array. A null side invalidates the update. Spot and RPI snapshot-only channels give observations. Gate futures order-book images use the all event. |
 

@@ -112,7 +112,7 @@ struct Body<'a> {
     ts: Option<Raw<'a>>,
     #[serde(borrow)]
     cts: Option<Raw<'a>>,
-    #[serde(borrow)]
+    #[serde(borrow, alias = "maxDepth")]
     maxdepth: Option<Raw<'a>>,
     t: Option<u64>,
     t_us: Option<u64>,
@@ -377,7 +377,11 @@ impl<'a> Decoder<'a> {
                             }
                         } else if !r.rest {
                             meta.sequence.last = Some(required(b.seq)?.into());
-                            meta.sequence.previous = Some(required(b.pseq)?.into());
+                            meta.sequence.previous = if meta.kind == Kind::Observation {
+                                b.pseq.map(uint).transpose()?.map(i128::from)
+                            } else {
+                                Some(required(b.pseq)?.into())
+                            };
                         }
                         let shape = match r.name {
                             "books-rpi" => Shape::Total,

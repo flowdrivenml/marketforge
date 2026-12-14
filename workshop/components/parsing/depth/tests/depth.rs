@@ -479,3 +479,53 @@ fn gate_absent_empty_and_null_sides() {
         }
     }
 }
+
+#[test]
+fn bitget_max_depth_and_sequence() {
+    for (name, depth, ms, limited) in [
+        ("books", None, 50, false),
+        ("books50", Some(50), 20, false),
+        ("books1", Some(1), 1, true),
+        ("books5", Some(5), 10, true),
+        ("rpi-books", None, 100, false),
+        ("rpi-books1", Some(1), 10, true),
+        ("rpi-books5", Some(5), 100, true),
+        ("rpi-books50", Some(50), 100, true),
+    ] {
+        let d = Decoder::websocket(
+            &Catalog::load().unwrap(),
+            Exchange::Bitget,
+            Market::Spot,
+            Selection {
+                depth,
+                interval_ms: Some(ms),
+                ..Selection::new(name, "BTC")
+            },
+        )
+        .unwrap();
+        let max = if name == "books" {
+            r#","maxDepth":"500""#
+        } else {
+            ""
+        };
+        for action in ["snapshot", "update"] {
+            for seq in [r#","seq":"5","pseq":"0""#, r#","seq":"5""#, ""] {
+                let wire = format!(
+                    r#"{{"arg":{{"instType":"spot","topic":"{name}","symbol":"BTC"}},"action":"{action}","data":[{{"a":[],"b":[],"ts":"7"{max}{seq}}}]}}"#
+                );
+                let result = d.decode(wire.as_bytes());
+                if seq.is_empty()
+                    || (limited && action == "update")
+                    || (!limited && !seq.contains("pseq"))
+                {
+                    assert!(result.is_err(), "{wire}");
+                    continue;
+                }
+                let m = result.unwrap().metadata;
+                assert_eq!(m.max_depth, (name == "books").then_some(500));
+                assert_eq!(m.sequence.last, Some(5));
+                assert_eq!(m.sequence.previous, seq.contains("pseq").then_some(0));
+            }
+        }
+    }
+}
