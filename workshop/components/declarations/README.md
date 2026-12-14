@@ -21,6 +21,7 @@ map enters the component.
 
 | Feature | Binding and typed settings | Contract requirements |
 |---|---|---|
+| `books` | `books::{tree, dense, vector}` bind i64 units, context, optional emission and storage policy. | `depth.book` follows [D01.1–5](../depth/README.md#contract-revision-1). |
 | `numerical` | `fixed`, `decimal`, `ticks` accept a domain, plus scale or authoritative tick size where applicable. Equivalent ticks normalize to the same exact decimal string. | `numerical.decode` follows [C01.1–4](../numerical/README.md#input-and-verification). |
 | `websocket` | `websocket` validates [Config](../connectivity/websocket/README.md#configuration-and-lifetime) before I/O. Frame and reassembly limits independently bound a complete single-frame payload. | `websocket.transport` covers ordered delivery (B01.1), bounded buffering (B01.2) and cancellation (B01.3). |
 | `http` | `http` constructs a [Client](../connectivity/http/README.md#bounds-and-cancellation). Setting `reuse_for` to None disables same-origin reuse. | `http.transport` covers single attempts (B02.1) and bounded bodies (B02.2). |

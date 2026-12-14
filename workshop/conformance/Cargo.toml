@@ -21,3 +21,9 @@ futures-util = { workspace = true, optional = true }
 marketforge-declarations = { workspace = true, features = ["numerical"] }
 marketforge-numerical.workspace = true
 serde_json.workspace = true
+marketforge-books.workspace = true
+marketforge-engine = { path = "../../engine", default-features = false }
+
+[[test]]
+name = "books"
+required-features = ["books"]

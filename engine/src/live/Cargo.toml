@@ -9,6 +9,7 @@ name = "marketforge-live"
 path = "main.rs"
 
 [features]
+books = ["depth", "dep:marketforge-books"]
 default = []
 depth = ["dep:marketforge-depth", "dep:marketforge-sdk"]
 subscription = ["websocket", "exchanges", "dep:marketforge-subscription", "dep:serde_json"]
@@ -22,6 +23,7 @@ exchanges = ["dep:marketforge-exchanges"]
 numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
 
 [dependencies]
+marketforge-books = { workspace = true, optional = true }
 marketforge-depth = { workspace = true, optional = true }
 marketforge-subscription = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
@@ -70,3 +72,7 @@ required-features = ["subscription", "heartbeat"]
 [[test]]
 name = "depth"
 required-features = ["depth", "numerical"]
+
+[[test]]
+name = "books"
+required-features = ["books"]

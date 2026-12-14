@@ -20,3 +20,6 @@ pub use websocket::websocket;
 mod exchanges;
 #[cfg(feature = "exchanges")]
 pub use exchanges::feed;
+
+#[cfg(feature = "books")]
+pub mod books;

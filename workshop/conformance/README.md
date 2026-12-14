@@ -72,3 +72,28 @@ SHA-256, with Cargo profile, features and a digest of common settings.
 The [benchmark](../benchmarking/README.md) records its build separately.
 Other cases above
 remain ordinary tests until explicitly recorded with their own scopes.
+
+## Book cases
+
+Enable the development-only `books` feature. Run
+`cargo test --locked -p marketforge-conformance --features books --test books`
+and `cargo test --locked -p marketforge-sdk --test depth`. The latter checks
+narrow access and rejects unsupported capabilities and overlapping borrows.
+
+| Revision 1 cases | Requirement and independent expectation |
+|---|---|
+| D06.1 replacement | D01.3 and D01.4 distinguish clear, nonempty and empty images |
+| D06.2 traversal | D01.4 and D01.5 preserve exact reads, order and complete windows |
+| D06.3 bounded | D01.2–4 distinguish known absence from an unknown delta baseline |
+| D06.4 rejection | D01.1–3 preserve both sides, coverage and sequence on late failure |
+| D06.5 preflight | D01.1–5 apply a fixed full image, absolute updates and signed deltas |
+| D06.6 policy tests | Effective changes in source order, unchanged and rejected rows excluded |
+| D06.7 physical_limits_and_final_occupancy | Per-side capacity at commit and atomic rejection outside the dense span |
+| D06.8 permuted_grid | Independent 129-slot oracle after each step across both bitmap word boundaries |
+
+The [shared cases](src/books.rs) use a synthetic whole-unit base context.
+The [bindings](tests/books.rs) exercise tree, linear and bitmap dense,
+linear and binary vector stores with emission off and on. They compare
+full images and absolute updates with unchanged Shared BookStore under
+uncapped historical limits. Relative results use hand-computed expectations.
+A preflight pass alone cannot verify another numerical type, setting or build.

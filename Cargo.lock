@@ -1887,13 +1887,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketforge-books"
+version = "0.1.0"
+dependencies = [
+ "marketforge-depth",
+ "marketforge-sdk",
+]
+
+[[package]]
 name = "marketforge-conformance"
 version = "0.1.0"
 dependencies = [
  "futures-util",
  "http",
+ "marketforge-books",
  "marketforge-declarations",
  "marketforge-depth",
+ "marketforge-engine",
  "marketforge-numerical",
  "marketforge-sdk",
  "serde_json",
@@ -1905,6 +1915,8 @@ dependencies = [
 name = "marketforge-declarations"
 version = "0.1.0"
 dependencies = [
+ "marketforge-books",
+ "marketforge-depth",
  "marketforge-exchanges",
  "marketforge-http",
  "marketforge-numerical",
@@ -2017,6 +2029,7 @@ name = "marketforge-live"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "marketforge-books",
  "marketforge-depth",
  "marketforge-exchanges",
  "marketforge-heartbeat",

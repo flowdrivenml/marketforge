@@ -221,3 +221,29 @@ async fn effective_limits_agree_with_live_transport() {
     .await
     .unwrap();
 }
+
+#[cfg(feature = "books")]
+#[test]
+fn book_policy_is_bound_to_the_actual_constructor() {
+    use marketforge_declarations::books::{Units, dense, tree, vector};
+    use marketforge_depth::Denomination;
+    let u = Units {
+        instrument: "spot/book/v1",
+        price: 2,
+        quantity: 4,
+        denomination: Denomination::Base,
+    };
+    assert!(dense::<true, false>(u, 10, 5, 1).is_err());
+    let (a, book) = dense::<true, false>(u, 10, 14, 2).unwrap();
+    let b = dense::<false, false>(u, 10, 14, 2).unwrap().0;
+    assert_eq!(book.capacity_per_side(), Some(3));
+    assert_eq!(a.implementation, b.implementation);
+    assert!(!a.matches_export(&serde_json::to_value(b).unwrap()));
+    let (d, v) = vector::<true, true>(u, 4).unwrap();
+    assert_eq!(
+        d.configuration["storage"]["capacity_per_side"],
+        v.capacity_per_side().unwrap()
+    );
+    assert_eq!(d.capabilities["changes"], true);
+    assert_ne!(d.implementation, tree::<true>(u).0.implementation);
+}

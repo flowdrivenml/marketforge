@@ -5,12 +5,15 @@ edition = "2024"
 publish = false
 
 [features]
+books = ["dep:marketforge-books", "dep:marketforge-depth"]
 numerical = ["dep:marketforge-numerical"]
 http = ["dep:marketforge-http"]
 websocket = ["dep:marketforge-websocket"]
 exchanges = ["dep:marketforge-exchanges"]
 
 [dependencies]
+marketforge-books = { workspace = true, optional = true }
+marketforge-depth = { workspace = true, optional = true }
 marketforge-sdk-development.workspace = true
 serde_json.workspace = true
 marketforge-numerical = { workspace = true, optional = true }
