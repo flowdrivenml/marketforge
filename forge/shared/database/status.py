@@ -15,11 +15,14 @@ from forge.shared.database.connection import (
     verify_identity,
 )
 from forge.shared.database.migrations import (
+    MIGRATED_SCHEMAS,
     AppliedMigration,
     MigrationError,
     load_migrations,
     validate_history,
 )
+
+REQUIRED_SCHEMAS = ("forge_meta", *MIGRATED_SCHEMAS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,15 +106,16 @@ def inspect_database(
                     raise MigrationError("Forge migration metadata is incomplete.")
 
                 stage = "schemas"
-                required = ("forge_meta", "catalog", "historical", "ranking")
                 rows = connection.execute(
                     "SELECT nspname FROM pg_namespace WHERE nspname = ANY(%s)",
-                    (list(required),),
+                    (list(REQUIRED_SCHEMAS),),
                 ).fetchall()
                 present = {row[0] for row in rows}
                 status = replace(
                     status,
-                    missing_schemas=tuple(schema for schema in required if schema not in present),
+                    missing_schemas=tuple(
+                        schema for schema in REQUIRED_SCHEMAS if schema not in present
+                    ),
                 )
 
                 stage = "history"

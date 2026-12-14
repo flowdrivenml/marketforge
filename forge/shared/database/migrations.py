@@ -20,6 +20,13 @@ from forge.shared.database.connection import (
 )
 from forge.shared.errors import MarketForgeError
 
+MIGRATED_SCHEMAS: Final = (
+    "catalog",
+    "historical",
+    "ranking",
+    "workshop_conformance",
+    "workshop_benchmarking",
+)
 _MIGRATION_LOCK: Final[int] = 0x4D464F5247450001
 
 
@@ -168,12 +175,15 @@ def migrate_database(
                            to_regclass('forge_meta.schema_migrations') IS NOT NULL
                     """).fetchone()
                 if metadata == (False, False):
-                    existing_schema = connection.execute("""
+                    existing_schema = connection.execute(
+                        """
                         SELECT EXISTS (
                             SELECT FROM pg_namespace
-                            WHERE nspname IN ('catalog', 'historical', 'ranking')
+                            WHERE nspname = ANY(%s)
                         )
-                        """).fetchone()
+                        """,
+                        (list(MIGRATED_SCHEMAS),),
+                    ).fetchone()
                     if existing_schema == (True,):
                         raise MigrationError(
                             "Existing Forge schemas have no migration metadata. "

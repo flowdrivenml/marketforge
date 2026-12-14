@@ -14,7 +14,7 @@ from typing import Literal, cast
 from forge.historical.engine.managed import TARGETS, inventory
 from forge.shared.config.loader import ConfigurationLoadError
 from forge.shared.config.models import PresentationSettings
-from forge.shared.database.status import DatabaseInspectionError, inspect_database
+from forge.shared.database.status import REQUIRED_SCHEMAS, DatabaseInspectionError, inspect_database
 from forge.shared.paths import PathConfigurationError, ProjectPaths, resolve_project_root
 from forge.startup.context import load_workspace_settings
 
@@ -153,8 +153,7 @@ def database_checks(
         else:
             record("identity", "unknown", "Database name matched · Forge identity absent")
             clean = failure is None and all(
-                schema in result.missing_schemas
-                for schema in ("forge_meta", "catalog", "historical", "ranking")
+                schema in result.missing_schemas for schema in REQUIRED_SCHEMAS
             )
             record(
                 "registry",

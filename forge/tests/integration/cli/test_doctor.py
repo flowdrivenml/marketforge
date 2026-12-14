@@ -60,6 +60,17 @@ def postgres_fixture(
     database = "marketforge_test" if testing else "fixture"
     if scenario == "wrong-name":
         database = "unexpected"
+    core = ("forge_meta", "catalog", "historical", "ranking")
+    workshop = ("workshop_conformance", "workshop_benchmarking")
+    present = {
+        "empty": (),
+        "empty-existing": ("historical",),
+        "empty-workshop": ("workshop_conformance",),
+        "pending": core,
+        "schema": ("forge_meta", "catalog", "ranking", *workshop),
+        "missing-conformance": (*core, "workshop_benchmarking"),
+        "missing-benchmarking": (*core, "workshop_conformance"),
+    }.get(scenario, (*core, *workshop))
     connection = MagicMock()
     connection.__enter__.return_value = connection
     connection.execute.side_effect = [
@@ -92,22 +103,7 @@ def postgres_fixture(
                 )
             ]
         ),
-        MagicMock(
-            fetchall=lambda: (
-                []
-                if scenario == "empty"
-                else [
-                    (schema,)
-                    for schema in (
-                        ("historical",)
-                        if scenario == "empty-existing"
-                        else ("forge_meta", "catalog", "ranking")
-                        if scenario == "schema"
-                        else ("forge_meta", "catalog", "historical", "ranking")
-                    )
-                ]
-            )
-        ),
+        MagicMock(fetchall=lambda: [(schema,) for schema in present]),
     ]
     migration = Migration(1, "0001_core.sql", "fixture-checksum", "-- fixture")
     monkeypatch.setattr(status, "load_migrations", lambda: (migration,))
@@ -204,6 +200,9 @@ def test_healthy_environment_and_legacy_json(
         ("history", "history", False),
         ("pending", "migrations", True),
         ("schema", "schemas", False),
+        ("empty-workshop", "registry", False),
+        ("missing-conformance", "schemas", False),
+        ("missing-benchmarking", "schemas", False),
         ("offline", "connection", False),
         ("timeout", "connection", False),
     ],
@@ -222,6 +221,8 @@ def test_database_states_are_isolated_and_actions_match(
     assert code == 1 and report["readiness"] == "not_ready"
     assert report["summary"]["failed"] == 1 and sum(report["summary"].values()) == len(checks)
     assert checks[f"database.{failed}"] == "failed"
+    if scenario == "pending":
+        assert checks["database.schemas"] == "unknown"
     assert checks["engine.normalize"] == checks["storage.capacity"] == "passed"
     actions = [
         line

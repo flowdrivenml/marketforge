@@ -1,7 +1,7 @@
 """Small real Rust/PostgreSQL workflow in disposable schemas and storage roots.
 
 Enable explicitly: MARKETFORGE_FORGE_INTEGRATION=1 pytest ...
-No shared schema is migrated; each run owns three random schema names.
+No shared schema is migrated; each run owns a random schema for every migrated namespace.
 """
 
 import asyncio
@@ -32,7 +32,7 @@ from forge.historical.profiles.service import register as register_profile
 from forge.historical.registration import service as registration
 from forge.orchestration import registry as run_registry
 from forge.shared.config.toml import dumps
-from forge.shared.database.migrations import load_migrations
+from forge.shared.database.migrations import MIGRATED_SCHEMAS, load_migrations
 from forge.shared.database.testing import testing_connection as db_connection
 from forge.shared.database.testing import testing_dsn as db_dsn
 from forge.shared.paths import ProjectPaths
@@ -56,7 +56,7 @@ def isolated(
         tmp_path = ROOT / "data/tests/historical/normalize" / f"byod-{uuid4().hex}"
         tmp_path.mkdir(parents=True)
     prefix = "fi_" + uuid4().hex[:12]
-    mapping = {name: prefix + "_" + name for name in ("catalog", "historical", "ranking")}
+    mapping = {name: prefix + "_" + name for name in MIGRATED_SCHEMAS}
     dsn = db_dsn(ROOT)
 
     def rewrite(query: Any) -> Any:
