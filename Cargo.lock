@@ -2079,6 +2079,7 @@ dependencies = [
  "marketforge-http",
  "marketforge-integrity",
  "marketforge-numerical",
+ "marketforge-observations",
  "marketforge-sdk",
  "marketforge-subscription",
  "marketforge-trades",
@@ -2103,6 +2104,20 @@ dependencies = [
  "marketforge-conformance",
  "marketforge-sdk",
  "rust_decimal",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "marketforge-observations"
+version = "0.1.0"
+dependencies = [
+ "marketforge-conversion",
+ "marketforge-exchanges",
+ "marketforge-numerical",
+ "marketforge-sdk",
+ "marketforge-subscription",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
