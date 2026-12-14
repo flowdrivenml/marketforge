@@ -71,3 +71,13 @@ Run `cargo run --locked --offline -p marketforge-declarations --all-features --e
 to inspect fresh development bindings. The [Registry](../../registry/README.md)
 uses this projection to separate implementation declarations from configuration
 snapshots, conditional properties and compiler target facts.
+
+The [trade plan](../../builder/README.md) supplies a typed C04 selection to
+the exporter via `Inventory(trades=...)`. It adds subscription requests,
+acknowledgments, binary classification when selected, heartbeat and the
+fused trade projection. B04 and B05 requirements follow the
+[conformance index](../../conformance/README.md). For `trades.fused` revision
+1, C02.1 covers complete native frame decoding and C03.1 covers exact
+normalization to detailed executions in native units. Both apply to the
+resolved instruments, schema and field settings. They remain declarations
+until configuration-specific evidence is available.

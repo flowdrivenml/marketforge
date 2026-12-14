@@ -22,8 +22,13 @@ marketforge-http = { workspace = true, optional = true }
 marketforge-exchanges = { workspace = true, optional = true }
 
 [dev-dependencies]
+marketforge-heartbeat.workspace = true
+marketforge-subscription.workspace = true
+marketforge-trades = { workspace = true, features = ["normalize"] }
+serde.workspace = true
+thiserror.workspace = true
 marketforge-sdk.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "net", "time", "io-util"] }
+tokio = { workspace = true, features = ["macros", "rt", "net", "time", "io-util", "sync"] }
 
 [[example]]
 name = "registry"

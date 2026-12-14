@@ -72,7 +72,7 @@ class Candidate(Record):
         )
 
 
-def _builtin() -> str:
+def _builtin(trades: str | None) -> str:
     return subprocess.check_output(
         [
             "cargo",
@@ -85,7 +85,10 @@ def _builtin() -> str:
             "--all-features",
             "--example",
             "registry",
+            *(["--", "--trades"] if trades is not None else []),
         ],
+        input=trades,
+        stderr=subprocess.PIPE,
         cwd=Path(__file__).resolve().parents[2],
         text=True,
         timeout=300,
@@ -102,18 +105,22 @@ def _read(provider: Provider) -> Iterator[Binding]:
 class Inventory:
     """Collect fresh B07 and explicitly trusted user exports for a registration run."""
 
-    def __init__(self, *providers: Provider):
+    def __init__(self, *providers: Provider, trades: str | None = None):
         contracts: dict[tuple[str, str], tuple[str, ...]] = {}
         definitions: dict[tuple[str, str, str, str], str] = {}
         self._exports: dict[str, str] = {}
         owners: set[str] = set()
-        for provider in (_builtin, *providers):
+
+        def builtin() -> str:
+            return _builtin(trades)
+
+        for provider in (builtin, *providers):
             current: set[str] = set()
             for binding in _read(provider):
                 d = binding.declaration
                 contract = d.contract, d.revision
                 key = d.implementation, d.version, *contract
-                if provider is _builtin:
+                if provider is builtin:
                     contracts.setdefault(contract, d.requirements)
                 if contracts.get(contract) != d.requirements or len(set(d.requirements)) != len(
                     d.requirements

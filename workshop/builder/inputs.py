@@ -1,0 +1,66 @@
+"""Identify the source and build inputs selected by the handwritten Live trade path."""
+
+import re
+from pathlib import Path
+
+from workshop.benchmarking.verify_cents import build_identity, output
+from workshop.benchmarking.verify_cents import digest as file_digest
+from workshop.registry.catalog import Provenance, Record, digest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Inputs(Record):
+    source: str
+    lock: str
+    toolchain: str
+    cargo: str
+    settings: str
+    graph: tuple[str, ...]
+
+    @property
+    def provenance(self) -> Provenance:
+        return Provenance(
+            source=self.source,
+            dependencies=self.lock,
+            features=digest(self.model_dump(exclude={"source", "lock"})),
+        )
+
+
+def current() -> Inputs:
+    """Hash checkout contents, including edits. Resolve normal/build features offline."""
+    if Path.cwd() != ROOT:
+        raise ValueError("Inspect plans from the repository root")
+    graph = output(
+        "cargo",
+        "tree",
+        "--offline",
+        "--locked",
+        "-p",
+        "marketforge-live",
+        "--features",
+        "live-trades",
+        "-e",
+        "normal,build",
+        "--prefix",
+        "none",
+        "--format",
+        "{p} {f}",
+    )
+    paths = {Path("Cargo.toml")}
+    roots = {Path("workshop/components/declarations"), Path("workshop/sdk/development")}
+    for directory in re.findall(r"\((/[^)]+)\)", graph):
+        roots.add(Path(directory).relative_to(ROOT))
+    if Path("engine/src/live") not in roots:
+        raise ValueError("Missing local Live dependency graph")
+    for root in roots:
+        paths.add(root / "Cargo.toml")
+        paths.update(root.rglob("*.rs"))
+    return Inputs(
+        source=digest({str(p): file_digest(p) for p in paths}),
+        lock=file_digest("Cargo.lock"),
+        settings=build_identity(bench=False),
+        toolchain=output("rustc", "-Vv"),
+        cargo=output("cargo", "-V"),
+        graph=tuple(graph.replace(str(ROOT) + "/", "").splitlines()),
+    )

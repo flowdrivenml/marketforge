@@ -1,4 +1,6 @@
 //! Explicit, development-only discovery from freshly validated B07 bindings.
+#[path = "registry/trades.rs"]
+pub mod trades;
 use marketforge_declarations::{Declaration, decimal, feed, fixed, http, ticks, websocket};
 use marketforge_exchanges::Catalog;
 use marketforge_numerical::{Decimal, Domain};
@@ -113,6 +115,9 @@ fn main() -> Result<(), String> {
                 &json!({}),
             ));
         }
+    }
+    if std::env::args().nth(1).as_deref() == Some("--trades") {
+        rows.extend(trades::bindings().map_err(|e| e.to_string())?);
     }
     println!("{}", Value::Array(rows));
     Ok(())

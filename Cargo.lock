@@ -1945,12 +1945,17 @@ dependencies = [
  "marketforge-books",
  "marketforge-depth",
  "marketforge-exchanges",
+ "marketforge-heartbeat",
  "marketforge-http",
  "marketforge-numerical",
  "marketforge-sdk",
  "marketforge-sdk-development",
+ "marketforge-subscription",
+ "marketforge-trades",
  "marketforge-websocket",
+ "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
 ]
 

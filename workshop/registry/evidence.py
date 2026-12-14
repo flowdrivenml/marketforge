@@ -85,6 +85,8 @@ class Assessment(Record):
     eligible: bool
     # Linked results for current cases only. Unlinked contrary outcomes still veto promotion.
     results: dict[UUID, Outcome]
+    # Include exact case references and unlinked adverse results for diagnosis.
+    references: dict[UUID, tuple[str, Outcome]] = {}
 
 
 async def assess(connection: Connection, identity: str, required: tuple[Scope, ...]) -> Assessment:
@@ -105,6 +107,7 @@ async def assess(connection: Connection, identity: str, required: tuple[Scope, .
         missing[case.requirement].add(case.digest())
         requested.add(case.digest())
     results: dict[UUID, Outcome] = {}
+    references: dict[UUID, tuple[str, Outcome]] = {}
     blocked = {key for key, cases in missing.items() if not cases}
     # Read all applicable outcomes in the same statement snapshot. An unlinked
     # contrary result for a required case cannot be hidden by choosing only passes.
@@ -121,6 +124,8 @@ async def assess(connection: Connection, identity: str, required: tuple[Scope, .
         case_id = scope.digest()
         if case_id not in requested:
             continue
+        if status != Outcome.PASSED or binding == identity:
+            references[result] = case_id, Outcome(status)
         if status != Outcome.PASSED:
             blocked.add(scope.requirement)
         if binding == identity:
@@ -129,7 +134,11 @@ async def assess(connection: Connection, identity: str, required: tuple[Scope, .
     verified = tuple(key for key in requirements if not missing[key] and key not in blocked)
     incomplete = tuple(key for key in requirements if key not in verified)
     return Assessment(
-        verified=verified, incomplete=incomplete, eligible=not incomplete, results=results
+        verified=verified,
+        incomplete=incomplete,
+        eligible=not incomplete,
+        results=results,
+        references=references,
     )
 
 

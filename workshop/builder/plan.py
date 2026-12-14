@@ -1,0 +1,366 @@
+"""Resolve a development plan for the handwritten static Live trade composition."""
+
+import asyncio
+import subprocess
+from collections.abc import Iterable
+from typing import Literal
+from uuid import UUID
+
+from pydantic import Field, StrictBool, StrictInt, TypeAdapter
+
+from workshop.builder.inputs import Inputs, current
+from workshop.conformance.catalog import CatalogVerification
+from workshop.conformance.evidence import Outcome, Scope, canonical
+from workshop.registry.catalog import Binding, Candidate, Inventory, Record, Values, digest
+from workshop.registry.evidence import assess
+from workshop.registry.store import Connection, Query, discover
+
+
+class Subscription(Record):
+    symbol: str
+    revision: StrictInt
+    native: Literal["base", "quote", "contracts"]
+    price_scale: StrictInt | None = None
+    quantity_scale: StrictInt | None = None
+    signed_size: StrictBool = True
+
+
+class Trades(Record):
+    feed: Literal[
+        "binance-trade",
+        "binance-aggregate",
+        "bitget",
+        "bitget-usdc",
+        "gate",
+        "bybit",
+        "okx",
+        "okx-all",
+    ]
+    market: Literal["spot", "linear", "inverse"]
+    encoding: Literal["json", "sbe"]
+    subscriptions: tuple[Subscription, ...] = Field(min_length=1, max_length=2)
+    ack_ms: StrictInt = 10000
+    frame_limit: StrictInt | None = None
+    # Consumer constraints on the resolved providers.
+    frame_bytes: StrictInt = Field(default=1, gt=0)
+    require_verified: tuple[str, ...] = ()
+
+
+class Finding(Record):
+    status: Literal["declared", "verified", "unresolved", "incompatible"]
+    reason: str
+    cases: tuple[Scope, ...] = ()
+    evidence: dict[UUID, tuple[str, Outcome]] = {}
+
+
+class Node(Record):
+    candidate: Candidate
+    revision: str
+    identity: str
+    requirements: dict[str, Finding]
+
+
+class Wire(Record):
+    provider: str
+    consumer: str
+    value: str
+
+
+class Plan(Record):
+    specification: Trades
+    inputs: Inputs
+    nodes: dict[str, Node]
+    wiring: tuple[Wire, ...]
+    dispatch: str
+    entry: Literal["live_trades::run with diagnostics"] = "live_trades::run with diagnostics"
+    status: Literal["experimental", "incompatible"]
+    rejected: tuple[str, ...]
+    execution: Literal["one Tokio connection owner, inline borrowed frames, generation 0"] = (
+        "one Tokio connection owner, inline borrowed frames, generation 0"
+    )
+    consumer: Literal["FnMut(u64, usize, &Output<Price, Native<Size>, Details>) -> bool"] = (
+        "FnMut(u64, usize, &Output<Price, Native<Size>, Details>) -> bool"
+    )
+    admission: Literal["accepted only, drop early rows, retire on refusal"] = (
+        "accepted only, drop early rows, retire on refusal"
+    )
+    native_support: Literal["unverified"] = "unverified"
+    composition: Literal["unverified"] = "unverified"
+
+    @property
+    def identity(self) -> str:
+        """Plan identity survives evidence updates for the same exact selection."""
+        resolved = self.model_dump(mode="json", exclude={"nodes", "status", "rejected"})
+        resolved["bindings"] = {role: node.identity for role, node in self.nodes.items()}
+        return digest(resolved)
+
+    def snapshot(self) -> str:
+        return canonical(self.model_dump(mode="json"))
+
+
+def _select(bindings: Iterable[Binding], spec: Trades) -> dict[str, Binding]:
+    rows = list(bindings)
+
+    def one(contract: str, config: Values | None = None) -> Binding:
+        matches = [
+            b
+            for b in rows
+            if b.declaration.contract == contract
+            and (config is None or canonical(b.configuration) == canonical(config))
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"{contract} requires one exact binding, found {len(matches)}")
+        return matches[0]
+
+    socket = one("websocket.transport")
+    requests = one("subscription.requests")
+    acknowledgments = one("subscription.acknowledgments")
+    heart = one("heartbeat")
+    fused = one("trades.fused")
+    selected = {
+        "socket": socket,
+        "requests": requests,
+        "ack": acknowledgments,
+        "heartbeat": heart,
+        "projection": fused,
+    }
+    if spec.encoding == "sbe":
+        classifier = one("subscription.classify")
+        if canonical(classifier.configuration) != canonical(requests.configuration):
+            raise ValueError("SBE classifier must use the active subscription plan")
+        selected["classifier"] = classifier
+    limit = socket.capabilities.get("single_frame_payload_limit")
+    if type(limit) is not int or limit < spec.frame_bytes:
+        raise ValueError(f"socket frame requirement {spec.frame_bytes} exceeds {limit}")
+    if (
+        canonical(requests.configuration) != canonical(acknowledgments.configuration)
+        or requests.capabilities.get("fixed_count") != len(spec.subscriptions)
+        or acknowledgments.capabilities.get("absolute_deadlines") is not True
+        or heart.configuration["endpoint"] != requests.configuration["endpoint"]
+        or fused.capabilities.get("atomic_frame") is not True
+        or fused.capabilities.get("borrowed") is not True
+        or fused.configuration["selections"] != requests.configuration["selections"]
+    ):
+        raise ValueError("incompatible subscription, heartbeat or fused projection binding")
+    items = TypeAdapter(list[Values])
+    selections = items.validate_python(fused.configuration["selections"])
+    instruments = items.validate_python(fused.configuration["instruments"])
+    for i, (selection, instrument, s) in enumerate(
+        zip(selections, instruments, spec.subscriptions, strict=True)
+    ):
+        if (
+            selection["symbol"] != s.symbol
+            or instrument["revision"] != s.revision
+            or instrument["native"] != s.native
+        ):
+            raise ValueError(f"subscription {i} instrument mismatch")
+        feed = one("exchanges.websocket", TypeAdapter(Values).validate_python(selection["feed"]))
+        data = TypeAdapter(Values).validate_python(feed.configuration["data"])
+        if (
+            data["format"] != spec.encoding
+            or feed.configuration["market"] != spec.market
+            or feed.capabilities["control"] != {"format": "json"}
+        ):
+            raise ValueError(f"subscription {i} incompatible feed or controls")
+        selected[f"{i}.feed"] = feed
+        for field, scale, signed in [
+            ("price", s.price_scale, False),
+            ("quantity", s.quantity_scale, s.signed_size),
+        ]:
+            config: Values = {"domain": "signed" if signed else "non_negative"}
+            if scale is not None:
+                config["scale"] = scale
+            numeric = one("numerical.decode", config)
+            # Match the entire B07 projection used by Settings::new.
+            projection = numeric.declaration.model_dump(
+                include={
+                    "implementation",
+                    "version",
+                    "contract",
+                    "revision",
+                    "requirements",
+                    "representation",
+                    "constraints",
+                }
+            )
+            projection.update(
+                configuration=numeric.configuration, capabilities=numeric.capabilities
+            )
+            if (
+                canonical(projection) != canonical(instrument[field])
+                or numeric.capabilities["negative_inputs"] is not signed
+            ):
+                raise ValueError(f"subscription {i} incompatible {field} decoder")
+            selected[f"{i}.{field}"] = numeric
+    return dict(sorted(selected.items()))
+
+
+def _wires(spec: Trades) -> tuple[Wire, ...]:
+    links = [
+        ("requests", "socket", "text subscribe"),
+        ("heartbeat", "socket", "optional text probe"),
+        (
+            "socket",
+            "projection",
+            "text control or JSON trade + receipt ns"
+            if spec.encoding == "json"
+            else "text control + receipt ns",
+        ),
+        ("projection", "heartbeat", "JSON control or validated activity"),
+        ("projection", "ack", "unconsumed JSON control"),
+        ("ack", "consumer", "subscription accepted"),
+        ("projection", "consumer", "generation, index, borrowed atomic Output"),
+    ]
+    if spec.encoding == "sbe":
+        links.extend(
+            [
+                ("socket", "classifier", "binary frame + receipt ns"),
+                ("classifier", "projection", "index, borrowed group and root fields"),
+            ]
+        )
+    for i in range(len(spec.subscriptions)):
+        links.extend(
+            [
+                (f"{i}.feed", "requests", "experimental endpoint and schema"),
+                (f"{i}.feed", "projection", "route and template"),
+                (f"{i}.price", "projection", "nonnegative price"),
+                (f"{i}.quantity", "projection", "wire quantity"),
+            ]
+        )
+    return tuple(Wire(provider=a, consumer=b, value=v) for a, b, v in links)
+
+
+def _inspect(spec: Trades) -> tuple[Inputs, dict[str, Binding]]:
+    before = current()
+    try:
+        inventory = Inventory(
+            trades=spec.model_dump_json(exclude={"frame_bytes", "require_verified"})
+        )
+    except subprocess.CalledProcessError as e:
+        if e.stderr.strip().startswith("Error:"):
+            raise ValueError(
+                f"incompatible C04 settings for {spec.feed}: {e.stderr.strip()}"
+            ) from e
+        raise
+    if current() != before:
+        raise ValueError("C04 source or build inputs changed during discovery")
+    return before, _select(inventory, spec)
+
+
+async def _findings(
+    candidate: Candidate, db: Connection | None, cases: tuple[Scope, ...]
+) -> dict[str, Finding]:
+    d = candidate.binding.declaration
+
+    def all_requirements(finding: Finding) -> dict[str, Finding]:
+        return dict.fromkeys(d.requirements, finding)
+
+    if (
+        d.contract == "heartbeat"
+        and candidate.binding.capabilities.get("application_probes") is False
+    ):
+        return all_requirements(
+            Finding(
+                status="declared",
+                reason="application probes disabled, relying on transport controls",
+            )
+        )
+    if db is None:
+        return all_requirements(
+            Finding(status="declared", reason="Registry evidence not requested")
+        )
+    rows = await discover(
+        db,
+        Query(
+            implementation=d.implementation,
+            contract=d.contract,
+            parameters=candidate.binding.configuration,
+        ),
+    )
+    matches = [r for r in rows if r.identity == candidate.identity]
+    if not matches:
+        return all_requirements(
+            Finding(
+                status="unresolved",
+                reason="stale Registry binding" if rows else "missing Registry binding",
+                cases=cases,
+            )
+        )
+    if len(matches) != 1 or canonical(matches[0].model_dump()) != canonical(candidate.model_dump()):
+        return all_requirements(
+            Finding(status="incompatible", reason="conflicting Registry declaration")
+        )
+    try:
+        result = await assess(db, candidate.identity, cases)
+    except ValueError as exc:
+        return all_requirements(Finding(status="unresolved", reason=str(exc)))
+    findings: dict[str, Finding] = {}
+    for key in d.requirements:
+        required = tuple(c for c in cases if c.requirement == key)
+        ids = {c.digest() for c in required}
+        refs = {k: v for k, v in result.references.items() if v[0] in ids}
+        if key in result.verified:
+            status, reason = "verified", "all required current cases passed"
+        elif any(outcome == Outcome.FAILED for _, outcome in refs.values()):
+            status, reason = "incompatible", "failed current case"
+        elif any(outcome != Outcome.PASSED for _, outcome in refs.values()):
+            status, reason = "unresolved", "adverse or incomplete current result"
+        elif not required:
+            status, reason = "declared", "no current scoped verification suite supplied"
+        else:
+            status, reason = "unresolved", "missing or stale required passes"
+        findings[key] = Finding(status=status, reason=reason, cases=required, evidence=refs)
+    return findings
+
+
+async def resolve(
+    spec: Trades,
+    *,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+    imported: str | None = None,
+) -> Plan:
+    """Reconstruct every binding and scope. Only explicitly verified facts can meet proof requirements."""
+    if catalog is not None and type(catalog) is not CatalogVerification:
+        raise ValueError("Expected the independent B03.1 verification suite")
+    spec = Trades.model_validate_json(spec.model_dump_json(), strict=True)
+    inputs, bindings = await asyncio.to_thread(_inspect, spec)
+    nodes: dict[str, Node] = {}
+    cache: dict[str, Node] = {}
+    rejected: list[str] = []
+    required = set(spec.require_verified)
+    seen: set[str] = set()
+    for role, binding in bindings.items():
+        candidate = Candidate(binding=binding, provenance=inputs.provenance)
+        if candidate.identity not in cache:
+            cases = ()
+            if catalog and binding.declaration.contract == "exchanges.websocket":
+                cases = await asyncio.to_thread(catalog.required, candidate)
+            findings = await _findings(candidate, db, cases)
+            cache[candidate.identity] = Node(
+                candidate=candidate,
+                identity=candidate.identity,
+                revision=candidate.revision,
+                requirements=findings,
+            )
+        node = nodes[role] = cache[candidate.identity]
+        for requirement, finding in node.requirements.items():
+            seen.add(requirement)
+            if finding.status == "incompatible" or (
+                requirement in required and finding.status != "verified"
+            ):
+                rejected.append(f"{role} {requirement}: {finding.reason}")
+    rejected.extend(f"{k}: no selected provider" for k in sorted(required - seen))
+    plan = Plan(
+        specification=spec,
+        inputs=inputs,
+        nodes=nodes,
+        wiring=_wires(spec),
+        dispatch="static venue and decoder types, "
+        + ("dedicated" if len(spec.subscriptions) == 1 else "two indexed subscriptions"),
+        status="incompatible" if rejected else "experimental",
+        rejected=tuple(rejected),
+    )
+    if imported is not None and imported != plan.snapshot():
+        raise ValueError("Imported plan differs from fresh declarations, settings or evidence")
+    return plan
