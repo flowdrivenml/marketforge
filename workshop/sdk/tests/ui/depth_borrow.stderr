@@ -1,0 +1,9 @@
+error[E0502]: cannot borrow `*book` as mutable because it is also borrowed as immutable
+ --> tests/ui/depth_borrow.rs:5:5
+  |
+4 |     let inside = book.best(Side::Bid);
+  |                  ---- immutable borrow occurs here
+5 |     book.clear();
+  |     ^^^^^^^^^^^^ mutable borrow occurs here
+6 |     drop(inside);
+  |          ------ immutable borrow later used here

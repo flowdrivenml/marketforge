@@ -1,0 +1,12 @@
+[package]
+name = "marketforge-depth"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-sdk.workspace = true
+
+[dev-dependencies]
+marketforge-numerical.workspace = true
+marketforge-engine = { path = "../../../engine", default-features = false }

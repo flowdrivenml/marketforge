@@ -1,0 +1,11 @@
+error[E0599]: no method named `apply` found for mutable reference `&mut B` in the current scope
+ --> tests/ui/depth_capability.rs:4:18
+  |
+4 |     let _ = book.apply(batch);
+  |                  ^^^^^ method not found in `&mut B`
+  |
+  = help: items from traits can only be used if the type parameter is bounded by the trait
+help: the following trait defines an item `apply`, perhaps you need to restrict type parameter `B` with it:
+  |
+3 | fn update<B: Best + Apply</* B */>, M>(book: &mut B, batch: &M) {
+  |                   ++++++++++++++++
