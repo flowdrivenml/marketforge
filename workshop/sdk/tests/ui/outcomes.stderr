@@ -1,0 +1,77 @@
+error[E0308]: mismatched types
+  --> tests/ui/outcomes.rs:13:11
+   |
+13 |     reply(Transmission::Uncertain);
+   |     ----- ^^^^^^^^^^^^^^^^^^^^^^^ expected `Reply<'_>`, found `Transmission`
+   |     |
+   |     arguments to this function are incorrect
+   |
+note: function defined here
+  --> tests/ui/outcomes.rs:4:4
+   |
+ 4 | fn reply(_: Reply<'_>) {}
+   |    ^^^^^ ------------
+
+error[E0308]: mismatched types
+  --> tests/ui/outcomes.rs:14:10
+   |
+14 |     fill(ack);
+   |     ---- ^^^ expected `Fill<'_, i64, u32, i128>`, found `Reply<'_>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `Fill<'_, i64, u32, i128>`
+              found struct `Reply<'_>`
+note: function defined here
+  --> tests/ui/outcomes.rs:5:4
+   |
+ 5 | fn fill(_: Fill<'_, i64, u32, i128>) {}
+   |    ^^^^ ---------------------------
+
+error[E0308]: mismatched types
+  --> tests/ui/outcomes.rs:15:10
+   |
+15 |     fill(cumulative);
+   |     ---- ^^^^^^^^^^ expected `Fill<'_, i64, u32, i128>`, found `Report<'_, u32>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `Fill<'_, i64, u32, i128>`
+              found struct `marketforge_sdk::execution::Report<'_, u32>`
+note: function defined here
+  --> tests/ui/outcomes.rs:5:4
+   |
+ 5 | fn fill(_: Fill<'_, i64, u32, i128>) {}
+   |    ^^^^ ---------------------------
+
+error[E0308]: mismatched types
+  --> tests/ui/outcomes.rs:16:10
+   |
+16 |     fill(wallet);
+   |     ---- ^^^^^^ expected `Fill<'_, i64, u32, i128>`, found `Balance<'_, i128>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `Fill<'_, i64, u32, i128>`
+              found struct `Balance<'_, i128>`
+note: function defined here
+  --> tests/ui/outcomes.rs:5:4
+   |
+ 5 | fn fill(_: Fill<'_, i64, u32, i128>) {}
+   |    ^^^^ ---------------------------
+
+error[E0308]: mismatched types
+  --> tests/ui/outcomes.rs:17:10
+   |
+17 |     fill(wrong_units);
+   |     ---- ^^^^^^^^^^^ expected `Fill<'_, i64, u32, i128>`, found `Fill<'_, u32, i64, i128>`
+   |     |
+   |     arguments to this function are incorrect
+   |
+   = note: expected struct `Fill<'_, i64, u32, i128>`
+              found struct `Fill<'_, u32, i64, i128>`
+note: function defined here
+  --> tests/ui/outcomes.rs:5:4
+   |
+ 5 | fn fill(_: Fill<'_, i64, u32, i128>) {}
+   |    ^^^^ ---------------------------

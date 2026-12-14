@@ -2028,6 +2028,15 @@ name = "marketforge-exchanges"
 version = "0.1.0"
 
 [[package]]
+name = "marketforge-execution"
+version = "0.1.0"
+dependencies = [
+ "marketforge-conversion",
+ "marketforge-numerical",
+ "marketforge-sdk",
+]
+
+[[package]]
 name = "marketforge-fixtures"
 version = "0.1.0"
 dependencies = [

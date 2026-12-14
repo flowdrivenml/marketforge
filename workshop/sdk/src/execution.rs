@@ -35,6 +35,7 @@ pub enum ItemResult<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Item<'a> {
+    pub category: Category,
     pub symbol: &'a str,
     pub client_id: Option<&'a str>,
     pub result: ItemResult<'a>,
@@ -72,4 +73,139 @@ pub struct Balance<'a, M> {
     pub asset: &'a str,
     pub total: Change<M>,
     pub available: Change<M>,
+}
+
+/// A venue may reuse the same symbol across several product categories.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Category {
+    Spot,
+    Linear,
+    Inverse,
+    Option,
+}
+
+/// Use a different revision whenever family, units or contract terms differ.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Instrument<'a> {
+    pub account: Account<'a>,
+    pub category: Category,
+    pub symbol: &'a str,
+    pub revision: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Order<'a> {
+    pub instrument: Instrument<'a>,
+    pub order_id: &'a str,
+    pub client_id: Option<&'a str>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Side {
+    Buy,
+    Sell,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Quantity<Q> {
+    pub value: Q,
+    pub unit: crate::numerical::Denomination,
+}
+
+/// The native market policy is venue-specific. Only a limit carries a price.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Pricing<P> {
+    Market,
+    Limit { price: P, policy: LimitPolicy },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LimitPolicy {
+    GoodTillCancelled,
+    ImmediateOrCancel,
+    FillOrKill,
+    PostOnly,
+}
+
+/// Prepare one venue-specific financial intent. This operation never sends.
+pub trait ValidateIntent<I> {
+    type Output;
+    type Error;
+    fn validate(&self, intent: I) -> Result<Self::Output, Self::Error>;
+}
+
+/// One private message. Preserve order and multiplicity, even for equal rows.
+/// The envelope time is independent of each row's financial event time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Message<'a, T> {
+    pub id: Option<&'a str>,
+    pub time_ms: Option<u64>,
+    pub rows: &'a [T],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Status {
+    Live,
+    PartiallyFilled,
+    Filled,
+    Cancelled,
+    PartiallyFilledCancelled,
+    Rejected,
+}
+
+/// Order state observed at the source. Never infer individual executions
+/// from this cumulative quantity or deduplicate by status alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Report<'a, Q> {
+    pub order: Order<'a>,
+    pub time_ms: u64,
+    pub status: Status,
+    pub cumulative: Quantity<Q>,
+    pub reason: Option<&'a str>,
+}
+
+/// Native fee sign and asset. No conversion or summation across currencies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Fee<'a, M> {
+    pub asset: &'a str,
+    pub amount: M,
+}
+
+/// An identified trade execution. A cumulative order fee is not a fill fee.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Fill<'a, P, Q, M> {
+    pub order: Order<'a>,
+    pub execution_id: &'a str,
+    pub time_ms: u64,
+    pub side: Side,
+    pub price: P,
+    pub incremental: Quantity<Q>,
+    pub fee: Option<Fee<'a, M>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PositionSide {
+    Net,
+    Long,
+    Short,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Position<'a, Q> {
+    pub instrument: Instrument<'a>,
+    pub time_ms: u64,
+    pub kind: Update,
+    pub side: PositionSide,
+    pub size: Change<Quantity<Q>>,
+}
+
+/// Account-level requirements denominated in the source reporting currency.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Margin<'a, M> {
+    pub account: Account<'a>,
+    pub time_ms: u64,
+    pub kind: Update,
+    pub asset: &'a str,
+    pub initial: Change<M>,
+    pub maintenance: Change<M>,
 }
