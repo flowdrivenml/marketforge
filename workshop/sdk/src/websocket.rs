@@ -21,7 +21,7 @@ impl<E: std::error::Error + 'static> std::error::Error for SendError<E> {
 }
 
 /// Operations are ordered per connection. Implementations specify control-frame
-/// visibility, bounded buffering and whether cancellation invalidates the session.
+/// visibility, bounded buffering and send cancellation behavior.
 /// Dropping a polled send must be treated as uncertain unless proven otherwise.
 pub trait WebSocket: Sized {
     type Config;
@@ -38,6 +38,8 @@ pub trait WebSocket: Sized {
     ) -> impl Future<Output = Result<Self, Self::Error>>;
 
     /// Return one complete message in wire order, possibly borrowing its storage.
+    /// Dropping a pending receive preserves the session and unread messages,
+    /// so the same owner can send while the peer is idle.
     fn receive(&mut self) -> impl Future<Output = Result<Self::Inbound<'_>, Self::Error>>;
 
     /// Apply backpressure until flushed locally. Success does not imply peer acceptance.
