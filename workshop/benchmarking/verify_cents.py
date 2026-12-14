@@ -7,15 +7,14 @@ import json
 import os
 import platform
 import subprocess
-import tempfile
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, JsonValue
 
 from forge.shared.database.testing import testing_connection, testing_dsn
-from workshop.benchmarking.evidence import Measurement, attach, read_sample
-from workshop.conformance.evidence import Outcome, Scope, read_result, record
+from workshop.benchmarking.evidence import Artifacts, Measurement, attach, read_sample
+from workshop.conformance.evidence import Build, Outcome, Scope, read_result, record
 
 
 class Declaration(BaseModel):
@@ -42,7 +41,7 @@ class Estimates(BaseModel):
     mean: Estimate
 
 
-class Samples(BaseModel):
+class Samples(BaseModel, allow_inf_nan=False):
     times: list[float]
     iters: list[float]
 
@@ -57,17 +56,20 @@ def revision() -> str:
     return output("git", "rev-parse", "HEAD")
 
 
-def digest(path: str) -> str:
+def digest(path: str | Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def build_identity() -> str:
+def build_identity(*, bench: bool) -> str:
     # Preserve identity without disclosing environment values or private paths.
     settings = {
         key: value
         for key, value in os.environ.items()
-        if key.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_", "RUSTC"))
-        or key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTUP_TOOLCHAIN"}
+        if (bench or not key.startswith("CARGO_PROFILE_BENCH_"))
+        and (
+            key.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_", "RUSTC"))
+            or key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTUP_TOOLCHAIN"}
+        )
     }
     directories = [p / ".cargo" for p in (Path.cwd(), *Path.cwd().parents)]
     directories.append(Path(os.getenv("CARGO_HOME", Path.home() / ".cargo")))
@@ -76,8 +78,42 @@ def build_identity() -> str:
             path = directory / filename
             if path.is_file():
                 settings[str(path)] = digest(str(path))
-    identity = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
-    return f"release+bench, declarations/numerical, default numerical, build={identity}"
+    return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+
+
+class CargoTarget(BaseModel):
+    name: str
+
+
+class CargoArtifact(BaseModel):
+    target: CargoTarget
+    features: list[str]
+    profile: dict[str, JsonValue]
+    filenames: list[Path]
+    executable: Path | None
+
+
+def cargo_build(lines: list[str], *, bench: bool) -> Build:
+    artifacts: list[CargoArtifact] = []
+    for line in lines:
+        if line.startswith("{"):
+            message = json.loads(line)
+            if message.get("reason") == "compiler-artifact":
+                artifacts.append(CargoArtifact.model_validate(message))
+    name = "fields" if bench else "cents"
+    (target,) = (a for a in artifacts if a.target.name == name and a.executable)
+    (component,) = (a for a in artifacts if a.target.name == "marketforge_numerical")
+    (library,) = (p for p in component.filenames if p.suffix == ".rlib")
+    assert target.executable is not None
+    return Build(
+        target="bench:fields:bench" if bench else "test:cents:release",
+        role="benchmark" if bench else "verification",
+        common_settings_sha256=build_identity(bench=False),
+        executable_sha256=digest(target.executable),
+        component_sha256=digest(library),
+        component_features=tuple(sorted(component.features)),
+        component_profile=component.profile,
+    )
 
 
 def environment() -> str:
@@ -104,6 +140,7 @@ def verify() -> tuple[Scope, Outcome]:
             "cargo",
             "test",
             "--release",
+            "--message-format=json",
             "--locked",
             "-p",
             "marketforge-conformance",
@@ -145,7 +182,8 @@ def verify() -> tuple[Scope, Outcome]:
         fixture=digest("workshop/components/numerical/fixtures/common.rs"),
         provenance="synthetic exact cents",
         dependencies=digest("Cargo.lock"),
-        features=build_identity(),
+        features="declarations/numerical, default numerical",
+        verification_build=cargo_build(lines, bench=False),
         toolchain=output("rustc", "-Vv"),
         environment=environment(),
     )
@@ -156,22 +194,51 @@ def verify() -> tuple[Scope, Outcome]:
     return scope, Outcome.EXECUTION_ERROR
 
 
-def measure(directory: Path) -> Measurement:
-    subprocess.run(
-        ["cargo", "bench", "--locked", "-p", "marketforge-benchmarking", "--bench", "fields"],
+def measure(root: Path) -> Measurement:
+    run_id = uuid4()
+    directory = (root / str(run_id)).resolve()
+    directory.mkdir(parents=True, exist_ok=False)
+    result = subprocess.run(
+        [
+            "cargo",
+            "bench",
+            "--locked",
+            "-p",
+            "marketforge-benchmarking",
+            "--bench",
+            "fields",
+            "--message-format=json",
+        ],
+        text=True,
+        stdout=subprocess.PIPE,
         check=True,
         timeout=300,
         env={**os.environ, "CRITERION_HOME": str(directory)},
     )
     run = directory / "cents/fixed/new"
+    artifacts = Artifacts(
+        run=run_id,
+        sha256={
+            str(path.relative_to(directory)): digest(path)
+            for path in directory.glob("cents/*/new/*.json")
+        },
+    )
+    description = json.loads((run / "benchmark.json").read_bytes())
+    if description["full_id"] != "cents/fixed" or description["throughput"] != {"Elements": 10}:
+        raise ValueError("Unexpected Criterion workload")
     samples = Samples.model_validate_json((run / "sample.json").read_bytes())
-    if len(samples.times) != len(samples.iters) or any(
-        t <= 0 for t in samples.times + samples.iters
+    if (
+        len(samples.times) != 20
+        or len(samples.times) != len(samples.iters)
+        or any(t <= 0 for t in samples.times + samples.iters)
     ):
         raise ValueError("Invalid benchmark samples")
     mean = Estimates.model_validate_json((run / "estimates.json").read_bytes()).mean
     interval = mean.confidence_interval
     return Measurement(
+        artifacts=artifacts,
+        benchmark_settings_sha256=build_identity(bench=True),
+        benchmark_build=cargo_build(result.stdout.splitlines(), bench=True),
         workload=digest("workshop/benchmarking/benches/fields.rs"),
         backend="criterion 0.8.2",
         boundary="cents/fixed, one traversal of ten valid text tokens",
@@ -210,16 +277,39 @@ def main() -> None:
     parser.add_argument(
         "--persist-test", action="store_true", help="append to the guarded testing database"
     )
+    parser.add_argument(
+        "--artifacts", type=Path, default=Path.home() / ".local/share/marketforge/benchmarks"
+    )
     options = parser.parse_args()
     scope, outcome = verify()
     print(scope.model_dump_json(), outcome.value)
     key = asyncio.run(save_case(scope, outcome)) if options.persist_test else None
     if outcome != Outcome.PASSED:
         raise RuntimeError("No matching successful verification")
-    with tempfile.TemporaryDirectory() as root:
-        sample = measure(Path(root))
-    if revision() != scope.revision or build_identity() != scope.features:
+    root = Path(options.artifacts).resolve()
+    sample = measure(root)
+    sample.validate_evidence(scope)
+    if (
+        revision() != scope.revision
+        or scope.verification_build is None
+        or build_identity(bench=False) != scope.verification_build.common_settings_sha256
+    ):
         raise RuntimeError("Checkout changed during measurement")
+    assert sample.artifacts is not None
+    sample.artifacts.verify(root)
+    manifest = root / str(sample.artifacts.run) / "manifest.json"
+    with manifest.open("x") as stream:
+        json.dump(
+            {
+                "scope": scope.model_dump(mode="json"),
+                "outcome": outcome.value,
+                "measurement": sample.model_dump(mode="json"),
+            },
+            stream,
+            indent=2,
+            sort_keys=True,
+        )
+    print("Evidence manifest", manifest)
     print(sample.model_dump_json())
     if key is not None:
         asyncio.run(save_measurement(key, scope, sample))

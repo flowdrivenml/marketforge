@@ -1,12 +1,31 @@
 """Link measurements to their exact correctness evidence outside measured operations."""
 
+import hashlib
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from psycopg import AsyncConnection
 from psycopg.rows import TupleRow
 from pydantic import BaseModel, ConfigDict, Field
 
-from workshop.conformance.evidence import Outcome, Scope, read_result
+from workshop.conformance.evidence import Build, Outcome, Scope, Sha256, read_result
+
+
+class Artifacts(BaseModel, frozen=True):
+    """Paths are relative to the run UUID under a portable evidence root."""
+
+    run: UUID
+    sha256: dict[str, Sha256] = Field(min_length=1)
+
+    def verify(self, root: Path) -> None:
+        directory = (root / str(self.run)).resolve()
+        for name, expected in self.sha256.items():
+            path = (directory / name).resolve()
+            if (
+                not path.is_relative_to(directory)
+                or hashlib.sha256(path.read_bytes()).hexdigest() != expected
+            ):
+                raise ValueError(f"Invalid artifact: {name}")
 
 
 class Measurement(BaseModel, frozen=True):
@@ -22,6 +41,30 @@ class Measurement(BaseModel, frozen=True):
     upper: float = Field(gt=0)
     confidence: float = Field(gt=0, lt=1)
 
+    # Retain read access to historical rows without granting eligibility.
+    benchmark_build: Build | None = None
+    benchmark_settings_sha256: Sha256 | None = None
+    artifacts: Artifacts | None = None
+
+    def validate_evidence(self, scope: Scope) -> None:
+        verified = scope.verification_build
+        measured = self.benchmark_build
+        if (
+            verified is None
+            or measured is None
+            or verified.role != "verification"
+            or measured.role != "benchmark"
+            or self.benchmark_settings_sha256 is None
+            or verified.common_settings_sha256 != measured.common_settings_sha256
+            or verified.component_features != measured.component_features
+            or verified.component_profile != measured.component_profile
+        ):
+            raise ValueError("Missing or incompatible build evidence")
+        if self.artifacts is None:
+            raise ValueError("Missing benchmark artifacts")
+        if not self.lower <= self.mean <= self.upper:
+            raise ValueError("Invalid confidence interval")
+
 
 async def attach(
     connection: AsyncConnection[TupleRow], verification: UUID, scope: Scope, result: Measurement
@@ -29,8 +72,7 @@ async def attach(
     actual, outcome, _ = await read_result(connection, verification)
     if actual.canonical() != scope.canonical() or outcome != Outcome.PASSED:
         raise ValueError("Missing or incompatible correctness evidence")
-    if not result.lower <= result.mean <= result.upper:
-        raise ValueError("Invalid confidence interval")
+    result.validate_evidence(scope)
     key = uuid4()
     await connection.execute(
         """INSERT INTO workshop_benchmarking.samples(id, verification, measurement)
@@ -62,7 +104,9 @@ async def comparable(
     """Accept only repeated observations of the same experiment here."""
     scope, a = await read_sample(connection, left)
     other, b = await read_sample(connection, right)
-    metrics = {"mean", "lower", "upper"}
+    a.validate_evidence(scope)
+    b.validate_evidence(other)
+    metrics = {"mean", "lower", "upper", "artifacts"}
     if scope.canonical() != other.canonical() or a.model_dump(exclude=metrics) != b.model_dump(
         exclude=metrics
     ):

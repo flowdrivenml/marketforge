@@ -78,8 +78,14 @@ open-loop queueing or exchange latency is measured.
 On a clean checkout, run `python -m workshop.benchmarking.verify_cents`
 from the repository root using the Forge environment. It checks the
 declared fixed-point configuration against independent expectations
-and runs a fresh Criterion workload. Temporary samples are discarded.
-Use the command above with an explicit results directory to retain raw files.
+and runs a fresh Criterion workload. Each run retains raw Criterion
+outputs under `~/.local/share/marketforge/benchmarks/<UUID>/`. Use
+`--artifacts DIR` to choose another root outside the checkout.
+Keep the run directory with its `manifest.json`. This file records the
+case, both builds, the fixed-point measurement and SHA-256 digests of
+the relative `cents/*/new/*.json` files. After copying the run, use
+`measurement.artifacts.verify(root)` to check the files against the
+persisted digests. The database holds references, not the files.
 
 With Forge test credentials and core migrations 25 and 26 installed on
 the guarded testing database, append `--persist-test` to store the check
@@ -87,4 +93,13 @@ and the linked fixed-point measurement. Database work stays outside the
 timed interval. The verification and measurement use separate transactions.
 A failed measurement leaves the independent case history intact. No other
 representation inherits this evidence. The comparison helper accepts
-only repeated runs with the same scope, workload and measurement settings.
+only repeated runs with the same scope, workload, builds and measurement
+settings. Artifact UUIDs and observed values can vary between runs.
+
+The release test and bench target have separate executable and numerical
+library digests. Their dependency graphs can produce different archives.
+Linkage requires matching common build settings and Cargo-reported
+numerical features and profile. The benchmark has its own settings digest
+including bench overrides. This checks compatibility without claiming
+binary identity. Older records without these fields remain readable but
+cannot qualify for new comparisons.

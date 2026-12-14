@@ -63,5 +63,9 @@ python -m pytest -c forge/pyproject.toml workshop/conformance/test_evidence.py
 ```
 
 The [worked example](../benchmarking/verify_cents.py) emits only C01.1
-evidence for the declared fixed-point configuration. Other cases above
+evidence for the declared fixed-point configuration. Its verification
+build identifies the release test executable and numerical library by
+SHA-256, with Cargo profile, features and a digest of common settings.
+The [benchmark](../benchmarking/README.md) records its build separately.
+Other cases above
 remain ordinary tests until explicitly recorded with their own scopes.
