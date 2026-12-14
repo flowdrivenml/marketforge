@@ -32,8 +32,23 @@ impl Runner for Timing<'_> {
         trace.cycle::<true>(&mut book);
 
         // Independent, closed-loop trace samples. Exclude recording and reporting.
+        let mut initialization = Vec::new();
         let mut distributions = Vec::new();
         for _ in 0..3 {
+            // Separate constructor + first validated snapshot. Do not time teardown.
+            let mut initial = Latencies::new(Duration::from_secs(1)).unwrap();
+            for _ in 0..512 {
+                let start = Instant::now();
+                let mut fresh = make();
+                trace.initialize(&mut fresh);
+                std::hint::black_box(&fresh);
+                initial.record(start.elapsed()).unwrap();
+            }
+            let init = initial.summary().unwrap();
+            initialization.push(json!({
+                "count": init.count, "p50_ns": init.p50.as_nanos(),
+                "p99_ns": init.p99.as_nanos()
+            }));
             let mut histogram = Latencies::new(Duration::from_secs(1)).unwrap();
             let mut instance = make();
             trace.initialize(&mut instance);
@@ -53,7 +68,8 @@ impl Runner for Timing<'_> {
         println!(
             "book_latency={}",
             json!({
-                "case": trace.case, "id": trace.case.id(), "distributions": distributions
+                "case": trace.case, "id": trace.case.id(), "distributions": distributions,
+                "initialization": initialization
             })
         );
     }

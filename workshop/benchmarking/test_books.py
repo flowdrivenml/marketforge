@@ -11,6 +11,7 @@ from workshop.benchmarking.verify_books import (
     Memory,
     Result,
     Trace,
+    Traffic,
     validate_repeat,
 )
 from workshop.conformance.evidence import Build, Outcome, Scope
@@ -57,17 +58,23 @@ def specimen(*, depth: int = 8, quantity: str = "i64") -> Result:
         provenance="test",
         verification_build=verified,
     )
+    empty = Traffic(allocations=0, allocated_bytes=0, released_bytes=0, peak_extra_bytes=0)
     memory = Memory(
         id=scope.case,
         case=trace,
-        initialization={},
-        warmup={},
-        cycle={},
+        initialization=Traffic(
+            allocations=1, allocated_bytes=1, released_bytes=0, peak_extra_bytes=1
+        ),
+        warmup=empty,
+        cycle=empty,
         retained_heap_bytes=1,
         inline_bytes=1,
     )
     latency = Latency(
-        id=scope.case, case=trace, distributions=[Distribution(count=512, p50_ns=1, p99_ns=2)] * 3
+        id=scope.case,
+        case=trace,
+        initialization=[Distribution(count=512, p50_ns=2, p99_ns=5)] * 3,
+        distributions=[Distribution(count=512, p50_ns=1, p99_ns=2)] * 3,
     )
     sample = Measurement(
         scope_sha256=scope.digest(),
@@ -104,6 +111,8 @@ def specimen(*, depth: int = 8, quantity: str = "i64") -> Result:
 def test_only_verified_repeats() -> None:
     a, b = specimen(), specimen()
     validate_repeat(a, b, "current")
+    with pytest.raises(ValueError, match="Duplicate run"):
+        validate_repeat(a, a, "current")
     with pytest.raises(ValueError, match="stale"):
         validate_repeat(a, b, "new")
     with pytest.raises(ValueError, match="stale"):
@@ -118,3 +127,22 @@ def test_only_verified_repeats() -> None:
     probe = specimen(quantity="i32")
     with pytest.raises(ValueError, match="D06"):
         validate_repeat(probe, probe, "current")
+
+
+def test_inconsistent_metrics_fail_closed() -> None:
+    valid = specimen()
+    for value in (float("inf"), -1.0, 1.0):
+        with pytest.raises(ValueError, match="throughput"):
+            validate_repeat(
+                valid, valid.model_copy(update={"operations_per_second": value}), "current"
+            )
+    for patch in ({"allocations": -1}, {"peak_extra_bytes": 2}, {"released_bytes": 2}):
+        phase = valid.memory.cycle.model_copy(update=patch)
+        memory = valid.memory.model_copy(update={"cycle": phase})
+        with pytest.raises(ValueError):
+            validate_repeat(valid, valid.model_copy(update={"memory": memory}), "current")
+    bad = Distribution(count=512, p50_ns=3, p99_ns=1)
+    for key in ("initialization", "distributions"):
+        latency = valid.latency.model_copy(update={key: [bad] * 3})
+        with pytest.raises(ValueError, match="quantiles"):
+            validate_repeat(valid, valid.model_copy(update={"latency": latency}), "current")

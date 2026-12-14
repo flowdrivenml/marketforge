@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import subprocess
 from datetime import UTC, datetime
@@ -60,10 +61,18 @@ class Record(BaseModel):
     case: Trace
 
 
+class Traffic(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    allocations: int = Field(ge=0)
+    allocated_bytes: int = Field(ge=0)
+    released_bytes: int = Field(ge=0)
+    peak_extra_bytes: int = Field(ge=0)
+
+
 class Memory(Record):
-    initialization: dict[str, int]
-    warmup: dict[str, int]
-    cycle: dict[str, int]
+    initialization: Traffic
+    warmup: Traffic
+    cycle: Traffic
     retained_heap_bytes: int = Field(ge=0)
     inline_bytes: int = Field(gt=0)
 
@@ -75,6 +84,7 @@ class Distribution(BaseModel):
 
 
 class Latency(Record):
+    initialization: list[Distribution] = Field(min_length=3, max_length=3)
     distributions: list[Distribution] = Field(min_length=3, max_length=3)
 
 
@@ -82,7 +92,7 @@ class Result(BaseModel):
     scope: Scope
     outcome: Outcome
     measurement: Measurement
-    operations_per_second: float
+    operations_per_second: float = Field(gt=0, allow_inf_nan=False)
     memory: Memory
     latency: Latency
 
@@ -98,6 +108,33 @@ class Result(BaseModel):
         ):
             raise ValueError("Incompatible trace settings")
         self.measurement.validate_evidence(self.scope)
+        # Recheck even copied models, which may have bypassed field validation.
+        memory = Memory.model_validate(self.memory.model_dump())
+        timing = Latency.model_validate(self.latency.model_dump())
+        live = 0
+        for phase in (memory.initialization, memory.warmup, memory.cycle):
+            delta = phase.allocated_bytes - phase.released_bytes
+            live += delta
+            if (
+                live < 0
+                or not max(0, delta) <= phase.peak_extra_bytes <= phase.allocated_bytes
+                or bool(phase.allocations) != bool(phase.allocated_bytes)
+                or phase.allocations > phase.allocated_bytes
+            ):
+                raise ValueError("Invalid allocation traffic")
+        if live != memory.retained_heap_bytes:
+            raise ValueError("Retained heap mismatch")
+        if memory.case.policy in {"dense", "bitmap"} and any(
+            t.allocations for t in (memory.warmup, memory.cycle)
+        ):
+            raise ValueError("Dense storage allocated during mutation")
+        if any(d.p50_ns > d.p99_ns for d in timing.initialization + timing.distributions):
+            raise ValueError("Invalid latency quantiles")
+        if (
+            not math.isfinite(self.operations_per_second)
+            or self.operations_per_second != memory.case.operations * 1e9 / self.measurement.mean
+        ):
+            raise ValueError("Invalid throughput")
 
 
 def validate_repeat(left: Result, right: Result, commit: str) -> None:
@@ -106,6 +143,12 @@ def validate_repeat(left: Result, right: Result, commit: str) -> None:
     right.validate_run(commit)
     if left.memory.case.representation != "i64" or right.memory.case.representation != "i64":
         raise ValueError("No matching D06 verification")
+    if (
+        left.measurement.artifacts is None
+        or right.measurement.artifacts is None
+        or left.measurement.artifacts.run == right.measurement.artifacts.run
+    ):
+        raise ValueError("Duplicate run cannot establish a repeat")
     metrics = {"mean", "lower", "upper", "artifacts"}
     if left.scope.canonical() != right.scope.canonical() or canonical(
         left.measurement.model_dump(exclude=metrics)

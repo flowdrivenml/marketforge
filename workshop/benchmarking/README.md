@@ -143,7 +143,8 @@ The [timing driver](benches/books.rs) warms Criterion for 25 ms and targets
 in ns per cycle. Throughput counts completed batch applications and query
 calls per second, including full consumption of traversal results. Three
 additional closed-loop repetitions each time 512 cycles individually with
-a monotonic clock. The p50 and p99 include clock overhead, exclude histogram
+a monotonic clock. Separate histograms cover 512 fresh constructions plus
+first snapshot per repetition, excluding teardown. The p50 and p99 include clock overhead, exclude histogram
 recording, and use Shared's three-significant-digit HDR buckets with a
 strict one-second ceiling. No queueing latency is modeled.
 
