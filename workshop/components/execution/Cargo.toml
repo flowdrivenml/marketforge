@@ -1,0 +1,10 @@
+[package]
+name = "marketforge-execution"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-conversion.workspace = true
+marketforge-sdk.workspace = true
+marketforge-numerical.workspace = true
