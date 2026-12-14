@@ -49,6 +49,11 @@ inspect `failed_transmission()` before starting the next operation.
   Keep control messages outside this source. Report loss as
   `Input::Interrupt`. End of input and a newer generation also interrupt
   recovery. Obsolete frames cannot update the candidate.
+- During acquisition and backoff, a ready interruption takes priority.
+  Each retained or ignored input gives the pending operation a poll.
+  After eight such inputs with the operation still pending, recovery yields
+  to the runtime so socket I/O and cancellation can progress. These bounds
+  govern polling. A slow peer can still exhaust the buffer or deadline.
 - A single monotonic deadline covers all attempts, backoff, acquisition,
   waiting for a matching delta and replay. Each attempt starts with a fresh
   buffer. The queue charges actual vector capacities for payloads and slots.

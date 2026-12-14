@@ -202,20 +202,33 @@ impl Buffer {
     ) -> Result<T, Error> {
         let clock = sleep_until(self.limits.deadline.into());
         tokio::pin!(operation, clock);
+        // A ready interrupt wins the first poll. After each accepted or
+        // ignored input, give the pinned operation a poll with our waker.
+        // Bound synchronous work even for streams without cooperative I/O.
+        const BURST: usize = 8;
+        let mut ready = 0;
         loop {
             self.check()?;
-            tokio::select! {
-                // A ready interrupt or buffered tail must win a race against
-                // the response. Both input and time have hard bounds.
+            let result = tokio::select! {
                 biased;
                 _ = &mut clock => return Err(Error::Expired),
-                item = input.next() => if let Some(frame) = self.accept(item)? {
-                    self.retain(frame)?;
-                },
-                result = &mut operation => {
+                item = input.next() => {
+                    if let Some(frame) = self.accept(item)? {
+                        self.retain(frame)?;
+                    }
                     self.check()?;
-                    return Ok(result)
-                }
+                    futures_util::poll!(operation.as_mut())
+                },
+                result = &mut operation => std::task::Poll::Ready(result),
+            };
+            if let std::task::Poll::Ready(value) = result {
+                self.check()?;
+                return Ok(value);
+            }
+            ready += 1;
+            if ready == BURST {
+                tokio::task::yield_now().await;
+                ready = 0;
             }
         }
     }
@@ -447,4 +460,50 @@ where
     }
     bridge.finish(generation, Instant::now())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, future::poll_fn, task::Poll};
+
+    #[tokio::test]
+    async fn stale_input_cannot_starve_the_operation_or_hide_an_interrupt() {
+        let id = StreamId {
+            subscription: 5,
+            generation: 2,
+        };
+        let mut buffer = Buffer {
+            id,
+            limits: marketforge_integrity::Limits {
+                frames: 1,
+                bytes: 128,
+                deadline: Instant::now() + Duration::from_secs(2),
+            },
+            slots: Vec::new(),
+            payload_bytes: 0,
+        };
+        let polls = Cell::new(0);
+        let operation = poll_fn(|_| {
+            polls.set(polls.get() + 1);
+            Poll::<()>::Pending
+        });
+        let mut input = futures_util::stream::iter(
+            (0..32)
+                .map(|i| {
+                    assert_eq!(polls.get(), i);
+                    Input::Interrupt(StreamId {
+                        generation: 1,
+                        ..id
+                    })
+                })
+                .chain([Input::Interrupt(id)]),
+        );
+        assert!(matches!(
+            buffer.during(&mut input, operation).await,
+            Err(Error::Interrupted)
+        ));
+        assert_eq!(polls.get(), 32);
+        assert!(buffer.slots.is_empty());
+    }
 }

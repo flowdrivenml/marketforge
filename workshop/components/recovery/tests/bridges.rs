@@ -991,3 +991,58 @@ async fn bybit_full_recovery_compares_engine_sequence_across_resets() {
         }
     }
 }
+
+#[tokio::test]
+async fn continuously_ready_updates_allow_http_to_complete_before_replay() {
+    // The response callback sends FIRST to the channel. Until then, every
+    // poll returns another valid copy without yielding to the runtime.
+    let (listener, _) = peer().await;
+    let mut s = spot();
+    let mut c = client(
+        &listener,
+        Limits {
+            frames: 4096,
+            bytes: 1 << 20,
+            ..limits()
+        },
+    );
+    let (tx, mut rx) = mpsc::channel(2);
+    let mut ledger = Ledger {
+        after: Some(tx),
+        tail: Some(input(
+            br#"{"s":"X","e":"depthUpdate","E":9,"U":12,"u":12,"b":[["10","5"]],"a":[]}"#,
+        )),
+        ..Default::default()
+    };
+    let mut produced = 0;
+    let mut draining = false;
+    let mut updates = stream::poll_fn(|cx| {
+        draining |= !rx.is_empty();
+        if draining {
+            rx.poll_recv(cx)
+        } else {
+            produced += 1;
+            std::task::Poll::Ready(Some(input(FIRST)))
+        }
+    });
+    let image = ok(IMAGE);
+    let mut served = false;
+    let server = async {
+        let request = serve(&listener, &image).await;
+        assert!(request.starts_with("GET /api/v3/depth?symbol=X&limit=20 "));
+        served = true;
+        std::future::pending::<()>().await
+    };
+    let result = timeout(DEADLINE, async {
+        tokio::select! {
+            result = c.run(&mut s, ID, &mut updates, &mut ledger) => result,
+            () = server => unreachable!(),
+        }
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    assert!(served && produced > 1);
+    assert_eq!(ledger.complete, 1);
+    assert_levels(&s, 12, 500);
+}
