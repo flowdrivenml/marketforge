@@ -15,6 +15,8 @@ use marketforge_engine::{
 };
 use serde_json::json;
 use std::{fs, path::Path, process::Command};
+const RUNTIME: &str = "engine/src/shared/historical/config/fixtures/runtime.toml";
+
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     let temp = tempfile::tempdir().unwrap();
     let b = support::fixtures::workload().unwrap();
@@ -39,6 +41,8 @@ fn args(path: &Path, extra: &[&str]) -> Args {
         path.to_str().unwrap(),
         "--project-root",
         root.to_str().unwrap(),
+        "--config",
+        RUNTIME,
     ];
     words.extend_from_slice(extra);
     Args::try_parse_from(words).unwrap()
@@ -54,6 +58,8 @@ fn validates_arguments_and_resource_overrides() {
             "benchmark",
             "--input",
             path.to_str().unwrap(),
+            "--config",
+            RUNTIME,
             "--workers",
             workers,
         ]);
@@ -142,6 +148,7 @@ fn dry_run_actual_cli_is_nonexecuting_and_accepts_any_input_location() {
         .arg("input.json")
         .arg("--project-root")
         .arg(support::root())
+        .args(["--config", RUNTIME])
         .args([
             "--workers",
             "1,2",

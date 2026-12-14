@@ -252,7 +252,7 @@ pub fn synthetic(id: &str, units: Units) -> TestResult<()> {
         }
         let entry = json!({"instrument_id":instrument_id,"exchange":exchange,"instrument_type":kind,"market_category":category,"symbol":symbol,"base_asset":task["base_asset"],"quote_asset":task["quote_asset"],"instrument":task["instrument"]});
         let b:PreparedBatch=serde_json::from_value(json!({"schema_version":4,"kind":"normalization_batch","status":"prepared","run_id":"synthetic-profile-case","run_directory":"unit-run","batch_path":"unit-batch","ranking_policy":"turnover","ranking_snapshot":null,"requested_interval":{"start":"1970-01-01T00:00:00Z","end":"1970-01-02T00:00:00Z"},"instrument_namespace":"marketforge-profile-unit-v1","instruments":[entry],"jobs":[{"operation":"normalize","job_id":1,"dataset_id":1,"tasks":[task],"ordering":{"primary":"event_timestamp_ns","tie_break":"stream_rank"},"output":{"content_type":data_type,"staging_path":"unit-staging","dataset_path":"unit-dataset"}}]})).map_err(|e|e.to_string())?;
-        let c = run.runtime_from_general()?;
+        let c = run.runtime(Default::default())?;
         let resolved = run.prepare(&b, &c)?;
         let job = &resolved.jobs[0];
         if job.tasks[0].raw_schema["marketforge_profile"]["id"] != id {
@@ -574,7 +574,7 @@ pub fn authoring_examples() -> TestResult<()> {
                     "tasks": [task], "ordering": {"primary": "event_timestamp_ns", "tie_break": "stream_rank"},
                     "output": {"content_type": kind, "staging_path": "fixture", "dataset_path": "fixture"}}]
             })).map_err(|e| e.to_string())?;
-            let runtime = run.runtime_from_general()?;
+            let runtime = run.runtime(Default::default())?;
             let resolved = run.prepare_with_catalogue(&batch, &runtime, &catalogue)?;
             let job = &resolved.jobs[0];
             let output = execute_processing_job(job, &runtime).map_err(|e| e.to_string())?;

@@ -29,7 +29,7 @@ uv run --project forge --locked --group dev --group lab pytest -c forge/pyprojec
 To exercise the real converter with Forge-generated jobs and synthetic merge input, build the debug binary and opt in explicitly. These tests use temporary directories and substitute fixture discovery, so they exercise the process handoff and committed output without a database.
 
 ```bash
-cargo build --locked --manifest-path engine/Cargo.toml --features historical --bin marketforge-convert
+cargo build --locked --manifest-path engine/Cargo.toml --features historical,monitor-tui --bin marketforge-convert
 MARKETFORGE_TEST_CONVERT_BINARY="$PWD/target/debug/marketforge-convert" \
   uv run --project forge --locked --group dev --group lab pytest -c forge/pyproject.toml \
   forge/tests/unit/historical/conversion/test_conversion.py -k forge_prepared_job_runs_in_real_engine
