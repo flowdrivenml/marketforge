@@ -1,5 +1,5 @@
 use super::*;
-use marketforge_exchanges::{Catalog, Exchange};
+use marketforge_exchanges::{Catalog, Exchange, Market, Profile};
 use marketforge_http::{Cause, Client, Config, Request};
 use marketforge_sdk::http::HttpTransport;
 use serde_json::json;
@@ -52,6 +52,9 @@ fn public_url(url: &str) -> bool {
     }
     Catalog::load().is_ok_and(|catalog| {
         catalog.profiles().iter().any(|p| {
+            if ticker_url(p, instrument(p.exchange, p.market, 4)) == url {
+                return true;
+            }
             let Some(path) = base.strip_prefix(p.rest_base) else {
                 return false;
             };
@@ -152,4 +155,61 @@ pub async fn get(capture: Capture, url: &str) -> Result<Manifest, Error> {
         .collect();
     journal.manifest.records[n].annotation = json!({"status":status,"headers":headers});
     journal.finish("response")
+}
+
+/// Single-instrument public ticker for the selected catalog profile.
+pub fn ticker_url(p: &Profile, symbol: &str) -> String {
+    let path = match p.exchange {
+        Exchange::Binance => {
+            let prefix = match p.market {
+                Market::Spot => "api/v3",
+                Market::Linear => "fapi/v1",
+                Market::Inverse => "dapi/v1",
+            };
+            format!("/{prefix}/ticker/24hr?symbol={symbol}")
+        }
+        Exchange::Bybit => format!(
+            "/v5/market/tickers?category={}&symbol={symbol}",
+            p.native_market
+        ),
+        Exchange::Bitget => {
+            let category = match p.market {
+                Market::Spot => "SPOT",
+                Market::Linear => "USDT-FUTURES",
+                Market::Inverse => "COIN-FUTURES",
+            };
+            format!("/api/v3/market/tickers?category={category}&symbol={symbol}")
+        }
+        Exchange::Okx => format!("/api/v5/market/ticker?instId={symbol}"),
+        Exchange::GateIo => match p.market {
+            Market::Spot => format!("/api/v4/spot/tickers?currency_pair={symbol}"),
+            Market::Linear => format!("/api/v4/futures/usdt/tickers?contract={symbol}"),
+            Market::Inverse => format!("/api/v4/futures/btc/tickers?contract={symbol}"),
+        },
+    };
+    format!("{}{path}", p.rest_base)
+}
+
+/// BTC sample instrument for the inventory version.
+pub fn instrument(exchange: Exchange, market: Market, format: u64) -> &'static str {
+    match (exchange, market) {
+        (Exchange::Okx, Market::Spot) => "BTC-USDT",
+        (Exchange::Okx, Market::Linear) => "BTC-USDT-SWAP",
+        (Exchange::Okx, Market::Inverse) => "BTC-USD-SWAP",
+        (Exchange::GateIo, Market::Inverse) => "BTC_USD",
+        (Exchange::GateIo, _) => "BTC_USDT",
+        (Exchange::Binance, Market::Inverse) => "BTCUSD_PERP",
+        (Exchange::Bitget, Market::Inverse) if format >= 3 => "BTCUSD_CM",
+        (_, Market::Inverse) => "BTCUSD",
+        _ => "BTCUSDT",
+    }
+}
+
+#[test]
+fn public_ticker_only() {
+    for p in Catalog::load().unwrap().profiles() {
+        let url = ticker_url(p, instrument(p.exchange, p.market, 4));
+        assert!(public_url(&url));
+        assert!(!public_url(&format!("{url}&limit=1000")));
+    }
 }

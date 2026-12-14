@@ -40,20 +40,7 @@ pub enum Target {
     },
 }
 
-fn instrument(exchange: Exchange, market: Market, format: u64) -> &'static str {
-    match (exchange, market) {
-        (Exchange::Okx, Market::Spot) => "BTC-USDT",
-        (Exchange::Okx, Market::Linear) => "BTC-USDT-SWAP",
-        (Exchange::Okx, Market::Inverse) => "BTC-USD-SWAP",
-        (Exchange::GateIo, Market::Inverse) => "BTC_USD",
-        (Exchange::GateIo, _) => "BTC_USDT",
-        (Exchange::Binance, Market::Inverse) => "BTCUSD_PERP",
-        (Exchange::Bitget, Market::Inverse) if format >= 3 => "BTCUSD_CM",
-        (_, Market::Inverse) => "BTCUSD",
-        _ => "BTCUSDT",
-    }
-}
-
+use marketforge_fixtures::instrument;
 fn subscription_symbol(profile: &Profile, name: &str, symbol: &'static str) -> &'static str {
     match (profile.exchange, name) {
         (Exchange::Okx, "liquidation-orders") => "SWAP",
@@ -148,35 +135,7 @@ pub fn inventory(catalog: &Catalog, unix_seconds: u64, format: u64) -> Result<Ve
     if format >= 4 {
         for p in catalog.profiles() {
             let symbol = instrument(p.exchange, p.market, format);
-            let path = match p.exchange {
-                Exchange::Binance => {
-                    let prefix = match p.market {
-                        Market::Spot => "api/v3",
-                        Market::Linear => "fapi/v1",
-                        Market::Inverse => "dapi/v1",
-                    };
-                    format!("/{prefix}/ticker/24hr?symbol={symbol}")
-                }
-                Exchange::Bybit => format!(
-                    "/v5/market/tickers?category={}&symbol={symbol}",
-                    p.native_market
-                ),
-                Exchange::Bitget => {
-                    let category = match p.market {
-                        Market::Spot => "SPOT",
-                        Market::Linear => "USDT-FUTURES",
-                        Market::Inverse => "COIN-FUTURES",
-                    };
-                    format!("/api/v3/market/tickers?category={category}&symbol={symbol}")
-                }
-                Exchange::Okx => format!("/api/v5/market/ticker?instId={symbol}"),
-                Exchange::GateIo => match p.market {
-                    Market::Spot => format!("/api/v4/spot/tickers?currency_pair={symbol}"),
-                    Market::Linear => format!("/api/v4/futures/usdt/tickers?contract={symbol}"),
-                    Market::Inverse => format!("/api/v4/futures/btc/tickers?contract={symbol}"),
-                },
-            };
-            let url = format!("{}{path}", p.rest_base);
+            let url = marketforge_fixtures::ticker_url(p, symbol);
             routes.push(route(p, symbol, "ticker-rest", Target::Get { url }));
         }
     }
