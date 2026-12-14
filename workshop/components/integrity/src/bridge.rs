@@ -52,6 +52,18 @@ impl<B, P, Q, K> Drop for Bridge<'_, '_, '_, B, P, Q, K> {
 }
 
 impl<'a, B, P, Q, K> Stream<'a, B, P, Q, K> {
+    // Bybit full update IDs can restart while the matching engine sequence
+    // advances. Other REST bridges order by their final update ID alone.
+    fn recovery_position(&self) -> Option<(u64, i128)> {
+        let baseline = self.baseline?;
+        let epoch = if self.policy == Policy::BybitFull {
+            baseline.cross?
+        } else {
+            0
+        };
+        Some((epoch, baseline.last))
+    }
+
     /// Invalidate this subscription for a new REST attempt. The transport
     /// generation is unchanged. Connection changes still require restart().
     pub fn recover<'s, 'f>(
@@ -65,6 +77,11 @@ impl<'a, B, P, Q, K> Stream<'a, B, P, Q, K> {
     {
         if generation != self.generation {
             return Err(Error::Generation);
+        }
+        // Pending data may belong to a forgotten guard. Failed attempts
+        // discard their candidate and retain the prior publication floor.
+        if self.status != Status::Pending && self.baseline.is_some() {
+            self.recovery_floor = self.recovery_position();
         }
         self.baseline = None;
         self.coverage = None;
@@ -191,7 +208,7 @@ where
                 Err(e) => return self.fail(e),
             }
         }
-        if !linked {
+        if !linked || self.stream.recovery_position() < self.stream.recovery_floor {
             return self.fail(Error::Unmatched);
         }
         // A long replay can itself consume the remaining deadline.
@@ -279,7 +296,9 @@ where
 
     pub fn finish(&mut self, generation: u64, now: Instant) -> Result<()> {
         self.poll(generation, now)?;
-        if !self.progress.take().is_some_and(|p| p.matched) {
+        if !self.progress.take().is_some_and(|p| p.matched)
+            || self.stream.recovery_position() < self.stream.recovery_floor
+        {
             return self.fail(Error::Unmatched);
         }
         if Instant::now() >= self.remaining.deadline {

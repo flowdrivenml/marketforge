@@ -1,6 +1,6 @@
 //! Single-stream, bounded public snapshot recovery. Authority stays in D08.
 mod plan;
-use futures_util::{Stream as Updates, StreamExt};
+use futures_util::{FutureExt, Stream as Updates, StreamExt};
 use marketforge_books::Error as BookError;
 use marketforge_depth_decoding::{Catalog, Decoder, Field, Route};
 use marketforge_http::{Client, Config, Request, Response};
@@ -432,6 +432,18 @@ where
     }
     while !linked {
         linked = advance(buffer.next(input).await?)?;
+    }
+    // A link may arrive alongside further updates or an interruption,
+    // including while parsing the response. Publish at the first Pending
+    // boundary after the link. End of input is a loss of authority.
+    loop {
+        buffer.check()?;
+        let Some(item) = input.next().now_or_never() else {
+            break;
+        };
+        if let Some(frame) = buffer.accept(item)? {
+            advance(frame)?;
+        }
     }
     bridge.finish(generation, Instant::now())?;
     Ok(())

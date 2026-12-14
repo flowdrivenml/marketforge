@@ -67,6 +67,7 @@ pub struct Stream<'a, B, P, Q, K = Current> {
     checksum: K,
     status: Status,
     baseline: Option<Baseline>,
+    recovery_floor: Option<(u64, i128)>,
     coverage: Option<Coverage<i64>>,
     previous: Vec<u8>,
 }
@@ -98,6 +99,7 @@ where
             checksum: K::default(),
             status: Status::Empty,
             baseline: None,
+            recovery_floor: None,
             coverage: None,
             previous: Vec::new(),
         })
@@ -124,6 +126,7 @@ where
             return Err(Error::Generation);
         }
         self.generation = generation;
+        self.recovery_floor = None;
         self.baseline = None;
         self.coverage = None;
         self.previous.clear();

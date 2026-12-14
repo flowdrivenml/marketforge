@@ -59,6 +59,11 @@ inspect `failed_transmission()` before starting the next operation.
   No borrowed row crosses an await. Release the REST bytes before waiting
   for a link. D08 also limits cumulative replay count and payload bytes.
 - Publish only after a compatible image and the entire buffered tail pass.
+  Drain immediately ready updates and interruptions through the first pending
+  poll after linking. Within a generation the final position must reach the
+  last accepted update, even after failed attempts. An older image may catch
+  up through replay. Bybit full uses cross-sequence first to allow a restart
+  with lower update IDs. A new generation clears this comparison.
   A newer Gate full push can replace the candidate. A Bybit full reset needs
   a fresh baseline. Use `authoritative()` within the occupied edges only.
   Missing historical observations remain missing.

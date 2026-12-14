@@ -120,6 +120,7 @@ struct Ledger {
     complete: usize,
     deny: bool,
     after: Option<mpsc::Sender<Input>>,
+    tail: Option<Input>,
 }
 impl Budget for Ledger {
     fn reserve(&mut self, cost: Cost<'_>) -> bool {
@@ -133,6 +134,9 @@ impl Budget for Ledger {
         self.complete += 1;
         if let Some(tx) = &self.after {
             tx.try_send(input(FIRST)).unwrap();
+            if let Some(tail) = self.tail.take() {
+                tx.try_send(tail).unwrap();
+            }
         }
     }
 }
@@ -845,4 +849,145 @@ async fn newer_generation_preempts_current_snapshot() {
         .unwrap_err();
     assert!(matches!(f.error, Error::Interrupted));
     unavailable(&s);
+}
+
+#[tokio::test]
+async fn response_race_drains_ready_updates_and_interrupts_before_publication() {
+    let second = br#"{"s":"X","e":"depthUpdate","E":9,"U":12,"u":12,"b":[["10","5"]],"a":[]}"#;
+    for buffered in [false, true] {
+        for tail in [
+            Input::Interrupt(ID),
+            Input::Interrupt(StreamId {
+                generation: ID.generation + 1,
+                ..ID
+            }),
+            input(b"invalid"),
+            input(BAD),
+            input(second),
+        ] {
+            let succeeds = matches!(&tail,Input::Frame { bytes, .. } if bytes == second);
+            let (listener, _) = peer().await;
+            let mut s = spot();
+            let mut c = client(&listener, limits());
+            let (tx, mut rx) = mpsc::channel(4);
+            if buffered {
+                tx.try_send(input(FIRST)).unwrap();
+            }
+            let mut ledger = Ledger {
+                after: Some(tx),
+                tail: Some(tail),
+                ..Default::default()
+            };
+            let mut updates = stream::poll_fn(|cx| rx.poll_recv(cx));
+            let image = ok(IMAGE);
+            let (result, _) = timeout(DEADLINE, async {
+                tokio::join!(
+                    c.run(&mut s, ID, &mut updates, &mut ledger),
+                    serve(&listener, &image)
+                )
+            })
+            .await
+            .unwrap();
+            if succeeds {
+                result.unwrap();
+                assert_levels(&s, 12, 500);
+            } else {
+                result.unwrap_err();
+                unavailable(&s);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn old_image_must_catch_up_to_the_last_publication() {
+    let mut s = spot();
+    exchange(&mut s, limits(), vec![input(FIRST)], ok(IMAGE))
+        .await
+        .0
+        .unwrap();
+    assert_levels(&s, 11, 300);
+    s.interrupt(ID.generation).unwrap();
+    let older = IMAGE.replace(":10,", ":8,");
+    let old = br#"{"s":"X","e":"depthUpdate","E":6,"U":8,"u":9,"b":[["10","7"]],"a":[]}"#;
+    for _ in 0..2 {
+        let failure = exchange(&mut s, limits(), vec![input(old)], ok(&older))
+            .await
+            .0
+            .unwrap_err();
+        assert!(matches!(
+            failure.error,
+            Error::Integrity(Integrity::Unmatched)
+        ));
+        unavailable(&s);
+    }
+    exchange(&mut s, limits(), vec![input(old), input(FIRST)], ok(&older))
+        .await
+        .0
+        .unwrap();
+    assert_levels(&s, 11, 300);
+    let next = StreamId {
+        generation: ID.generation + 1,
+        ..ID
+    };
+    s.restart(next.generation).unwrap();
+    let (listener, _) = peer().await;
+    let mut c = client(&listener, limits());
+    let mut ledger = Ledger::default();
+    let mut u = stream::iter([Input::Frame {
+        stream: next,
+        bytes: old.to_vec(),
+        received_ns: 700,
+    }])
+    .chain(stream::pending());
+    let body = ok(&older);
+    let (result, _) = timeout(DEADLINE, async {
+        tokio::join!(
+            c.run(&mut s, next, &mut u, &mut ledger),
+            serve(&listener, &body)
+        )
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    assert_levels(&s, 9, 700);
+}
+
+#[tokio::test]
+async fn bybit_full_recovery_compares_engine_sequence_across_resets() {
+    let mut s = stream(route(Bybit, Spot), Native);
+    for (id, seq, ok_expected) in [
+        (12, 30, true),
+        (13, 29, false),
+        (2, 30, false),
+        (2, 32, true),
+    ] {
+        let image = format!(
+            r#"{{"retCode":0,"result":{{"s":"X","ts":70,"u":{id},"seq":{seq},"b":[["10","2"]],"a":[["12","4"]]}}}}"#
+        );
+        let matching = format!(
+            r#"{{"topic":"orderbook.full.X","type":"delta","ts":71,"data":{{"s":"X","u":{id},"seq":{seq},"b":[],"a":[]}}}}"#
+        );
+        let result = exchange(
+            &mut s,
+            Limits {
+                depth: 10000,
+                ..limits()
+            },
+            vec![input(matching.into_bytes())],
+            ok(&image),
+        )
+        .await
+        .0;
+        if ok_expected {
+            result.unwrap();
+            assert_levels(&s, id, 200);
+        } else {
+            assert!(matches!(
+                result.unwrap_err().error,
+                Error::Integrity(Integrity::Unmatched)
+            ));
+            unavailable(&s);
+        }
+    }
 }
