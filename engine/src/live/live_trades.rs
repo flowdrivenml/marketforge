@@ -99,6 +99,7 @@ type Result<T> = std::result::Result<T, Error>;
 type ActiveGeneration = Option<watch::Receiver<u64>>;
 
 pub trait Profile: Venue {
+    const TIMING: Option<(Duration, Duration)> = None;
     type Heart: for<'a> Heartbeat<
             Time = Duration,
             Request = Cow<'static, str>,
@@ -111,13 +112,11 @@ macro_rules! active {
     ($venue:ident,$interval:literal,$budget:literal) => {
         impl Profile for sub::$venue {
             type Heart = Active<hb::$venue>;
+            const TIMING: Option<(Duration, Duration)> =
+                Some((Duration::from_secs($interval), Duration::from_secs($budget)));
             fn heartbeat(rule: HeartbeatRule) -> Result<Self::Heart> {
-                Ok(Active::new(
-                    rule,
-                    Duration::ZERO,
-                    Duration::from_secs($interval),
-                    Duration::from_secs($budget),
-                )?)
+                let (interval, budget) = Self::TIMING.ok_or(Error::Configuration)?;
+                Ok(Active::new(rule, Duration::ZERO, interval, budget)?)
             }
         }
     };
