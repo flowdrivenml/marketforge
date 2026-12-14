@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "workshop/components/connectivity/auth",
     "workshop/components/book-analytics",
     "workshop/components/execution",
     "workshop/components/observability",
@@ -33,6 +34,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+marketforge-auth = { path = "workshop/components/connectivity/auth" }
 marketforge-book-analytics = { path = "workshop/components/book-analytics" }
 marketforge-execution = { path = "workshop/components/execution" }
 marketforge-observability = { path = "workshop/components/observability" }

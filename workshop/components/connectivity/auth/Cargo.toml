@@ -1,0 +1,30 @@
+[package]
+name = "marketforge-auth"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+http = ["dep:aws-lc-rs", "dep:base64", "dep:serde", "dep:serde_json", "dep:marketforge-http", "dep:http", "dep:chrono"]
+websocket = ["dep:aws-lc-rs", "dep:base64", "dep:serde", "dep:serde_json", "dep:marketforge-websocket", "dep:log"]
+
+[dependencies]
+marketforge-sdk.workspace = true
+marketforge-http = { workspace = true, optional = true }
+marketforge-websocket = { workspace = true, optional = true }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"], optional = true }
+base64 = { version = "0.22.1", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+http = { version = "1.6", optional = true }
+# Tungstenite traces frame bytes including private logins.
+log = { version = "0.4.34", features = ["max_level_info"], optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+futures-util.workspace = true
+ring = "0.17.14"
+tokio = { workspace = true, features = ["macros", "rt", "net", "io-util", "sync", "test-util"] }
+tokio-tungstenite.workspace = true

@@ -1,0 +1,319 @@
+use super::*;
+use crate::{Environment::*, sample::*};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+async fn setup(env: Environment) -> (Client<'static>, TcpListener) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = Client::new(scope(env)).unwrap();
+    client.peer = Some(listener.local_addr().unwrap());
+    (client, listener)
+}
+
+async fn read_request(socket: &mut TcpStream, body_len: usize) -> String {
+    let mut bytes = Vec::new();
+    while !bytes.ends_with(b"\r\n\r\n") {
+        bytes.push(socket.read_u8().await.unwrap());
+        assert!(bytes.len() < 8192);
+    }
+    let head = bytes.len();
+    bytes.resize(head + body_len, 0);
+    socket.read_exact(&mut bytes[head..]).await.unwrap();
+    String::from_utf8(bytes).unwrap()
+}
+
+async fn peer(listener: &TcpListener, body_len: usize, status: u16, response: &str) -> String {
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let wire = read_request(&mut socket, body_len).await;
+    let reply = format!(
+        "HTTP/1.1 {status} local\r\nX-Bapi-Limit-Status: 9\r\nLocation: http://{}\r\nContent-Length: {}\r\n\r\n{response}",
+        listener.local_addr().unwrap(),
+        response.len()
+    );
+    socket.write_all(reply.as_bytes()).await.unwrap();
+    wire
+}
+
+fn header<'a>(request: &'a str, name: &str) -> &'a str {
+    request
+        .lines()
+        .find_map(|s| s.strip_prefix(name)?.strip_prefix(": "))
+        .unwrap()
+}
+
+async fn probe(
+    env: Environment,
+    p: Probe<'_>,
+    body_len: usize,
+    credentials: &Credentials<'_>,
+) -> String {
+    let (mut client, listener) = setup(env).await;
+    let mut budget = Budget::default();
+    tokio::time::pause();
+    let time = clock(env);
+    // Pin time through signing only. Real socket I/O uses ordinary Tokio time.
+    let (result, wire) = tokio::join!(
+        biased;
+        client.execute(&mut budget,credentials,&time,p),
+        async {
+            tokio::time::resume();
+            peer(&listener,body_len,200,"marker-reply").await
+        }
+    );
+    let reply = result.unwrap();
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.remaining, Some(9));
+    assert_eq!(reply.scope, scope(env));
+    assert_eq!(reply.request_id, 1);
+    assert!(!format!("{reply:?}").contains("marker"));
+    wire
+}
+
+const QUERY: &str = "accountType=UNIFIED&coin=ETH%2CBTC";
+const BODY: &[u8] = br#"{"x": "a\tb"}"#;
+
+#[tokio::test]
+async fn bybit_wire_matches_pinned_python_hmac_vectors_and_exact_bytes() {
+    for env in [BybitDemo, BybitTestnet] {
+        let wire = probe(env, Probe::Balance(QUERY), 0, &hmac(env)).await;
+        assert!(wire.starts_with(
+            "GET /v5/account/wallet-balance?accountType=UNIFIED&coin=ETH%2CBTC HTTP/1.1\r\n"
+        ));
+        assert_eq!(header(&wire, "x-bapi-api-key"), "marker-key");
+        assert_eq!(header(&wire, "x-bapi-sign-type"), "2");
+        assert_eq!(header(&wire, "x-bapi-timestamp"), "1700000000123");
+        assert_eq!(header(&wire, "x-bapi-recv-window"), "5000");
+        assert_eq!(
+            header(&wire, "x-bapi-sign"),
+            "11909da43495ecb639ac3e1e693ba8ca5c4f00abe1ac7d283d8e412331a61231"
+        );
+        let post = probe(env, Probe::LocalPost(BODY), BODY.len(), &hmac(env)).await;
+        assert!(post.as_bytes().ends_with(BODY));
+        assert_eq!(
+            header(&post, "x-bapi-sign"),
+            "86876aba54cee2d562920827ea48f98834c78af5ecfa4c24b8a07f2e60b6769b"
+        );
+    }
+}
+
+#[tokio::test]
+async fn okx_wire_matches_pinned_python_hmac_vectors_with_simulation() {
+    for (p, len, sig) in [
+        (
+            Probe::Balance("ccy=ETH%2CBTC"),
+            0,
+            "wqdyzqghq3XnWTCOM74GizdwdPUZHcQEFBqXGhSJ6AA=",
+        ),
+        (
+            Probe::Balance(""),
+            0,
+            "B7gzBSXFIcOx3FqxOps0KZ/0qgIYWgEY1HmcJuZ9ags=",
+        ),
+        (
+            Probe::PositionGraph(BODY),
+            BODY.len(),
+            "cK401MlFPHaKAWsLuBflKRSAQLRXxIYSxGCv4ylzJ/c=",
+        ),
+    ] {
+        let wire = probe(OkxDemo, p, len, &hmac(OkxDemo)).await;
+        assert_eq!(header(&wire, "x-simulated-trading"), "1");
+        assert_eq!(header(&wire, "ok-access-key"), "marker-key");
+        assert_eq!(header(&wire, "ok-access-passphrase"), "marker-pass");
+        assert_eq!(
+            header(&wire, "ok-access-timestamp"),
+            "2023-11-14T22:13:20.123Z"
+        );
+        assert_eq!(header(&wire, "ok-access-sign"), sig);
+        if len > 0 {
+            assert!(wire.starts_with("POST /api/v5/account/position-builder-graph HTTP/1.1"));
+            assert!(wire.as_bytes().ends_with(BODY));
+        }
+    }
+    assert!(!format!("{:?}", sensitive("marker").unwrap()).contains("marker"));
+}
+
+#[tokio::test]
+async fn rsa_wire_has_independently_verifiable_signature() {
+    let (credentials, public) = rsa();
+    let request = probe(BybitTestnet, Probe::Balance(QUERY), 0, &credentials).await;
+    verify_rsa(
+        &public,
+        b"1700000000123marker-key5000accountType=UNIFIED&coin=ETH%2CBTC",
+        header(&request, "x-bapi-sign"),
+    );
+    let post = probe(
+        BybitTestnet,
+        Probe::LocalPost(BODY),
+        BODY.len(),
+        &credentials,
+    )
+    .await;
+    verify_rsa(
+        &public,
+        br#"1700000000123marker-key5000{"x": "a\tb"}"#,
+        header(&post, "x-bapi-sign"),
+    );
+}
+
+#[tokio::test]
+async fn time_probes_are_unsigned_bounded_and_environment_specific() {
+    for (env, body, path) in [
+        (
+            BybitDemo,
+            r#"{"retCode":0,"time":1700000000123}"#,
+            "/v5/market/time",
+        ),
+        (
+            OkxDemo,
+            r#"{"code":"0","data":[{"ts":"1700000000123"}]}"#,
+            "/api/v5/public/time",
+        ),
+    ] {
+        let (mut client, listener) = setup(env).await;
+        let mut budget = Budget::default();
+        let (result, wire) = tokio::join!(
+            client.synchronize(&mut budget),
+            peer(&listener, 0, 200, body)
+        );
+        let sample = result.unwrap();
+        assert_eq!(sample.server_ms, TIME);
+        assert!(wire.starts_with(&format!("GET {path} ")));
+        assert!(!wire.contains("marker"));
+        assert_eq!(
+            client.synchronize(&mut budget).await.unwrap_err(),
+            Error::Quota
+        );
+    }
+}
+
+#[tokio::test]
+async fn local_admission_rejects_bad_scope_unsafe_targets_and_malformed_bodies() {
+    let (mut client, listener) = setup(OkxDemo).await;
+    let mut budget = Budget::default();
+    let time = clock(OkxDemo);
+    let wrong = client
+        .execute(&mut budget, &hmac(BybitDemo), &time, Probe::Balance(""))
+        .await
+        .unwrap_err();
+    assert_eq!(wrong, Error::Credential.into());
+    for bad in [
+        Probe::Balance("a=b#detour"),
+        Probe::Balance("x\r\nmarker"),
+        Probe::PositionGraph(b"bad"),
+    ] {
+        assert_eq!(
+            client
+                .execute(&mut budget, &hmac(OkxDemo), &time, bad)
+                .await
+                .unwrap_err(),
+            Error::InvalidRequest.into()
+        );
+    }
+    assert_eq!(client.request_id(), 0);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(5), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn redirect_and_refusal_are_never_replayed_or_followed() {
+    for status in [302, 401, 403, 429] {
+        let (mut client, listener) = setup(BybitDemo).await;
+        let mut budget = Budget::default();
+        let credentials = hmac(BybitDemo);
+        let time = clock(BybitDemo);
+        let (result, _) = tokio::join!(
+            client.execute(&mut budget, &credentials, &time, Probe::Balance("")),
+            peer(&listener, 0, status, "marker-secret")
+        );
+        if status == 302 {
+            assert_eq!(result.unwrap_err().cause, Error::Unsupported);
+        } else {
+            assert_eq!(result.unwrap().status, status);
+        }
+        let failure = client
+            .execute(&mut budget, &credentials, &time, Probe::Balance(""))
+            .await
+            .unwrap_err();
+        assert_eq!(failure, Error::Quota.into());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(5), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancelled_and_expired_operations_remain_uncertain() {
+    let (mut client, listener) = setup(BybitDemo).await;
+    let mut budget = Budget::default();
+    let credentials = hmac(BybitDemo);
+    let time = clock(BybitDemo);
+    let _peer = tokio::select! {
+        result=client.execute(&mut budget,&credentials,&time,Probe::Balance(""))=>panic!("unexpected {result:?}"),
+        socket=async {let (mut s,_)=listener.accept().await.unwrap();read_request(&mut s,0).await;s}=>socket,
+    };
+    assert_eq!(client.failed_transmission(), Some(Transmission::Uncertain));
+    let (mut client, listener) = setup(BybitDemo).await;
+    let settings = Config {
+        max_request_bytes: 16 << 20,
+        ..Config::default()
+    };
+    client.transport = marketforge_http::Client::new(settings).unwrap();
+    let request = client
+        .request("/local/probe", "POST")
+        .body(vec![0; 16 << 20])
+        .unwrap();
+    let (result, _) = tokio::join!(client.exchange(&mut budget, request), async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        socket.read_u8().await.unwrap();
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(16)).await;
+        socket
+    });
+    assert_eq!(
+        result.unwrap_err(),
+        Failure {
+            cause: Error::Timeout,
+            transmission: Transmission::Uncertain
+        }
+    );
+}
+
+#[tokio::test]
+async fn wrong_key_misses_the_reference_and_large_responses_fail_closed() {
+    let bad = Credentials::hmac(scope(BybitDemo), "marker-key", b"incorrect", None).unwrap();
+    let wire = probe(BybitDemo, Probe::Balance(QUERY), 0, &bad).await;
+    assert_ne!(
+        header(&wire, "x-bapi-sign"),
+        "11909da43495ecb639ac3e1e693ba8ca5c4f00abe1ac7d283d8e412331a61231"
+    );
+
+    let (mut client, listener) = setup(OkxDemo).await;
+    client.transport = marketforge_http::Client::new(Config {
+        max_response_bytes: 8,
+        ..Config::default()
+    })
+    .unwrap();
+    let mut budget = Budget::default();
+    let credentials = hmac(OkxDemo);
+    let time = clock(OkxDemo);
+    let (response, _) = tokio::join!(
+        client.execute(&mut budget, &credentials, &time, Probe::Balance("")),
+        peer(&listener, 0, 200, "marker-pass")
+    );
+    let error = response.unwrap_err();
+    assert_eq!(
+        error,
+        Failure {
+            cause: Error::Backpressure,
+            transmission: Transmission::Uncertain
+        }
+    );
+    assert!(!format!("{error} {error:?}").contains("marker"));
+}

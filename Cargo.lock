@@ -1890,6 +1890,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketforge-auth"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "http",
+ "log",
+ "marketforge-http",
+ "marketforge-sdk",
+ "marketforge-websocket",
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "marketforge-benchmarking"
 version = "0.1.0"
 dependencies = [
