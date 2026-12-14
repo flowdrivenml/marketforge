@@ -45,7 +45,8 @@ Count and drop valid rows received before their own acknowledgment. Admit
 the first eligible frame of each accepted selection immediately. A partial
 rejection terminates the connection. Previously published frames from
 accepted siblings remain delivered. Reaching the limit or closing with an
-outstanding confirmation fails the session. A malformed tail or a Gate
+outstanding confirmation fails the session. Envelopes, subscription arguments
+and native trade rows require JSON objects. A malformed tail or a Gate
 frame mixing contracts fails the entire frame. Gate futures JSON requires
 the negotiated [decimal string size](https://www.gate.com/docs/developers/futures/ws/en/).
 Integer pushes can lose fractional contracts.

@@ -305,6 +305,39 @@ async fn malformed_tails_rejections_and_mixed_controls_publish_nothing() {
 }
 
 #[tokio::test]
+async fn positional_arrays_cannot_confirm_or_publish_trades() {
+    let trade = trade(A, Encoding::Json);
+    let mut malformed: Value = serde_json::from_slice(&trade.clone().into_data()).unwrap();
+    malformed["data"][1] = json!([null, A, null, "2", "12.35", "0.124", "15", "buy"]);
+    let bad_arg = json!({"event":"subscribe","arg":["publicTrade",A,"spot",null,null]});
+    let bad_envelope = json!([
+        null,
+        null,
+        null,
+        arg(A),
+        null,
+        null,
+        null,
+        "subscribe",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+    ]);
+    for messages in [
+        vec![Message::text(bad_arg.to_string()), trade.clone()],
+        vec![Message::text(bad_envelope.to_string()), trade],
+        vec![confirm(A), Message::text(malformed.to_string())],
+    ] {
+        let (error, published) = failed(Encoding::Json, messages, None, true).await;
+        assert!(matches!(error, Error::Decode(_)), "{error:?}");
+        assert_eq!(published, 0);
+    }
+}
+
+#[tokio::test]
 async fn gate_rows_must_agree_on_contract() {
     let setting = |symbol| {
         let market = Market::Linear;
