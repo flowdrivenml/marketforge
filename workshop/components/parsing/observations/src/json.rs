@@ -330,6 +330,7 @@ pub(super) fn decode<'a, const MASK: u64, T>(
             row.observation_ms = h.sent;
             row.observation_us = h.sent_us;
             row.timestamp_ms = h.engine;
+            row.has_engine_time = h.engine.is_some();
             fields::populate::<MASK>(&mut row, v)?;
             row.timestamp_ms = row.timestamp_ms.or(h.sent);
             out.push(f(row)?);

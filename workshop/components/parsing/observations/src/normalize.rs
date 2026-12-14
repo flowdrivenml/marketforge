@@ -360,6 +360,7 @@ pub struct State<'a, D: Decoder, const N: usize> {
     fields: [Field; N],
     values: Option<[Value<D::Output>; N]>,
     last_ns: Option<i128>,
+    service_ms: Option<u64>,
     sequence: Option<u64>,
     cross: Option<u64>,
 }
@@ -374,6 +375,7 @@ where
             fields,
             values: None,
             last_ns: None,
+            service_ms: None,
             sequence: None,
             cross: None,
         }
@@ -382,19 +384,30 @@ where
         &mut self,
         row: &Row<'_>,
         fresh: Option<(i128, u64)>,
-    ) -> Result<[Value<D::Output>; N]> {
+    ) -> Result<[Value<D::Output>; N]>
+    where
+        D::Output: PartialEq,
+    {
         let event = row.nanos();
-        let restart = self.route.exchange == Exchange::Bybit
-            && self.route.name == "orderbook"
-            && !row.patch
-            && row.sequence == Some(1)
-            && row.cross_sequence > self.cross;
+        let level_one = self.route.exchange == Exchange::Bybit && self.route.name == "orderbook";
+        // Keep cts and ts on separate clocks even when event time falls back to ts.
+        let ordered_time = if level_one && !row.has_engine_time {
+            None
+        } else {
+            event
+        };
+        let restart =
+            level_one && !row.patch && row.sequence == Some(1) && row.cross_sequence > self.cross;
         if self.route != row.route
             || row.symbol != self.route.symbol
+            || level_one
+                && (row.observation_ms < self.service_ms
+                    || row.cross_sequence.is_none()
+                    || row.sequence.is_none())
             || (row.patch && self.values.is_none())
             || self
                 .last_ns
-                .is_some_and(|last| event.is_none_or(|t| t < last))
+                .is_some_and(|last| ordered_time.is_none_or(|t| t < last))
             || row.cross_sequence < self.cross
             || !restart
                 && self
@@ -419,8 +432,14 @@ where
                 *value = v
             }
         }
+        // An idle level-one repeat refreshes ordering only. An advancing
+        // restart may replace even a previous u=1 image.
+        if level_one && !restart && row.sequence == self.sequence && Some(next) != self.values {
+            return Err(Error::State);
+        }
         self.values = Some(next);
-        self.last_ns = event;
+        self.last_ns = ordered_time;
+        self.service_ms = row.observation_ms;
         self.sequence = row.sequence;
         self.cross = row.cross_sequence;
         Ok(next)

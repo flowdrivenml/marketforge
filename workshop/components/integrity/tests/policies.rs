@@ -228,7 +228,9 @@ fn monotonic_is_not_proof() {
             );
             s.restart(2).unwrap();
             s.receive(2, Ok(frame(r, Snapshot, 30, 500)), 3).unwrap();
-            assert_eq!(s.receive(2, Ok(frame(r, Snapshot, 1, 10)), 4), Ok(Image));
+            assert_eq!(s.receive(2, Ok(frame(r, Snapshot, 1, 10)), 4), Ok(Stale));
+            assert_eq!(s.baseline().unwrap().last, 30);
+            assert_eq!(s.receive(2, Ok(frame(r, Snapshot, 1, 501)), 5), Ok(Image));
         }
     }
 }
@@ -372,6 +374,9 @@ fn full_bybit_exact_pair_gaps_and_restart() {
             s.receive(1, Ok(frame(r, Absolute, next, 130)), 2),
             Err(fail)
         );
+        assert_eq!(s.status(), Status::Invalid(fail));
+        assert!(s.authoritative().is_none());
+        assert_eq!(s.baseline().unwrap().last, 9);
     }
     let mut s = stream(r);
     let mut b = s.bridge(1, now, limits(now)).unwrap();
@@ -564,5 +569,106 @@ fn gate_full_push_replaces_pending_or_linked_rest_image() {
                 matches!(s.authoritative().unwrap().exact(Bid,&900),Liquidity::Present(l) if l.quantity==3000)
             );
         }
+    }
+}
+
+fn bybit_message(
+    r: Route<'static>,
+    kind: Kind,
+    u: i128,
+    seq: i128,
+    cts: u64,
+    ts: u64,
+) -> Native<'static> {
+    use marketforge_depth_decoding::Timestamp::Millis;
+    let mut f = frame(r, kind, u, seq);
+    f.metadata.engine = Some(Millis(cts));
+    f.metadata.service = Some(Millis(ts));
+    f
+}
+
+#[test]
+fn bybit_level_one_restart_fences_both_clocks_and_generation() {
+    let r = Route {
+        depth: Some(1),
+        ..route(Bybit, "orderbook", Linear)
+    };
+    let c = bind(r);
+    let mut o = Observer::new(r, 7, Settings::new(1, Base, c.price, c.quantity)).unwrap();
+    let image = |id, seq, cts, ts| bybit_message(r, Observation, id, seq, cts, ts);
+    assert_eq!(o.observe(7, &image(20, 80, 40, 50)), Ok(Image));
+    assert_eq!(o.observe(7, &image(20, 81, 40, 55)), Ok(Duplicate));
+    let before = o.latest().unwrap().0;
+    for (id, seq, cts, ts) in [
+        (19, 82, 41, 56),
+        (1, 80, 41, 56),
+        (1, 81, 41, 56),
+        (1, 82, 39, 56),
+        (1, 82, 41, 54),
+    ] {
+        assert_eq!(o.observe(7, &image(id, seq, cts, ts)), Ok(Stale));
+        assert_eq!(o.latest().unwrap().0, before);
+    }
+    let mut conflicting = image(20, 100, 60, 65);
+    conflicting.rows.clear();
+    assert_eq!(o.observe(7, &conflicting), Err(Conflict));
+    assert_eq!(o.latest().unwrap().0, before);
+    let fresh = image(1, 82, 40, 55);
+    assert_eq!(o.observe(6, &fresh), Err(Generation));
+    assert_eq!(o.observe(7, &fresh), Ok(Image));
+    assert_eq!(o.observe(7, &fresh), Ok(Duplicate));
+    assert_eq!(o.observe(7, &image(2, 90, 43, 59)), Ok(Image));
+    assert_eq!(o.observe(7, &image(20, 81, 40, 55)), Ok(Stale));
+    assert_eq!(o.latest().unwrap().0.last, 2);
+}
+
+#[test]
+fn bybit_replacement_orders_against_latest_delta_and_new_generation() {
+    for r in [
+        route(Bybit, "orderbook", Linear),
+        route(Bybit, "orderbook.rpi", Spot),
+    ] {
+        let mut s = stream(r);
+        s.receive(1, Ok(bybit_message(r, Snapshot, 8, 40, 90, 100)), 1)
+            .unwrap();
+        s.receive(1, Ok(bybit_message(r, Absolute, 12, 70, 94, 105)), 2)
+            .unwrap();
+        let before = s.baseline();
+        for (u, seq, cts, ts) in [
+            (10, 71, 95, 106),
+            (14, 69, 95, 106),
+            (1, 69, 95, 106),
+            (1, 70, 95, 106),
+            (1, 71, 93, 106),
+            (1, 71, 95, 104),
+        ] {
+            assert_eq!(
+                s.receive(1, Ok(bybit_message(r, Snapshot, u, seq, cts, ts)), 3),
+                Ok(Stale)
+            );
+            assert_eq!(s.baseline(), before);
+            assert!(s.authoritative().is_none());
+            assert!(
+                matches!(s.unverified().unwrap().exact(Bid,&1000),Liquidity::Present(l) if l.quantity==2000)
+            );
+        }
+        assert_eq!(
+            s.receive(1, Ok(bybit_message(r, Snapshot, 1, 71, 94, 105)), 4),
+            Ok(Image)
+        );
+        assert!(s.authoritative().is_some());
+        assert_eq!(
+            s.receive(1, Ok(bybit_message(r, Absolute, 2, 78, 100, 109)), 5),
+            Ok(Update)
+        );
+        s.restart(2).unwrap();
+        assert_eq!(
+            s.receive(1, Ok(bybit_message(r, Snapshot, 1, 80, 101, 110)), 6),
+            Err(Generation)
+        );
+        assert_eq!(
+            s.receive(2, Ok(bybit_message(r, Snapshot, 1, 1, 1, 2)), 7),
+            Ok(Image)
+        );
     }
 }

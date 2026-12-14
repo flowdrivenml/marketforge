@@ -23,8 +23,8 @@ The observations below apply to JSON and the [pinned SBE profiles](../../fixture
 | Gate [spot](https://www.gate.com/docs/developers/apiv4/ws/en/) and [futures](https://www.gate.com/docs/developers/futures/ws/en/) | order_book_update needs ID + 1 in range and equal REST limit, or a full image. A fresh full push supersedes a pending REST image. obu and rpi_obu initialize from WebSocket full images and require U exactly one above the previous u. Spot and RPI order_book channels give observations. Ordinary futures order_book uses all images and treats monotonic-only changes as unverified. Includes linear SBE 1/v1. |
 | Bitget [ordinary](https://www.bitget.com/docs/uta/websocket/public/Order-Book-Channel), [RPI](https://www.bitget.com/docs/uta/websocket/public/RPI-OrderBook-Channel) and [SBE 1/v5](https://www.bitget.com/docs/uta/websocket/sbe/sbe-depth50) | books, books50 and rpi-books link pseq to seq. Snapshot pseq is zero. Zero on a delta requires a new baseline. Only ordinary JSON permits linked maintenance decreases. Other depth channels give observations. |
 | [OKX](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-order-book-channel) | books and books-rpi require snapshot predecessor −1 and exact linkage, allowing linked decreases and unchanged empty keepalives. books5 gives observations. |
-| Bybit [ordinary](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook) and [RPI](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook-rpi) | Replace on images including restart u=1. Check both u and cross sequence. Monotonic deltas alone leave completeness unverified. Level one is observation-only. |
-| [Bybit full](https://bybit-exchange.github.io/docs/v5/websocket/public/full-ob) | Match both REST full_orderbook u and seq to a buffered delta. Require consecutive u and nondecreasing seq. Reset on u=1. |
+| Bybit [ordinary](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook) and [RPI](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook-rpi) | Replace on admitted images, including service restarts. Monotonic deltas alone leave completeness unverified. Level one is observation-only. |
+| [Bybit full](https://bybit-exchange.github.io/docs/v5/websocket/public/full-ob) | Match both REST full_orderbook u and seq to a buffered delta. Require consecutive u and nondecreasing seq. A u=1 delta invalidates the stream and requires a fresh REST baseline. |
 
 Read `authoritative()` only for valid bounded state. `unverified()` exposes
 only the separate monotonic-only state. Snapshots define occupied edges.
@@ -35,6 +35,21 @@ decode, continuity, checksum or mutation failure, both read paths close.
 The previous baseline remains diagnostic. Changes returned by the store
 stay private. Interrupt on transport loss and use a strictly newer generation
 to restart. Other streams are unaffected.
+
+### Bybit replacement admission
+
+Within a generation, a smaller cross-sequence means older data. For an
+ordinary or RPI image, accept a lower update ID only for a restart
+(`u=1`) with advancing `seq`. Sequences may skip. As a local freshness
+guard, compare engine `cts` and service `ts` separately. Neither may
+regress or disappear once observed. Equal timestamps are possible.
+Stale images preserve the prior baseline and its authority status. A
+conflicting advancing delta invalidates reconstruction.
+
+Level one can repeat an unchanged update ID after inactivity. An identical
+repeat can advance the ordering metadata. Changed levels conflict unless
+an advancing restart establishes a new image. A fresh generation starts
+without the old baseline. Full-depth deltas follow the separate rule above.
 
 ## Bridges and checksums
 

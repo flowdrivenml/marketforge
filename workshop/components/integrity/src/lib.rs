@@ -174,6 +174,18 @@ where
             Kind::Observation => return Err(Error::Binding),
             Kind::Snapshot => {
                 self.policy.snapshot(m)?;
+                if self.policy == Policy::BybitCross
+                    && let Some(old) = self.baseline
+                {
+                    if next.bybit_image(old)? == Decision::Stale {
+                        return Ok(Decision::Stale);
+                    }
+                    // Ordinary and RPI images replace depth, including resends.
+                    // An unchanged restart identity cannot grant new authority.
+                    if next.last == 1 && old.last == 1 && next.cross == old.cross {
+                        return Ok(Decision::Stale);
+                    }
+                }
                 if matches!(
                     self.policy,
                     Policy::GateImage | Policy::GateRange | Policy::GateObu
@@ -292,17 +304,27 @@ impl<'a, P: Field<Value = i64>, Q: Field<Value = i64>> Observer<'a, P, Q> {
             return Err(Error::Sequence);
         }
         if let Some((old, rows)) = &self.last {
-            let reset = m.route.exchange == Exchange::Bybit && n.last == 1 && old.last != 1;
-            if !reset {
-                if n.last < old.last || n.cross < old.cross {
-                    return Ok(Decision::Stale);
+            let decision = if self.route.exchange == Exchange::Bybit {
+                n.bybit_image(*old)?
+            } else if n.last < old.last || n.cross < old.cross {
+                Decision::Stale
+            } else if n.last == old.last {
+                Decision::Duplicate
+            } else {
+                Decision::Image
+            };
+            if decision == Decision::Stale {
+                return Ok(decision);
+            }
+            if decision == Decision::Duplicate {
+                if b.rows != *rows {
+                    return Err(Error::Conflict);
                 }
-                if n.last == old.last {
-                    if b.rows != *rows {
-                        return Err(Error::Conflict);
-                    }
-                    return Ok(Decision::Duplicate);
+                // An unchanged level-one push may advance the service clock.
+                if self.route.exchange == Exchange::Bybit {
+                    self.last = Some((n, b.rows));
                 }
+                return Ok(decision);
             }
         }
         self.last = Some((n, b.rows));

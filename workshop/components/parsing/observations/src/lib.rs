@@ -173,6 +173,7 @@ pub struct Row<'a> {
     pub reporting: Option<Reporting>,
     pub side: Option<Side>,
     pub position: Option<Position>,
+    has_engine_time: bool,
     selected: u64,
     fields: Vec<(Field, Value<Number<'a>>)>,
 }
@@ -207,6 +208,7 @@ impl<'a> Row<'a> {
             reporting: None,
             side: None,
             position: None,
+            has_engine_time: false,
             selected: MASK,
             fields: Vec::new(),
         })

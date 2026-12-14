@@ -141,7 +141,7 @@ impl Policy {
                 if id < last && b <= a {
                     return Ok(Stale);
                 }
-                if id <= last || b < a {
+                if id <= last || b < a || (self == BybitCross && next.older_time(old)) {
                     return Err(Error::Conflict);
                 }
                 if self == BybitFull && id != last + 1 {
@@ -176,6 +176,8 @@ pub struct Baseline {
     pub last: i128,
     pub cross: Option<u64>,
     bitget_maintenance: bool,
+    engine_ns: Option<i128>,
+    service_ns: Option<i128>,
 }
 impl Baseline {
     pub(crate) fn from_meta(m: Metadata<'_>) -> Result<Self> {
@@ -184,14 +186,35 @@ impl Baseline {
             .last
             .filter(|n| u64::try_from(*n).is_ok())
             .ok_or(Error::Sequence)?;
+        let bybit = m.route.exchange == Bybit;
         Ok(Self {
             sequence: m.sequence,
             last,
             cross: m.cross_sequence,
+            engine_ns: m.engine.filter(|_| bybit).map(|t| t.nanos()),
+            service_ns: m.service.filter(|_| bybit).map(|t| t.nanos()),
             bitget_maintenance: m.route.exchange == Bitget
                 && m.route.encoding == Encoding::Json
                 && matches!(m.route.name, "books" | "books50"),
         })
+    }
+
+    // Bybit images can replace a baseline without consecutive update IDs.
+    // A restart may lower u, but never the independent cross-sequence or clocks.
+    pub(crate) fn bybit_image(self, old: Self) -> Result<Decision> {
+        let (previous, current) = old.cross.zip(self.cross).ok_or(Error::Sequence)?;
+        let restart = self.last == 1 && current > previous;
+        if current < previous || self.older_time(old) || (self.last < old.last && !restart) {
+            return Ok(Decision::Stale);
+        }
+        if self.last == old.last && !restart {
+            return Ok(Decision::Duplicate);
+        }
+        Ok(Decision::Image)
+    }
+
+    fn older_time(self, old: Self) -> bool {
+        self.engine_ns < old.engine_ns || self.service_ns < old.service_ns
     }
 
     pub(crate) fn first(self) -> Result<i128> {

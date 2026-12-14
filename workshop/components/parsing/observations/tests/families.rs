@@ -438,3 +438,38 @@ fn fresh_bybit_restart_replaces_the_level_one_baseline() {
     apply(2, 32, 12).unwrap();
     assert!(apply(10, 30, 13).is_err());
 }
+
+#[test]
+fn bybit_level_one_checks_service_and_engine_time_independently() {
+    let r = route(Bybit, "orderbook", "X");
+    let mut state = State::new(r, [Bid], decimal());
+    let mut apply = |id, seq, cts, ts, price| {
+        let bytes = format!(
+            r#"{{"topic":"orderbook.1.X","type":"snapshot","ts":{ts},"cts":{cts},"data":{{"s":"X","u":{id},"seq":{seq},"a":[],"b":[["{price}","4"]]}}}}"#
+        );
+        let frame = r.decode(bytes.as_bytes()).unwrap();
+        state.apply(&frame.rows[0], None)
+    };
+    let initial = apply(20, 80, 40, 50, 12).unwrap();
+    assert_eq!(apply(20, 81, 40, 55, 12).unwrap(), initial);
+    for (id, seq, cts, ts) in [
+        (19, 82, 41, 56),
+        (1, 80, 41, 56),
+        (1, 81, 41, 56),
+        (1, 82, 39, 56),
+        (1, 82, 41, 54),
+    ] {
+        assert!(matches!(apply(id, seq, cts, ts, 14), Err(Error::State)));
+    }
+    assert!(matches!(apply(20, 100, 60, 65, 14), Err(Error::State)));
+    let reset = apply(1, 82, 40, 55, 13).unwrap();
+    assert_eq!(reset, [Value::Number(Decimal::from(13))]);
+    assert!(matches!(apply(1, 82, 40, 60, 14), Err(Error::State)));
+    assert_eq!(apply(1, 82, 40, 56, 13).unwrap(), reset);
+    assert_eq!(
+        apply(1, 83, 41, 57, 15).unwrap(),
+        [Value::Number(Decimal::from(15))]
+    );
+    apply(2, 90, 43, 59, 16).unwrap();
+    assert!(apply(20, 81, 40, 55, 12).is_err());
+}
