@@ -29,9 +29,9 @@ pub(super) fn profile(market: Market) -> Profile {
         subscription: "Append /ws/{stream} or /stream?streams=a/b using lowercase symbol@name. SUBSCRIBE params array, match id and null result",
         classification: "Combined stream/data or event and symbol. Check st and ps for merged markets",
         heartbeat: if spot {
-            "Server Ping every 20s, matching Pong within 60s"
+            HeartbeatRule::BinanceSpot
         } else {
-            "Server Ping every 3min, matching Pong within 10min"
+            HeartbeatRule::BinanceFutures
         },
         limits: if spot {
             "24h, 1024 streams, 5 messages/s including controls"

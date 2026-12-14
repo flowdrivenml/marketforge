@@ -14,3 +14,8 @@ http = { version = "1.6", optional = true }
 tokio = { workspace = true, features = ["rt", "net", "io-util", "macros", "time"], optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
+
+[dev-dependencies]
+marketforge-declarations = { workspace = true, features = ["numerical"] }
+marketforge-numerical.workspace = true
+serde_json.workspace = true

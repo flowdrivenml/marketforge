@@ -28,7 +28,11 @@ pub(super) fn profile(market: Market) -> Profile {
     let protocol = Protocol {
         subscription: "time in seconds, namespaced channel, event=subscribe, payload, optional id. Check result.status=success or error",
         classification: "channel, event update/all, instrument or SBE template and instrument",
-        heartbeat: "Server Ping, optional spot.ping or futures.ping with matching .pong",
+        heartbeat: if market == Market::Spot {
+            HeartbeatRule::GateSpot
+        } else {
+            HeartbeatRule::GateFutures
+        },
         limits: "Connection quotas and batch ceilings unresolved",
     };
     let mut endpoints = vec![endpoint("json", ws, protocol, Encoding::Json)];

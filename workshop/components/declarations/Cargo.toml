@@ -1,0 +1,23 @@
+[package]
+name = "marketforge-declarations"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+numerical = ["dep:marketforge-numerical"]
+http = ["dep:marketforge-http"]
+websocket = ["dep:marketforge-websocket"]
+exchanges = ["dep:marketforge-exchanges"]
+
+[dependencies]
+marketforge-sdk-development.workspace = true
+serde_json.workspace = true
+marketforge-numerical = { workspace = true, optional = true }
+marketforge-websocket = { workspace = true, optional = true }
+marketforge-http = { workspace = true, optional = true }
+marketforge-exchanges = { workspace = true, optional = true }
+
+[dev-dependencies]
+marketforge-sdk.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "net", "time", "io-util"] }

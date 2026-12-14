@@ -7,7 +7,9 @@ mod binance;
 mod bitget;
 mod bybit;
 mod gateio;
+mod heartbeat;
 mod okx;
+pub use heartbeat::HeartbeatRule;
 
 /// Revision of the compiled resources, independent of the crate version.
 pub const REVISION: &str = "2026-12-14.1";
@@ -58,7 +60,7 @@ pub enum Error {
 pub struct Protocol {
     pub subscription: &'static str,
     pub classification: &'static str,
-    pub heartbeat: &'static str,
+    pub heartbeat: HeartbeatRule,
     pub limits: &'static str,
 }
 

@@ -1783,9 +1783,26 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "http",
+ "marketforge-declarations",
+ "marketforge-numerical",
  "marketforge-sdk",
+ "serde_json",
  "tokio",
  "tokio-tungstenite",
+]
+
+[[package]]
+name = "marketforge-declarations"
+version = "0.1.0"
+dependencies = [
+ "marketforge-exchanges",
+ "marketforge-http",
+ "marketforge-numerical",
+ "marketforge-sdk",
+ "marketforge-sdk-development",
+ "marketforge-websocket",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1829,6 +1846,16 @@ name = "marketforge-exchanges"
 version = "0.1.0"
 
 [[package]]
+name = "marketforge-heartbeat"
+version = "0.1.0"
+dependencies = [
+ "marketforge-exchanges",
+ "marketforge-sdk",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "marketforge-http"
 version = "0.1.0"
 dependencies = [
@@ -1851,10 +1878,12 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "marketforge-exchanges",
+ "marketforge-heartbeat",
  "marketforge-http",
  "marketforge-numerical",
  "marketforge-sdk",
  "marketforge-websocket",
+ "serde_json",
  "tokio",
  "tokio-tungstenite",
 ]
@@ -1874,6 +1903,14 @@ name = "marketforge-sdk"
 version = "0.1.0"
 dependencies = [
  "trybuild",
+]
+
+[[package]]
+name = "marketforge-sdk-development"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
