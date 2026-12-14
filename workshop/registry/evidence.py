@@ -1,6 +1,7 @@
 """Index B09 and B10 history. Reassess applicability against required scopes on every read."""
 
 import asyncio
+import json
 from pathlib import Path
 from uuid import UUID
 
@@ -30,11 +31,19 @@ def _check(candidate: Candidate, scope: Scope) -> None:
         raise ValueError("Incompatible verification scope")
 
 
+class AmbiguousBinding(ValueError):
+    """Multiple registered candidates share the historical case projection."""
+
+
 async def _candidate(connection: Connection, identity: str) -> Candidate:
     rows = await discover(connection, identity=identity)
     if not rows:
         raise LookupError("Unknown binding")
-    candidate = rows[0]
+    return rows[0]
+
+
+async def _unique_candidate(connection: Connection, identity: str) -> Candidate:
+    candidate = await _candidate(connection, identity)
     # B09 predates Registry and omits implementation version, declaration
     # digest and compiler target. Never guess which immutable binding it meant.
     binding = candidate.binding
@@ -53,7 +62,7 @@ async def _candidate(connection: Connection, identity: str) -> Candidate:
             and canonical(other.binding.configuration)
             == canonical(binding.configuration)
         ):
-            raise ValueError("Ambiguous historical verification identity")
+            raise AmbiguousBinding("Ambiguous historical verification identity")
     return candidate
 
 
@@ -62,7 +71,7 @@ async def associate(
 ) -> None:
     """Link any current outcome, including failures. Do not copy or rewrite results."""
     async with connection.transaction():
-        candidate = await _candidate(connection, identity)
+        candidate = await _unique_candidate(connection, identity)
         _check(candidate, expected)
         scope, _, _ = await read_result(connection, verification)
         if scope.canonical() != expected.canonical():
@@ -94,7 +103,27 @@ async def assess(
     connection: Connection, identity: str, required: tuple[Scope, ...]
 ) -> Assessment:
     """The trusted suite supplies current cases, never infer required coverage from stored passes."""
-    candidate = await _candidate(connection, identity)
+    candidate = await (_candidate if required else _unique_candidate)(
+        connection, identity
+    )
+    return await _evaluate(connection, candidate, required, registered=True)
+
+
+async def adverse(
+    connection: Connection, candidate: Candidate, required: tuple[Scope, ...]
+) -> Assessment:
+    """An unregistered declaration can be contradicted but never verified."""
+    return await _evaluate(connection, candidate, required, registered=False)
+
+
+async def _evaluate(
+    connection: Connection,
+    candidate: Candidate,
+    required: tuple[Scope, ...],
+    *,
+    registered: bool,
+) -> Assessment:
+    identity = candidate.identity if registered else None
     requirements = candidate.binding.declaration.requirements
     if not required:
         return Assessment(
@@ -116,24 +145,52 @@ async def assess(
     blocked = {key for key, cases in missing.items() if not cases}
     # Read all applicable outcomes in the same statement snapshot. An unlinked
     # contrary result for a required case cannot be hidden by choosing only passes.
+    # The binding itself is immutable. Read competing B09 projections and
+    # evidence together even inside a caller's READ COMMITTED transaction.
+    declaration = candidate.binding.declaration.model_dump(
+        include={"implementation", "contract", "revision", "representation"}
+    )
+    configuration = canonical(candidate.binding.configuration)
     cursor = await connection.execute(
         """SELECT r.id, r.scope::text, r.outcome, v.binding
            FROM workshop_conformance.results r
            LEFT JOIN workshop_registry.verifications v ON v.verification = r.id
            WHERE r.scope->>'contract'=%s AND r.scope->>'requirement'=ANY(%s)
-             AND r.scope->>'implementation'=%s AND r.scope->>'revision'=%s""",
-        (first.contract, list(requirements), first.implementation, first.revision),
+             AND r.scope->>'implementation'=%s AND r.scope->>'revision'=%s
+           UNION ALL
+           SELECT NULL, b.configuration::text, NULL, NULL
+           FROM workshop_registry.bindings b JOIN workshop_registry.revisions r ON b.revision=r.id
+           WHERE b.id <> %s AND r.source=%s AND r.dependencies=%s AND r.features=%s
+             AND r.declaration @> %s::jsonb AND b.configuration @> %s::jsonb""",
+        (
+            first.contract,
+            list(requirements),
+            first.implementation,
+            first.revision,
+            identity,
+            first.revision,
+            first.dependencies,
+            first.features,
+            canonical(declaration),
+            configuration,
+        ),
     )
     for result, raw, status, binding in await cursor.fetchall():
+        if result is None:
+            # JSONB containment does not distinguish 2 from 2.0 or array order.
+            if canonical(json.loads(raw)) == configuration:
+                raise AmbiguousBinding("Ambiguous historical verification identity")
+            continue
         scope = Scope.model_validate_json(raw)
         case_id = scope.digest()
         if case_id not in requested:
             continue
-        if status != Outcome.PASSED or binding == identity:
+        linked = registered and binding == identity
+        if status != Outcome.PASSED or linked:
             references[result] = case_id, Outcome(status)
         if status != Outcome.PASSED:
             blocked.add(scope.requirement)
-        if binding == identity:
+        if linked:
             results[result] = Outcome(status)
             missing[scope.requirement].discard(case_id)
     verified = tuple(

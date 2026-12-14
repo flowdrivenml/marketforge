@@ -1,13 +1,15 @@
-"""Use current typed exports plus a guarded, migrated testing database. All writes roll back."""
+"""Use current typed exports plus a guarded, migrated testing database. Writes roll back or use a disposable schema."""
 
 import hashlib
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import LiteralString, cast
 from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 import pytest_asyncio
+from psycopg.rows import TupleRow
 
 from forge.shared.database.testing import testing_connection as guarded_connection
 from forge.shared.database.testing import testing_dsn as guarded_dsn
@@ -377,3 +379,92 @@ async def test_measurement(
     raw.write_bytes(b"[1]")
     with pytest.raises(ValueError, match="artifact"):
         await measured(db, identity, sample, scope, measurement.workload, tmp_path)
+
+
+@pytest.mark.database
+@pytest.mark.asyncio
+async def test_concurrent_pass_and_competitor(
+    cents: Binding,
+    provenance: Provenance,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The interleaving requires a real commit. Keep all four tables in a
+    # disposable namespace so no append-only test history survives.
+    schema = "race_" + uuid4().hex
+    async with (
+        guarded_connection(guarded_dsn()) as reader,
+        guarded_connection(guarded_dsn()) as writer,
+    ):
+        execute = writer.execute
+        await execute(cast(LiteralString, f"CREATE SCHEMA {schema}"))
+        try:
+            for table in (
+                "registry.revisions",
+                "registry.bindings",
+                "registry.verifications",
+                "conformance.results",
+            ):
+                name = table.split(".")[1]
+                await execute(
+                    cast(
+                        LiteralString,
+                        f"CREATE TABLE {schema}.{name} (LIKE workshop_{table} INCLUDING ALL)",
+                    )
+                )
+
+            def redirect(connection: Connection) -> None:
+                original = connection.execute
+
+                async def run(
+                    query: str, params: tuple[object, ...] | None = None
+                ) -> psycopg.AsyncCursor[TupleRow]:
+                    nonlocal raced
+                    if (
+                        connection is reader
+                        and not raced
+                        and "workshop_conformance.results" in query
+                    ):
+                        raced = True
+                        async with writer.transaction():
+                            result = await record(
+                                writer, scope, Outcome.PASSED, "concurrent pass"
+                            )
+                            await associate(writer, candidate.identity, result, scope)
+                            await register(writer, alternative, provenance, changed)
+                    local = query.replace("workshop_registry.", schema + ".").replace(
+                        "workshop_conformance.", schema + "."
+                    )
+                    return await original(cast(LiteralString, local), params)
+
+                monkeypatch.setattr(connection, "execute", run)
+
+            raced = False
+            redirect(writer)
+            redirect(reader)
+            cents = cents.model_copy(
+                update={
+                    "declaration": cents.declaration.model_copy(
+                        update={"implementation": "user.race"}
+                    )
+                }
+            )
+            inventory = Inventory(lambda: canonical([cents.model_dump()]))
+            candidate = await register(writer, inventory, provenance, cents)
+            scope = SCOPE.model_copy(
+                update={"revision": provenance.source, "implementation": "user.race"}
+            )
+            changed = cents.model_copy(
+                update={"compiler": cents.compiler.model_copy(update={"arch": "other"})}
+            )
+            alternative = Inventory(lambda: canonical([changed.model_dump()]))
+            try:
+                result = await assess(reader, candidate.identity, (scope,))
+            except ValueError as exc:
+                assert "Ambiguous" in str(exc)
+            else:
+                assert not result.verified
+            assert raced
+            with pytest.raises(ValueError, match="Ambiguous"):
+                await assess(reader, candidate.identity, (scope,))
+        finally:
+            await execute(cast(LiteralString, f"DROP SCHEMA {schema} CASCADE"))

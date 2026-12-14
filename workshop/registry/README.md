@@ -86,6 +86,8 @@ infer the required cases from observed passes. Each declared requirement
 needs coverage. All its requested cases must have linked passes. Any
 non-passing result for one of those exact cases blocks that requirement,
 including an unlinked failure. Uncovered requirements remain incomplete.
+Assessment reads competing binding projections, links and applicable results
+in one PostgreSQL statement snapshot, including at READ COMMITTED.
 The returned eligibility is a point-in-time decision for this scope only.
 Rerun assessment after changes. No stored promotion flag can outlive a failure.
 
@@ -96,7 +98,9 @@ Neither a benchmark nor a declaration grants promotion.
 
 ## Verification
 
-Run the offline discovery check and the guarded rollback tests separately.
+Run offline discovery and guarded database tests separately. The concurrency
+case uses two testing connections and a disposable schema for committed
+writes. All other database cases roll back.
 
 ```sh
 python -m pytest -c forge/pyproject.toml workshop/registry -m 'not database'
