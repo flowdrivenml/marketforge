@@ -1,0 +1,17 @@
+[package]
+name = "marketforge-trades"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-sdk.workspace = true
+marketforge-subscription.workspace = true
+marketforge-exchanges.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+marketforge-numerical.workspace = true
+sha2 = "0.11"
