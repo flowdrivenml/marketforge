@@ -44,13 +44,18 @@ impl Latencies {
             .map_err(|_| LatencyError::OutOfRange)
     }
 
+    /// HDR bucket upper bound, clamped to the configured range. Invalid
+    /// quantiles and empty histograms have no estimate.
+    pub fn quantile(&self, q: f64) -> Option<Duration> {
+        (!self.histogram.is_empty() && (0.0..=1.0).contains(&q))
+            .then(|| Duration::from_nanos(self.histogram.value_at_quantile(q).min(self.max_ns)))
+    }
+
     pub fn summary(&self) -> Option<LatencySummary> {
-        let percentile =
-            |q| Duration::from_nanos(self.histogram.value_at_quantile(q).min(self.max_ns));
-        (!self.histogram.is_empty()).then(|| LatencySummary {
+        Some(LatencySummary {
             count: self.histogram.len(),
-            p50: percentile(0.50),
-            p99: percentile(0.99),
+            p50: self.quantile(0.50)?,
+            p99: self.quantile(0.99)?,
         })
     }
 }
@@ -63,9 +68,13 @@ mod tests {
     fn exact_small_durations_and_no_samples() {
         let mut h = Latencies::new(Duration::from_micros(1)).unwrap();
         assert_eq!(h.summary(), None);
+        assert_eq!(h.quantile(0.95), None);
         for ns in [0, 100, 100, 500, 1000] {
             h.record(Duration::from_nanos(ns)).unwrap();
         }
+        assert_eq!(h.quantile(f64::NAN), None);
+        assert_eq!(h.quantile(1.1), None);
+        assert_eq!(h.quantile(0.95), Some(Duration::from_micros(1)));
         assert_eq!(
             h.summary(),
             Some(LatencySummary {

@@ -258,13 +258,86 @@ impl<V: Profile, const N: usize> Protocol<V, N> {
     }
 }
 
+use marketforge_sdk::observability::{FrameMetrics, Signal};
+
+// Explicit command diagnostics require no histogram or external collector.
+impl FrameMetrics for Report {
+    type Receipt = ();
+    type Start = std::time::Instant;
+    type Decoded = Duration;
+    type Call = std::time::Instant;
+    fn signal(&mut self, _: Signal) {}
+    fn received(&mut self) {}
+    fn begin(&mut self) -> Self::Start {
+        std::time::Instant::now()
+    }
+    fn decoded(&self, start: Self::Start) -> Duration {
+        start.elapsed()
+    }
+    fn early(&mut self, rows: usize) {
+        self.early_rows = self.early_rows.saturating_add(rows);
+    }
+    fn calling(&mut self) -> Self::Call {
+        std::time::Instant::now()
+    }
+    fn delivered(&mut self, _: (), decoded: Duration, call: Self::Call, rows: usize) {
+        self.processing = self
+            .processing
+            .saturating_add(decoded)
+            .saturating_add(call.elapsed());
+        self.frames = self.frames.saturating_add(1);
+        self.rows = self.rows.saturating_add(rows);
+    }
+}
+
 /// Consume a whole borrowed frame synchronously. Return false before any
 /// effects if the consumer has no room. A failure retires the connection.
 pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
+    config: Config,
+    settings: [Settings<'_, P, Q>; N],
+    consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
+) -> Result<Report> {
+    let mut report = Report::default();
+    run_with::<V, P, Q, N>(config, settings, &mut report, consume).await?;
+    Ok(report)
+}
+
+/// The caller retains diagnostic state across failures. Pass the SDK
+/// unit policy for a session with no diagnostic work.
+pub async fn run_with<V: Profile, P: Field, Q: Quantity, const N: usize>(
+    config: Config,
+    settings: [Settings<'_, P, Q>; N],
+    metrics: &mut impl FrameMetrics,
+    consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
+) -> Result<()> {
+    struct Session<'a, M: FrameMetrics>(&'a mut M);
+    impl<M: FrameMetrics> Drop for Session<'_, M> {
+        fn drop(&mut self) {
+            self.0.signal(Signal::Disconnected);
+        }
+    }
+    let session = Session(metrics);
+    let result = execute::<V, P, Q, N>(config, settings, session.0, consume).await;
+    if let Err(error) = &result {
+        match error {
+            Error::Heartbeat(_)
+            | Error::Expired(_)
+            | Error::Interrupted {
+                heartbeat: true, ..
+            } => session.0.signal(Signal::Stalled),
+            Error::Retired => (),
+            _ => session.0.signal(Signal::Rejected),
+        }
+    }
+    result
+}
+
+async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
     mut config: Config,
     settings: [Settings<'_, P, Q>; N],
+    metrics: &mut impl FrameMetrics,
     mut consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
-) -> Result<Report> {
+) -> Result<()> {
     let market = settings.first().ok_or(Error::Configuration)?.route().market;
     if config.frame_limit == Some(0) || Instant::now().checked_add(config.ack_timeout).is_none() {
         return Err(Error::Configuration);
@@ -342,6 +415,7 @@ pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
         s=Connection::connect_with_flag(&endpoint,config.transport,extension)=>s?,
     };
     let origin = Instant::now();
+    metrics.signal(Signal::Connected);
     let mut protocol = Protocol::<V, N> {
         plan,
         heart,
@@ -363,7 +437,7 @@ pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
         }
         sent?;
     }
-    let mut report = Report::default();
+    let mut remaining = config.frame_limit;
     loop {
         current(active, generation)?;
         protocol.due(&mut socket, active).await?;
@@ -374,14 +448,16 @@ pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
             result=socket.receive()=>result?,
         };
         let received_ns = wall()?.as_nanos() as i128;
+        let receipt = metrics.received();
+        metrics.signal(Signal::Activity);
         let now = protocol.due(&mut socket, active).await?;
-        let start = Instant::now();
+        let start = metrics.begin();
         let packet = match &message {
             Message::Close(_) => {
                 if protocol.plan.deadline().is_some() {
                     return Err(Error::Incomplete);
                 }
-                return Ok(report);
+                return Ok(());
             }
             Message::Ping(_) | Message::Pong(_) => continue,
             Message::Text(t) if *t == "pong" && protocol.heart.observe(now, Input::Text(t))? => {
@@ -396,7 +472,7 @@ pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
             _ => return Err(Error::Configuration),
         };
         // Include normalization in measured processing, exclude any peer I/O.
-        let decode = start.elapsed();
+        let decode = metrics.decoded(start);
         let now = protocol.due(&mut socket, active).await?;
         current(active, generation)?;
         match packet {
@@ -419,19 +495,20 @@ pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
                 match protocol.plan.state(index) {
                     Some(State::Accepted) => (),
                     Some(State::Pending(_)) => {
-                        report.early_rows += rows;
+                        metrics.early(rows);
                         continue;
                     }
                     _ => return Err(Error::Incomplete),
                 }
-                let call = Instant::now();
+                let call = metrics.calling();
                 if !consume(generation, index, &batch) {
                     return Err(Error::Backpressure);
                 }
-                report.processing += decode + call.elapsed();
-                report.frames += 1;
-                report.rows += rows;
-                if config.frame_limit == Some(report.frames) {
+                metrics.delivered(receipt, decode, call, rows);
+                if let Some(left) = &mut remaining {
+                    *left -= 1;
+                }
+                if remaining == Some(0) {
                     if protocol.plan.deadline().is_some() {
                         return Err(Error::Incomplete);
                     }
@@ -441,7 +518,7 @@ pub async fn run<V: Profile, P: Field, Q: Quantity, const N: usize>(
                         _=retired(active)=>return Err(Error::Retired),
                         close=socket.close()=>close?,
                     }
-                    return Ok(report);
+                    return Ok(());
                 }
             }
         }

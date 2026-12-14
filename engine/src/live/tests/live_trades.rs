@@ -170,6 +170,7 @@ async fn per_subscription_fields_order_early_data_and_control_frames() {
             );
             let ((), result) = tokio::join!(server, client);
             let report = result.unwrap();
+            assert!(report.processing < LIMIT);
             assert_eq!(seen, [1, 0]);
             assert_eq!((report.early_rows, report.rows, report.frames), (2, 4, 2));
         }
@@ -742,4 +743,82 @@ async fn idle_read_interrupted_for_exchange_probe_keeps_ack_pending() {
         assert_eq!(result.unwrap().rows, 1);
     };
     timeout(LIMIT, case).await.unwrap()
+}
+
+#[cfg(feature = "observability")]
+#[tokio::test]
+async fn metrics_overflow_and_report_failure_leave_delivery_unchanged() {
+    use marketforge_observability::{Counter, Distribution, Gauge, Health, Metrics, Reporter};
+    timeout(LIMIT, async {
+        let mut metrics = Metrics {
+            frames: Counter::default(),
+            rows: Counter::default(),
+            batch: Gauge::default(),
+            health: Health::default(),
+            early_rows: Counter::default(),
+            decode: Distribution::new(LIMIT, 1.try_into().unwrap()).unwrap(),
+            consume: (),
+            total: Distribution::new(LIMIT, 1.try_into().unwrap()).unwrap(),
+        };
+        metrics.rows.value = u64::MAX;
+        let mut reporter = Reporter::new(Duration::from_secs(1)).unwrap();
+        for accepted in [false, true] {
+            let (peer, config) = listener(Encoding::Json).await;
+            let server = async {
+                let mut ws = accept(peer, &[A]).await;
+                for frame in [
+                    trade(A, Encoding::Json),
+                    confirm(A),
+                    trade(A, Encoding::Json),
+                ] {
+                    ws.send(frame).await.unwrap();
+                }
+                if accepted {
+                    ws.close(None).await.unwrap();
+                }
+            };
+            let mut rows = Vec::new();
+            let client = live_trades::run_with::<Bitget, _, _, 1>(
+                config,
+                [setting(A, 2)],
+                &mut metrics,
+                |_, _, batch| {
+                    if accepted {
+                        rows.extend(batch.frame().trades.iter().map(|t| t.price.units()));
+                    }
+                    accepted
+                },
+            );
+            let ((), result) = tokio::join!(server, client);
+            assert!(!metrics.health.connected);
+            if accepted {
+                result.unwrap();
+                assert_eq!(rows, [1234, 1235]);
+                assert!(metrics.rows.overflow);
+                assert_eq!(metrics.frames.value, 1);
+                assert_eq!(metrics.early_rows.value, 4);
+                assert_eq!(metrics.batch.value, 2);
+                assert_eq!(metrics.health.progress, 1);
+                assert!(!metrics.health.degraded);
+                assert_eq!(metrics.decode.snapshot().summary.unwrap().count, 1);
+                assert_eq!(metrics.total.snapshot().summary.unwrap().count, 1);
+            } else {
+                assert!(matches!(result, Err(Error::Backpressure)));
+                assert!(rows.is_empty());
+                assert!(metrics.health.degraded);
+                assert_eq!(metrics.frames.value, 0);
+                assert!(metrics.decode.snapshot().summary.is_none());
+                assert_eq!(
+                    reporter.poll(
+                        Duration::ZERO,
+                        || metrics.decode.snapshot(),
+                        |_| Err("full")
+                    ),
+                    Err("full")
+                );
+            }
+        }
+    })
+    .await
+    .unwrap()
 }
