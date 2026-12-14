@@ -148,6 +148,14 @@ struct Combined<'a> {
 
 #[derive(Deserialize)]
 struct BinanceRest<'a> {
+    symbol: Option<&'a str>,
+    s: Option<&'a str>,
+    ps: Option<&'a str>,
+    st: Option<u8>,
+    #[serde(rename = "baseQty")]
+    base: Option<&'a str>,
+    #[serde(rename = "quoteQty")]
+    quote: Option<&'a str>,
     id: u64,
     price: &'a str,
     qty: &'a str,
@@ -481,6 +489,19 @@ pub(super) fn project<'a, P: DecodeNumber, Q: DecodeNumber, T>(
         }
         BinanceRecent | BinanceHistorical => {
             for r in from_slice::<Vec<BinanceRest>>(bytes)? {
+                require(
+                    r.symbol.is_none_or(|v| v == symbol)
+                        && r.s.is_none_or(|v| v == symbol)
+                        && r.ps.is_none_or(|v| symbol.split('_').next() == Some(v))
+                        && r.st.is_none_or(|v| {
+                            matches!((market, v), (Market::Linear, 1) | (Market::Inverse, 2))
+                        })
+                        && if market == Market::Inverse {
+                            r.quote.is_none()
+                        } else {
+                            r.base.is_none()
+                        },
+                )?;
                 push(
                     Id::Number(r.id),
                     r.price,

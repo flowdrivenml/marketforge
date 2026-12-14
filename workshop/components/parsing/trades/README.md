@@ -74,7 +74,7 @@ are outside this selection.
 |---|---|
 | [Binance](https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/web-socket-streams.md) | Buyer maker implies a sell aggressor. Keep aggregate ID and inclusive range apart from individual fills. Spot and linear quantities are base, inverse quantities are contracts. |
 | [Bybit](https://bybit-exchange.github.io/docs/v5/websocket/public/trade) | Use the taker side and preserve block and RPI flags. Spot and linear amounts are base, inverse amounts are quote. |
-| [Bitget](https://www.bitget.com/legacy-docs/uta/websocket/public/New-Trades-Channel) | Preserve the fill side and execution link. Coin futures use quote, other products use base. The pinned SBE schema maps 0 to buy and 1 to sell. |
+| [Bitget](https://www.bitget.com/legacy-docs/uta/websocket/public/New-Trades-Channel) | Preserve the fill side and execution link. Coin futures use quote on V3 recent and WebSocket feeds. [V2 history](https://www.bitget.com/docs/catalog/classic-contract-market/classic-contract-market) specifies base coin, including the unverified inverse binding. Other products use base. The pinned SBE schema maps 0 to buy and 1 to sell. |
 | [OKX](https://www.okx.com/docs-v5/en/#websocket-api-public-channel-trades-channel) | Keep the count, last ID and source for grouped observations. Derivatives use contracts and spot uses base. |
 | [Gate](https://www.gate.com/docs/developers/futures/ws/en/) | Positive futures size is a buy, negative a sell. Keep the absolute number of contracts. Spot carries base amount and an explicit side. Retain the native range or its absence. |
 

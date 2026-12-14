@@ -124,6 +124,7 @@ pub(super) fn verify(
     };
     let native = match (route.market, exchange) {
         (Market::Spot, _) => Base,
+        (Market::Inverse, Exchange::Bitget) if route.feed == Feed::BitgetHistorical => Base,
         (Market::Linear, Exchange::Binance | Exchange::Bybit | Exchange::Bitget) => Base,
         (Market::Inverse, Exchange::Bitget | Exchange::Bybit) => Quote,
         _ => Contracts,

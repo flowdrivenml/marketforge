@@ -47,6 +47,7 @@ fn validate(route: Route<'_>, instrument: Instrument<'_>) -> Result<()> {
     };
     let unit = match (exchange, route.market) {
         (_, Spot) => Base,
+        (Exchange::Bitget, Inverse) if route.feed == BitgetHistorical => Base,
         (Exchange::GateIo | Exchange::Okx, _) | (Exchange::Binance, Inverse) => Contracts,
         (_, Inverse) => Quote,
         (_, Linear) => Base,

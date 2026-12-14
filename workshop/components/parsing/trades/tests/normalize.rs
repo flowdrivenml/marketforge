@@ -233,3 +233,68 @@ fn quote_contract_does_not_narrow_unneeded_tick_price() {
     let crossing = Settings::new(r, i, tick, Converted(Destination(Base, exact()))).unwrap();
     assert!(crossing.json(page.as_bytes(), None).is_err());
 }
+
+#[test]
+fn bitget_coin_history_and_recent_bind_different_units() {
+    let i = Instrument {
+        exchange: Exchange::Bitget,
+        market: Market::Inverse,
+        symbol: "BTCUSD_CM",
+        native: Base,
+        contract: None,
+        revision: 1,
+    };
+    for (feed, unit) in [
+        (Feed::BitgetHistorical, Base),
+        (Feed::BitgetRecent, Quote),
+        (Feed::BitgetTrade, Quote),
+    ] {
+        let r = Route {
+            feed,
+            symbol: i.symbol,
+            market: i.market,
+        };
+        for native in [Base, Quote] {
+            assert_eq!(
+                Settings::new(r, Instrument { native, ..i }, exact(), Native(exact())).is_ok(),
+                native == unit
+            );
+        }
+    }
+}
+
+#[test]
+fn contradictory_binance_rest_hints_reject_the_whole_page() {
+    let route = Route {
+        feed: Feed::BinanceRecent,
+        market: Market::Linear,
+        symbol: "BTCUSDT",
+    };
+    let fields = r#""id":1,"price":"42","qty":"2","time":7,"isBuyerMaker":false"#;
+    let page = |hint: &str| format!("[{{{fields}}},{{{fields},{hint}}}]");
+    let d = exact();
+    assert!(
+        json(
+            route,
+            page(r#""quoteQty":"84","ps":"BTCUSDT","st":1"#).as_bytes(),
+            &d,
+            &d
+        )
+        .is_ok()
+    );
+    for hint in [
+        r#""symbol":"X""#,
+        r#""s":"X""#,
+        r#""ps":"X""#,
+        r#""st":2"#,
+        r#""baseQty":"0.2""#,
+    ] {
+        assert!(json(route, page(hint).as_bytes(), &d, &d).is_err());
+    }
+    let inverse = Route {
+        market: Market::Inverse,
+        symbol: "BTCUSD_PERP",
+        ..route
+    };
+    assert!(json(inverse, page(r#""quoteQty":"84""#).as_bytes(), &d, &d).is_err());
+}
