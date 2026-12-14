@@ -348,3 +348,56 @@ async fn quota_holds_survive_oversized_refusal_bodies() {
         tokio::time::resume();
     }
 }
+
+#[tokio::test]
+async fn invalid_post_json_never_consumes_quota_or_starts_transport() {
+    let (mut client, listener) = setup(OkxDemo).await;
+    let mut budget = Budget::default();
+    let time = clock(OkxDemo);
+    let credentials = hmac(OkxDemo);
+    for body in [
+        b"{\"key\":[{\"nested\":\"\xff\"}]}".as_slice(),
+        b"{\"\x80\":0}",
+        b"{\"x\":\"\x02\"}",
+        br#"{"x":[1,]}"#,
+        br#"{"x":"\q"}"#,
+        b"{}{}",
+        b"",
+    ] {
+        tokio::select! {
+            result=client.execute(&mut budget,&credentials,&time,Probe::PositionGraph(body)) => {
+                assert_eq!(result.unwrap_err(), Error::InvalidRequest.into());
+            }
+            _=listener.accept()=>panic!("invalid POST reached the peer"),
+        }
+        assert_eq!(budget.rest, None);
+        assert_eq!(client.request_id(), 0);
+        assert_eq!(client.failed_transmission(), Some(Transmission::NotSent));
+    }
+}
+
+#[tokio::test]
+async fn signed_post_preserves_unicode_whitespace_and_number_spelling() {
+    let body = " { \"s\":\"€\", \"n\":1.2300e+4 }\n".as_bytes();
+    let wire = probe(
+        OkxDemo,
+        Probe::PositionGraph(body),
+        body.len(),
+        &hmac(OkxDemo),
+    )
+    .await;
+    assert!(wire.as_bytes().ends_with(body));
+    let mut expected =
+        b"2023-11-14T22:13:20.123ZPOST/api/v5/account/position-builder-graph".to_vec();
+    expected.extend_from_slice(body);
+    ring::hmac::verify(
+        &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"marker-secret"),
+        &expected,
+        &base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            header(&wire, "ok-access-sign"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+}

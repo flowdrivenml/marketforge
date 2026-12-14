@@ -91,7 +91,10 @@ budgets are outside its scope.
   allows one per five seconds per UID.
 
 `rest::Client::execute` accepts a balance query in wire order without the
-leading question mark, or an opaque OKX position graph JSON body. Bybit
+leading question mark, or an opaque OKX position graph JSON body. The client
+checks POST size, UTF-8 and JSON syntax before reserving quota, signing or
+sending. The signature and wire body use the original bytes, including
+whitespace, escapes and numerical spelling. Bybit
 POST signing is exercised only on a test-only loopback path. No mutating
 or order endpoints are exposed. A reply preserves the local per-client
 request number, HTTP status, remaining Bybit quota if present and raw body.
@@ -105,7 +108,10 @@ heartbeat and independent five-second reply deadlines. Subscribe to one
 channel at a time after `Event::Authenticated`. Login correlates by the
 single outstanding operation on the physical generation. Subscription
 replies require the request ID and OKX success replies also require the
-expected argument. Each channel becomes ready independently. A subsequent
+exact subscription argument. Unrequested selectors such as `ccy`, `instId`
+or `instFamily` invalidate a broad confirmation. The same fields can
+legitimately describe individual private updates and remain in the borrowed
+payload. Each channel becomes ready independently. A subsequent
 OKX connection-limit error revokes its readiness. Unmatched replies, early
 data, invalid framing, disconnect and expiry retire the stream. Reconnect
 explicitly and authenticate again. Reuse the same owner to advance the

@@ -441,3 +441,106 @@ async fn authenticated_session_pong_survives_transport_controls() {
         assert_eq!(client.state.pong_due, None);
     }
 }
+
+#[test]
+fn okx_success_requires_the_entire_requested_argument() {
+    for (channel, arg) in [
+        (Channel::Balance, r#"{"channel":"account","ccy":"BTC"}"#),
+        (Channel::Balance, r#"{"channel":"account","ccy":null}"#),
+        (Channel::Balance, r#"{"channel":"account","instType":null}"#),
+        (
+            Channel::Balance,
+            r#"{"channel":"account","extraParams":{"updateInterval":"0"}}"#,
+        ),
+        (
+            Channel::Executions,
+            r#"{"channel":"fills","instId":"BTC-USDT"}"#,
+        ),
+        (
+            Channel::Orders,
+            r#"{"channel":"orders","instType":"ANY","instId":"BTC-USDT"}"#,
+        ),
+        (
+            Channel::Orders,
+            r#"{"channel":"orders","instType":"ANY","instFamily":"BTC-USD"}"#,
+        ),
+        (
+            Channel::Orders,
+            r#"{"channel":"orders","instType":"SWAP","instType":"ANY"}"#,
+        ),
+        (Channel::Orders, r#"{"channel":"orders","instType":"SWAP"}"#),
+        (Channel::Orders, r#"{"channel":"orders"}"#),
+        (
+            Channel::Positions,
+            r#"{"channel":"positions","instType":"ANY","uly":"ETH-USD"}"#,
+        ),
+        (
+            Channel::Positions,
+            r#"{"channel":"positions","instType":"ANY","unknown":false}"#,
+        ),
+        (Channel::Positions, r#"["positions","ANY"]"#),
+    ] {
+        let mut session = Session::new(scope(OkxDemo));
+        let g = session.begin_login().unwrap();
+        session.accept(g, LOGIN).unwrap();
+        let id = session.begin_subscription(g, channel).unwrap();
+        let ack = format!(r#"{{"id":"{id}","event":"subscribe","arg":{arg}}}"#);
+        assert!(
+            matches!(
+                session.accept(g, &ack),
+                Err(Error::Correlation | Error::Protocol)
+            ),
+            "{arg}"
+        );
+        assert!(!session.ready(channel));
+    }
+}
+
+#[test]
+fn okx_exact_scope_ignores_retired_ack_and_preserves_private_metadata() {
+    for (channel, arg) in [
+        (Channel::Balance, r#"{"channel":"account"}"#),
+        (Channel::Executions, r#"{"channel":"fills"}"#),
+        (Channel::Orders, r#"{"instType":"ANY","channel":"orders"}"#),
+        (
+            Channel::Positions,
+            r#"{"channel":"positions","instType":"ANY"}"#,
+        ),
+    ] {
+        let mut session = Session::new(scope(OkxDemo));
+        let old = session.begin_login().unwrap();
+        session.accept(old, LOGIN).unwrap();
+        let id = session.begin_subscription(old, channel).unwrap();
+        session.disconnect();
+        let g = session.begin_login().unwrap();
+        session.accept(g, LOGIN).unwrap();
+        assert_eq!(session.begin_subscription(g, channel), Ok(id));
+        let ack = format!(r#"{{"id":"{id}","event":"subscribe","connId":"peer","arg":{arg}}}"#);
+        assert_eq!(session.accept(old, &ack), Err(Error::Generation));
+        assert!(!session.ready(channel));
+        assert_eq!(session.accept(g, &ack), Ok(Event::Ready(channel)));
+        let private = format!(
+            r#"{{"arg":{{"channel":"{}","uid":"42","instId":"ETH-USDT","instType":"SPOT","ccy":"ETH"}},"data":[{{}}]}}"#,
+            channel.name(true)
+        );
+        assert_eq!(
+            session.accept(g, &private),
+            Ok(Event::Private {
+                channel,
+                payload: &private
+            })
+        );
+        let private = format!(
+            r#"{{"arg":{{"channel":"{}","instType":null,"u\u0069d":"42"}},"data":[]}}"#,
+            channel.name(true)
+        );
+        assert_eq!(
+            session.accept(g, &private),
+            Ok(Event::Private {
+                channel,
+                payload: &private
+            })
+        );
+        assert!(session.ready(channel));
+    }
+}

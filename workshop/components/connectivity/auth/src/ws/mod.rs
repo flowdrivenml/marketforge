@@ -1,6 +1,6 @@
 //! Single-owner private stream or Testnet Trade login. One outstanding
 //! subscription at a time, independently retained channel readiness.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, de};
 use std::{fmt, time::Duration};
 use tokio::time::Instant;
 
@@ -56,10 +56,11 @@ impl Channel {
         .ok_or(Error::Protocol)
     }
 
-    fn args(self) -> serde_json::Value {
-        match self {
-            Self::Balance | Self::Executions => serde_json::json!({"channel":self.name(true)}),
-            _ => serde_json::json!({"channel":self.name(true),"instType":"ANY"}),
+    fn args(self) -> Arg<'static> {
+        Arg {
+            channel: self.name(true),
+            instrument: matches!(self, Self::Orders | Self::Positions).then_some("ANY"),
+            extra: false,
         }
     }
 }
@@ -90,11 +91,67 @@ impl fmt::Debug for Event<'_> {
     }
 }
 
-#[derive(Deserialize)]
+// An OKX subscription confirmation must echo exactly the argument we sent.
+// Pushes can carry additional metadata. Remember its presence without copying
+// or interpreting it, and keep the original private payload intact.
+#[derive(Serialize, PartialEq)]
 struct Arg<'a> {
     channel: &'a str,
-    #[serde(rename = "instType")]
+    #[serde(rename = "instType", skip_serializing_if = "Option::is_none")]
     instrument: Option<&'a str>,
+    #[serde(skip)]
+    extra: bool,
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for Arg<'a> {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "camelCase")]
+        enum Field {
+            Channel,
+            InstType,
+            #[serde(other)]
+            Other,
+        }
+
+        struct Fields;
+        impl<'de> de::Visitor<'de> for Fields {
+            type Value = Arg<'de>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an OKX channel argument")
+            }
+
+            fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut channel = None;
+                let mut instrument = None;
+                let mut extra = false;
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Channel if channel.is_none() => channel = Some(map.next_value()?),
+                        Field::InstType if instrument.is_none() => {
+                            // A null selector is still present in an acknowledgment.
+                            let value = map.next_value::<Option<&str>>()?;
+                            extra |= value.is_none();
+                            instrument = Some(value);
+                        }
+                        Field::Channel => return Err(de::Error::duplicate_field("channel")),
+                        Field::InstType => return Err(de::Error::duplicate_field("instType")),
+                        Field::Other => {
+                            map.next_value::<de::IgnoredAny>()?;
+                            extra = true;
+                        }
+                    }
+                }
+                Ok(Arg {
+                    channel: channel.ok_or_else(|| de::Error::missing_field("channel"))?,
+                    instrument: instrument.flatten(),
+                    extra,
+                })
+            }
+        }
+        deserializer.deserialize_map(Fields)
+    }
 }
 
 #[derive(Deserialize)]
@@ -300,14 +357,8 @@ impl<'a> Session<'a> {
                     } else {
                         frame.success == Some(true)
                     };
-                if okx && accepted {
-                    let arg = frame.arg.ok_or(Error::Correlation)?;
-                    if arg.channel != c.name(true)
-                        || arg.instrument
-                            != matches!(c, Channel::Orders | Channel::Positions).then_some("ANY")
-                    {
-                        return Err(Error::Correlation);
-                    }
+                if okx && accepted && frame.arg != Some(c.args()) {
+                    return Err(Error::Correlation);
                 }
                 self.pending = None;
                 self.deadline = None;

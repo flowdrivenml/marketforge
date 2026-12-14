@@ -150,11 +150,14 @@ impl<'a> Client<'a> {
             #[cfg(test)]
             Probe::LocalPost(_) => return Err(Error::Unsupported.into()),
         };
-        if method == "POST"
-            && (body.len() > 1 << 20
-                || serde_json::from_slice::<serde::de::IgnoredAny>(body).is_err())
-        {
-            return Err(Error::InvalidRequest.into());
+        if method == "POST" {
+            if body.len() > 1 << 20 {
+                return Err(Error::InvalidRequest.into());
+            }
+            // IgnoredAny can skip string bytes without decoding them.
+            let text = std::str::from_utf8(body).map_err(|_| Error::InvalidRequest)?;
+            serde_json::from_str::<serde::de::IgnoredAny>(text)
+                .map_err(|_| Error::InvalidRequest)?;
         }
         let target = if query.is_empty() {
             path.to_string()
