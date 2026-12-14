@@ -131,7 +131,7 @@ fn observation_has_no_delta_authority() {
 }
 #[test]
 fn gate_overlap_and_absolute_duplicate() {
-    let r = route(GateIo, "obu", Linear);
+    let r = route(GateIo, "order_book_update", Linear);
     let mut s = stream(r);
     assert_eq!(s.receive(1, Ok(frame(r, Snapshot, 8, 0)), 0), Ok(Image));
     assert_eq!(s.receive(1, Ok(frame(r, Absolute, 12, 7)), 1), Ok(Update));
@@ -514,4 +514,55 @@ fn checksum_success_with_failed_store_never_publishes() {
     );
     assert!(s.authoritative().is_none() && s.unverified().is_none());
     assert_eq!(s.baseline().unwrap().last, 10);
+}
+
+#[test]
+fn gate_v2_requires_exact_successor() {
+    for name in ["obu", "rpi_obu"] {
+        for market in [Spot, Linear, Inverse] {
+            let r = route(GateIo, name, market);
+            let mut s = stream(r);
+            s.receive(1, Ok(frame(r, Snapshot, 8, 0)), 1).unwrap();
+            assert_eq!(s.receive(1, Ok(frame(r, Absolute, 11, 9)), 2), Ok(Update));
+            assert_eq!(
+                s.receive(1, Ok(frame(r, Absolute, 11, 9)), 3),
+                Ok(Duplicate)
+            );
+            assert_eq!(s.receive(1, Ok(frame(r, Absolute, 13, 11)), 4), Err(Gap));
+            assert!(s.authoritative().is_none());
+            assert_eq!(s.baseline().unwrap().last, 11);
+        }
+    }
+}
+
+#[test]
+fn gate_full_push_replaces_pending_or_linked_rest_image() {
+    let now = Instant::now();
+    for (linked, gap) in [(true, false), (false, false), (true, true)] {
+        let r = route(GateIo, "order_book_update", Spot);
+        let mut s = stream(r);
+        let mut b = s.bridge(1, now, limits(now)).unwrap();
+        if linked {
+            b.retain(1, now, frame(r, Absolute, 10, 9), 1).unwrap();
+        }
+        let mut image = frame(r, Snapshot, 12, 0);
+        image.rows = vec![row(Bid, "9", "3")];
+        b.retain(1, now, image, 2).unwrap();
+        b.retain(1, now, frame(r, Snapshot, 7, 0), 3).unwrap();
+        let mut tail = frame(r, Absolute, 14, if gap { 14 } else { 13 });
+        tail.rows.clear();
+        b.retain(1, now, tail, 4).unwrap();
+        let result = b.reconcile(1, now, rest(r, 8));
+        drop(b);
+        if gap {
+            assert_eq!(result, Err(Gap));
+            assert!(s.authoritative().is_none() && s.baseline().is_none());
+        } else {
+            result.unwrap();
+            assert_eq!(s.baseline().unwrap().last, 14);
+            assert!(
+                matches!(s.authoritative().unwrap().exact(Bid,&900),Liquidity::Present(l) if l.quantity==3000)
+            );
+        }
+    }
 }

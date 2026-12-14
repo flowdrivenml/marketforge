@@ -228,6 +228,13 @@ where
             .commit(&image.frame, image.received_ns, base, Decision::Image)?;
         for item in &self.frames {
             let f = &item.frame;
+            if self.stream.policy == Policy::GateRange && f.metadata.kind == Kind::Snapshot {
+                // A fresh full push supersedes the REST baseline, even before the first link.
+                if self.stream.process(f, item.received)? == Decision::Image {
+                    matched = true;
+                }
+                continue;
+            }
             if f.metadata.kind != Kind::Absolute {
                 return Err(Error::Sequence);
             }

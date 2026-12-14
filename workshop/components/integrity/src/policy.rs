@@ -7,6 +7,7 @@ pub enum Policy {
     SpotRange,
     FuturesRange,
     GateRange,
+    GateObu,
     GateImage,
     BitgetChain,
     OkxChain,
@@ -32,7 +33,8 @@ impl Policy {
             }
             (Binance, "depth", Spot) => SpotRange,
             (Binance, "depth", Linear | Inverse) | (Binance, "rpiDepth", Linear) => FuturesRange,
-            (GateIo, "order_book_update" | "obu" | "rpi_obu", _) => GateRange,
+            (GateIo, "order_book_update", _) => GateRange,
+            (GateIo, "obu" | "rpi_obu", _) => GateObu,
             (GateIo, "order_book", _) => GateImage,
             (Bitget, "books" | "books50" | "rpi-books", _) => BitgetChain,
             (Okx, "books" | "books-rpi", _) => OkxChain,
@@ -70,7 +72,7 @@ impl Policy {
             Self::OkxChain => p == Some(-1),
             Self::BitgetChain => p == Some(0),
             Self::BybitCross => m.cross_sequence.is_some(),
-            Self::GateImage | Self::GateRange => true,
+            Self::GateImage | Self::GateRange | Self::GateObu => true,
             _ => false,
         };
         if allowed {
@@ -87,6 +89,11 @@ impl Policy {
         let id = next.last;
         let prev = next.sequence.previous;
         match self {
+            GateObu => {
+                if next.first()? != last + 1 {
+                    return Err(Error::Gap);
+                }
+            }
             SpotRange | GateRange | FuturesRange => {
                 let start = next.first()?;
                 if id < last {

@@ -174,8 +174,10 @@ where
             Kind::Observation => return Err(Error::Binding),
             Kind::Snapshot => {
                 self.policy.snapshot(m)?;
-                if matches!(self.policy, Policy::GateImage | Policy::GateRange)
-                    && self.baseline.is_some_and(|old| next.last < old.last)
+                if matches!(
+                    self.policy,
+                    Policy::GateImage | Policy::GateRange | Policy::GateObu
+                ) && self.baseline.is_some_and(|old| next.last < old.last)
                 {
                     return Ok(Decision::Stale);
                 }
