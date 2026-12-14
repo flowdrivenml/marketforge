@@ -177,6 +177,59 @@ fn sbe_mixed_signs_sentinels_and_late_errors() {
             }
         );
     }
+    #[cfg(feature = "normalize")]
+    {
+        use normalize::{Denomination::Base, Exchange, Instrument, Native, Settings, Side};
+        let route = Route {
+            feed: Feed::BitgetTrade,
+            ..COINS
+        };
+        let i = Instrument {
+            exchange: Exchange::Bitget,
+            market: route.market,
+            symbol: route.symbol,
+            revision: 1,
+            native: Base,
+            contract: None,
+        };
+        let cfg = Settings::new(route, i, d, Native(d)).unwrap().detailed();
+        let direct = cfg.binary(&plan, &b, None).unwrap();
+        let by_step = cfg
+            .native_binary(&plan, &b, None)
+            .unwrap()
+            .normalize()
+            .unwrap();
+        let j = cfg.json(text, None).unwrap();
+        assert_eq!(direct.frame().trades, by_step.frame().trades);
+        assert_eq!(direct.sent_ns, Some(777000));
+        for (x, y) in direct.frame().trades.iter().zip(&j.frame().trades) {
+            assert_eq!(
+                (x.event_ns, x.side, x.price, x.quantity),
+                (y.event_ns, Side::Sell, y.price, y.quantity)
+            );
+            assert_eq!(x.metadata.attributes.rpi, Some(false));
+            assert_eq!(y.metadata.attributes.rpi, None);
+        }
+        let mismatched = Settings::new(
+            Route {
+                market: Market::Linear,
+                ..route
+            },
+            Instrument {
+                market: Market::Linear,
+                ..i
+            },
+            d,
+            Native(d),
+        )
+        .unwrap();
+        assert!(mismatched.binary(&plan, &b, None).is_err());
+        for (offset, invalid) in [(8, 127), (9, 128), (9, 253), (100, 2), (101, 2)] {
+            let mut bad = b.clone();
+            bad[offset] = invalid;
+            assert!(cfg.binary(&plan, &bad, None).is_err());
+        }
+    }
     for limit in 0..b.len() {
         assert!(binary(&plan, &b[..limit], &d, &d).is_err())
     }

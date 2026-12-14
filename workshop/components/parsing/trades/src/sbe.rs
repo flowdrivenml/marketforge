@@ -47,6 +47,16 @@ pub fn binary<'a, V: Venue, const N: usize, P: DecodeExponent, Q: DecodeExponent
     price: &P,
     size: &Q,
 ) -> Result<Message<'a, P::Output, Q::Output>, Error> {
+    project(plan, bytes, price, size, Ok)
+}
+
+pub(super) fn project<'a, V: Venue, const N: usize, P: DecodeExponent, Q: DecodeExponent, T>(
+    plan: &Plan<V, N>,
+    bytes: &'a [u8],
+    price: &P,
+    size: &Q,
+    mut map: impl FnMut(Trade<'a, P::Output, Q::Output>) -> Result<T, Error>,
+) -> Result<Projection<'a, T>, Error> {
     let mut trades = Vec::new();
     let mut header = None;
     let mut failure = None;
@@ -90,7 +100,7 @@ pub fn binary<'a, V: Venue, const N: usize, P: DecodeExponent, Q: DecodeExponent
                 exponents,
             });
         }
-        match record(row, exponents, price, size) {
+        match record(row, exponents, price, size).and_then(&mut map) {
             Ok(trade) => trades.push(trade),
             Err(e) => failure = Some(e),
         }
@@ -98,7 +108,7 @@ pub fn binary<'a, V: Venue, const N: usize, P: DecodeExponent, Q: DecodeExponent
     if let Some(e) = failure {
         return Err(e);
     }
-    Ok(Message {
+    Ok(Projection {
         bytes,
         header: header.ok_or(Error::Binary)?,
         trades,
@@ -161,6 +171,14 @@ fn record<P: DecodeExponent, Q: DecodeExponent>(
         size: size
             .decode_exponent(q, e.size)
             .map_err(|_| Error::Field("size"))?,
+        attributes: Attributes {
+            rpi: if let Direction::Bitget { rpi, .. } = direction {
+                Some(rpi)
+            } else {
+                None
+            },
+            ..Default::default()
+        },
         group: Group::Individual,
         sequence: None,
         related_id: None,

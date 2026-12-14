@@ -220,7 +220,9 @@ impl<P: Field, Q: Field, M: Counts> Settings<P, Q, M> {
         let size = total(row.quantity)?.convert(
             self.native,
             self.target,
-            Some(ExactDecimal.read(row.price)?),
+            marketforge_conversion::requires_price(self.native, self.target, self.contract)
+                .then(|| ExactDecimal.read(row.price))
+                .transpose()?,
             self.contract,
         )?;
         self.quantity.read(Number::Text(&size.text()?))
