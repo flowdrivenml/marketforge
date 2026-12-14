@@ -1032,3 +1032,57 @@ mod combined;
 
 #[path = "combined/analytics.rs"]
 mod analytics;
+
+#[tokio::test]
+async fn gate_null_delta_revokes_without_publication() {
+    for (name, prefix) in [("obu", "ob"), ("rpi_obu", "rpi_ob")] {
+        for sides in [
+            r#""a":null,"b":[["10","3"]]"#,
+            r#""b":null,"a":[["12","4"]]"#,
+        ] {
+            let (peer, config) = listener(2).await;
+            let mut context = spot();
+            let r = &mut context.instrument.route;
+            r.exchange = Exchange::GateIo;
+            r.name = name;
+            r.depth = Some(50);
+            r.interval_ms = Some(20);
+            let mut events = vec![];
+            let mut budget = Units(0);
+            let client = run::<marketforge_subscription::GateIo, _, _, _, true>(
+                config,
+                tree(context),
+                None,
+                &mut budget,
+                |event| {
+                    match event {
+                        Event::Published { book, .. } => {
+                            events.push(book.header().unwrap().sequence.last.unwrap())
+                        }
+                        Event::Invalidated(_) => events.push(0),
+                        _ => panic!(),
+                    }
+                    true
+                },
+            );
+            let server = async {
+                let ack = format!(
+                    r#"{{"id":1,"channel":"spot.{name}","event":"subscribe","error":null,"result":{{"status":"success"}}}}"#
+                );
+                let mut ws = accept(&peer, &ack).await;
+                for data in [
+                    r#""full":true,"u":7,"a":[["12","1"]],"b":[["10","2"]]"#.to_owned(),
+                    format!(r#""U":8,"u":8,{sides}"#),
+                ] {
+                    ws.send(Message::text(format!(r#"{{"channel":"spot.{name}","event":"update","result":{{"t":72,"s":"{prefix}.X.50",{data}}}}}"#))).await.unwrap();
+                }
+                ws.next().await;
+            };
+            let (result, _) = timeout(LIMIT, async { tokio::join!(client, server) })
+                .await
+                .unwrap();
+            assert_eq!(events, [7, 0], "{result:?}");
+            assert!(result.is_err());
+        }
+    }
+}

@@ -50,7 +50,7 @@ fractional size may have been discarded before transmission.
 | [Bybit](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook) | Level one is an observation. Preserve update ID and cross sequence. Full-stream deltas require an external baseline. |
 | [Bitget](https://www.bitget.com/docs/uta/websocket/sbe/sbe-intro) | Depth-one, five and RPI fifty give bounded observations. For books and ordinary fifty use snapshot/update actions and retain previous sequence. |
 | [OKX](https://www.okx.com/docs-v5/en/) | Five-level observations, ordinary and RPI images and absolute updates. Preserve order counts, checksum inputs and previous sequence, including −1. |
-| [Gate](https://www.gate.com/docs/developers/futures/ws/en/) | Preserve full indicators and update ranges. OBU can omit unchanged sides. Spot and RPI snapshot-only channels give observations. Gate futures order-book images use the all event. |
+| [Gate](https://www.gate.com/docs/developers/futures/ws/en/) | Preserve full indicators and update ranges. OBU and RPI OBU deltas may omit an unchanged side or send an empty array. A null side invalidates the update. Spot and RPI snapshot-only channels give observations. Gate futures order-book images use the all event. |
 
 [Bybit RPI](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook-rpi)
 and [Bitget RPI](https://www.bitget.com/support/articles/12560603867770)

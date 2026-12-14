@@ -364,3 +364,70 @@ impl<'a, P: Field<Value = i64>, Q: Field<Value = i64>> Observer<'a, P, Q> {
         self.last.as_ref().map(|(n, rows)| (*n, rows.0.as_slice()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use marketforge_books::BTreeBook;
+    use marketforge_depth::Denomination::Base;
+    use marketforge_depth_decoding::{Catalog, Decoder, Fixed, Market, Selection};
+    use marketforge_sdk::depth::{Exact, Liquidity};
+
+    #[test]
+    fn gate_null_revokes_authority_without_changing_the_committed_book() {
+        for (name, prefix) in [("obu", "ob"), ("rpi_obu", "rpi_ob")] {
+            let decoder = Decoder::websocket(
+                &Catalog::load().unwrap(),
+                Exchange::GateIo,
+                Market::Spot,
+                Selection {
+                    depth: Some(50),
+                    interval_ms: Some(20),
+                    ..Selection::new(name, "X")
+                },
+            )
+            .unwrap();
+            let context = Context {
+                instrument: Instrument {
+                    route: decoder.route(),
+                    revision: 1,
+                    native: Base,
+                    contract: None,
+                },
+                price: Fixed::new(0).unwrap(),
+                quantity: Fixed::new(0).unwrap(),
+                denomination: Base,
+            };
+            for (missing, other) in [("a", "b"), ("b", "a")] {
+                let mut stream =
+                    Stream::<_, _, _, Current>::new(BTreeBook::<_>::new(context), context, 1)
+                        .unwrap();
+                let wire = |body: &str| {
+                    format!(
+                        r#"{{"channel":"spot.{name}","event":"update","result":{{"t":72,"s":"{prefix}.X.50",{body}}}}}"#
+                    )
+                };
+                let image = wire(r#""full":true,"u":7,"a":[["12","1"]],"b":[["10","2"]]"#);
+                stream
+                    .receive(1, decoder.decode(image.as_bytes()), 1)
+                    .unwrap();
+                let price = if other == "a" { 12 } else { 10 };
+                let bad = wire(&format!(
+                    r#""U":8,"u":8,"{missing}":null,"{other}":[["{price}","4"]]"#
+                ));
+                assert_eq!(
+                    stream.receive(1, decoder.decode(bad.as_bytes()), 2),
+                    Err(Error::Decode)
+                );
+                assert!(stream.authoritative().is_none());
+                assert_eq!(stream.baseline().unwrap().last, 7);
+                assert_eq!(stream.book.header().unwrap().sequence.last, Some(7));
+                for (side, key, qty) in [(Side::Ask, 12, 1), (Side::Bid, 10, 2)] {
+                    assert!(
+                        matches!(stream.book.exact(side,&key),Liquidity::Present(l) if l.quantity==qty)
+                    );
+                }
+            }
+        }
+    }
+}

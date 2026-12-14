@@ -455,3 +455,27 @@ fn binance_images_reject_control_fields_wrong_market_and_excess_depth() {
     assert!(d.normalize(too_deep.as_bytes(), &fixed()).is_err());
     assert!(snapshot().normalize(too_deep.as_bytes(), &fixed()).is_ok());
 }
+
+#[test]
+fn gate_absent_empty_and_null_sides() {
+    for (name, prefix) in [("obu", "ob"), ("rpi_obu", "rpi_ob")] {
+        let d = ws(Exchange::GateIo, name, 50, 20);
+        for (side, other) in [("a", "b"), ("b", "a")] {
+            for suffix in ["", ",[]", ",null"] {
+                let field = if suffix.is_empty() {
+                    String::new()
+                } else {
+                    format!(r#","{side}":{}"#, &suffix[1..])
+                };
+                let wire = format!(
+                    r#"{{"channel":"spot.{name}","event":"update","result":{{"t":72,"s":"{prefix}.BTC.50","U":4,"u":6,"{other}":[["1","2"]]{field}}}}}"#
+                );
+                assert_eq!(
+                    d.decode(wire.as_bytes()).map(|n| n.rows.len()).ok(),
+                    (suffix != ",null").then_some(1),
+                    "{wire}"
+                );
+            }
+        }
+    }
+}

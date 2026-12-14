@@ -4,6 +4,13 @@ use serde_json::{from_slice, from_str, value::RawValue};
 
 type Raw<'a> = &'a RawValue;
 
+// Preserve a present null as a token so array validation rejects it.
+fn present<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Raw<'de>>, D::Error> {
+    <Raw<'de>>::deserialize(d).map(Some)
+}
+
 fn token(raw: Raw<'_>) -> &str {
     let v = raw.get();
     v.strip_prefix('"')
@@ -74,9 +81,9 @@ struct Envelope<'a> {
 // the application message. Each group is decoded with its venue's row type.
 #[derive(Deserialize)]
 struct Body<'a> {
-    #[serde(borrow)]
+    #[serde(borrow, default, deserialize_with = "present")]
     a: Option<Raw<'a>>,
-    #[serde(borrow)]
+    #[serde(borrow, default, deserialize_with = "present")]
     b: Option<Raw<'a>>,
     #[serde(borrow)]
     asks: Option<Raw<'a>>,
