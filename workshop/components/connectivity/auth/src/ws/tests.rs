@@ -1,0 +1,443 @@
+use super::*;
+use crate::{
+    Environment::{self, *},
+    sample::*,
+};
+use base64::prelude::*;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::{WebSocketStream, accept_async};
+
+type Peer = WebSocketStream<TcpStream>;
+
+async fn read(peer: &mut Peer) -> Value {
+    let frame = peer.next().await.unwrap().unwrap();
+    serde_json::from_str(frame.to_text().unwrap()).unwrap()
+}
+
+async fn connect(
+    client: &mut Client<'_>,
+    budget: &mut Budget,
+    env: Environment,
+    credentials: &Credentials<'_>,
+) -> (u64, Peer, Value) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    client.peer = Some(listener.local_addr().unwrap());
+    let time = clock(env);
+    let (result, mut peer) = tokio::join!(client.connect(budget, credentials, &time), async {
+        let (socket, _) = listener.accept().await.unwrap();
+        accept_async(socket).await.unwrap()
+    });
+    let generation = result.unwrap();
+    let login = read(&mut peer).await;
+    (generation, peer, login)
+}
+
+async fn respond<'a>(
+    client: &'a mut Client<'_>,
+    generation: u64,
+    peer: &mut Peer,
+    text: &str,
+) -> Result<Event<'a>, Error> {
+    peer.send(Message::text(text.to_owned())).await.unwrap();
+    client.receive(generation).await
+}
+
+const AUTH: &str = r#"{"op":"auth","success":true}"#;
+const LOGIN: &str = r#"{"event":"login","code":"0","connId":"socket"}"#;
+
+#[test]
+fn login_matches_python_hmac_vectors_with_venue_specific_timestamp_units() {
+    let bybit = Client::new(scope(BybitDemo), Service::Private).unwrap();
+    assert_eq!(
+        bybit.login(&hmac(BybitDemo), TIME).unwrap(),
+        json!({"op":"auth","args":["marker-key",1700000005123_u64,"b89bec43227c3bb87a7b13400b3eb8825d485274da541ab5835cd5a164c999ac"]})
+    );
+    let okx = Client::new(scope(OkxDemo), Service::Private).unwrap();
+    assert_eq!(
+        okx.login(&hmac(OkxDemo), TIME).unwrap(),
+        json!({"op":"login","args":[{"apiKey":"marker-key","passphrase":"marker-pass","timestamp":"1700000000","sign":"6FqqNr2CfA3h2pHPXZR9DkZAyEkt9vJ2LKW+fXBnLxQ="}]})
+    );
+    assert!(log::STATIC_MAX_LEVEL <= log::LevelFilter::Info);
+}
+
+#[tokio::test]
+async fn bybit_wire_authentication_readiness_rejection_and_generation_fencing() {
+    let mut budget = Budget::default();
+    let mut client = Client::new(scope(BybitDemo), Service::Private).unwrap();
+    let (g, mut peer, login) = connect(&mut client, &mut budget, BybitDemo, &hmac(BybitDemo)).await;
+    assert_eq!(login["op"], "auth");
+    assert_eq!(login["args"][0], "marker-key");
+    let expires = login["args"][1].as_u64().unwrap();
+    assert!((TIME + 5000..TIME + 30000 + 5000).contains(&expires));
+    let tag = ring::hmac::sign(
+        &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"marker-secret"),
+        format!("GET/realtime{expires}").as_bytes(),
+    );
+    assert_eq!(
+        login["args"][2],
+        tag.as_ref()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    assert_eq!(
+        client.subscribe(g, Channel::Orders).await,
+        Err(Error::Pending.into())
+    );
+    assert_eq!(
+        respond(&mut client, g, &mut peer, AUTH).await,
+        Ok(Event::Authenticated)
+    );
+    assert_eq!(client.subscribe(g, Channel::Orders).await, Ok(1));
+    assert_eq!(
+        read(&mut peer).await,
+        json!({"op":"subscribe","args":["order"],"req_id":"1"})
+    );
+    assert_eq!(
+        respond(
+            &mut client,
+            g,
+            &mut peer,
+            r#"{"op":"subscribe","success":true,"req_id":"1"}"#
+        )
+        .await,
+        Ok(Event::Ready(Channel::Orders))
+    );
+    assert_eq!(client.subscribe(g, Channel::Balance).await, Ok(2));
+    read(&mut peer).await;
+    assert_eq!(
+        respond(
+            &mut client,
+            g,
+            &mut peer,
+            r#"{"op":"subscribe","success":false,"req_id":"2"}"#
+        )
+        .await,
+        Ok(Event::Rejected(Channel::Balance))
+    );
+    assert!(client.ready(g, Channel::Orders));
+    assert!(!client.ready(g, Channel::Balance));
+    let raw = r#"{"topic":"order","data":[{"name":"marker"}]}"#;
+    let event = respond(&mut client, g, &mut peer, raw).await.unwrap();
+    assert_eq!(
+        event,
+        Event::Private {
+            channel: Channel::Orders,
+            payload: raw
+        }
+    );
+    assert!(!format!("{event:?}").contains("marker"));
+    peer.close(None).await.unwrap();
+    assert_eq!(client.receive(g).await, Err(Error::Disconnected));
+    assert!(!client.ready(g, Channel::Orders));
+    assert_eq!(
+        client
+            .connect(&mut budget, &hmac(BybitDemo), &clock(BybitDemo))
+            .await,
+        Err(Error::Quota.into())
+    );
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(2)).await;
+    tokio::time::resume();
+    let (next, mut next_peer, _) =
+        connect(&mut client, &mut budget, BybitDemo, &hmac(BybitDemo)).await;
+    assert_eq!(next, g + 1);
+    assert_eq!(client.receive(g).await, Err(Error::Generation));
+    assert_eq!(
+        client.subscribe(next, Channel::Balance).await,
+        Err(Error::Pending.into())
+    );
+    assert_eq!(
+        respond(&mut client, next, &mut next_peer, AUTH).await,
+        Ok(Event::Authenticated)
+    );
+    assert!(!client.ready(next, Channel::Orders));
+}
+
+#[tokio::test]
+async fn okx_wire_and_channel_quota_revocation() {
+    let mut client = Client::new(scope(OkxDemo), Service::Private).unwrap();
+    let (g, mut peer, login) =
+        connect(&mut client, &mut Budget::default(), OkxDemo, &hmac(OkxDemo)).await;
+    let args = &login["args"][0];
+    assert_eq!(args["apiKey"], "marker-key");
+    assert_eq!(args["passphrase"], "marker-pass");
+    let time = args["timestamp"].as_str().unwrap();
+    ring::hmac::verify(
+        &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"marker-secret"),
+        format!("{time}GET/users/self/verify").as_bytes(),
+        &BASE64_STANDARD
+            .decode(args["sign"].as_str().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        respond(&mut client, g, &mut peer, LOGIN).await,
+        Ok(Event::Authenticated)
+    );
+    client.subscribe(g, Channel::Orders).await.unwrap();
+    assert_eq!(
+        read(&mut peer).await,
+        json!({"op":"subscribe","id":"1","args":[{"channel":"orders","instType":"ANY"}]})
+    );
+    assert_eq!(
+        respond(
+            &mut client,
+            g,
+            &mut peer,
+            r#"{"event":"subscribe","id":"1","arg":{"channel":"orders","instType":"ANY"}}"#
+        )
+        .await,
+        Ok(Event::Ready(Channel::Orders))
+    );
+    assert_eq!(
+        respond(
+            &mut client,
+            g,
+            &mut peer,
+            r#"{"event":"channel-conn-count-error","channel":"orders","connCount":"30"}"#
+        )
+        .await,
+        Ok(Event::Rejected(Channel::Orders))
+    );
+    assert!(!client.ready(g, Channel::Orders));
+    client.subscribe(g, Channel::Executions).await.unwrap();
+    assert_eq!(
+        read(&mut peer).await,
+        json!({"op":"subscribe","id":"2","args":[{"channel":"fills"}]})
+    );
+    assert_eq!(
+        respond(
+            &mut client,
+            g,
+            &mut peer,
+            r#"{"event":"error","id":"2","code":"64003"}"#
+        )
+        .await,
+        Ok(Event::Rejected(Channel::Executions))
+    );
+}
+
+#[tokio::test]
+async fn trade_login_only_accepts_native_shape_and_checks_rsa() {
+    let (credentials, public) = rsa();
+    let mut client = Client::new(scope(BybitTestnet), Service::Trade).unwrap();
+    let (g, mut peer, auth) = connect(
+        &mut client,
+        &mut Budget::default(),
+        BybitTestnet,
+        &credentials,
+    )
+    .await;
+    let expires = auth["args"][1].as_u64().unwrap();
+    verify_rsa(
+        &public,
+        format!("GET/realtime{expires}").as_bytes(),
+        auth["args"][2].as_str().unwrap(),
+    );
+    assert_eq!(
+        respond(
+            &mut client,
+            g,
+            &mut peer,
+            r#"{"op":"auth","retCode":0,"retMsg":"OK"}"#
+        )
+        .await,
+        Ok(Event::Authenticated)
+    );
+    assert_eq!(
+        client.subscribe(g, Channel::Balance).await,
+        Err(Error::Unsupported.into())
+    );
+}
+
+#[tokio::test]
+async fn refused_login_and_mismatched_environment_never_disclose_or_replay() {
+    let mut client = Client::new(scope(BybitTestnet), Service::Private).unwrap();
+    let mut budget = Budget::default();
+    assert_eq!(
+        client
+            .connect(&mut budget, &hmac(BybitDemo), &clock(BybitTestnet))
+            .await,
+        Err(Error::Credential.into())
+    );
+    let (g, mut peer, _) =
+        connect(&mut client, &mut budget, BybitTestnet, &hmac(BybitTestnet)).await;
+    let error = respond(
+        &mut client,
+        g,
+        &mut peer,
+        r#"{"op":"auth","success":false,"ret_msg":"marker-secret"}"#,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error, Error::Rejected);
+    assert!(!format!("{error} {error:?}").contains("marker"));
+    assert_eq!(
+        client.subscribe(g, Channel::Orders).await,
+        Err(Error::Disconnected.into())
+    );
+}
+
+#[tokio::test]
+async fn cancellation_does_not_restart_ack_and_pong_deadlines() {
+    for env in [BybitDemo, OkxDemo] {
+        let mut client = Client::new(scope(env), Service::Private).unwrap();
+        let (g, mut peer, _) = connect(&mut client, &mut Budget::default(), env, &hmac(env)).await;
+        assert_eq!(
+            respond(
+                &mut client,
+                g,
+                &mut peer,
+                if env == OkxDemo { LOGIN } else { AUTH }
+            )
+            .await,
+            Ok(Event::Authenticated)
+        );
+        tokio::time::pause();
+        tokio::time::advance(HEARTBEAT).await;
+        tokio::select! {
+            _=client.receive(g)=>panic!("missing pong"),
+            msg=peer.next()=>assert_eq!(msg.unwrap().unwrap().to_text().unwrap(),if env==OkxDemo {"ping"} else {r#"{"op":"ping"}"#}),
+        }
+        tokio::time::advance(ACK).await;
+        assert_eq!(client.receive(g).await, Err(Error::Timeout));
+        tokio::time::resume();
+    }
+    let mut client = Client::new(scope(BybitDemo), Service::Private).unwrap();
+    let (g, mut peer, _) = connect(
+        &mut client,
+        &mut Budget::default(),
+        BybitDemo,
+        &hmac(BybitDemo),
+    )
+    .await;
+    peer.send(Message::Ping(vec![1].into())).await.unwrap();
+    tokio::select! {
+        _=client.receive(g)=>panic!("missing auth"),
+        msg=peer.next()=>assert!(msg.unwrap().unwrap().is_pong()),
+    }
+    tokio::time::pause();
+    tokio::time::advance(ACK).await;
+    assert_eq!(client.receive(g).await, Err(Error::Timeout));
+}
+
+#[tokio::test]
+async fn cancellation_during_blocked_write_retires_socket_and_fences_readiness() {
+    let mut client = Client::new(scope(BybitDemo), Service::Private).unwrap();
+    let (g, mut peer, _) = connect(
+        &mut client,
+        &mut Budget::default(),
+        BybitDemo,
+        &hmac(BybitDemo),
+    )
+    .await;
+    respond(&mut client, g, &mut peer, AUTH).await.unwrap();
+    client.subscribe(g, Channel::Balance).await.unwrap();
+    read(&mut peer).await;
+    respond(
+        &mut client,
+        g,
+        &mut peer,
+        r#"{"op":"subscribe","success":true,"req_id":"1"}"#,
+    )
+    .await
+    .unwrap();
+    assert!(client.ready(g, Channel::Balance));
+    // Keep the receiver idle and fill even large OS send buffers. Drop the
+    // first pending B01 send, without relying on a sleep or timer.
+    let bytes = Message::binary(vec![0; 3 << 20]);
+    for _ in 0..32 {
+        if futures_util::FutureExt::now_or_never(client.send(bytes.clone())).is_none() {
+            break;
+        }
+    }
+    assert_eq!(client.failed_transmission(), Some(Transmission::Uncertain));
+    assert!(!client.ready(g, Channel::Balance));
+    assert_eq!(client.receive(g).await, Err(Error::Disconnected));
+}
+
+#[test]
+fn correlation_ignores_retired_generations_and_rejects_mismatched_replies() {
+    let mut session = Session::new(scope(OkxDemo));
+    let g = session.begin_login().unwrap();
+    session.accept(g, LOGIN).unwrap();
+    session.disconnect();
+    let next = session.begin_login().unwrap();
+    assert_eq!(session.accept(g, LOGIN), Err(Error::Generation));
+    assert_eq!(session.accept(next, LOGIN), Ok(Event::Authenticated));
+    session.begin_subscription(next, Channel::Orders).unwrap();
+    assert_eq!(
+        session.accept(
+            next,
+            r#"{"id":"1","event":"subscribe","arg":{"channel":"account"}}"#
+        ),
+        Err(Error::Correlation)
+    );
+    assert!(!session.ready(Channel::Orders));
+    let g = session.begin_login().unwrap();
+    session.accept(g, LOGIN).unwrap();
+    session.begin_subscription(g, Channel::Orders).unwrap();
+    assert_eq!(
+        session.accept(
+            g,
+            r#"{"id":"2","event":"subscribe","arg":{"channel":"orders","instType":"ANY"}}"#
+        ),
+        Err(Error::Correlation)
+    );
+    assert!(!session.ready(Channel::Orders));
+}
+
+#[test]
+fn rejected_requests_consume_the_connection_budget() {
+    let mut session = Session::new(scope(OkxDemo));
+    let g = session.begin_login().unwrap();
+    session.accept(g, LOGIN).unwrap();
+    for i in 1..=479 {
+        assert_eq!(session.begin_subscription(g, Channel::Balance), Ok(i));
+        assert_eq!(
+            session.accept(
+                g,
+                &format!(r#"{{"id":"{i}","event":"error","code":"60012"}}"#)
+            ),
+            Ok(Event::Rejected(Channel::Balance))
+        );
+    }
+    assert_eq!(
+        session.begin_subscription(g, Channel::Balance),
+        Err(Error::Quota)
+    );
+}
+
+#[tokio::test]
+async fn authenticated_session_pong_survives_transport_controls() {
+    for env in [OkxDemo, BybitDemo] {
+        let mut client = Client::new(scope(env), Service::Private).unwrap();
+        let (g, mut peer, _) = connect(&mut client, &mut Budget::default(), env, &hmac(env)).await;
+        respond(
+            &mut client,
+            g,
+            &mut peer,
+            if env == OkxDemo { LOGIN } else { AUTH },
+        )
+        .await
+        .unwrap();
+        client.state.ping_due = Instant::now();
+        let (result, ()) = tokio::join!(client.receive(g), async {
+            let ping = peer.next().await.unwrap().unwrap();
+            assert!(ping.is_text());
+            peer.send(Message::Pong(vec![7].into())).await.unwrap();
+            peer.send(Message::text(if env == OkxDemo {
+                "pong"
+            } else {
+                r#"{"op":"pong","args":["1700000000123"]}"#
+            }))
+            .await
+            .unwrap();
+        });
+        assert_eq!(result, Ok(Event::Heartbeat));
+        assert_eq!(client.state.pong_due, None);
+    }
+}

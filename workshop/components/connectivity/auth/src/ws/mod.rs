@@ -1,0 +1,329 @@
+//! Single-owner private stream or Testnet Trade login. One outstanding
+//! subscription at a time, independently retained channel readiness.
+use serde::Deserialize;
+use std::{fmt, time::Duration};
+use tokio::time::Instant;
+
+use super::{Environment, Error, Scope, Service, websocket_url};
+
+mod client;
+pub use client::Client;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Channel {
+    Orders,
+    Executions,
+    Positions,
+    Balance,
+}
+
+impl Channel {
+    fn name(self, okx: bool) -> &'static str {
+        match (okx, self) {
+            (false, Self::Orders) => "order",
+            (false, Self::Executions) => "execution",
+            (false, Self::Positions) => "position",
+            (false, Self::Balance) => "wallet",
+            (true, Self::Orders) => "orders",
+            (true, Self::Executions) => "fills",
+            (true, Self::Positions) => "positions",
+            (true, Self::Balance) => "account",
+        }
+    }
+
+    fn from_name(name: &str, okx: bool) -> Result<Self, Error> {
+        [
+            Self::Orders,
+            Self::Executions,
+            Self::Positions,
+            Self::Balance,
+        ]
+        .into_iter()
+        .find(|c| c.name(okx) == name)
+        .ok_or(Error::Protocol)
+    }
+
+    fn args(self) -> serde_json::Value {
+        match self {
+            Self::Balance | Self::Executions => serde_json::json!({"channel":self.name(true)}),
+            _ => serde_json::json!({"channel":self.name(true),"instType":"ANY"}),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum Event<'a> {
+    Authenticated,
+    Ready(Channel),
+    Rejected(Channel),
+    Private { channel: Channel, payload: &'a str },
+    Heartbeat,
+    Count,
+}
+
+impl fmt::Debug for Event<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Private { channel, .. } => f
+                .debug_struct("Private")
+                .field("channel", channel)
+                .finish_non_exhaustive(),
+            Self::Authenticated => f.write_str("Authenticated"),
+            Self::Ready(c) => f.debug_tuple("Ready").field(c).finish(),
+            Self::Rejected(c) => f.debug_tuple("Rejected").field(c).finish(),
+            Self::Heartbeat => f.write_str("Heartbeat"),
+            Self::Count => f.write_str("Count"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Arg<'a> {
+    channel: &'a str,
+    #[serde(rename = "instType")]
+    instrument: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+struct Envelope<'a> {
+    op: Option<&'a str>,
+    event: Option<&'a str>,
+    success: Option<bool>,
+    #[serde(rename = "retCode")]
+    ret_code: Option<i64>,
+    code: Option<&'a str>,
+    req_id: Option<&'a str>,
+    #[serde(rename = "reqId")]
+    trade_id: Option<&'a str>,
+    id: Option<&'a str>,
+    topic: Option<&'a str>,
+    channel: Option<&'a str>,
+    #[serde(borrow)]
+    arg: Option<Arg<'a>>,
+    data: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Phase {
+    Offline,
+    Login,
+    Authenticated,
+}
+
+/// A deterministic protocol state machine for transport adapters. Use the
+/// owning client for credentialed connections. Scripted replies establish
+/// only local protocol behavior.
+pub struct Session<'a> {
+    scope: Scope<'a>,
+    service: Service,
+    generation: u64,
+    phase: Phase,
+    ready: [bool; 4],
+    request: u64,
+    pending: Option<Channel>,
+    deadline: Option<Instant>,
+    ping_due: Instant,
+    pong_due: Option<Instant>,
+}
+
+const ACK: Duration = Duration::from_secs(5);
+const HEARTBEAT: Duration = Duration::from_secs(20);
+
+impl<'a> Session<'a> {
+    pub fn new(scope: Scope<'a>) -> Self {
+        Self {
+            scope,
+            service: Service::Private,
+            generation: 0,
+            phase: Phase::Offline,
+            ready: [false; 4],
+            request: 0,
+            pending: None,
+            deadline: None,
+            ping_due: Instant::now(),
+            pong_due: None,
+        }
+    }
+
+    pub fn scope(&self) -> Scope<'a> {
+        self.scope
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    fn okx(&self) -> bool {
+        self.scope.environment == Environment::OkxDemo
+    }
+
+    pub fn disconnect(&mut self) {
+        self.phase = Phase::Offline;
+        self.ready.fill(false);
+        self.pending = None;
+        self.deadline = None;
+        self.pong_due = None;
+    }
+
+    pub fn begin_login(&mut self) -> Result<u64, Error> {
+        websocket_url(self.scope.environment, self.service)?;
+        if self.phase != Phase::Offline {
+            return Err(Error::Pending);
+        }
+        self.generation = self.generation.checked_add(1).ok_or(Error::Generation)?;
+        self.phase = Phase::Login;
+        self.request = 0;
+        self.deadline = Some(Instant::now() + ACK);
+        self.ping_due = Instant::now() + HEARTBEAT;
+        Ok(self.generation)
+    }
+
+    fn expired(&self) -> bool {
+        let now = Instant::now();
+        [self.deadline, self.pong_due]
+            .into_iter()
+            .flatten()
+            .any(|d| now >= d)
+    }
+
+    fn check(&mut self, generation: u64) -> Result<(), Error> {
+        if self.generation != generation {
+            return Err(Error::Generation);
+        }
+        if self.phase == Phase::Offline {
+            return Err(Error::Disconnected);
+        }
+        if self.expired() {
+            self.disconnect();
+            return Err(Error::Timeout);
+        }
+        Ok(())
+    }
+
+    pub fn ready(&self, channel: Channel) -> bool {
+        self.phase == Phase::Authenticated && !self.expired() && self.ready[channel as usize]
+    }
+
+    pub fn begin_subscription(&mut self, generation: u64, channel: Channel) -> Result<u64, Error> {
+        self.check(generation)?;
+        if self.service == Service::Trade {
+            return Err(Error::Unsupported);
+        }
+        if self.phase != Phase::Authenticated || self.pending.is_some() || self.ready(channel) {
+            return Err(Error::Pending);
+        }
+        // Count login and every request, including rejected requests. A
+        // lifetime cap conservatively enforces the OKX hourly ceiling.
+        if self.request >= 479 {
+            return Err(Error::Quota);
+        }
+        self.request += 1;
+        self.pending = Some(channel);
+        self.deadline = Some(Instant::now() + ACK);
+        Ok(self.request)
+    }
+
+    pub fn accept<'b>(&mut self, generation: u64, payload: &'b str) -> Result<Event<'b>, Error> {
+        self.check(generation)?;
+        let result = self.classify(payload);
+        if result.is_err() {
+            self.disconnect();
+        }
+        result
+    }
+
+    fn classify<'b>(&mut self, payload: &'b str) -> Result<Event<'b>, Error> {
+        let okx = self.okx();
+        if okx && payload == "pong" {
+            return self.pong();
+        }
+        let frame: Envelope<'_> = serde_json::from_str(payload).map_err(|_| Error::Protocol)?;
+        let action = if okx { frame.event } else { frame.op };
+        if (okx && frame.op.is_some())
+            || (!okx && frame.event.is_some())
+            || frame.trade_id.is_some()
+        {
+            return Err(Error::Protocol);
+        }
+        if self.phase == Phase::Login {
+            let accepted = match (okx, self.service, action) {
+                (true, _, Some("login")) => frame.code == Some("0") && frame.id.is_none(),
+                (false, Service::Private, Some("auth")) => {
+                    frame.success == Some(true)
+                        && frame.ret_code.is_none()
+                        && frame.req_id.unwrap_or("").is_empty()
+                }
+                (false, Service::Trade, Some("auth")) => {
+                    frame.ret_code == Some(0) && frame.success.is_none()
+                }
+                _ => false,
+            };
+            if !accepted {
+                return Err(Error::Rejected);
+            }
+            self.deadline = None;
+            self.phase = Phase::Authenticated;
+            return Ok(Event::Authenticated);
+        }
+        match action {
+            Some("pong")
+                if !okx && (self.service == Service::Private || frame.ret_code == Some(0)) =>
+            {
+                self.pong()
+            }
+            Some("channel-conn-count") if okx => Ok(Event::Count),
+            Some("channel-conn-count-error") if okx => {
+                let c = Channel::from_name(frame.channel.ok_or(Error::Protocol)?, true)?;
+                self.ready[c as usize] = false;
+                Ok(Event::Rejected(c))
+            }
+            Some("subscribe" | "error") => {
+                let c = self.pending.ok_or(Error::Correlation)?;
+                let id = if okx { frame.id } else { frame.req_id };
+                if id != Some(self.request.to_string().as_str()) {
+                    return Err(Error::Correlation);
+                }
+                let accepted = action == Some("subscribe")
+                    && if okx {
+                        frame.code.is_none_or(|code| code == "0")
+                    } else {
+                        frame.success == Some(true)
+                    };
+                if okx && accepted {
+                    let arg = frame.arg.ok_or(Error::Correlation)?;
+                    if arg.channel != c.name(true)
+                        || arg.instrument
+                            != matches!(c, Channel::Orders | Channel::Positions).then_some("ANY")
+                    {
+                        return Err(Error::Correlation);
+                    }
+                }
+                self.pending = None;
+                self.deadline = None;
+                self.ready[c as usize] = accepted;
+                Ok(if accepted {
+                    Event::Ready(c)
+                } else {
+                    Event::Rejected(c)
+                })
+            }
+            None if frame.data.is_some() => {
+                let name = if okx {
+                    frame.arg.map(|arg| arg.channel)
+                } else {
+                    frame.topic
+                }
+                .ok_or(Error::Protocol)?;
+                let channel = Channel::from_name(name, okx)?;
+                if !self.ready(channel) {
+                    return Err(Error::Correlation);
+                }
+                Ok(Event::Private { channel, payload })
+            }
+            _ => Err(Error::Protocol),
+        }
+    }
+
+    fn pong(&mut self) -> Result<Event<'static>, Error> {
+        self.pong_due.take().ok_or(Error::Correlation)?;
+        Ok(Event::Heartbeat)
+    }
+}
