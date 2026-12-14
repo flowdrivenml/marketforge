@@ -1,0 +1,462 @@
+//! A single WebSocket on the caller's Tokio runtime. See the component README
+//! for cancellation, backpressure and transmission guarantees.
+
+use std::{
+    collections::VecDeque, future::poll_fn, net::IpAddr, pin::Pin, sync::Arc, task::Poll,
+    time::Duration,
+};
+
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use marketforge_sdk::{
+    Transmission,
+    websocket::{SendError, WebSocket},
+};
+use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::TcpStream,
+    time::timeout,
+};
+use tokio_rustls::TlsConnector;
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, client_async_with_config,
+    tungstenite::{Error as WireError, client::IntoClientRequest, protocol::WebSocketConfig},
+};
+
+pub use tokio_tungstenite::tungstenite::Message;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub nodelay: bool,
+    pub roots: RootCertStore,
+    pub connect_timeout: Duration,
+    pub handshake_timeout: Duration,
+    pub read_timeout: Duration,
+    pub write_timeout: Duration,
+    pub close_timeout: Duration,
+    pub max_frame_bytes: usize,
+    pub max_message_bytes: usize,
+    pub max_write_bytes: usize,
+    /// Maximum messages held while servicing input during a blocked write.
+    pub max_read_ahead: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            nodelay: true,
+            roots: RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
+            connect_timeout: Duration::from_secs(10),
+            handshake_timeout: Duration::from_secs(10),
+            read_timeout: Duration::from_secs(60),
+            write_timeout: Duration::from_secs(10),
+            close_timeout: Duration::from_secs(5),
+            max_frame_bytes: 4 << 20,
+            max_message_bytes: 8 << 20,
+            max_write_bytes: 4 << 20,
+            max_read_ahead: 4,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid configuration: {0}")]
+    Configuration(&'static str),
+    #[error("invalid WebSocket endpoint (cleartext requires a loopback IP)")]
+    Endpoint,
+    #[error("TCP operation failed")]
+    Tcp(#[source] std::io::Error),
+    #[error("TLS negotiation failed")]
+    Tls(#[source] std::io::Error),
+    #[error("{0} deadline expired")]
+    Timeout(&'static str),
+    #[error("WebSocket protocol or I/O error")]
+    Protocol(#[source] Box<WireError>),
+    #[error("session ended")]
+    Closed,
+    #[error("unsupported or oversized outgoing message")]
+    Rejected,
+    #[error("inbound capacity exhausted during a blocked send")]
+    Backpressure,
+    #[error("unconsumed message at shutdown")]
+    Unread,
+}
+
+impl From<WireError> for Error {
+    fn from(error: WireError) -> Self {
+        Self::Protocol(Box::new(error))
+    }
+}
+
+// One masked frame header plus room for an automatic masked control reply.
+const WRITE_RESERVE: usize = 14 + 6 + 125;
+
+impl Config {
+    pub fn validate(&self) -> Result<(), Error> {
+        if [
+            self.connect_timeout,
+            self.handshake_timeout,
+            self.read_timeout,
+            self.write_timeout,
+            self.close_timeout,
+        ]
+        .iter()
+        .any(Duration::is_zero)
+        {
+            return Err(Error::Configuration("deadlines must be positive"));
+        }
+        if self.max_frame_bytes == 0
+            || self.max_message_bytes == 0
+            || self.max_write_bytes <= WRITE_RESERVE
+            || self.max_read_ahead == 0
+            || self.max_frame_bytes > isize::MAX as usize - 14
+            || self.max_write_bytes > isize::MAX as usize
+            || self
+                .max_message_bytes
+                .checked_mul(self.max_read_ahead)
+                .is_none_or(|n| n > isize::MAX as usize)
+        {
+            return Err(Error::Configuration("invalid buffer limits"));
+        }
+        Ok(())
+    }
+
+    fn framing(&self) -> WebSocketConfig {
+        WebSocketConfig::default()
+            .write_buffer_size(0)
+            .max_write_buffer_size(self.max_write_bytes)
+            .max_frame_size(Some(self.max_frame_bytes))
+            .max_message_size(Some(self.max_message_bytes))
+    }
+}
+
+type Socket = MaybeTlsStream<TcpStream>;
+
+/// One owner. No worker, implicit retry or runtime creation.
+pub struct Connection {
+    session: Option<Session<Socket>>,
+    config: Config,
+}
+
+struct Session<S> {
+    wire: WebSocketStream<S>,
+    pending: VecDeque<Message>,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
+    async fn send(
+        slot: &mut Option<Self>,
+        config: &Config,
+        message: Message,
+    ) -> Result<(), SendError<Error>> {
+        let rejected = |source| SendError {
+            outcome: Transmission::NotSent,
+            source,
+        };
+        if matches!(message, Message::Frame(_) | Message::Close(_))
+            || (matches!(message, Message::Ping(_) | Message::Pong(_)) && message.len() > 125)
+            || message.len() > config.max_write_bytes - WRITE_RESERVE
+        {
+            return Err(rejected(Error::Rejected));
+        }
+        // Ownership moves into the future. Cancellation or failure drops the
+        // physical socket, so a later operation cannot flush uncertain bytes.
+        let mut session = slot.take().ok_or_else(|| rejected(Error::Closed))?;
+        timeout(
+            config.write_timeout,
+            session.transmit(message, config.max_read_ahead),
+        )
+        .await
+        .unwrap_or(Err(Error::Timeout("write")))
+        .map_err(|source| SendError {
+            outcome: Transmission::Uncertain,
+            source,
+        })?;
+        *slot = Some(session);
+        Ok(())
+    }
+
+    // Drive both directions when the socket stops accepting writes. A peer can
+    // be waiting for our read before it starts draining its own receive buffer.
+    async fn transmit(&mut self, message: Message, limit: usize) -> Result<(), Error> {
+        self.wire.feed(message).await?;
+        let mut peer_closed = false;
+        poll_fn(|cx| {
+            loop {
+                if let Poll::Ready(result) = Pin::new(&mut self.wire).poll_flush(cx) {
+                    result?;
+                    return Poll::Ready(if peer_closed {
+                        Err(Error::Closed)
+                    } else {
+                        Ok(())
+                    });
+                }
+                if peer_closed {
+                    return Poll::Pending;
+                }
+                match Pin::new(&mut self.wire).poll_next(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(None) => return Poll::Ready(Err(Error::Closed)),
+                    // Flush the automatic Close reply under the same deadline.
+                    Poll::Ready(Some(Ok(Message::Close(_)))) => peer_closed = true,
+                    Poll::Ready(Some(Err(e))) => return Poll::Ready(Err(e.into())),
+                    Poll::Ready(Some(Ok(message))) => {
+                        if self.pending.len() == limit {
+                            return Poll::Ready(Err(Error::Backpressure));
+                        }
+                        self.pending.push_back(message);
+                    }
+                }
+            }
+        })
+        .await
+    }
+
+    async fn next(&mut self) -> Result<Message, Error> {
+        if let Some(message) = self.pending.pop_front() {
+            return Ok(message);
+        }
+        let message = self.wire.next().await.ok_or(Error::Closed)??;
+        if matches!(message, Message::Ping(_) | Message::Close(_)) {
+            self.wire.flush().await?;
+        }
+        Ok(message)
+    }
+}
+
+impl WebSocket for Connection {
+    type Config = Config;
+    type Error = Error;
+    type Inbound<'a> = Message;
+    type Outbound<'a> = Message;
+
+    async fn connect(endpoint: &str, config: Config) -> Result<Self, Error> {
+        config.validate()?;
+        let request = endpoint
+            .into_client_request()
+            .map_err(|_| Error::Endpoint)?;
+        let uri = request.uri();
+        let authority = uri.authority().ok_or(Error::Endpoint)?;
+        let host = authority
+            .host()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        let tls = match uri.scheme_str() {
+            Some("wss") => true,
+            Some("ws") if host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback()) => false,
+            _ => return Err(Error::Endpoint),
+        };
+        let port = uri.port_u16().unwrap_or(if tls { 443 } else { 80 });
+        if port == 0
+            || authority.as_str().contains('@')
+            || endpoint.contains('#')
+            || (authority.as_str() != authority.host() && uri.port_u16().is_none())
+        {
+            return Err(Error::Endpoint);
+        }
+        let name = ServerName::try_from(host.to_owned()).map_err(|_| Error::Endpoint)?;
+        let connector = if tls {
+            if config.roots.is_empty() {
+                return Err(Error::Configuration("empty root store"));
+            }
+            let tls = ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .map_err(|_| Error::Configuration("invalid TLS provider"))?
+            .with_root_certificates(config.roots.clone())
+            .with_no_client_auth();
+            Some(TlsConnector::from(Arc::new(tls)))
+        } else {
+            None
+        };
+        let stream = timeout(config.connect_timeout, TcpStream::connect((host, port)))
+            .await
+            .map_err(|_| Error::Timeout("connect"))?
+            .map_err(Error::Tcp)?;
+        stream.set_nodelay(config.nodelay).map_err(Error::Tcp)?;
+        let wire = timeout(config.handshake_timeout, async {
+            let stream = match connector {
+                Some(tls) => {
+                    MaybeTlsStream::Rustls(tls.connect(name, stream).await.map_err(Error::Tls)?)
+                }
+                None => MaybeTlsStream::Plain(stream),
+            };
+            let (wire, _) =
+                client_async_with_config(request, stream, Some(config.framing())).await?;
+            Ok::<_, Error>(wire)
+        })
+        .await
+        .map_err(|_| Error::Timeout("handshake"))??;
+        Ok(Self {
+            session: Some(Session {
+                wire,
+                pending: VecDeque::new(),
+            }),
+            config,
+        })
+    }
+
+    async fn send(&mut self, message: Self::Outbound<'_>) -> Result<(), SendError<Error>> {
+        Session::send(&mut self.session, &self.config, message).await
+    }
+
+    async fn receive(&mut self) -> Result<Message, Error> {
+        let mut session = self.session.take().ok_or(Error::Closed)?;
+        let message = timeout(self.config.read_timeout, session.next())
+            .await
+            .map_err(|_| Error::Timeout("read"))??;
+        if !message.is_close() {
+            self.session = Some(session);
+        }
+        Ok(message)
+    }
+
+    async fn close(mut self) -> Result<(), Error> {
+        let Some(mut session) = self.session.take() else {
+            return Ok(());
+        };
+        if !session.pending.is_empty() {
+            return Err(Error::Unread);
+        }
+        timeout(self.config.close_timeout, async {
+            session.wire.close(None).await?;
+            loop {
+                match session.next().await? {
+                    Message::Close(_) => return Ok(()),
+                    Message::Ping(_) | Message::Pong(_) => (),
+                    _ => return Err(Error::Unread),
+                }
+            }
+        })
+        .await
+        .map_err(|_| Error::Timeout("close"))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    // Fixed-capacity pipes force partial frames and blocked sends without
+    // relying on machine-specific kernel TCP buffer sizes or sleep timing.
+    async fn pipe() -> (Option<Session<DuplexStream>>, DuplexStream) {
+        let (client, peer) = duplex(16);
+        let wire = WebSocketStream::from_raw_socket(
+            client,
+            Role::Client,
+            Some(Config::default().framing()),
+        )
+        .await;
+        (
+            Some(Session {
+                wire,
+                pending: VecDeque::new(),
+            }),
+            peer,
+        )
+    }
+
+    fn outgoing() -> Message {
+        Message::binary(vec![42; 128])
+    }
+
+    #[tokio::test]
+    async fn stalled_write_services_ping_and_queues_ordered_data() {
+        let (mut slot, mut peer) = pipe().await;
+        peer.write_all(b"\x89\x01?\x81\x01x").await.unwrap();
+        let server = async {
+            let mut reader = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+            assert_eq!(reader.next().await.unwrap().unwrap(), outgoing());
+            assert_eq!(
+                reader.next().await.unwrap().unwrap(),
+                Message::Pong(b"?".as_slice().into())
+            );
+        };
+        let client = async {
+            Session::send(&mut slot, &Config::default(), outgoing())
+                .await
+                .unwrap();
+            let session = slot.as_mut().unwrap();
+            assert_eq!(session.pending.len(), 2);
+            assert!(session.next().await.unwrap().is_ping());
+            assert_eq!(session.next().await.unwrap(), Message::text("x"));
+        };
+        timeout(Duration::from_secs(2), async {
+            tokio::join!(biased; client,server);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn close_during_stalled_write_flushes_reply_before_invalidation() {
+        let (mut slot, mut peer) = pipe().await;
+        peer.write_all(b"\x88\x00").await.unwrap();
+        let server = async {
+            let mut reader = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+            assert_eq!(reader.next().await.unwrap().unwrap(), outgoing());
+            assert!(reader.next().await.unwrap().unwrap().is_close());
+        };
+        let client = async {
+            let err = Session::send(&mut slot, &Config::default(), outgoing())
+                .await
+                .unwrap_err();
+            assert_eq!(err.outcome, Transmission::Uncertain);
+            assert!(matches!(err.source, Error::Closed));
+            assert!(slot.is_none());
+        };
+        timeout(Duration::from_secs(2), async {
+            tokio::join!(biased; client,server);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn bounded_read_ahead_aborts_under_pressure() {
+        let (mut slot, mut peer) = pipe().await;
+        peer.write_all(b"\x81\x01a\x81\x01b").await.unwrap();
+        let config = Config {
+            max_read_ahead: 1,
+            ..Config::default()
+        };
+        let error = Session::send(&mut slot, &config, outgoing())
+            .await
+            .unwrap_err();
+        assert_eq!(error.outcome, Transmission::Uncertain);
+        assert!(matches!(error.source, Error::Backpressure));
+        assert!(slot.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timeout_and_cancellation_drop_uncertain_writes_without_replay() {
+        for cancel in [true, false] {
+            let (mut slot, mut peer) = pipe().await;
+            let config = Config::default();
+            let mut send = Box::pin(Session::send(&mut slot, &config, outgoing()));
+            assert!(futures_util::poll!(send.as_mut()).is_pending());
+            if cancel {
+                drop(send);
+            } else {
+                let error = send.await.unwrap_err();
+                assert_eq!(error.outcome, Transmission::Uncertain);
+                assert!(matches!(error.source, Error::Timeout("write")));
+            }
+            assert!(slot.is_none());
+            let mut received = Vec::new();
+            peer.read_to_end(&mut received).await.unwrap();
+            assert_eq!(received.len(), 16);
+            assert_eq!(
+                Session::send(&mut slot, &config, outgoing())
+                    .await
+                    .unwrap_err()
+                    .outcome,
+                Transmission::NotSent
+            );
+        }
+    }
+}
