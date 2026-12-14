@@ -34,6 +34,9 @@ pub trait Acknowledgments {
 
 /// Emit zero or more borrowed observations in wire order. A later error may
 /// follow an emitted prefix. Never infer subscription acceptance from data.
+/// Retain frame context alongside each record, extracting shared metadata
+/// once and preserving native numeric precision. Frame and observation types
+/// are implementation choices. A parsed JSON tree is one reference approach.
 pub trait Classify {
     type Frame<'a>;
     type Observation<'a>;

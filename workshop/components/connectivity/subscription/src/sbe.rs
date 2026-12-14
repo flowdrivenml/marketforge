@@ -2,6 +2,21 @@
 //! Skip financial fields by declared widths. Preserve borrowed record slices.
 use super::*;
 
+/// Native signed decimal exponents shared by records within a root block.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Exponents {
+    pub price: i8,
+    pub size: i8,
+}
+
+/// Root timestamps in microseconds. Trade creation times remain in each
+/// record. The two schemas differ in signedness and field order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Timestamps {
+    Bitget { sts: u64, ts: Option<u64> },
+    Gate { time: i64, t: Option<i64> },
+}
+
 struct Cursor<'a>(&'a [u8]);
 impl<'a> Cursor<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
@@ -46,26 +61,67 @@ impl<V: Venue, const N: usize> Plan<V, N> {
         if c.word()? != schema || c.word()? != version {
             return Err(Error::Encoding);
         }
-        // Fixed block width and Bitget category offset from each pinned XML.
-        let (expected, category) = match (V::EXCHANGE, template) {
-            (Exchange::Bitget, 1001) => (40, Some(26)),
-            (Exchange::Bitget, 1002) => (64, Some(58)),
-            (Exchange::Bitget, 1003) => (16, Some(10)),
-            (Exchange::GateIo, 1) => (59, None),
-            (Exchange::GateIo, 2) => (11, None),
-            (Exchange::GateIo, 3 | 5) => (36, None),
-            (Exchange::GateIo, 4) => (28, None),
-            (Exchange::GateIo, 9) => (9, None),
+        // Pinned XML fixed widths and zero-based root offsets for the
+        // exponent pair, service timestamp and optional book timestamp.
+        let (expected, scale, service, book) = match (V::EXCHANGE, template) {
+            (Exchange::Bitget, 1001) => (40, Some(16), 18, Some(0)),
+            (Exchange::Bitget, 1002) => (64, Some(40), 50, Some(0)),
+            (Exchange::Bitget, 1003) => (16, Some(0), 2, None),
+            (Exchange::GateIo, 1) => (59, Some(25), 0, Some(9)),
+            (Exchange::GateIo, 2) => (11, Some(9), 0, None),
+            (Exchange::GateIo, 3) => (36, Some(34), 0, Some(9)),
+            (Exchange::GateIo, 4) => (28, Some(25), 0, Some(9)),
+            (Exchange::GateIo, 5) => (36, Some(33), 0, Some(9)),
+            (Exchange::GateIo, 9) => (9, None, 0, None),
             _ => return Err(Error::Encoding),
         };
         if width != expected {
             return Err(Error::Malformed);
         }
         let root = c.take(usize::from(width))?;
-        let product = category.map(|i| root[i]);
-        if V::EXCHANGE == Exchange::GateIo && !matches!(root[8], 2 | 3) {
-            return Err(Error::Malformed);
-        }
+        let timestamp = |offset: usize| {
+            root[offset..]
+                .first_chunk::<8>()
+                .copied()
+                .ok_or(Error::Malformed)
+        };
+        let sent = timestamp(service)?;
+        let update = book.map(timestamp).transpose()?;
+        let (product, timestamps) = if V::EXCHANGE == Exchange::Bitget {
+            // category immediately follows sts in all three templates.
+            (
+                Some(root[service + 8]),
+                Timestamps::Bitget {
+                    sts: u64::from_le_bytes(sent),
+                    ts: update.map(u64::from_le_bytes),
+                },
+            )
+        } else {
+            if !matches!(root[8], 2 | 3) {
+                return Err(Error::Malformed);
+            }
+            (
+                None,
+                Timestamps::Gate {
+                    time: i64::from_le_bytes(sent),
+                    t: update.map(i64::from_le_bytes),
+                },
+            )
+        };
+        let metadata = |channel, symbol| Metadata::Sbe {
+            schema_id: schema,
+            version,
+            channel,
+            symbol,
+            bytes,
+            root,
+            template,
+            timestamps,
+            exponents: scale.map(|i| Exponents {
+                price: root[i] as i8,
+                size: root[i + 1] as i8,
+            }),
+        };
         if template == 9 {
             // Gate tickers have a symbol and variable strings per row. The
             // common channel is the final varString8. Check the known suffix
@@ -77,6 +133,7 @@ impl<V: Venue, const N: usize> Plan<V, N> {
             let data =
                 c.0.strip_suffix(b"\x0ffutures.tickers")
                     .ok_or(Error::Unexpected)?;
+            let metadata = metadata(Some("futures.tickers"), None);
             let mut rows = Cursor(data);
             for ordinal in 0..count {
                 let (symbol, record) = ticker(&mut rows)?;
@@ -84,6 +141,7 @@ impl<V: Venue, const N: usize> Plan<V, N> {
                 emit(Hit {
                     index,
                     ordinal,
+                    metadata,
                     observation: Frame::Binary(record),
                 });
             }
@@ -125,11 +183,13 @@ impl<V: Venue, const N: usize> Plan<V, N> {
                     _ => b.symbol == symbol,
                 }
         })?;
+        let metadata = metadata(channel, Some(symbol));
         if let Some(trades) = trades {
             for (ordinal, trade) in trades.enumerate() {
                 emit(Hit {
                     index,
                     ordinal,
+                    metadata,
                     observation: Frame::Binary(trade),
                 });
             }
@@ -137,6 +197,7 @@ impl<V: Venue, const N: usize> Plan<V, N> {
             emit(Hit {
                 index,
                 ordinal: 0,
+                metadata,
                 observation: Frame::Binary(bytes),
             });
         }
