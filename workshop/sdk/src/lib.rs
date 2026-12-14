@@ -1,4 +1,18 @@
-//! Shared contracts for statically composed MarketForge components.
+//! Capability contracts for statically composed MarketForge components.
 //!
-//! The foundation exposes no capability interfaces yet. Add each contract
-//! alongside a concrete implementation and its consumer.
+//! Concrete implementations choose their own representations and runtimes.
+pub mod http;
+pub mod numerical;
+pub mod websocket;
+
+/// What a failed transport operation can establish about its outgoing payload.
+///
+/// A dropped operation cannot return an error. Once polled, treat cancellation
+/// as uncertain unless the implementation can prove the payload was never sent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Transmission {
+    /// No part of this application payload could have reached the peer.
+    NotSent,
+    /// Some or all bytes may have reached the peer. Never replay automatically.
+    Uncertain,
+}

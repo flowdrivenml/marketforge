@@ -1,0 +1,23 @@
+[package]
+name = "marketforge-websocket"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-sdk.workspace = true
+tokio = { workspace = true, features = ["net", "time"] }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+tokio-rustls.workspace = true
+rustls.workspace = true
+webpki-roots.workspace = true
+futures-util = { workspace = true, features = ["sink"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "io-util", "sync", "test-util"] }
+
+[[bench]]
+name = "loopback"
+harness = false

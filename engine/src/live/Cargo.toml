@@ -7,3 +7,43 @@ publish = false
 [[bin]]
 name = "marketforge-live"
 path = "main.rs"
+
+[features]
+default = []
+websocket = [
+    "dep:marketforge-websocket", "dep:marketforge-sdk",
+    "dep:tokio", "dep:tokio-tungstenite", "dep:futures-util",
+]
+http = ["dep:marketforge-http", "dep:marketforge-sdk", "dep:tokio"]
+exchanges = ["dep:marketforge-exchanges"]
+numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
+
+[dependencies]
+marketforge-sdk = { workspace = true, optional = true }
+marketforge-websocket = { workspace = true, optional = true }
+marketforge-http = { workspace = true, optional = true }
+marketforge-exchanges = { workspace = true, optional = true }
+marketforge-numerical = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt", "net", "io-util", "time", "sync", "macros"] }
+tokio-tungstenite = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+
+[[test]]
+name = "websocket"
+required-features = ["websocket"]
+
+[[test]]
+name = "http"
+required-features = ["http"]
+
+[[test]]
+name = "exchanges"
+required-features = ["exchanges"]
+
+[[test]]
+name = "numerical"
+required-features = ["numerical"]
+
+[[test]]
+name = "connectivity"
+required-features = ["websocket", "http", "exchanges", "numerical"]

@@ -124,3 +124,31 @@ cargo test --locked --manifest-path engine/Cargo.toml --features historical-real
   --test historical_recorded_convert validates_canonical_recorded_prefix_with_causal_prehistory \
   -- --exact --nocapture
 ```
+
+## Workshop component verification
+
+Run these offline conformance cases before measuring a workload. Cargo
+may need to fetch the locked dependencies on the first build. Network
+tests create bounded local peers and ephemeral TLS identities.
+
+```bash
+cargo test --locked -p marketforge-websocket -p marketforge-http -p marketforge-exchanges -p marketforge-numerical
+cargo bench --locked -p marketforge-websocket --bench loopback
+cargo bench --locked -p marketforge-http --bench local
+cargo bench --locked -p marketforge-exchanges --bench inventory
+cargo bench --locked -p marketforge-numerical --bench decode
+```
+
+Check ordering, control frames and bounded read-ahead during WebSocket
+writes. Cancellation after a connection operation starts can retire that
+connection. HTTP permits one request at a time per handle. A cancelled
+exchange discards its leased connection. Inspect `failed_transmission()`
+before starting the next operation. Test oversized responses both with and
+without a declared length.
+
+Compare like-for-like workloads only. Record the revision, build profile,
+runtime, connection count, payload distribution, timing boundaries, sample
+count and failures. Separate setup from steady-state transfer and successful
+decoding from rejection. Catalog loading measures initialization only.
+See [Live component checks](setup.md#live-component-checks) for the combined
+test and its evidence limits.

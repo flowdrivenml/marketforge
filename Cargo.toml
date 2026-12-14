@@ -1,3 +1,28 @@
 [workspace]
-members = ["engine", "engine/src/live", "workshop/sdk"]
+members = [
+    "engine",
+    "engine/src/live",
+    "workshop/sdk",
+    "workshop/components/connectivity/websocket",
+    "workshop/components/connectivity/http",
+    "workshop/components/connectivity/exchanges",
+    "workshop/components/numerical",
+]
 resolver = "3"
+
+[workspace.dependencies]
+marketforge-sdk = { path = "workshop/sdk" }
+marketforge-websocket = { path = "workshop/components/connectivity/websocket" }
+marketforge-http = { path = "workshop/components/connectivity/http" }
+marketforge-exchanges = { path = "workshop/components/connectivity/exchanges" }
+marketforge-numerical = { path = "workshop/components/numerical" }
+
+futures-util = { version = "0.3.34", features = ["sink"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+rust_decimal = { version = "1.43.0", default-features = false, features = ["std"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+webpki-roots = "1.0.11"

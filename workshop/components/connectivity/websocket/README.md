@@ -1,0 +1,76 @@
+# Tokio WebSocket transport
+
+Select `marketforge_websocket::Connection` at composition time and import
+`marketforge_sdk::websocket::WebSocket`. Each connection runs on the caller's
+Tokio runtime with I/O and timers enabled. The component does not start a
+runtime or worker. The [Live test](../../../../engine/src/live/tests/websocket.rs)
+shows two connections sharing one scheduler. Transport readiness only means
+that the WebSocket handshake has completed.
+
+## Configuration and lifetime
+
+Pass a typed `Config` and an absolute endpoint to `Connection::connect`.
+Use `wss` with certificate and host validation. The default trust store
+uses WebPKI roots. Explicit private roots are supported. Rustls uses AWS-LC.
+Cleartext `ws` is limited to loopback IP literals for local peers.
+
+| Setting | Default | Scope |
+|---|---:|---|
+| `nodelay` | true | TCP socket |
+| `connect_timeout` | 10 s | Resolution and TCP connection |
+| `handshake_timeout` | 10 s | TLS and HTTP upgrade together |
+| `read_timeout` | 60 s | One receive, including any automatic control flush |
+| `write_timeout` | 10 s | One send through local flush |
+| `close_timeout` | 5 s | Local close through peer acknowledgment |
+| `max_frame_bytes` | 4 MiB | Incoming frame payload |
+| `max_message_bytes` | 8 MiB | Reassembled incoming message |
+| `max_write_bytes` | 4 MiB | Outgoing frame buffer including 145 bytes reserved for masking, framing and a control reply |
+| `max_read_ahead` | 4 | Complete incoming messages buffered during a stalled send |
+
+Deadlines and capacities must be positive, and the write limit must exceed
+the reserve. These limits apply at the WebSocket layer. TLS, protocol read
+buffers and kernel socket buffers have their own storage. Compression and
+automatic retries are absent.
+
+## Progress and failure
+
+- The caller drives progress by polling operations. Each receive returns an
+  owned Tungstenite message in order, including Ping, Pong and Close. Ping
+  and Close trigger automatic replies. A received Close ends the session.
+- A single mutable owner serializes application operations. Each send waits
+  for a flush and services input during blocked writes. Read-ahead overflow
+  terminates the connection with `Backpressure`. Drain queued messages before
+  local shutdown. Closing with unread data reports `Unread`.
+- Send accepts text, binary, Ping and Pong. Use `close()` for shutdown.
+  Oversized or unsupported output is locally rejected without changing
+  the session. A closed connection also returns `Transmission::NotSent`.
+  Once accepted for writing, failure is `Transmission::Uncertain`. Local
+  flush does not establish peer processing.
+- Cancelling an in-progress operation drops the socket. Dropping a polled
+  send leaves delivery uncertain. Do not retry blindly. Timeouts and wire
+  errors are terminal. Repeated use after termination yields `Closed`,
+  and closing an already released session is a no-op.
+
+## Verification
+
+Run from the repository root.
+
+```sh
+cargo test --locked -p marketforge-websocket
+cargo test --locked -p marketforge-live --features websocket --test websocket
+cargo bench --locked -p marketforge-websocket --bench loopback
+```
+
+The generic ordering case checks independent frame bytes and message
+boundaries. Loopback peers cover TLS, upgrades, limits and terminal states.
+Sixteen-byte duplex pipes force partial writes, read-ahead, Ping, Close,
+cancellation and timeout without relying on operating system queue sizes.
+
+The loopback workload uses one current-thread runtime and one or two
+connections. It pre-encodes bursts of 16 small binary messages or two
+256 KiB messages in eight fragments each. Setup and shutdown are outside
+the steady-state sample. Total TCP and WebSocket handshake time is separate.
+Latency runs from the start of a peer burst to each complete payload.
+Throughput includes local peer work, scheduling and payload checks.
+The reported sample percentiles are descriptive only. This workload
+does not measure exchange latency or TLS throughput.

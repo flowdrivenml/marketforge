@@ -26,13 +26,11 @@ def test_live_startup(tmp_path: Path) -> None:
         timeout=120,
     )
     artifacts = [json.loads(line) for line in build.stdout.splitlines()]
-    (binary,) = (
-        Path(item["executable"])
-        for item in artifacts
-        if item["reason"] == "compiler-artifact"
-        and item["target"]["name"] == "marketforge-live"
-        and item["executable"]
-    )
+    # A fresh target directory exposes accidental dependencies even when
+    # their code is eliminated from the final executable.
+    (compiled,) = (item for item in artifacts if item["reason"] == "compiler-artifact")
+    assert compiled["target"]["name"] == "marketforge-live"
+    binary = Path(compiled["executable"])
     isolated = tmp_path / "isolated"
     isolated.mkdir()
     executable = shutil.copy2(binary, isolated)

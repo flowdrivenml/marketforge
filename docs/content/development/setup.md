@@ -106,10 +106,13 @@ The commands in this handbook work without a clipboard helper. If your shell has
 
 ## Workshop SDK
 
-The workspace package `marketforge-sdk` at `workshop/sdk/` is a library with
-no dependencies or capability interfaces yet. Rust consumers can use a path
-dependency and import `marketforge_sdk`. Verify the isolated build and inspect
-the dependencies from the repository root.
+The dependency-free `marketforge-sdk` library at `workshop/sdk/` defines
+`websocket::WebSocket`, `http::HttpTransport` and `numerical::DecodeNumber`.
+Rust consumers can import `marketforge_sdk` through a path dependency.
+Select a concrete implementation when composing each instance. The SDK
+does not own an executor, message queue or exchange protocol.
+
+Verify the isolated build and inspect the dependencies from the repository root.
 
 ```bash
 cargo build --locked -p marketforge-sdk --no-default-features
@@ -132,3 +135,60 @@ uv run --project forge --locked --group dev python -m pytest scripts/engine/test
 
 The test builds in a temporary directory, copies just the executable to
 an empty directory and checks its output and exit status with a five-second timeout.
+
+## Live component checks
+
+Live's optional features enable separate integration tests. They do not
+change the default executable or choose a backend at runtime. Run these
+commands from the repository root after installing the Rust toolchain.
+The TLS builds use rustls with AWS-LC and need a native C toolchain.
+
+| Feature | Workshop package | What the Live check exercises |
+|---|---|---|
+| `websocket` | `marketforge-websocket` | Two independent connections on a shared Tokio runtime |
+| `http` | `marketforge-http` | An HTTP/1.1 request and response with a local peer |
+| `exchanges` | `marketforge-exchanges` | Offline endpoint and feed selection |
+| `numerical` | `marketforge-numerical` | Exact decimal, fixed-point and tick decoding for independent fields |
+
+```bash
+cargo test --locked -p marketforge-live --features websocket --test websocket
+cargo test --locked -p marketforge-live --features http --test http
+cargo test --locked -p marketforge-live --features exchanges --test exchanges
+cargo test --locked -p marketforge-live --features numerical --test numerical
+cargo test --locked -p marketforge-live --all-features --tests
+```
+
+The combined test uses Bybit spot paths and two ephemeral loopback
+destinations. It releases a pending HTTP response only after Live receives
+and decodes a WebSocket price. The test supplies synthetic field values and
+metadata. It never uses an exchange address for a connection.
+
+### Transport guarantees
+
+The initial implementations use the caller's Tokio runtime. Configure
+runtime scheduling separately from per-connection limits and deadlines.
+Both validate server certificates and endpoint identity. Cleartext is
+limited to literal loopback addresses. The HTTP client issues one attempt,
+preserves non-success statuses and encoded response bytes, and never
+follows redirects or decompresses responses automatically.
+
+A failed send with `Transmission::NotSent` excludes delivery of that
+payload. With `Transmission::Uncertain`, bytes may have reached the peer.
+Do not replay automatically. Successful WebSocket writes establish local
+flush only. An HTTP response still requires application-level interpretation.
+Use the [testing guide](testing.md#workshop-component-verification) for
+cancellation checks, resource bounds and repeatable workloads.
+
+### Evidence and exact values
+
+The catalog describes public candidates for Binance, Bybit, Bitget, OKX
+and Gate.io across spot, linear and inverse markets. Exact selection is
+experimental. Restricted, ambiguous and unresolved variants are unavailable.
+A documented route or a successful loopback test cannot establish native
+availability or subscription acceptance. No native support is claimed.
+
+Use independent scales and instrument metadata at field initialization.
+For example, `12.35` is exactly 247 ticks of `0.05`, while `12.36` is
+inexact and must be rejected. Keep integer results paired with their
+original field configuration. Shared remains authoritative for financial
+units and canonical Decimal values.

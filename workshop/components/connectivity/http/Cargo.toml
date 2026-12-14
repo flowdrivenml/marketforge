@@ -1,0 +1,24 @@
+[package]
+name = "marketforge-http"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-sdk.workspace = true
+hyper = { version = "1.12", features = ["http1", "client"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+http-body-util = "0.1.5"
+tokio = { workspace = true, features = ["net", "time", "macros"] }
+rustls.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+tokio = { workspace = true, features = ["rt", "io-util", "sync", "test-util"] }
+
+[[bench]]
+name = "local"
+harness = false
