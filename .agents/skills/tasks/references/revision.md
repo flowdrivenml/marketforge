@@ -19,7 +19,7 @@ Inspect the available:
 - Current `REVIEW.md`.
 - Existing implementation and relevant tests.
 - Explicitly approved amendments.
-- Authorized architectural references and skills.
+- Applicable architectural references and explicitly authorized skills.
 
 Establish:
 
@@ -122,6 +122,9 @@ Do not create amendments for ordinary bug corrections or implementation
 decisions that preserve the original contract.
 
 ## 7. Revision Planning
+
+Reassess affected architectural requirements according to `architecture.md`.
+Preserve the original architectural baseline and explicitly approved amendments.
 
 Determine automatically:
 

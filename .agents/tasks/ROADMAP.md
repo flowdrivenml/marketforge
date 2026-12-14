@@ -1,0 +1,282 @@
+# MarketForge — Workshop and Live Implementation Roadmap
+
+## 1. Objective
+
+Develop Workshop and the new Live concurrently through representative end-to-end integrations.
+
+Live acts as the first practical consumer and validation environment for Workshop contracts, component implementations, compatibility resolution, static composition and performance.
+
+Do not complete Workshop as an isolated framework before developing Live.
+
+Preserve existing historical functionality and legacy Live. Avoid inheriting legacy orchestration mechanisms in new implementations.
+
+## 2. Architectural References
+
+Resolve relevant architectural context automatically according to `.agents/skills/tasks/references/architecture.md`.
+
+Primary design directories:
+
+- `.agents/design/workshop/`
+- `.agents/design/live/`
+
+Subsystem READMEs provide documentation navigation.
+
+Do not duplicate architectural specifications in task assignments. Reference applicable documents and sections.
+
+## 3. Execution Model
+
+Represent implementation dependencies as a directed acyclic graph (DAG).
+
+- Execute independent tasks concurrently where beneficial.
+- Establish shared contracts before delegating dependent implementations.
+- Begin dependent tasks when their actual prerequisites are satisfied.
+- Do not impose synchronization barriers between entire development stages.
+- Coordinate shared interfaces, manifests, schemas and integration boundaries.
+- Use isolated worktrees for concurrent modifications.
+- Integrate and verify through representative Live compositions.
+- Select specialized agents and verification mechanisms according to task requirements.
+
+Task identifiers establish dependency relationships, not mandatory execution order.
+
+Stages represent integration milestones rather than sequential execution barriers.
+
+## 4. Implementation Tasks
+
+### Stage A — Foundation
+
+| ID | Task | Dependencies |
+|---|---|---|
+| A01 | Repository organization and preservation of existing functionality | None |
+| A02 | Minimal SDK foundation and dependency boundaries | A01 |
+| A03 | Minimal independent Live executable and integration environment | A02 |
+| A04 | Exchange protocol and endpoint research | None |
+
+Establish only the infrastructure required for subsequent concrete implementations.
+
+Preserve canonical financial definitions and foundational infrastructure in `engine/shared/`.
+
+### Stage B — Connectivity and Development Infrastructure
+
+| ID | Task | Dependencies |
+|---|---|---|
+| B01 | WebSocket transport contracts and implementations | A02 |
+| B02 | HTTP transport contracts and implementations | A02 |
+| B03 | Exchange endpoint and feed definitions | A04 |
+| B04 | Subscription protocols and connection-specific message classification | B01, B03 |
+| B05 | Exchange-specific heartbeat and liveness mechanisms | B01, B03 |
+| B06 | Native WebSocket and REST fixture acquisition | B02, B04 |
+| B07 | SDK metadata and configuration declaration mechanisms | A02, B01 |
+| B08 | Registry infrastructure and PostgreSQL integration | B07 |
+| B09 | Shared Conformance infrastructure and evidence persistence | A02, B01 |
+| B10 | Shared measurement primitives and Benchmarking infrastructure | A02, B01 |
+
+Develop reusable SDK interfaces and verification cases alongside the first implementations.
+
+Live validation:
+
+- Establish actual exchange connectivity.
+- Subscribe to representative market-data feeds.
+- Maintain connection liveness.
+- Capture authentic native messages independently of decoders.
+
+### Stage C — Trade Processing and Initial Builder
+
+| ID | Task | Dependencies |
+|---|---|---|
+| C01 | Numerical representation contracts and initial implementations | A02 |
+| C02 | Native trade representations and decoding | B06, C01 |
+| C03 | Trade normalization and representation compatibility | C02 |
+| C04 | First end-to-end typed Live trade composition | A03, B04, B05, C03 |
+| C05 | Initial Builder execution-plan representation and compatibility resolution | B07, B08, B09, C04 |
+| C06 | Static Rust generation, compilation and artifact management | C05 |
+| C07 | Trade and liquidation integrity policies | C03 |
+| C08 | Historical trade acquisition, reconciliation and recovery | B02, C07 |
+
+Live validation:
+
+    Exchange
+        → WebSocket transport
+        → Subscription
+        → Native decoding
+        → Trade normalization
+        → Typed consumer
+
+Establish the first handwritten static composition before automating its construction through Builder.
+
+Introduce additional representation and implementation alternatives where they validate substitutability or provide measurable benefits.
+
+### Stage D — Market State and Financial Observations
+
+| ID | Task | Dependencies |
+|---|---|---|
+| D01 | Depth semantics, representation and order book SDK contracts | C01, B03 |
+| D02 | Native depth decoding and normalization | D01, B06 |
+| D03 | Generic BTreeBook implementation | D01 |
+| D04 | DenseBook implementation | D01 |
+| D05 | SortedVecBook implementation | D01 |
+| D06 | Shared order book conformance suites | D01, B09 |
+| D07 | Shared order book benchmark workloads | D01, B10 |
+| D08 | Depth integrity and synchronization policies | D02 |
+| D09 | REST snapshot acquisition and depth recovery | B02, D03, D08 |
+| D10 | Complete Live order book composition | D09, B04, B05 |
+| D11 | Comparative order book verification and benchmarking | D03–D07 |
+| D12 | Liquidation, BBO, ticker, funding, open interest and reference-price processing | B06, C01 |
+| D13 | Builder market-state composition and representation specialization | C06, D10, D11 |
+
+Develop order book implementations, conformance suites and benchmark workloads concurrently after establishing their shared contracts.
+
+Verify financial equivalence before comparing performance.
+
+Live validation:
+
+- Establish synchronized order books.
+- Process incremental updates and snapshots.
+- Detect integrity violations.
+- Recover following disconnection or invalidation.
+- Substitute compatible storage implementations.
+- Process additional financial observations.
+
+### Stage E — Analytics, Persistence and Observability
+
+| ID | Task | Dependencies |
+|---|---|---|
+| E01 | Multi-stream merge and ordering components | C04 |
+| E02 | Financial conversion components and causal reference selection | C03 |
+| E03 | Book traversal, auxiliary indexing and analytical components | D01, D03 |
+| E04 | Trade Recorder and Parquet persistence integration | C04 |
+| E05 | Depth Recorder and reconstruction metadata | D10, E04 |
+| E06 | Optional operational measurement and observability components | B10, C04 |
+| E07 | Alternative execution topologies and communication mechanisms | C06, C04 |
+| E08 | Comparative end-to-end composition benchmarking | E07, D13 |
+
+Reuse existing shared merge, conversion, persistence and measurement infrastructure where architecturally appropriate.
+
+Keep recording and observability independently selectable.
+
+Avoid introducing mandatory communication, synchronization or instrumentation overhead.
+
+### Stage F — Bootstrap and Lifecycle
+
+| ID | Task | Dependencies |
+|---|---|---|
+| F01 | Historical archive and Recorder segment acquisition | E04 |
+| F02 | Historical-to-Recorder reconciliation | F01 |
+| F03 | Recorder-to-live reconciliation and buffered catch-up | F02, C08 |
+| F04 | Depth bootstrap and reconstruction handover | F03, E05, D09 |
+| F05 | Bootstrap-to-steady-state ownership transition | F03, C06 |
+| F06 | Dependent analytical state initialization | F05, applicable analytics components |
+| F07 | Complete lifecycle and recovery composition verification | F04–F06 |
+
+Develop initialization and steady-state execution as distinct specialized compositions.
+
+Release temporary bootstrap resources after successful handover.
+
+Verify that steady-state execution does not retain unnecessary bootstrap overhead.
+
+### Stage G — Execution
+
+| ID | Task | Dependencies |
+|---|---|---|
+| G01 | Authenticated execution connectivity and signing | A04, B01, B02 |
+| G02 | Order, execution and account event contracts | A02, A04 |
+| G03 | Order submission, modification and cancellation mechanisms | G01, G02 |
+| G04 | Order lifecycle tracking and uncertain-outcome reconciliation | G03 |
+| G05 | Bybit Demo/Testnet integration | G04 |
+| G06 | OKX Demo/Testnet integration | G04 |
+| G07 | Execution composition and end-to-end verification | G05, G06, C06 |
+
+Execution development may proceed independently of market-data analytics, Recorder and bootstrap development where contracts permit.
+
+Restrict authenticated execution verification to Bybit and OKX Demo/Testnet environments.
+
+Do not use real funds.
+
+### Stage H — Advanced Builder and Optimization
+
+| ID | Task | Dependencies |
+|---|---|---|
+| H01 | Evidence-backed compatibility graph and global constraint resolution | C05, D13 |
+| H02 | Advanced implementation and parameter selection | H01, D11 |
+| H03 | Connection allocation and specialized dispatch generation | C06, B04 |
+| H04 | Execution-topology selection and specialization | H02, E07 |
+| H05 | Composition-level verification and evidence reuse | H01, C06 |
+| H06 | Compiler profile evaluation and CPU specialization | C06, B10 |
+| H07 | Profile-guided optimization | H06, E08 |
+| H08 | Complete generated Live instance validation | Applicable preceding capabilities |
+
+Introduce advanced mechanisms only where representative compositions establish their requirements.
+
+Automated optimization remains optional. Builder must construct valid instances independently of optimization infrastructure.
+
+## 5. Continuous Workstreams
+
+| Subsystem | Development policy |
+|---|---|
+| SDK | Extend contracts through concrete implementation and consumer requirements. |
+| Components | Develop independently selectable implementations. |
+| Registry | Extend metadata and discovery mechanisms as implementations appear. |
+| Conformance | Establish requirement-level correctness evidence continuously. |
+| Benchmarking | Measure representative implementations and compositions. |
+| Builder | Generalize construction mechanisms from working static compositions. |
+| Live | Continuously exercise integrated Workshop capabilities. |
+
+Conformance and benchmarking begin with the first components; their dedicated infrastructure tasks must not delay ordinary implementation verification.
+
+## 6. Integration Milestones
+
+| Milestone | Required outcome |
+|---|---|
+| M01 | Independent Live executable and initial SDK foundation. |
+| M02 | Actual exchange connectivity and native message capture. |
+| M03 | Correct end-to-end trade processing. |
+| M04 | First Builder-generated executable. |
+| M05 | Synchronized and recoverable live order books. |
+| M06 | Verified interchangeable implementations and comparative performance evidence. |
+| M07 | Financial analytics, Recorder and operational observability. |
+| M08 | Historical-to-live bootstrap and specialized lifecycle transitions. |
+| M09 | Verified Demo/Testnet execution. |
+| M10 | Complete evidence-backed static composition and optimization capabilities. |
+
+## 7. Development Cycle
+
+For each capability:
+
+1. Resolve applicable architectural requirements.
+2. Study existing implementations and authoritative specifications.
+3. Establish or extend SDK contracts.
+4. Acquire applicable fixtures and independently established expected results.
+5. Implement representative components.
+6. Verify contractual correctness.
+7. Integrate with Live.
+8. Measure applicable performance characteristics.
+9. Introduce alternatives where justified.
+10. Extend Registry and Builder integration as required.
+
+Avoid developing generalized infrastructure without representative consumers.
+
+## 8. Task Management
+
+Use the `tasks` skill for planning, execution, review and revision.
+
+Generate individual executable assignments from this roadmap when authorized.
+
+Each assignment must establish:
+
+- Objective and authorized scope.
+- Applicable architectural references.
+- Actual dependencies.
+- Implementation requirements.
+- Acceptance criteria.
+- Relevant verification.
+- Explicitly selected specialized skills.
+- Required integration boundaries.
+
+Reassess dependencies against actual repository state before execution.
+
+Unresolved architectural decisions remain TBD until required by concrete implementation.
+
+This roadmap defines development direction and dependency relationships. It does not independently authorize implementation.
+
+## Fundamental Principle
+
+Develop Workshop through Live, validate abstractions through concrete implementations, introduce alternatives through evidence, and generalize only where demonstrated requirements justify it.

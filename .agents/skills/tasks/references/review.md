@@ -14,7 +14,8 @@ Review does not independently authorize implementation changes.
 Inspect the available:
 
 - Original task specifications.
-- Explicitly assigned architectural references.
+- Applicable architectural references, including those established
+  during planning and execution.
 - Approved task amendments.
 - `RESULT.md`.
 - `CHANGES.diff`.
@@ -25,6 +26,11 @@ Establish the baseline and implementation revision being reviewed.
 
 Do not assume that an implementation summary accurately describes
 the code.
+
+Resolve additional directly relevant architectural context according to
+`architecture.md` when necessary to evaluate correctness or architectural
+consistency. Preserve the original architectural baseline and approved
+amendments; report subsequent design changes separately.
 
 Do not independently read unrelated architectural materials or
 activate additional skills.

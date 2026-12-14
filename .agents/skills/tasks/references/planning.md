@@ -16,10 +16,12 @@ Planning does not authorize implementation.
 Use the available:
 
 - User requirements and approved architectural decisions.
-- Explicitly assigned architectural references.
+- Explicitly assigned and automatically discovered relevant architectural references.
 - Explicitly selected skills and individual references.
 - Existing source code, interfaces, configurations, and tests.
 - Relevant implementation constraints and known limitations.
+
+Resolve applicable architectural context according to `architecture.md`.
 
 Do not independently read unrelated architectural materials or activate
 additional skills.
@@ -123,7 +125,7 @@ task README.
 
 ## References
 
-- <Explicitly assigned document path>
+- <Relevant architectural document path and applicable sections>
 
 ## Skills
 
@@ -151,8 +153,8 @@ task README.
 
 Omit optional sections when they provide no useful information.
 
-If no additional architectural references or skills are authorized,
-state `None`.
+Record applicable architectural references and explicitly selected skills
+independently. Use `None` where no references or skills apply.
 
 Include exact modification boundaries when ownership coordination
 requires them.
@@ -180,7 +182,7 @@ objective and authorized task inventory.
 
 ## References
 
-- <Explicitly assigned shared reference>
+- <Relevant shared architectural reference and applicable sections>
 
 ## Skills
 
@@ -245,7 +247,7 @@ Before finalizing the assignment, verify that:
 
 - The objective and implementation scope are clear.
 - Requirements reflect approved decisions.
-- References and skills are explicitly identified.
+- Applicable architectural references and explicitly selected skills are identified.
 - Dependencies are sufficient and consistent.
 - Parallel tasks have compatible modification boundaries.
 - Acceptance criteria are independently verifiable.

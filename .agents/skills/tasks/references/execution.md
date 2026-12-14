@@ -13,12 +13,18 @@ Follow mandatory coding, testing, and Git standards.
 
 Before implementation:
 
-- Resolve the specified task directory.
-- Read its `README.md` and explicitly assigned task specifications.
+- Resolve the specified task directory, if supplied.
+- Read its `README.md` and explicitly assigned task specifications, or
+  establish the assignment directly from the user request.
 - Establish the authorized scope and acceptance criteria.
-- Load only explicitly assigned architectural references and skills.
+- Resolve applicable architectural context according to `architecture.md`.
+- Load only explicitly selected specialized skills.
 - Inspect the repository state and required dependencies.
 - Record the original implementation baseline.
+
+A directly supplied implementation assignment does not require a
+pre-existing task directory. Create a minimal task specification where
+required for execution tracking and artifacts.
 
 Do not execute tasks merely because their specifications exist.
 
@@ -69,7 +75,8 @@ For coordinated assignments, the primary agent acts as coordinator.
 The coordinator must:
 
 1. Establish the implementation baseline.
-2. Identify dependencies and modification boundaries.
+2. Identify dependencies, modification boundaries, and shared and
+   task-specific architectural context.
 3. Delegate independently executable tasks.
 4. Establish isolated branches and worktrees.
 5. Coordinate shared-file modifications.
@@ -89,7 +96,8 @@ directly without creating subagents.
 Provide each worker with:
 
 - Exact task specification.
-- Authorized references and skills.
+- Applicable architectural references, relevant sections, and explicitly
+  authorized skills.
 - Starting revision and required dependencies.
 - Assigned branch and working directory.
 - Modification boundaries.
@@ -108,6 +116,34 @@ Workers return:
 
 Do not require workers to generate extensive individual evidence reports
 unless explicitly requested.
+
+
+### Agent Selection
+
+Select specialized Codex agents according to the assigned responsibility.
+
+| Agent | Responsibility |
+|---|---|
+| `architect` | Architectural analysis and contract consistency. |
+| `implementer` | Authorized implementation and verification. |
+| `reviewer` | Independent implementation review. |
+| `performance` | Performance investigation and optimization. |
+| `conformance` | Contract verification and evidence evaluation. |
+| `researcher` | External technical research. |
+
+Delegate only where specialization, independence or parallel execution
+provides concrete benefits.
+
+Do not instantiate every agent for every assignment.
+
+Reuse available built-in agents when specialized roles are unnecessary
+or unavailable.
+
+Agent selection does not authorize additional functionality,
+architectural changes or specialized skill activation.
+
+The coordinator retains responsibility for task decomposition,
+dependency management, integration and final verification.
 
 ## 7. Isolation & Shared Resources
 
@@ -137,6 +173,7 @@ Implement the smallest coherent solution satisfying the assignment.
 
 - Reuse established components and infrastructure.
 - Preserve existing contracts unless changes are authorized.
+- Preserve applicable architectural requirements within the authorized scope.
 - Add or update relevant tests.
 - Resolve ordinary implementation decisions autonomously.
 - Report significant architectural decisions.

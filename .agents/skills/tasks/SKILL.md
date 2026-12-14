@@ -2,8 +2,9 @@
 name: tasks
 description: >
   Plan, execute, review, and revise MarketForge development tasks
-  using local Git integration, optional parallel agents, automated
-  verification, and implementation attachments. Explicit activation only.
+  with selective architectural context resolution, local Git integration,
+  optional parallel agents, automated verification, and implementation
+  attachments. Explicit activation only.
 ---
 
 # Tasks
@@ -33,6 +34,7 @@ Planning and review do not independently authorize implementation changes.
 
 | Reference | Load when |
 |---|---|
+| `references/architecture.md` | Resolving applicable architectural context in any task mode |
 | `references/planning.md` | Preparing or restructuring task specifications |
 | `references/execution.md` | Executing or coordinating implementation tasks |
 | `references/review.md` | Reviewing completed implementations |
@@ -40,6 +42,11 @@ Planning and review do not independently authorize implementation changes.
 | `references/artifacts.md` | Generating or updating implementation attachments |
 
 Load only applicable references.
+
+Resolve applicable architectural context according to
+`references/architecture.md` in every task mode unless the user
+explicitly restricts architectural discovery. Selection of task
+methodology references alone does not restrict architectural discovery.
 
 Execution and revision automatically include artifact generation unless
 the user explicitly disables it.
@@ -107,6 +114,8 @@ Parameters are instruction conventions, not executable configuration.
 ## Execution Principles
 
 - Execute only explicitly authorized work.
+- Discover and preserve applicable architectural requirements without
+  expanding authorized scope.
 - Preserve original task requirements.
 - Determine dependencies, ownership, and parallelism automatically.
 - Use isolated branches and worktrees for concurrent modifications.
@@ -131,7 +140,7 @@ implementation diff. Generate an incremental revision diff where applicable.
 
 Do not independently:
 
-- Read unassigned architectural materials.
+- Read architectural materials unrelated to the authorized assignment.
 - Activate additional skills.
 - Expand the approved scope.
 - Modify task requirements to accommodate implementation.
