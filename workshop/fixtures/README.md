@@ -36,8 +36,8 @@ and one active attempt. Never overlap acquisitions for the same venue.
 A run allows 840 seconds, five concurrent venues, at most 130 attempts
 per venue and zero retries. Each attempt allows 12 total records and
 4 MiB of application bytes plus bounded metadata. Budget eight seconds
-for trade routes and four for other routes. Explicitly selected trade
-streams allow 60 seconds for quiet markets. Acquisition stops on detected
+for trade routes and four for other routes. Selected WebSocket trade streams allow 60 seconds each,
+or 300 seconds when selecting only one quiet trade stream. Acquisition stops on detected
 access or quota refusals at that venue. A fatal local error cancels
 remaining work and leaves the run without a published matrix.
 

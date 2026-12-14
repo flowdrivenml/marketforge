@@ -68,7 +68,10 @@ struct Run<'a> {
 impl Run<'_> {
     async fn attempt(&self, r: &Route, number: usize) -> Result<Manifest> {
         let id = format!("{number:04}");
-        let limit = Duration::from_secs(if !self.selected.is_empty() && r.priority <= 1 {
+        let limit = Duration::from_secs(if self.selected.len() == 1 && r.priority <= 1 {
+            // A single quiet market can have minutes between trade bursts.
+            300
+        } else if !self.selected.is_empty() && r.priority <= 1 {
             60
         } else if r.priority <= 2 {
             8
