@@ -334,6 +334,47 @@ to check plans offline. Run the database selection with the guarded
 [Registry setup](#workshop-registry). A verified feed selection covers
 the exact catalog checks only. The composition remains experimental.
 
+The Builder tests also compile generated trade sessions with the local Cargo
+cache and compare their output with handwritten sessions on loopback peers.
+Allow time for a release build on the first run. The database test reuses
+a compiled executable while changing the evidence for its selection.
+It checks that a missing suite or a conflicting result prevents admission
+under a mandatory proof requirement.
+
+### Book analytics
+
+Run the [analytics tests](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/book-analytics/README.md)
+and the Live depth tests together to check replacement and recovery.
+A partial range can have a known subtotal while liquidity beyond the
+published coverage remains unknown. Compare direct and indexed results
+at the same publication and include index maintenance in timed comparisons.
+
+```bash
+cargo test --locked -p marketforge-book-analytics --all-features
+cargo test --locked -p marketforge-live --features live-depth --test live_depth
+```
+
+### Simulated execution
+
+These checks use synthetic inputs and local peers. They require no
+exchange keys. Exercise [authenticated connectivity](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/connectivity/auth/README.md)
+separately from [financial contracts](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/execution/README.md)
+before checking their composition.
+
+```bash
+cargo test --locked -p marketforge-auth --features http
+cargo test --locked -p marketforge-auth --features websocket
+cargo test --locked -p marketforge-execution
+cargo test --locked -p marketforge-conformance --features http --test execution
+```
+
+The combined test uses a scripted [Bybit wallet update](https://bybit-exchange.github.io/docs/v5/websocket/private/wallet).
+It checks the account, simulated environment and connection generation.
+A separate local peer drops an HTTP response after reading the request.
+The resulting uncertainty supplies no evidence of acceptance or rejection.
+No orders are sent. Exchange authentication, listing availability and
+account permissions remain unverified.
+
 ## Workshop Registry
 
 Use the Forge environment from the repository root. The first check

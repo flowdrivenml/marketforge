@@ -37,7 +37,11 @@ Forge requests archive listings and downloads over HTTP, stores managed copies, 
 
 The historical pipeline runs Acquisition, Normalization, and Merge with an optional Conversion stage. Normalize consumes pinned raw copies. Merge consumes registered normalized files. Conversion uses the exact registered merge with optional reference publications. The parent pipeline retains its plan and attempts and resumes from that evidence. [Pipeline guide](../workflows/pipeline.md) · [Prepared contracts](../reference/data-formats/prepared.md)
 
-The historical Engine is also called Lab. Its public Rust imports and Cargo feature retain the name `historical`. The former Live prototype under `engine/src/live_legacy/` is reference material. Cargo excludes its source, tests and examples from active builds. Live starts offline by default. Its [trade and order book paths](setup.md#live-component-checks) compose Workshop transport, protocol and financial components independently of Lab. Either can run without stream ordering or operational measurements. The development Builder checks trade plans against typed declarations and scoped Registry evidence. Live requires neither Builder nor database access. Canonical financial definitions remain in `engine/src/shared/`.
+The historical Engine is also called Lab. Its public Rust imports and Cargo feature retain the name `historical`. The former Live prototype under `engine/src/live_legacy/` is reference material. Cargo excludes its source, tests and examples from active builds. Live starts offline by default. Its [trade and order book paths](setup.md#live-component-checks) compose Workshop transport, protocol and financial components independently of Lab. Either can run without stream ordering or operational measurements. Canonical financial definitions remain in `engine/src/shared/`.
+
+The development Builder checks trade plans against typed declarations and scoped Registry evidence. It can compile a standalone Rust trade session. Live requires neither Builder nor database access. [Book analytics](testing.md#book-analytics) can query a committed book directly or build an index for repeated queries within one publication.
+
+[Simulated execution checks](testing.md#simulated-execution) combine authenticated session handling and financial contracts only in development tests. Market data consumers can omit both. A successful subscription does not establish account balances, and a request acknowledgment does not establish a fill.
 
 ### Stage window boundary
 
