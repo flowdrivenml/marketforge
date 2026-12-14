@@ -1,0 +1,138 @@
+//! Small handwritten deployment selections. Resolve once before dialing.
+use crate::live_trades::{Config, Profile, run};
+use marketforge_exchanges::{Encoding, Exchange, Market};
+use marketforge_numerical::{DecimalDecoder, Domain};
+use marketforge_subscription::{Binance, Bitget, Bybit, GateIo, Okx};
+use marketforge_trades::{
+    Feed, Route,
+    normalize::{Denomination::*, Instrument, Native, Settings},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+pub fn execute() -> Result<()> {
+    let args: Vec<_> = std::env::args_os()
+        .skip(2)
+        .map(|s| s.into_string().map_err(|_| "non-UTF8 argument"))
+        .collect::<std::result::Result<_, _>>()?;
+    let [peer, feed, market, encoding, limit, symbols @ ..] = args.as_slice() else {
+        return Err("expected trades PEER FEED MARKET ENCODING FRAME_LIMIT SYMBOL@REVISION [SYMBOL@REVISION]".into());
+    };
+    let peer = if peer == "catalog" {
+        None
+    } else {
+        Some(peer.parse()?)
+    };
+    let market = match market.as_str() {
+        "spot" => Market::Spot,
+        "linear" => Market::Linear,
+        "inverse" => Market::Inverse,
+        _ => return Err("unknown market".into()),
+    };
+    let encoding = match (feed.as_str(), encoding.as_str()) {
+        (_, "json") => Encoding::Json,
+        ("bitget" | "bitget-usdc", "sbe") => Encoding::Sbe {
+            schema_id: 1,
+            version: 5,
+        },
+        ("gate", "sbe") => Encoding::Sbe {
+            schema_id: 1,
+            version: 1,
+        },
+        _ => return Err("incompatible encoding".into()),
+    };
+    let config = Config {
+        peer,
+        encoding,
+        frame_limit: Some(limit.parse()?),
+        ..Default::default()
+    };
+    macro_rules! launch {
+        ($venue:ty,$feed:expr) => {
+            match symbols {
+                [one] => start::<$venue, 1>(config, market, $feed, [one]),
+                [one, two] => start::<$venue, 2>(config, market, $feed, [one, two]),
+                _ => Err("expected one or two symbols".into()),
+            }
+        };
+    }
+    match feed.as_str() {
+        "binance-trade" => launch!(Binance, Feed::BinanceTrade),
+        "binance-aggregate" => launch!(Binance, Feed::BinanceAggregate),
+        "bybit" => launch!(Bybit, Feed::BybitTrade),
+        "bitget" => launch!(Bitget, Feed::BitgetTrade),
+        "bitget-usdc" => launch!(Bitget, Feed::BitgetUsdcTrade),
+        "okx" => launch!(Okx, Feed::OkxTrades),
+        "okx-all" => launch!(Okx, Feed::OkxAll),
+        "gate" => launch!(GateIo, Feed::GateTrades),
+        _ => Err("unknown feed".into()),
+    }
+}
+
+fn start<V: Profile, const N: usize>(
+    config: Config,
+    market: Market,
+    feed: Feed,
+    symbols: [&str; N],
+) -> Result<()> {
+    let native = match (V::EXCHANGE, market) {
+        (_, Market::Spot) => Base,
+        (Exchange::GateIo | Exchange::Okx, _) | (Exchange::Binance, Market::Inverse) => Contracts,
+        (_, Market::Inverse) => Quote,
+        (_, Market::Linear) => Base,
+    };
+    let settings = symbols
+        .iter()
+        .map(|s| -> Result<_> {
+            let (symbol, revision) = s.split_once('@').ok_or("expected SYMBOL@REVISION")?;
+            let instrument = Instrument {
+                symbol,
+                revision: revision.parse()?,
+                market,
+                exchange: V::EXCHANGE,
+                native,
+                contract: None,
+            };
+            Ok(Settings::new(
+                Route {
+                    feed,
+                    symbol,
+                    market,
+                },
+                instrument,
+                DecimalDecoder::new(Domain::NonNegative),
+                Native(DecimalDecoder::new(Domain::Signed)),
+            )?)
+        })
+        .collect::<Result<Vec<_>>>()?
+        .try_into()
+        .map_err(|_| "invalid subscription count")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    // Only keep the first execution per subscription and count subsequent
+    // events. Printing and peer delays stay out of the measured path.
+    let mut first: [Option<String>; N] = std::array::from_fn(|_| None);
+    let mut counts = [0usize; N];
+    let report = runtime.block_on(run::<V, _, _, N>(config, settings, |_, index, batch| {
+        let rows = &batch.frame().trades;
+        first[index].get_or_insert_with(|| format!("{:?}", rows[0]));
+        counts[index] += rows.len();
+        true
+    }))?;
+    for (i, symbol) in symbols.iter().enumerate() {
+        println!(
+            "{symbol} {native:?} rows={} first={}",
+            counts[i],
+            first[i].as_deref().unwrap_or("none")
+        );
+    }
+    println!(
+        "frames={} rows={} early_rows={} processing_ns={}",
+        report.frames,
+        report.rows,
+        report.early_rows,
+        report.processing.as_nanos()
+    );
+    Ok(())
+}

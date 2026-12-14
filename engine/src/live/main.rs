@@ -1,4 +1,23 @@
-//! Standalone Live composition entry point. No feeds are connected at this stage.
-fn main() {
+//! Standalone Live composition entry point. Default startup is offline.
+#[cfg(feature = "live-trades")]
+mod live_trades;
+#[cfg(feature = "live-trades")]
+mod trade_command;
+
+fn main() -> std::process::ExitCode {
+    #[cfg(feature = "live-trades")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "trades")
+    {
+        return match trade_command::execute() {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("Live trade session failed: {e}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     println!("MarketForge Live: offline startup complete");
+    std::process::ExitCode::SUCCESS
 }

@@ -1,9 +1,13 @@
 //! Typed projections borrow strings and exact numeric tokens. Field aliases
 //! are deliberately local to their venue and wire shape.
 use super::*;
+#[cfg(feature = "normalize")]
+mod socket;
 use marketforge_sdk::numerical::DecodeNumber;
 use serde::Deserialize;
 use serde_json::{from_slice, value::RawValue};
+#[cfg(feature = "normalize")]
+pub(crate) use socket::inspect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Feed {
@@ -380,7 +384,39 @@ pub(super) fn project<'a, P: DecodeNumber, Q: DecodeNumber, T>(
     bytes: &'a [u8],
     price: &P,
     size: &Q,
+    map: impl FnMut(Trade<'a, P::Output, Q::Output>) -> Result<T, Error>,
+) -> Result<Projection<'a, T>, Error> {
+    use Feed::*;
+    let wire = match route.feed {
+        BinanceTrade | BinanceAggregate => Some(Wire::Binance(from_slice(bytes)?)),
+        BybitTrade => Some(Wire::Bybit(from_slice(bytes)?)),
+        BitgetTrade | BitgetUsdcTrade => Some(Wire::Bitget(from_slice(bytes)?)),
+        OkxTrades | OkxAll | OkxRecent | OkxHistorical => Some(Wire::Okx(from_slice(bytes)?)),
+        GateTrades if route.market == Market::Spot => Some(Wire::GateSpot(from_slice(bytes)?)),
+        GateTrades => Some(Wire::GateFutures(from_slice(bytes)?)),
+        _ => None,
+    };
+    project_wire(route, bytes, price, size, map, wire)
+}
+
+/// The socket path supplies the already parsed envelope and borrowed rows.
+/// Direct C02/C03 callers can instead bind the route before deserialization.
+enum Wire<'a> {
+    Binance(Binance<'a>),
+    Bybit(Bybit<'a>),
+    Bitget(Bitget<'a>),
+    Okx(Page<'a, OkxRow<'a>>),
+    GateSpot(Gate<'a, GateRow<'a>>),
+    GateFutures(Gate<'a, Vec<GateRow<'a>>>),
+}
+
+fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
+    route: Route<'a>,
+    bytes: &'a [u8],
+    price: &P,
+    size: &Q,
     mut map: impl FnMut(Trade<'a, P::Output, Q::Output>) -> Result<T, Error>,
+    wire: Option<Wire<'a>>,
 ) -> Result<Projection<'a, T>, Error> {
     use Feed::*;
     let Route {
@@ -474,8 +510,10 @@ pub(super) fn project<'a, P: DecodeNumber, Q: DecodeNumber, T>(
                     let (pair, channel) = c.stream.split_once('@').ok_or(Error::Identity)?;
                     require(pair.eq_ignore_ascii_case(symbol) && channel == name)?;
                     c.data
+                } else if let Some(Wire::Binance(row)) = wire {
+                    row
                 } else {
-                    from_slice(bytes)?
+                    return Err(Error::Identity);
                 };
                 require(r.e == Some(name) && r.s == Some(symbol) && r.sent.is_some())?;
                 sent_ms = r.sent;
@@ -519,7 +557,9 @@ pub(super) fn project<'a, P: DecodeNumber, Q: DecodeNumber, T>(
             }
         }
         BybitTrade => {
-            let f: Bybit = from_slice(bytes)?;
+            let Some(Wire::Bybit(f)) = wire else {
+                return Err(Error::Identity);
+            };
             require(
                 f.topic.strip_prefix("publicTrade.") == Some(symbol) && f.r#type == "snapshot",
             )?;
@@ -573,7 +613,9 @@ pub(super) fn project<'a, P: DecodeNumber, Q: DecodeNumber, T>(
             }
         }
         BitgetTrade | BitgetUsdcTrade => {
-            let f: Bitget = from_slice(bytes)?;
+            let Some(Wire::Bitget(f)) = wire else {
+                return Err(Error::Identity);
+            };
             require(
                 f.action == "update"
                     && f.arg.topic == "publicTrade"
@@ -629,7 +671,9 @@ pub(super) fn project<'a, P: DecodeNumber, Q: DecodeNumber, T>(
             }
         }
         OkxTrades | OkxAll | OkxRecent | OkxHistorical => {
-            let f: Page<OkxRow> = from_slice(bytes)?;
+            let Some(Wire::Okx(f)) = wire else {
+                return Err(Error::Identity);
+            };
             if websocket {
                 let arg = f.arg.ok_or(Error::Identity)?;
                 require(
@@ -679,12 +723,16 @@ pub(super) fn project<'a, P: DecodeNumber, Q: DecodeNumber, T>(
             let rows = if !websocket {
                 from_slice::<Vec<GateRow>>(bytes)?
             } else if market == Market::Spot {
-                let f: Gate<GateRow> = from_slice(bytes)?;
+                let Some(Wire::GateSpot(f)) = wire else {
+                    return Err(Error::Identity);
+                };
                 require(f.channel == "spot.trades" && f.event == "update")?;
                 sent_ms = Some(f.time_ms);
                 vec![f.result]
             } else {
-                let f: Gate<Vec<GateRow>> = from_slice(bytes)?;
+                let Some(Wire::GateFutures(f)) = wire else {
+                    return Err(Error::Identity);
+                };
                 require(f.channel == "futures.trades" && matches!(f.event, "update" | "all"))?;
                 sent_ms = Some(f.time_ms);
                 f.result
