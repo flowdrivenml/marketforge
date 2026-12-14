@@ -1,0 +1,9 @@
+[package]
+name = "marketforge-sdk-development"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

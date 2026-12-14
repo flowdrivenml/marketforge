@@ -1,0 +1,65 @@
+# Inspecting component settings
+
+Enable the relevant `marketforge-declarations` features in a development
+consumer. This package binds concrete Rust settings to the
+[SDK development declaration](../../sdk/development/src/lib.rs). Production
+components and SDK Core remain independent of extraction and serialization.
+
+```rust
+use marketforge_declarations::fixed;
+use marketforge_numerical::Domain;
+
+let (declaration, decoder) = fixed(2, Domain::Signed)?;
+let snapshot = serde_json::to_value(&declaration)?;
+assert!(declaration.matches_export(&snapshot));
+```
+
+A fresh declaration from the intended typed inputs is authoritative. Compare
+any imported snapshot against it before use. Extra claims, incompatible
+representations and stale settings fail comparison. No untyped parameter
+map enters the component.
+
+| Feature | Binding and typed settings | Contract requirements |
+|---|---|---|
+| `numerical` | `fixed`, `decimal`, `ticks` accept a domain, plus scale or authoritative tick size where applicable. Equivalent ticks normalize to the same exact decimal string. | `numerical.decode` follows [C01.1–4](../numerical/README.md#input-and-verification). |
+| `websocket` | `websocket` validates [Config](../connectivity/websocket/README.md#configuration-and-lifetime) before I/O. Frame and reassembly limits independently bound a complete single-frame payload. | `websocket.transport` covers ordered delivery (B01.1), bounded buffering (B01.2) and cancellation (B01.3). |
+| `http` | `http` constructs a [Client](../connectivity/http/README.md#bounds-and-cancellation). Setting `reuse_for` to None disables same-origin reuse. | `http.transport` covers single attempts (B02.1) and bounded bodies (B02.2). |
+| `exchanges` | `feed` resolves an [experimental candidate](../connectivity/exchanges/README.md) with exact market, depth, cadence, data encoding and schema. | `exchanges.websocket` covers exact selection (B03.1). Selection does not establish native support. |
+
+Pass either transport's `Config::default()` to inspect its effective defaults.
+Durations preserve seconds and nanoseconds. Declarations cover WebPKI
+defaults only. Private trust stores stay outside export and never inherit
+the identity of public roots. This restriction applies only to metadata.
+
+## Evidence identity
+
+- `implementation` and `version` identify a logical implementation declaration.
+  `contract` and `revision` identify its semantic contract separately. Both
+  versions start at `"1"` and evolve independently of package versions.
+  Preserve requirement IDs across compatible changes.
+- The concrete Rust types bind structural representation at build time.
+  The resolved `configuration` object records initialization and operational
+  parameters for one binding. Compare by JSON value, independent of object
+  key order. No runtime mutation is supported. A different scale, limit or
+  timeout changes the configuration without versioning the implementation.
+- Pair these identities with immutable source, dependency and build revisions
+  for evidence. For example, `marketforge-numerical.fixed` and
+  `numerical.decode` revision `"1"` with `{"scale":2,"domain":"signed"}`
+  can be evaluated against C01.1. The declared conditional capabilities
+  alone imply no passing verification or benchmark outcome.
+
+[Serde derive](https://serde.rs/derive.html) exports the declaration.
+[schemars](https://docs.rs/schemars/) would add schema generation without
+a current schema consumer. [garde](https://docs.rs/garde/) would duplicate
+validation already performed by typed constructors and the catalog.
+Revisit these choices if a separate external input format is needed.
+
+## Verification
+
+Run the development consumer against all bindings from the workspace root.
+
+```sh
+cargo test --locked -p marketforge-declarations --all-features --test consumer
+cargo tree --locked -p marketforge-live --all-features -e normal,build
+cargo tree --locked -p marketforge-declarations --features numerical -e normal,build
+```
