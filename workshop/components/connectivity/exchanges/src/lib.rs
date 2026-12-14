@@ -9,10 +9,12 @@ mod bybit;
 mod gateio;
 mod heartbeat;
 mod okx;
+mod subscription;
 pub use heartbeat::HeartbeatRule;
+pub use subscription::{Limits, Subscription};
 
 /// Revision of the compiled resources, independent of the crate version.
-pub const REVISION: &str = "2026-12-14.1";
+pub const REVISION: &str = "2026-12-14.2";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Exchange {
@@ -58,8 +60,7 @@ pub enum Error {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Protocol {
-    pub subscription: &'static str,
-    pub classification: &'static str,
+    pub subscription: Subscription,
     pub heartbeat: HeartbeatRule,
     pub limits: &'static str,
 }

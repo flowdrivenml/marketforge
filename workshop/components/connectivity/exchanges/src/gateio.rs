@@ -26,8 +26,7 @@ pub(super) fn profile(market: Market) -> Profile {
         ),
     };
     let protocol = Protocol {
-        subscription: "time in seconds, namespaced channel, event=subscribe, payload, optional id. Check result.status=success or error",
-        classification: "channel, event update/all, instrument or SBE template and instrument",
+        subscription: Subscription::Event,
         heartbeat: if market == Market::Spot {
             HeartbeatRule::GateSpot
         } else {

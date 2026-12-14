@@ -4,6 +4,7 @@
 pub mod heartbeat;
 pub mod http;
 pub mod numerical;
+pub mod subscription;
 pub mod websocket;
 
 /// What a failed transport operation can establish about its outgoing payload.

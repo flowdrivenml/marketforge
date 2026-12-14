@@ -26,8 +26,7 @@ pub(super) fn profile(market: Market) -> Profile {
         ),
     };
     let protocol = Protocol {
-        subscription: "Append /ws/{stream} or /stream?streams=a/b using lowercase symbol@name. SUBSCRIBE params array, match id and null result",
-        classification: "Combined stream/data or event and symbol. Check st and ps for merged markets",
+        subscription: Subscription::Stream,
         heartbeat: if spot {
             HeartbeatRule::BinanceSpot
         } else {

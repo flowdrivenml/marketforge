@@ -1991,6 +1991,7 @@ dependencies = [
  "marketforge-http",
  "marketforge-numerical",
  "marketforge-sdk",
+ "marketforge-subscription",
  "marketforge-websocket",
  "serde_json",
  "tokio",
@@ -2028,6 +2029,16 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "marketforge-subscription"
+version = "0.1.0"
+dependencies = [
+ "marketforge-exchanges",
+ "marketforge-sdk",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

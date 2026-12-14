@@ -10,6 +10,7 @@ path = "main.rs"
 
 [features]
 default = []
+subscription = ["websocket", "exchanges", "dep:marketforge-subscription", "dep:serde_json"]
 heartbeat = ["websocket", "exchanges", "dep:marketforge-heartbeat", "dep:serde_json"]
 websocket = [
     "dep:marketforge-websocket", "dep:marketforge-sdk",
@@ -20,6 +21,7 @@ exchanges = ["dep:marketforge-exchanges"]
 numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
 
 [dependencies]
+marketforge-subscription = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 marketforge-heartbeat = { workspace = true, optional = true }
 marketforge-sdk = { workspace = true, optional = true }
@@ -54,3 +56,11 @@ required-features = ["websocket", "http", "exchanges", "numerical"]
 [[test]]
 name = "heartbeat"
 required-features = ["heartbeat"]
+
+[[test]]
+name = "subscription"
+required-features = ["subscription"]
+
+[[test]]
+name = "protocols"
+required-features = ["subscription", "heartbeat"]
