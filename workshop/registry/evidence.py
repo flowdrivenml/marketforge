@@ -50,7 +50,8 @@ async def _candidate(connection: Connection, identity: str) -> Candidate:
         if (
             other.identity != identity
             and other.provenance == candidate.provenance
-            and canonical(other.binding.configuration) == canonical(binding.configuration)
+            and canonical(other.binding.configuration)
+            == canonical(binding.configuration)
         ):
             raise ValueError("Ambiguous historical verification identity")
     return candidate
@@ -89,12 +90,16 @@ class Assessment(Record):
     references: dict[UUID, tuple[str, Outcome]] = {}
 
 
-async def assess(connection: Connection, identity: str, required: tuple[Scope, ...]) -> Assessment:
+async def assess(
+    connection: Connection, identity: str, required: tuple[Scope, ...]
+) -> Assessment:
     """The trusted suite supplies current cases, never infer required coverage from stored passes."""
     candidate = await _candidate(connection, identity)
     requirements = candidate.binding.declaration.requirements
     if not required:
-        return Assessment(verified=(), incomplete=requirements, eligible=False, results={})
+        return Assessment(
+            verified=(), incomplete=requirements, eligible=False, results={}
+        )
     build_fields = {"verification_build", "toolchain", "environment"}
     first = required[0]
     build = canonical(first.model_dump(include=build_fields))
@@ -131,7 +136,9 @@ async def assess(connection: Connection, identity: str, required: tuple[Scope, .
         if binding == identity:
             results[result] = Outcome(status)
             missing[scope.requirement].discard(case_id)
-    verified = tuple(key for key in requirements if not missing[key] and key not in blocked)
+    verified = tuple(
+        key for key in requirements if not missing[key] and key not in blocked
+    )
     incomplete = tuple(key for key in requirements if key not in verified)
     return Assessment(
         verified=verified,
@@ -165,7 +172,10 @@ async def measured(
     if row is None:
         raise LookupError("Unassociated sample")
     assessment = await assess(connection, identity, (expected,))
-    if expected.requirement not in assessment.verified or row[0] not in assessment.results:
+    if (
+        expected.requirement not in assessment.verified
+        or row[0] not in assessment.results
+    ):
         raise ValueError("Missing or contradictory correctness evidence")
     scope, measurement = await read_sample(connection, sample)
     if scope.canonical() != expected.canonical() or measurement.workload != workload:
@@ -178,7 +188,8 @@ async def measured(
 def _verify_artifacts(root: Path, scope: Scope, measurement: Measurement) -> None:
     artifacts = measurement.artifacts
     if artifacts is None or any(
-        Path(name).is_absolute() or ".." in Path(name).parts for name in artifacts.sha256
+        Path(name).is_absolute() or ".." in Path(name).parts
+        for name in artifacts.sha256
     ):
         raise ValueError("Invalid artifact reference")
     manifest = Manifest.model_validate_json(

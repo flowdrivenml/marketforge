@@ -49,24 +49,34 @@ def test_discovery_and_typed_validation(inventory: Inventory, cents: Binding) ->
         {"configuration": {"scale": 29, "domain": "signed"}},
         {"configuration": {"scale": 2.0, "domain": "signed"}},
         {"capabilities": {"negative_inputs": 1}},
-        {"declaration": cents.declaration.model_copy(update={"constructor": "different"})},
+        {
+            "declaration": cents.declaration.model_copy(
+                update={"constructor": "different"}
+            )
+        },
     ):
         with pytest.raises(ValueError, match="trusted"):
             inventory.validate(cents.model_copy(update=delta))
 
     # A user producer supplies its own typed export for a known SDK contract.
     def producer(name: str, revision: str) -> str:
-        d = cents.declaration.model_copy(update={"implementation": name, "revision": revision})
+        d = cents.declaration.model_copy(
+            update={"implementation": name, "revision": revision}
+        )
         return canonical([cents.model_copy(update={"declaration": d}).model_dump()])
 
     user = Inventory(lambda: producer("example.cents", "1"))
     assert any(b.declaration.implementation == "example.cents" for b in user)
     with pytest.raises(ValueError, match="Conflicting"):
         Inventory(lambda: producer(SCOPE.implementation, "1"))
-    shadow = cents.declaration.model_copy(update={"version": "2", "constructor": "different"})
+    shadow = cents.declaration.model_copy(
+        update={"version": "2", "constructor": "different"}
+    )
     with pytest.raises(ValueError, match="Conflicting"):
         Inventory(
-            lambda: canonical([cents.model_copy(update={"declaration": shadow}).model_dump()])
+            lambda: canonical(
+                [cents.model_copy(update={"declaration": shadow}).model_dump()]
+            )
         )
     with pytest.raises(ValueError, match="Unknown contract"):
         Inventory(lambda: producer("example.cents", "2"))
@@ -84,7 +94,9 @@ async def db() -> AsyncIterator[Connection]:
 
 @pytest.fixture
 def provenance() -> Provenance:
-    return Provenance(source=uuid4().hex, dependencies=SCOPE.dependencies, features=SCOPE.features)
+    return Provenance(
+        source=uuid4().hex, dependencies=SCOPE.dependencies, features=SCOPE.features
+    )
 
 
 @pytest.mark.database
@@ -97,7 +109,9 @@ async def test_identity_and_structured_search(
     for family in ("websocket", "http", "exchanges"):
         selected = next(row for row in inventory if row.declaration.family == family)
         other = await register(db, inventory, provenance, selected)
-        assert other in await discover(db, Query(family=family, parameters=selected.configuration))
+        assert other in await discover(
+            db, Query(family=family, parameters=selected.configuration)
+        )
     unsigned = next(
         b
         for b in inventory
@@ -132,7 +146,9 @@ async def test_identity_and_structured_search(
         assert (await register(db, inventory, changed, cents)).revision != a.revision
     with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
         async with db.transaction():
-            await db.execute("DELETE FROM workshop_registry.bindings WHERE id=%s", (a.identity,))
+            await db.execute(
+                "DELETE FROM workshop_registry.bindings WHERE id=%s", (a.identity,)
+            )
     with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
         async with db.transaction():
             await db.execute(
@@ -144,13 +160,18 @@ async def test_identity_and_structured_search(
 
 @pytest.mark.database
 @pytest.mark.asyncio
-async def test_collision(db: Connection, cents: Binding, provenance: Provenance) -> None:
+async def test_collision(
+    db: Connection, cents: Binding, provenance: Provenance
+) -> None:
     def alternative(constructor: str, enabled: bool) -> tuple[Inventory, Binding]:
         declaration = cents.declaration.model_copy(
             update={"implementation": "user.fixed", "constructor": constructor}
         )
         binding = cents.model_copy(
-            update={"declaration": declaration, "capabilities": {"negative_inputs": enabled}}
+            update={
+                "declaration": declaration,
+                "capabilities": {"negative_inputs": enabled},
+            }
         )
         return Inventory(lambda: canonical([binding.model_dump()])), binding
 
@@ -193,7 +214,8 @@ async def test_promotion(
     identity = candidate.identity
     first = SCOPE.model_copy(update={"revision": provenance.source})
     scopes = tuple(
-        first.model_copy(update={"requirement": r}) for r in cents.declaration.requirements
+        first.model_copy(update={"requirement": r})
+        for r in cents.declaration.requirements
     )
     assert not (await assess(db, identity, ())).eligible
     links: list[UUID] = []
@@ -205,14 +227,19 @@ async def test_promotion(
     with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
         async with db.transaction():
             await db.execute(
-                "DELETE FROM workshop_registry.verifications WHERE binding=%s", (identity,)
+                "DELETE FROM workshop_registry.verifications WHERE binding=%s",
+                (identity,),
             )
     assert (await assess(db, identity, scopes)).eligible
     for delta in (
         {"fixture": "changed"},
         {"suite": "changed"},
         {"case": "additional"},
-        {"verification_build": VERIFIED.model_copy(update={"component_sha256": "a" * 64})},
+        {
+            "verification_build": VERIFIED.model_copy(
+                update={"component_sha256": "a" * 64}
+            )
+        },
     ):
         stale = first.model_copy(update=delta)
         assert not (await assess(db, identity, (stale,))).verified
@@ -277,12 +304,16 @@ async def test_ambiguous_historical_projection(
             update={"implementation": "user.cents", "version": version}
         )
         compiler = cents.compiler.model_copy(update={"arch": target})
-        binding = cents.model_copy(update={"declaration": declaration, "compiler": compiler})
+        binding = cents.model_copy(
+            update={"declaration": declaration, "compiler": compiler}
+        )
         return Inventory(lambda: canonical([binding.model_dump()])), binding
 
     inventory, binding = alternative("1", "x86_64")
     candidate = await register(db, inventory, provenance, binding)
-    scope = SCOPE.model_copy(update={"revision": provenance.source, "implementation": "user.cents"})
+    scope = SCOPE.model_copy(
+        update={"revision": provenance.source, "implementation": "user.cents"}
+    )
     original = await record(db, scope, Outcome.PASSED, "first")
     await associate(db, candidate.identity, original, scope)
     assert (await assess(db, candidate.identity, (scope,))).verified == ("C01.1",)
@@ -302,7 +333,11 @@ async def test_ambiguous_historical_projection(
 @pytest.mark.database
 @pytest.mark.asyncio
 async def test_measurement(
-    db: Connection, inventory: Inventory, cents: Binding, provenance: Provenance, tmp_path: Path
+    db: Connection,
+    inventory: Inventory,
+    cents: Binding,
+    provenance: Provenance,
+    tmp_path: Path,
 ) -> None:
     scope = SCOPE.model_copy(update={"revision": provenance.source})
     key = await record(db, scope, Outcome.PASSED, "synthetic")
@@ -311,8 +346,12 @@ async def test_measurement(
     directory.mkdir()
     raw = directory / "sample.json"
     raw.write_bytes(b"[]")
-    artifacts = Artifacts(run=run, sha256={raw.name: hashlib.sha256(raw.read_bytes()).hexdigest()})
-    measurement = SAMPLE.model_copy(update={"artifacts": artifacts, "scope_sha256": scope.digest()})
+    artifacts = Artifacts(
+        run=run, sha256={raw.name: hashlib.sha256(raw.read_bytes()).hexdigest()}
+    )
+    measurement = SAMPLE.model_copy(
+        update={"artifacts": artifacts, "scope_sha256": scope.digest()}
+    )
     sample = await attach(db, key, scope, measurement)
     manifest = Manifest(scope=scope, measurement=measurement, outcome=Outcome.PASSED)
     (directory / "manifest.json").write_text(manifest.model_dump_json())
@@ -322,7 +361,8 @@ async def test_measurement(
         await measured(db, identity, sample, scope, measurement.workload, tmp_path)
     await associate(db, identity, key, scope)
     assert (
-        await measured(db, identity, sample, scope, measurement.workload, tmp_path) == measurement
+        await measured(db, identity, sample, scope, measurement.workload, tmp_path)
+        == measurement
     )
     assert (await assess(db, identity, (scope,))).verified == ("C01.1",)
     with pytest.raises(ValueError, match="Stale"):
