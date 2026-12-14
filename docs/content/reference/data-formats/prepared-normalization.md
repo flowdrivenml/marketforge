@@ -127,7 +127,7 @@ forge/historical/normalization/batch.py
 Rust parses and validates them in:
 
 ```text
-engine/src/historical/config/batch.rs
+engine/src/lab/config/batch.rs
 ```
 
 The maintained normalization fixture is:
@@ -1278,4 +1278,4 @@ See [Historical Metadata Inference](../configuration/markets.md#historical-metad
 
 A task requires a positive uint64 integer `task_id`, unique within its job. It also requires nonempty `input_path`, `exchange`, `instrument_type`, `market_category`, nonblank `stream_id` and uint32 `stream_rank`. Optional/nullable fields are `base_asset`, `quote_asset`, `symbol`, `instrument`, `instrument_id`, `scope`, `source_options`, `instrument_selection`. `instrument_id` is signed 64-bit and resolves against the batch authority when supplied. `source_options.feed` is `incremental` or `snapshot`. `instrument_selection` is either `{"mode":"all"}` or `{"mode":"include","symbols":[...]}`. With a concrete symbol, omit the selector or include only that exact symbol. Family scope requires a selector and leaves concrete identity fields null. Scope carries `kind:"family"`, `identifier`, optional `family_id`, and `members` defaulting to an empty array. Each explicit member has `instrument_id` and optional `archive_member`.
 
-One stream ID maps to one rank and one rank to one stream within a job. Relative paths resolve from the Engine project root. Output destinations cannot overlap or contain parent traversal, and the configuration validation and execution perform further checks. Loader and job resolution are distinct from archive decoding. [Production loader](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/config/batch.rs)
+One stream ID maps to one rank and one rank to one stream within a job. Relative paths resolve from the Engine project root. Output destinations cannot overlap or contain parent traversal, and the configuration validation and execution perform further checks. Loader and job resolution are distinct from archive decoding. [Production loader](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/config/batch.rs)

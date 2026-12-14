@@ -1,96 +1,271 @@
-# Workshop Conformance
+# Conformance Design
 
-## Purpose
+## 1. Purpose
 
-Conformance verifies whether component implementations and composed capabilities satisfy their declared SDK contracts.
+Conformance establishes whether component implementations satisfy their declared SDK contracts.
 
-It produces correctness evidence scoped to requirements, implementation revisions, configurations and operating conditions. Registry and Builder consume that evidence when determining eligibility and compatibility.
+Correctness is evaluated independently of implementation strategy, numerical representation, memory layout and execution topology.
 
-## Architectural Boundaries
+Only implementations satisfying the required contractual guarantees are eligible for the corresponding Builder compositions.
 
-| Subsystem | Responsibility |
+Performance improvements cannot compensate for correctness violations.
+
+## 2. Responsibility Separation
+
+| Domain | Responsibility |
 |---|---|
-| [SDK](../sdk/DESIGN.md) | Authoritative contract requirements and reusable verification interfaces. |
-| [Components](../components/README.md) | Concrete implementations and implementation-specific tests. |
-| [Registry](../registry/DESIGN.md) | Implementation discovery, revision identities and recorded promotion eligibility. |
-| Conformance | Verification execution, correctness evidence and eligibility evaluation. |
-| [Benchmarking](../benchmarking/DESIGN.md) | Performance measurement and comparative evidence. |
-| [Builder](../builder/README.md) | Evidence-backed compatibility resolution and final composition validation. |
+| SDK | Contract requirements and reusable verification interfaces. |
+| Components | Executable implementations and implementation-specific tests. |
+| Registry | Implementation discovery, declarations and revision identities. |
+| Conformance | Verification execution, correctness evidence and promotion eligibility. |
+| Benchmarking | Performance measurement. |
+| Builder | Evidence-backed compatibility resolution and composition. |
 
-## Architectural Principles
+Conformance verifies declared guarantees rather than defining financial semantics.
 
-- Shared suites verify contracts across interchangeable implementations.
-- Evidence establishes only the requirements and applicability scope actually verified.
-- Configuration and specialization coverage must be explicit; generalization requires justification.
-- Fixtures preserve provenance, and expected results are established independently of the implementation under test.
-- Component conformance does not independently establish composition correctness.
-- Passed, Failed, Not verified, Not applicable and Execution error remain distinct outcomes.
-- Skipped, unavailable or incomplete verification cannot establish successful conformance.
-- Promotion applies per contract and applicability domain; unrelated verified capabilities remain independently usable.
-- Historical evidence is preserved, while current applicability is reassessed after relevant changes.
-- Performance improvements cannot compensate for correctness violations.
-- Conformance infrastructure remains outside production execution; required operational validation remains part of component contracts.
+## 3. Requirement Traceability
 
-## Documentation
+Every independently verifiable contractual requirement must have a stable identifier.
 
-| Document | Responsibility |
+Associate verification cases with:
+
+- Contract identity and revision.
+- Requirement identifiers.
+- Applicable implementation capabilities.
+- Configuration and operating conditions.
+- Expected verification outcome.
+
+One verification case may establish evidence for multiple requirements.
+
+One requirement may require multiple complementary verification mechanisms.
+
+Do not treat successful test execution as evidence for unrelated requirements.
+
+## 4. Conformance Dimensions
+
+| Dimension | Verification scope |
 |---|---|
-| [DESIGN.md](DESIGN.md) | Authoritative verification architecture, evidence requirements and promotion principles. |
-| IMPLEMENTATION.md | Rust ownership, suite adapters, fixture organization and evidence integration (planned). |
+| Financial semantics | Correct interpretation and transformation of financial observations. |
+| Numerical | Precision, range, rounding, overflow and numerical equivalence. |
+| Representation | Required fields, metadata, units and representation compatibility. |
+| Interface | Typed inputs, outputs and capability compatibility. |
+| Ownership | Lifetimes, borrowing, Send and Sync constraints. |
+| Lifecycle | Initialization, readiness, reset, invalidation and recovery. |
+| Integrity | Identity, ordering, continuity and coverage guarantees. |
+| State | Mutation correctness, atomicity and auxiliary state consistency. |
+| Resource | Declared capacity, allocation and resource constraints. |
+| Specialization | Elimination of disabled capabilities where guaranteed. |
+| Protocol | Native exchange compatibility. |
+| Composition | Correct interaction between compatible implementations. |
 
-### Design Navigation
+Apply only dimensions relevant to the declared contracts.
 
-Read only the sections relevant to the assigned task. Expand scope when contract dependencies or composition boundaries require it.
+## 5. Verification Mechanisms
 
-| Subject | Section |
+| Mechanism | Application |
 |---|---|
-| Purpose and responsibility boundaries | §§1–2 |
-| Requirement identities and traceability | §3 |
-| Conformance dimensions | §4 |
-| Verification mechanisms and existing tools | §5 |
-| Shared suites and implementation adapters | §6 |
-| Fixtures, expected results and external verification | §7 |
-| Configuration and specialization coverage | §8 |
-| Composition verification | §9 |
-| Outcomes and incomplete verification | §10 |
-| PostgreSQL evidence persistence and provenance | §11 |
-| Evidence validity and reassessment | §12 |
-| Registration and promotion eligibility | §13 |
-| Production isolation | §14 |
-| Incremental implementation strategy | §15 |
+| Shared contract tests | Verify equivalent implementations against common requirements. |
+| Authentic fixtures | Verify native protocol compatibility. |
+| Synthetic fixtures | Exercise controlled numerical and semantic cases. |
+| Negative tests | Verify malformed input, unsupported operations and failure behavior. |
+| Differential testing | Compare contractually equivalent implementations. |
+| Property-based testing | Verify invariants across generated input domains. |
+| Compile-pass testing | Verify supported concrete compositions. |
+| Compile-fail testing | Verify rejection of incompatible types, capabilities and ownership constraints. |
+| Compiled-code inspection | Verify declared structural specialization guarantees. |
+| Integration testing | Verify actual external protocol behavior. |
 
-## Execution and Persistence
+Reuse established Rust testing infrastructure.
 
-Ordinary conformance execution is deterministic and offline. Live capture and external integration verification must be explicitly invoked.
+Use `trybuild` for applicable compile-pass and compile-fail verification.
+
+Negative compilation tests must fail for the intended contractual reason rather than unrelated compilation errors.
+
+Do not build custom testing frameworks where existing tools are sufficient.
+
+## 6. Shared Conformance Suites
+
+Conformance suites belong to contracts rather than individual implementations.
+
+For example, BTreeBook, DenseBook and SortedVecBook must execute the same applicable absolute L2 order book conformance cases.
+
+Support generic test construction and implementation-specific initialization adapters.
+
+Do not require identical internal representations.
+
+Compare observable contractual behavior and resulting financial state.
+
+Allow implementation-specific tests to supplement shared suites.
+
+An implementation satisfying multiple contracts must establish evidence independently for each contract.
+
+## 7. Fixture Architecture
+
+Support:
+
+| Fixture category | Purpose |
+|---|---|
+| Authentic | Independently captured exchange messages and REST responses. |
+| Sequential | Ordered observations and state-dependent scenarios. |
+| Synthetic | Controlled semantic and numerical cases. |
+| Boundary | Precision, range, capacity and lifecycle limits. |
+| Negative | Malformed and unsupported observations. |
+| Regression | Previously discovered correctness failures. |
+
+Preserve fixture identity, revision and provenance.
+
+Authentic fixtures must preserve native payload bytes and required message ordering.
+
+Expected results must originate from authoritative specifications, independently verified calculations or suitable reference implementations.
+
+Do not derive expected results exclusively from the implementation under test.
+
+Reuse applicable existing MarketForge fixtures and tests where authorized by component specifications.
+
+Keep ordinary conformance execution deterministic and offline.
+
+Live exchange capture and integration verification must be explicitly invoked.
 
 Authenticated execution verification is restricted to Bybit and OKX Demo/Testnet environments.
 
-Reuse existing MarketForge PostgreSQL infrastructure through `workshop_conformance`, referencing registered identities in `workshop_registry`. Large fixtures, logs and artifacts remain external with reproducible references.
+## 8. Configuration and Specialization Coverage
 
-## Development References
+Conformance evidence must identify the tested configuration and specialization.
 
-Mandatory repository standards remain applicable.
+Relevant dimensions include:
 
-| Reference | Responsibility |
+- Numerical representation and parameters.
+- Enabled metadata and capabilities.
+- Integrity and recovery policies.
+- Storage implementation and capacity.
+- Execution topology.
+- Cargo features and platform constraints.
+- Borrowed and owned representations.
+
+Do not assume verification of one specialization establishes correctness for every specialization.
+
+Use representative configurations, boundary cases, property-based tests and compiler-established invariants.
+
+Generalize evidence across configurations only where the verification method establishes the applicable guarantee.
+
+Avoid exhaustive Cartesian-product testing without justification.
+
+## 9. Composition Verification
+
+Individual component conformance does not independently establish complete pipeline correctness.
+
+Support verification of composed capabilities and representative pipelines.
+
+Examples:
+
+- Native decoding and normalization.
+- Normalization and integrity.
+- Depth synchronization and order book mutation.
+- Order book mutation and auxiliary indexing.
+- Historical replay and live handover.
+- Market observations and execution processing.
+
+Verify ordering, ownership, state consistency, representation compatibility and financial equivalence across component boundaries.
+
+Builder owns final composition validation.
+
+## 10. Verification Results
+
+Distinguish:
+
+| Result | Meaning |
 |---|---|
-| `.agents/skills/testing/` | Contract verification, fixtures, differential testing and compilation tests. |
-| `.agents/skills/rust-performance/` | Compiled-code inspection and structural specialization verification. |
-| `.agents/skills/tasks/` | Task execution, review and evidence management. |
+| Passed | Required verification completed successfully. |
+| Failed | Contractual requirement violated. |
+| Not verified | Required evidence is unavailable or incomplete. |
+| Not applicable | Requirement does not apply to the evaluated configuration. |
+| Execution error | Verification could not complete reliably. |
 
-Paths are repository-relative. Specialized skills are activated only according to `AGENTS.md`.
+Skipped, unavailable and incomplete verification must not establish successful conformance.
 
-## Development Strategy
+Conditional guarantees retain their applicability conditions.
 
-Develop reusable suites alongside representative component implementations and compositions.
+## 11. Evidence Persistence
 
-Reuse established Rust testing infrastructure, including `trybuild` where applicable. Extend shared verification interfaces through demonstrated requirements.
+Reuse existing MarketForge PostgreSQL infrastructure.
 
-Reuse existing fixtures and tests only where permitted by the relevant component specifications.
+Store structured correctness evidence within the `workshop_conformance` schema.
 
-## Implementation Status
+Each verification result must retain applicable:
 
-Concrete Rust module boundaries, adapter APIs, fixture organization and evidence schemas remain subject to implementation design.
+- Implementation identity and immutable revision.
+- Contract and requirement identities.
+- Verification case and suite revisions.
+- Fixture identities.
+- Resolved configuration and specialization.
+- Dependency revisions, build features and Rust toolchain.
+- Relevant execution environment.
+- Verification timestamp.
+- Outcome, failure details and verified scope.
 
-Required verification coverage and the policy for aggregating evidence into current promotion eligibility require further specification.
+Reference registered implementation and contract identities from `workshop_registry`.
 
-Architectural documentation does not independently authorize implementation.
+Store large fixtures, logs and detailed artifacts externally with reproducible references.
+
+Preserve historical verification results. Do not overwrite previous evidence with subsequent runs.
+
+## 12. Evidence Validity
+
+Reassess affected evidence when changes alter:
+
+- Implementation behavior.
+- Contract requirements.
+- Numerical or representation semantics.
+- Dependencies.
+- Verification suites.
+- Fixture assumptions.
+- Relevant configuration or execution constraints.
+
+Previous evidence remains historical but must not automatically authorize modified implementations.
+
+Track current applicability independently of historical verification outcomes.
+
+## 13. Registration and Promotion
+
+Allow unverified development candidates to participate in conformance.
+
+Promote implementation revisions only for contracts and applicability domains satisfying required verification criteria.
+
+Distinguish partial contract compliance from complete compliance.
+
+Failed or unavailable required evidence excludes the corresponding implementation configuration from verified Builder selections.
+
+Do not reject unrelated verified capabilities merely because another capability lacks evidence.
+
+Registry records promotion eligibility derived from conformance results.
+
+## 14. Production Isolation
+
+Conformance infrastructure must remain independent of production execution.
+
+Do not introduce mandatory:
+
+- Test registries.
+- Fixture loaders.
+- Verification databases.
+- Assertion frameworks.
+- Evidence collectors.
+- Runtime conformance checks.
+
+Distinguish development-time verification from operational validation required by financial contracts.
+
+## 15. Implementation Strategy
+
+1. Establish stable contract requirement identities.
+2. Define reusable conformance interfaces.
+3. Implement shared suites for representative component families.
+4. Integrate authentic, synthetic and negative fixtures.
+5. Establish differential and property-based verification.
+6. Implement compile-pass and compile-fail verification.
+7. Integrate structured PostgreSQL evidence persistence.
+8. Associate evidence with Registry revisions.
+9. Expose verified guarantees and applicability conditions to Builder.
+
+Develop verification mechanisms alongside concrete components.
+
+Do not attempt to define an exhaustive universal conformance framework before representative implementations exist.

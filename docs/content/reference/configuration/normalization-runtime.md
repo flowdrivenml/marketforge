@@ -416,7 +416,7 @@ The linked tables are the authoritative field entries. Shared leaves are defined
 
 Compatibility for retained `general.toml` is separate. The Rust loader accepts legacy `merge.partitions_per_worker` (`usize`, default 4) and `merge.compression_level` (`i32`, default 3) only under that filename. Normalization discards these values. See [merge runtime](../runtime.md#merge-and-conversion-runtime) for the operation that uses them.
 
-Rust remains the configuration authority. See the [runtime loader and schema](https://github.com/flowdrivenml/marketforge/tree/main/engine/src/shared/historical), [normalization execution](https://github.com/flowdrivenml/marketforge/tree/main/engine/src/historical/normalize), and [Forge runtime resolution](https://github.com/flowdrivenml/marketforge/blob/main/forge/historical/engine/runtime.py).
+Rust remains the configuration authority. See the [runtime loader and schema](https://github.com/flowdrivenml/marketforge/tree/main/engine/src/shared/historical), [normalization execution](https://github.com/flowdrivenml/marketforge/tree/main/engine/src/lab/normalize), and [Forge runtime resolution](https://github.com/flowdrivenml/marketforge/blob/main/forge/historical/engine/runtime.py).
 
 ## Settings Explorer field targets
 

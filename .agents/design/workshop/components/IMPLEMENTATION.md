@@ -8,11 +8,11 @@ Components constitute the reusable computational and operational library consume
 
 | Domain | Responsibility |
 |---|---|
-| `engine/shared/` | Canonical financial definitions, foundational algorithms and reusable domain infrastructure. |
+| `engine/src/shared/` | Canonical financial definitions, foundational algorithms and reusable domain infrastructure. |
 | `workshop/sdk/` | Component contracts, typed interfaces and development abstractions. |
 | `workshop/components/` | Independently selectable implementations satisfying component contracts. |
-| `engine/lab/` | Historical execution, research, simulation and backtesting. |
-| `engine/live/` | Production execution of statically composed pipelines. |
+| `engine/src/lab/` | Historical execution, research, simulation and backtesting. |
+| `engine/src/live/` | Production execution of statically composed pipelines. |
 
 Implementation placement is determined by architectural responsibility rather than abstraction level.
 

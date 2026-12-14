@@ -8,7 +8,7 @@ Live acts as the first practical consumer and validation environment for Worksho
 
 Do not complete Workshop as an isolated framework before developing Live.
 
-Preserve existing historical functionality and legacy Live. Avoid inheriting legacy orchestration mechanisms in new implementations.
+Preserve historical functionality and Shared infrastructure. Archive the Live prototype as reference material outside active builds. Consult its algorithms and tests only where the relevant component specification permits. Develop new Live independently as a consumer of reusable implementations in `workshop/components/`.
 
 ## 2. Architectural References
 
@@ -53,7 +53,7 @@ Stages represent integration milestones rather than sequential execution barrier
 
 Establish only the infrastructure required for subsequent concrete implementations.
 
-Preserve canonical financial definitions and foundational infrastructure in `engine/shared/`.
+Preserve canonical financial definitions and foundational infrastructure in `engine/src/shared/`.
 
 ### Stage B — Connectivity and Development Infrastructure
 

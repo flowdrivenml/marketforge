@@ -10,7 +10,7 @@ Components consume only the capabilities required by their contracts. SDK abstra
 
 | Domain | Responsibility |
 |---|---|
-| `engine/shared/` | Canonical financial definitions and foundational domain infrastructure. |
+| `engine/src/shared/` | Canonical financial definitions and foundational domain infrastructure. |
 | SDK Core | Capability interfaces, contractual constraints and typed interaction semantics. |
 | SDK Development | Configuration conventions, metadata declarations and development utilities. |
 | SDK Verification | Reusable verification interfaces and helpers where justified. |
