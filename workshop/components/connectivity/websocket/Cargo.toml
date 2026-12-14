@@ -15,6 +15,7 @@ futures-util = { workspace = true, features = ["sink"] }
 thiserror.workspace = true
 
 [dev-dependencies]
+marketforge-measurement.workspace = true
 rcgen.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "io-util", "sync", "test-util"] }
 

@@ -1,5 +1,7 @@
 [workspace]
 members = [
+    "workshop/benchmarking",
+    "engine/src/shared/measurement",
     "workshop/sdk/development",
     "workshop/components/declarations",
     "workshop/components/connectivity/heartbeat",
@@ -15,6 +17,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+marketforge-measurement = { path = "engine/src/shared/measurement" }
 marketforge-sdk-development = { path = "workshop/sdk/development" }
 marketforge-declarations = { path = "workshop/components/declarations" }
 marketforge-heartbeat = { path = "workshop/components/connectivity/heartbeat" }

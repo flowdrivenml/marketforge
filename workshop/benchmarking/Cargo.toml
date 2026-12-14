@@ -1,0 +1,16 @@
+[package]
+name = "marketforge-benchmarking"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-sdk.workspace = true
+
+[dev-dependencies]
+marketforge-numerical.workspace = true
+criterion = { version = "=0.8.2", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "fields"
+harness = false

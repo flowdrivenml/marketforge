@@ -1,0 +1,74 @@
+# Workshop measurements
+
+## Reuse and backend selection
+
+Inspected on 2026-12-14 with Rust 1.94.1 on x86_64 Linux. The existing
+[Lab normalization tools](../../engine/src/lab/normalize/benchmark/)
+measure child processes, check resource availability and retain job,
+trial and comparison provenance. The merge CLI measures a merge job and
+the convert CLI times materialization and publication subprocesses.
+Keep those boundaries and their reports intact. Their process metrics,
+dataset identity rules and per-trial statistics are specific to historical
+jobs. Linking the Engine to time a field or socket would bring in unrelated
+dependencies. Keep its benchmark commands and consumers independent.
+
+Batch 02 already supplies generic WebSocket burst and HTTP fresh/reused
+workloads, full catalog initialization, and decoder initialization, text,
+scaled and failure strata. Reuse those peers and independent cents fixtures.
+Use statistical timing for a shared valid text batch and a bounded histogram
+for individual burst latencies. Keep these questions separate.
+
+| Candidate and primary source | Compatibility and decision |
+|---|---|
+| [Metabench](https://docs.rs/metabench/) | Investigated first for combined reports. Version 0.3.2 requires Rust 1.95 and there is no need to run multiple profilers for this workload. |
+| [Criterion](https://docs.rs/criterion/0.8.2/criterion/struct.Criterion.html) | Selected 0.8.2, Rust 1.86 minimum. Repeated wall-clock samples with bootstrap intervals and external JSON. Disable parallel analysis and plotting. |
+| [Divan](https://docs.rs/divan/) | 0.1.21 supports this toolchain. Timing overlaps Criterion. Its allocator wrapper would add instrumentation to a workload without an allocation question. |
+| [Gungraun](https://docs.rs/gungraun/) | 0.20.1 supports this compiler. Valgrind and the runner are absent. Simulated cache and instruction profiles would require separate runs and cannot substitute for wall-clock timing. |
+| [HdrHistogram](https://docs.rs/hdrhistogram/7.6.0/hdrhistogram/struct.Histogram.html) | Selected 7.6.0, Rust 1.88 minimum. Fixed storage and precision for event latencies. Disable synchronization and serialization. |
+| [Linux perf](https://www.kernel.org/doc/html/latest/admin-guide/perf-security.html) | A bounded cycles check was denied with perf_event_paranoid set to 4. No permission changes. Hardware count and profiling evidence is unavailable. |
+
+Version checks used Cargo package metadata. Only the selected libraries
+are build dependencies. Reassess compatibility on a different toolchain.
+
+## Reproduction
+
+Run from the repository root with locked dependencies. Use a fresh results
+directory for each fields run. A pre-existing cents group fails closed to
+avoid automatic comparisons to an unverified baseline.
+
+```sh
+cargo test --locked -p marketforge-measurement -p marketforge-benchmarking -p marketforge-numerical -p marketforge-websocket
+results=$(mktemp -d)
+CRITERION_HOME="$results" cargo bench --locked -p marketforge-benchmarking --bench fields
+cargo bench --locked -p marketforge-websocket --bench loopback
+cargo test --locked -p marketforge-engine --features historical --test historical_normalize_benchmark
+```
+
+[Fields](benches/fields.rs) preflights every representation against the
+[common exact fixture](../components/numerical/fixtures/common.rs).
+The signed Decimal, scale-two fixed and 0.05 tick decoders each process
+the same ten ASCII tokens per iteration in fixture order. The timed loop
+includes iteration, input and output optimization barriers, decoding and
+error handling. An error aborts the run. Construction, preflight, warm-up
+(100 ms), analysis and reporting are separate. The 250 ms measurement
+target collects 20 samples per representation. Backend controls apply to
+the unmodified command above.
+
+Read `cents/fixed/new/` under the results directory for the fixed case.
+Check `benchmark.json` for identity and element count, `sample.json` for
+iteration counts and durations, and `estimates.json` for the mean and
+its 95% confidence interval in nanoseconds **per batch**. Derive fields
+per second using the element count. A fit reported by the CLI can differ
+from the mean. Retain raw files externally with reproducible references.
+Record build, host, workload, fixture and correctness provenance before
+comparing runs. No ranking follows from these smoke workloads.
+
+The [WebSocket workload](../components/connectivity/websocket/README.md)
+uses a development-only dependency on [Shared measurement](../../engine/src/shared/measurement/).
+A separate Rust crate can consume this package by path without the Engine
+or any Workshop dependencies. The histogram rejects durations above the
+selected limit, including values within the same HDR bucket. An empty
+histogram has no summary. Recording, synchronization and reporting are
+absent from ordinary transport builds. Percentiles summarize each of three
+closed-loop repetitions. Use their spread to assess variation. No
+open-loop queueing or exchange latency is measured.
