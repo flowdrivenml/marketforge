@@ -233,11 +233,25 @@ impl Client {
         ready: impl FnOnce(),
         first_data: impl FnOnce(),
     ) -> Result<Response<Vec<u8>>, Failure> {
+        self.execute_observed_status(request, ready, |_| {}, first_data)
+            .await
+    }
+
+    /// Report status as soon as the response head arrives, including when
+    /// the body later exceeds capacity, is interrupted or cannot be read.
+    /// No observer may block or take ownership of the response.
+    pub async fn execute_observed_status(
+        &mut self,
+        request: Request<Vec<u8>>,
+        ready: impl FnOnce(),
+        status: impl FnOnce(u16),
+        first_data: impl FnOnce(),
+    ) -> Result<Response<Vec<u8>>, Failure> {
         // The state must survive cancellation even when the future itself is dropped.
         self.failed = Some(Transmission::NotSent);
         let result = timeout(
             self.config.request_timeout,
-            self.exchange(request, ready, first_data),
+            self.exchange(request, ready, status, first_data),
         )
         .await
         .unwrap_or(Err(Cause::Timeout));
@@ -257,6 +271,7 @@ impl Client {
         &mut self,
         mut request: Request<Vec<u8>>,
         ready: impl FnOnce(),
+        status: impl FnOnce(u16),
         first_data: impl FnOnce(),
     ) -> Result<Response<Vec<u8>>, Cause> {
         let origin = Origin::prepare(&mut request, self.config.max_request_bytes)?;
@@ -282,8 +297,8 @@ impl Client {
             self.failed = Some(Transmission::Uncertain);
         };
         let (response, reusable) = match &mut socket {
-            Socket::Plain(s) => s.send(request, limit, on_ready, first_data).await?,
-            Socket::Secure(s) => s.send(request, limit, on_ready, first_data).await?,
+            Socket::Plain(s) => s.send(request, limit, on_ready, status, first_data).await?,
+            Socket::Secure(s) => s.send(request, limit, on_ready, status, first_data).await?,
         };
         if reusable && self.config.reuse_for.is_some() {
             self.idle = Some(Idle {
@@ -325,6 +340,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         request: Request<Outgoing>,
         limit: usize,
         ready: impl FnOnce(),
+        status: impl FnOnce(u16),
         first_data: impl FnOnce(),
     ) -> Result<(Response<Vec<u8>>, bool), Cause> {
         let response = {
@@ -332,6 +348,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                 self.sender.ready().await?;
                 ready();
                 let response = self.sender.send_request(request).await?;
+                status(response.status().as_u16());
                 bounded(response, limit, first_data).await
             };
             tokio::pin!(exchange);
