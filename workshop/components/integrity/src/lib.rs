@@ -1,0 +1,312 @@
+//! D08 stream-local integrity for catalog-bound D02 messages. No recovery I/O.
+//! An invalidation is a request for the owner to start a fresh generation.
+mod bridge;
+mod checksum;
+mod policy;
+pub use bridge::{Bridge, Limits, RestImage};
+pub use checksum::{Checksum, Current, HistoricalCrc};
+use marketforge_books::Error as BookError;
+use marketforge_depth::{Batch, Context, Coverage, Flat, Header, Level, Sequence};
+use marketforge_depth_decoding::{
+    Depth, Exchange, Field, Instrument, Kind, Native, Route, Settings,
+};
+use marketforge_sdk::depth::{Absolute, Apply, Side, Snapshot};
+pub use policy::{Baseline, Policy, adjacency};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    Binding,
+    Generation,
+    Invalid,
+    MissingImage,
+    Sequence,
+    Reset,
+    Conflict,
+    Gap,
+    Checksum,
+    Decode,
+    Mutation(BookError),
+    Expired,
+    Overflow,
+    Interrupted,
+    Unmatched,
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Empty,
+    Pending,
+    Valid,
+    Unverified,
+    Invalid(Error),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    Image,
+    Update,
+    LinkedReset,
+    Keepalive,
+    Duplicate,
+    Stale,
+}
+
+pub type Binding<'a, P, Q> = Context<Instrument<'a>, P, Q>;
+type Entry = (Side, Level<i64, i64>);
+type Rows = Flat<Vec<Entry>>;
+type Message<'a, O, P, Q> = Batch<O, Header<Binding<'a, P, Q>, i64>, Rows>;
+
+/// One connection/subscription generation and one immutable financial binding.
+/// P and Q independently select exact fixed units or tick grids.
+pub struct Stream<'a, B, P, Q, K = Current> {
+    book: B,
+    context: Binding<'a, P, Q>,
+    settings: Settings<P, Q>,
+    policy: Policy,
+    generation: u64,
+    checksum: K,
+    status: Status,
+    baseline: Option<Baseline>,
+    coverage: Option<Coverage<i64>>,
+    previous: Vec<u8>,
+}
+impl<'a, B, P, Q, K> Stream<'a, B, P, Q, K>
+where
+    P: Field<Value = i64>,
+    Q: Field<Value = i64>,
+    K: Checksum,
+    B: Apply<Message<'a, Snapshot, P, Q>, Error = BookError>
+        + Apply<Message<'a, Absolute, P, Q>, Error = BookError>,
+{
+    pub fn new(book: B, context: Binding<'a, P, Q>, generation: u64) -> Result<Self> {
+        let i = context.instrument;
+        let policy = Policy::select(i.route)?;
+        if policy == Policy::Observation
+            || K::HISTORICAL && !(policy == Policy::OkxChain && i.route.name == "books")
+        {
+            return Err(Error::Binding);
+        }
+        let settings = Settings::new(i.revision, i.native, context.price, context.quantity)
+            .convert(context.denomination, i.contract)
+            .map_err(|_| Error::Binding)?;
+        Ok(Self {
+            book,
+            context,
+            settings,
+            policy,
+            generation,
+            checksum: K::default(),
+            status: Status::Empty,
+            baseline: None,
+            coverage: None,
+            previous: Vec::new(),
+        })
+    }
+    pub fn status(&self) -> Status {
+        self.status
+    }
+    pub fn authoritative(&self) -> Option<&B> {
+        (self.status == Status::Valid).then_some(&self.book)
+    }
+    /// A separately requested less restrictive read, never available on failure.
+    pub fn unverified(&self) -> Option<&B> {
+        (self.status == Status::Unverified).then_some(&self.book)
+    }
+    /// Last successful commit for diagnostics, even after invalidation.
+    pub fn baseline(&self) -> Option<Baseline> {
+        self.baseline
+    }
+    pub fn restart(&mut self, generation: u64) -> Result<()> {
+        if generation <= self.generation {
+            return Err(Error::Generation);
+        }
+        self.generation = generation;
+        self.baseline = None;
+        self.coverage = None;
+        self.previous.clear();
+        self.checksum = K::default();
+        self.status = Status::Empty;
+        Ok(())
+    }
+    pub fn interrupt(&mut self, generation: u64) -> Result<()> {
+        self.check(generation)?;
+        self.status = Status::Invalid(Error::Interrupted);
+        Ok(())
+    }
+    fn check(&self, generation: u64) -> Result<()> {
+        if generation != self.generation {
+            return Err(Error::Generation);
+        }
+        if matches!(self.status, Status::Invalid(_)) {
+            return Err(Error::Invalid);
+        }
+        Ok(())
+    }
+    /// Pass complete unmodified D02 results, including decode failures.
+    /// The caller fences messages from other subscriptions before decoding.
+    pub fn receive(
+        &mut self,
+        generation: u64,
+        frame: std::result::Result<Native<'_>, marketforge_depth_decoding::Error>,
+        received_ns: i128,
+    ) -> Result<Decision> {
+        self.check(generation)?;
+        let frame = frame.map_err(|_| Error::Decode);
+        if frame
+            .as_ref()
+            .is_ok_and(|f| f.metadata.route != self.context.instrument.route)
+        {
+            return Err(Error::Binding);
+        }
+        let result = frame.and_then(|f| self.process(&f, received_ns));
+        if let Err(e) = result {
+            self.status = Status::Invalid(e)
+        }
+        result
+    }
+    fn process(&mut self, f: &Native<'_>, received: i128) -> Result<Decision> {
+        let m = f.metadata;
+        let next = Baseline::from_meta(m)?;
+        if self.baseline == Some(next) && self.previous == m.bytes {
+            return Ok(Decision::Duplicate);
+        }
+        let decision = match m.kind {
+            Kind::Observation => return Err(Error::Binding),
+            Kind::Snapshot => {
+                self.policy.snapshot(m)?;
+                if matches!(self.policy, Policy::GateImage | Policy::GateRange)
+                    && self.baseline.is_some_and(|old| next.last < old.last)
+                {
+                    return Ok(Decision::Stale);
+                }
+                Decision::Image
+            }
+            Kind::Absolute => {
+                let old = self.baseline.ok_or(Error::MissingImage)?;
+                self.policy.delta(old, next, f.rows.is_empty())?
+            }
+        };
+        if decision == Decision::Stale {
+            return Ok(decision);
+        }
+        if decision == Decision::Keepalive {
+            self.checksum.transaction(f, &[], || Ok(()))?;
+            return Ok(decision);
+        }
+        self.commit(f, received, next, decision)?;
+        Ok(decision)
+    }
+    fn commit(
+        &mut self,
+        f: &Native<'_>,
+        received: i128,
+        next: Baseline,
+        d: Decision,
+    ) -> Result<()> {
+        let normalized = f
+            .normalize(&self.settings.received(received))
+            .map_err(|_| Error::Decode)?;
+        let (source_ns, coverage, rows) = match normalized {
+            Depth::Snapshot(b) => (b.header.source_ns, b.header.coverage, b.rows),
+            Depth::Absolute(b) => (
+                b.header.source_ns,
+                self.coverage.ok_or(Error::MissingImage)?,
+                b.rows,
+            ),
+            Depth::Observation(_) => return Err(Error::Binding),
+        };
+        // REST headers are rebound only by the explicit compatibility gate.
+        let header = Header {
+            context: self.context,
+            coverage,
+            sequence: next.sequence,
+            source_ns,
+            received_ns: Some(received),
+            extra: (),
+        };
+        if d == Decision::Image {
+            let b = Batch::new(Snapshot, header, rows);
+            self.checksum.transaction(f, &b.rows.0, || {
+                self.book.apply(&b).map(|_| ()).map_err(Error::Mutation)
+            })?;
+        } else {
+            let b = Batch::new(Absolute, header, rows);
+            self.checksum.transaction(f, &b.rows.0, || {
+                self.book.apply(&b).map(|_| ()).map_err(Error::Mutation)
+            })?;
+        }
+        self.baseline = Some(next);
+        self.coverage = Some(coverage);
+        self.previous.clear();
+        self.previous.extend_from_slice(f.metadata.bytes);
+        self.status = self.policy.status(d);
+        Ok(())
+    }
+}
+
+/// Snapshot-only channels have no incremental authority and need no store.
+/// Read the most recent accepted row set from latest().
+pub struct Observer<'a, P, Q> {
+    route: Route<'a>,
+    generation: u64,
+    settings: Settings<P, Q>,
+    last: Option<(Baseline, Rows)>,
+}
+
+impl<'a, P: Field<Value = i64>, Q: Field<Value = i64>> Observer<'a, P, Q> {
+    pub fn new(route: Route<'a>, generation: u64, settings: Settings<P, Q>) -> Result<Self> {
+        if Policy::select(route)? != Policy::Observation {
+            return Err(Error::Binding);
+        }
+        Ok(Self {
+            route,
+            generation,
+            settings,
+            last: None,
+        })
+    }
+    pub fn observe(&mut self, generation: u64, frame: &Native<'_>) -> Result<Decision> {
+        if generation != self.generation {
+            return Err(Error::Generation);
+        }
+        let m = frame.metadata;
+        if m.route != self.route || m.kind != Kind::Observation {
+            return Err(Error::Binding);
+        }
+        let n = Baseline::from_meta(m)?;
+        let Depth::Observation(b) = frame.normalize(&self.settings).map_err(|_| Error::Decode)?
+        else {
+            return Err(Error::Binding);
+        };
+        let mut keys = std::collections::BTreeSet::new();
+        if b.rows
+            .0
+            .iter()
+            .any(|(s, l)| !keys.insert((*s == Side::Bid, l.price)))
+        {
+            return Err(Error::Conflict);
+        }
+        if self.route.exchange == Exchange::Bybit && n.cross.is_none() {
+            return Err(Error::Sequence);
+        }
+        if let Some((old, rows)) = &self.last {
+            let reset = m.route.exchange == Exchange::Bybit && n.last == 1 && old.last != 1;
+            if !reset {
+                if n.last < old.last || n.cross < old.cross {
+                    return Ok(Decision::Stale);
+                }
+                if n.last == old.last {
+                    if b.rows != *rows {
+                        return Err(Error::Conflict);
+                    }
+                    return Ok(Decision::Duplicate);
+                }
+            }
+        }
+        self.last = Some((n, b.rows));
+        Ok(Decision::Image)
+    }
+    pub fn latest(&self) -> Option<(Baseline, &[Entry])> {
+        self.last.as_ref().map(|(n, rows)| (*n, rows.0.as_slice()))
+    }
+}
