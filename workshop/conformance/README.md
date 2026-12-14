@@ -28,7 +28,7 @@ for one row establishes no result for another.
 | B05.1 | heartbeat | periodic_public_probes_match_exact_controls | Specification-derived requests and matched responses |
 | B05.2 | heartbeat | expiry_has_priority_and_is_terminal | Deterministic absolute clock and timeout priority |
 | B04.2, B04.3, B05.2 | Live composition | protocols / independent_deadlines_and_shared_frames | Bitget text controls, JSON and SBE observations, partial acceptance and independent expiry |
-| B04.2, B05.2 | Live composition | protocols / acknowledgment_expiry_during_heartbeat_backpressure | Separate absolute deadlines with an unresolved write |
+| B04.2, B05.2 | WebSocket | marketforge-websocket / tests::acknowledgment_expiry_during_heartbeat_backpressure | Acknowledgment expires during a partial write on a bounded duplex stream |
 | C01.1 | numerical.decode | conformance package cents / signed_fixed_cents | Synthetic hand-calculated cents for signed scale two. See [other numerical guarantees](../components/numerical/README.md). |
 
 Run from the root after installing locked dependencies.

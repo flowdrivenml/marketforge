@@ -2047,8 +2047,11 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "marketforge-conformance",
+ "marketforge-exchanges",
+ "marketforge-heartbeat",
  "marketforge-measurement",
  "marketforge-sdk",
+ "marketforge-subscription",
  "rcgen",
  "rustls",
  "thiserror 2.0.21",
