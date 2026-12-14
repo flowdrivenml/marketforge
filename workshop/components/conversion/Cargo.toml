@@ -7,3 +7,15 @@ publish = false
 [dependencies]
 marketforge-sdk.workspace = true
 marketforge-numerical.workspace = true
+marketforge-exchanges = { workspace = true, optional = true }
+
+[features]
+causal = ["dep:marketforge-exchanges"]
+
+[[test]]
+name = "causal"
+required-features = ["causal"]
+
+[[example]]
+name = "evaluate"
+required-features = ["causal"]

@@ -1,4 +1,7 @@
 //! Exact quantity conversion. Callers bind the instrument, revision and price source.
+#[cfg(feature = "causal")]
+pub mod causal;
+
 use marketforge_numerical::Decimal;
 pub use marketforge_sdk::numerical::Denomination;
 
@@ -61,6 +64,10 @@ pub fn convert(
 // No rounded Decimal arithmetic. Cancel common factors before multiplication,
 // then require a finite, exactly representable base-ten result.
 pub struct Ratio(i128, i128);
+enum Reduction {
+    Overflow,
+    Recurring,
+}
 fn gcd(mut a: i128, mut b: i128) -> i128 {
     while b != 0 {
         (a, b) = (b, a % b);
@@ -86,19 +93,23 @@ impl Ratio {
         Ok(Self(mul(self.0 / x, a / y)?, mul(self.1 / y, b / x)?))
     }
     pub fn text(self) -> Result<String> {
+        let (n, scale) = self.parts().map_err(|_| ConversionError)?;
+        Ok(format!("{n}e-{scale}"))
+    }
+    fn parts(self) -> std::result::Result<(i128, u32), Reduction> {
         let d = gcd(self.0, self.1);
         let (mut n, mut m) = (self.0 / d, self.1 / d);
         let mut scale = 0;
         while m > 1 {
             let k = gcd(m, 10);
             if k == 1 {
-                return Err(ConversionError);
+                return Err(Reduction::Recurring);
             }
             m /= k;
-            n = mul(n, 10 / k)?;
+            n = mul(n, 10 / k).map_err(|_| Reduction::Overflow)?;
             scale += 1;
         }
-        Ok(format!("{n}e-{scale}"))
+        Ok((n, scale))
     }
 }
 
