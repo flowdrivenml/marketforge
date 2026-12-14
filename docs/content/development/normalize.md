@@ -27,7 +27,7 @@ flowchart TD
 
 The normalization Engine converts recorded market data into canonical trade or depth publications. It coordinates source interpretation, instrument routing, ordering, reconciliation, resource accounting, output validation, and publication.
 
-The implementation lives in `engine/src/historical/normalize/`, exposed as `crate::historical::normalize`.
+The implementation lives in `engine/src/lab/normalize/`, exposed as `crate::historical::normalize`.
 
 The diagram follows one job through publication. A processing session can schedule work from several jobs through shared resource budgets, then finalize each job separately.
 
@@ -78,7 +78,7 @@ These distinctions affect scheduling, metrics, reconciliation, and publication v
 
 ## Package map
 
-Paths in this table are relative to `engine/src/historical/normalize/`.
+Paths in this table are relative to `engine/src/lab/normalize/`.
 
 | Module | Responsibility |
 |---|---|
@@ -915,45 +915,45 @@ The test-only reference reconciler provides an oracle for relevant comparisons. 
 
 ## Implementation references
 
-[^module-boundary]: [Normalization module exports](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/mod.rs), [runtime configuration facade](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/config.rs), and [Parquet facade](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/parquet/mod.rs).
+[^module-boundary]: [Normalization module exports](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/mod.rs), [runtime configuration facade](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/config.rs), and [Parquet facade](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/parquet/mod.rs).
 
-[^streams]: [Stream planning and dispatch](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/streams.rs) and [direct depth execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/streams_depth.rs).
+[^streams]: [Stream planning and dispatch](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/streams.rs) and [direct depth execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/streams_depth.rs).
 
-[^execution-results]: [Processing results](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/result.rs) and [normalization response](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/response.rs).
+[^execution-results]: [Processing results](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/result.rs) and [normalization response](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/response.rs).
 
-[^executor]: [Job execution and staging](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/executor.rs).
+[^executor]: [Job execution and staging](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/executor.rs).
 
-[^session]: [Session execution and retained result ownership](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/session.rs).
+[^session]: [Session execution and retained result ownership](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/session.rs).
 
-[^scheduler]: [Budgeted parallel scheduling](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/scheduler.rs).
+[^scheduler]: [Budgeted parallel scheduling](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/scheduler.rs).
 
-[^resources]: [Resource estimation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/resources/estimate.rs), [admission inspection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/resources/admission.rs), and [compute permits](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/resources/compute.rs).
+[^resources]: [Resource estimation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/resources/estimate.rs), [admission inspection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/resources/admission.rs), and [compute permits](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/resources/compute.rs).
 
-[^family]: [Family routing](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/family.rs), [one-shot decoded input](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/worker/decoded.rs), and [family tests](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/family_tests.rs).
+[^family]: [Family routing](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/family.rs), [one-shot decoded input](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/worker/decoded.rs), and [family tests](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/family_tests.rs).
 
-[^workers]: [Trade worker](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/worker/trades.rs), [depth worker](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/worker/depth.rs), [sink interfaces](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/worker/sink.rs), and [worker accounting](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/worker/mod.rs).
+[^workers]: [Trade worker](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/worker/trades.rs), [depth worker](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/worker/depth.rs), [sink interfaces](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/worker/sink.rs), and [worker accounting](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/worker/mod.rs).
 
-[^preparation]: [Bounded source preparation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/preparation.rs) and [preparation admission](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/streams.rs).
+[^preparation]: [Bounded source preparation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/preparation.rs) and [preparation admission](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/streams.rs).
 
-[^ordering]: [Timestamp-order checks](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/worker/ordering.rs), [sequence-policy resolution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/sequence_policy.rs), and [worker integrity attribution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/worker/integrity.rs).
+[^ordering]: [Timestamp-order checks](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/worker/ordering.rs), [sequence-policy resolution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/sequence_policy.rs), and [worker integrity attribution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/worker/integrity.rs).
 
-[^trade-reconciliation]: [Reconciled execution and trade path selection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/reconciled.rs), [identity proof helpers](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/reconcile.rs), and [external reconciliation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/reconcile/external.rs).
+[^trade-reconciliation]: [Reconciled execution and trade path selection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/reconciled.rs), [identity proof helpers](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/reconcile.rs), and [external reconciliation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/reconcile/external.rs).
 
-[^depth-reconciliation]: [Depth replay](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/reconciled_depth.rs), [checkpointed source partitions](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/depth_partitions.rs), and [coverage ownership](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/coverage.rs).
+[^depth-reconciliation]: [Depth replay](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/reconciled_depth.rs), [checkpointed source partitions](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/depth_partitions.rs), and [coverage ownership](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/coverage.rs).
 
-[^scratch]: [Scratch workspaces and framed spools](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/reconcile/spool.rs), [external sorting](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/reconcile/external.rs), [typed trade payloads](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/reconcile/typed.rs), and [typed depth payloads](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/reconcile/typed_depth.rs).
+[^scratch]: [Scratch workspaces and framed spools](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/reconcile/spool.rs), [external sorting](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/reconcile/external.rs), [typed trade payloads](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/reconcile/typed.rs), and [typed depth payloads](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/reconcile/typed_depth.rs).
 
-[^metrics]: [Processing counters](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/metrics/counters.rs), [task and job reports](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/metrics/report.rs), [integrity evaluation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/metrics/policy.rs), [retained observations](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/metrics/retained.rs), and [processing-policy evaluation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/policies.rs).
+[^metrics]: [Processing counters](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/metrics/counters.rs), [task and job reports](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/metrics/report.rs), [integrity evaluation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/metrics/policy.rs), [retained observations](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/metrics/retained.rs), and [processing-policy evaluation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/policies.rs).
 
-[^persistence]: [Writer adapters](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/parquet/sinks.rs), [boundary tracking](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/boundary/tracker.rs), [depth-evidence validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/streams_depth.rs), and [artifact discovery](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/manifest/discovery.rs).
+[^persistence]: [Writer adapters](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/parquet/sinks.rs), [boundary tracking](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/boundary/tracker.rs), [depth-evidence validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/streams_depth.rs), and [artifact discovery](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/manifest/discovery.rs).
 
-[^publication]: [Finalization and publication](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/executor.rs), [manifest construction](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/manifest/builder.rs), [manifest validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/manifest/validation.rs), and [publication checksums](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/manifest/checksums.rs).
+[^publication]: [Finalization and publication](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/executor.rs), [manifest construction](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/manifest/builder.rs), [manifest validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/manifest/validation.rs), and [publication checksums](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/manifest/checksums.rs).
 
-[^failures]: [Failure persistence](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/executor.rs), [failure reports](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/failure.rs), and [structured responses](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/response.rs).
+[^failures]: [Failure persistence](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/executor.rs), [failure reports](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/failure.rs), and [structured responses](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/response.rs).
 
-[^progress]: [Progress reporting](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/progress/reporter.rs), [preparation progress](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/progress/preparation.rs), and [diagnostic collection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/progress/diagnostics.rs).
+[^progress]: [Progress reporting](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/progress/reporter.rs), [preparation progress](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/progress/preparation.rs), and [diagnostic collection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/progress/diagnostics.rs).
 
-[^benchmark]: [Benchmark execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/benchmark/runner.rs), [provenance](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/benchmark/provenance.rs), [output verification](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/benchmark/verification.rs), and [comparison](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/benchmark/comparison.rs).
+[^benchmark]: [Benchmark execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/benchmark/runner.rs), [provenance](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/benchmark/provenance.rs), [output verification](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/benchmark/verification.rs), and [comparison](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/benchmark/comparison.rs).
 
 ## Related development paths
 

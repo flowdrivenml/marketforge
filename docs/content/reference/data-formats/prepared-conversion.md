@@ -61,7 +61,7 @@ All listed job-level fields are required except that `external_reference` is nul
 | `parquet` | Positive `row_group_target_mb` and `file_target_mb` in MiB, with row group target no larger than file target. `compression_level` is 1–22 |
 | `output` | Absolute `dataset_path` |
 
-Bindings reconcile the source manifest's dataset, stream identity, rank and kind with each entry. Inspect `--validate` diagnostics for inconsistent, duplicate, missing or unsupported evidence. Currency codes use uppercase ASCII letters or digits. Unknown wire fields are rejected. [Engine model](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/job/convert.rs)
+Bindings reconcile the source manifest's dataset, stream identity, rank and kind with each entry. Inspect `--validate` diagnostics for inconsistent, duplicate, missing or unsupported evidence. Currency codes use uppercase ASCII letters or digits. Unknown wire fields are rejected. [Engine model](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/job/convert.rs)
 
 ## Forge preparation and retained evidence
 

@@ -33,18 +33,13 @@ data/.config/
 │   ├── conversion/
 │   └── import/
 │       └── registration/
-├── markets/rankings/
-└── live/
-    ├── general.toml
-    ├── exchanges/
-    └── formats/
+└── markets/rankings/
 ```
 
 Forge settings select the workspace storage, HTTP and presentation behavior.
 Engine TOMLs control runtime resources and processing policies. Workflow
 recipes select the operation inputs and outputs. Profiles define how source
 records are interpreted. Ranking policies define eligibility and comparison.
-Live has a separate configuration root and loader.
 
 | Configuration | Discovery and loader | Validator and consumer |
 | --- | --- | --- |
@@ -56,7 +51,6 @@ Live has a separate configuration root and loader.
 | Profiles | Forge `discover` and Rust `FormatCatalog::load` | Forge checks names and namespaces. Rust compiles schema 2 and fingerprints the interpretation. |
 | Workflow recipes | Managed libraries and explicit paths where accepted | Forge recipe models and reference resolvers. Preparation checks registry, input and Engine prerequisites. |
 | Rankings | `resolve_config_file`, `load_policy` | `RankingPolicy` and ranking eligibility checks for published snapshots |
-| Live | `GeneralConfig::load`, `ExchangeConfigStore::load_dir`, `FormatConfigStore::load_dir` | Live general, exchange and format validators |
 
 The workspace root anchors all managed configuration paths, even when
 `storage.data_root` points elsewhere. Named lookups use the relevant library. Acquisition map, plan, and download use a saved name, with an optional `.toml` suffix. Normalize, merge, and convert accept explicit recipe paths where the operation synopsis indicates; pipeline recipe commands use a saved name. Global `--config` selects Forge settings and follows the caller’s working directory for a relative path.

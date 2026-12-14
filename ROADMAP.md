@@ -18,7 +18,7 @@ The [historical pipeline guide](https://flowdrivenml.github.io/marketforge/workf
 
 ## Current development priorities
 
-1. **Live stream integration and reliability.** Integrate the Engine's ingestion, routing, streaming normalization, order-book integrity, and recovery components across supported providers. Verify lifecycle controls, monitoring, reconnects, and failure recovery.
+1. **Live stream integration and reliability.** Develop reusable Workshop components for ingestion, streaming normalization, order-book integrity and recovery. Compose them in the new Live executable independently of the archived prototype. Verify lifecycle controls, monitoring, reconnects, and failure recovery.
 2. **Historical-to-live bootstrap.** Complete the handoff from historical initialization to live observations. Verify compatible state, event ordering, gap handling, and recovery at that boundary.
 3. **Historical coverage and usability.** Expand source and profile coverage, improve external data registration, and refine workflow diagnostics and run recovery.
 

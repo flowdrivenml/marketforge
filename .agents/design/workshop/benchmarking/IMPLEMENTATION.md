@@ -27,7 +27,7 @@ These are logical module boundaries, not mandatory independent Cargo crates.
 
 ## 2. Shared Measurement Infrastructure
 
-Implement reusable measurement primitives within `engine/shared/measurement/`.
+Implement reusable measurement primitives within `engine/src/shared/measurement/`.
 
 | Capability | Responsibility |
 |---|---|

@@ -8,17 +8,17 @@
 |---|---|
 | Engine | Rust computation, financial processing, execution |
 | Forge | Python application, orchestration, CLI/TUI |
-| Workshop | Component development, validation, registration, compilation |
+| Workshop | Reusable component implementations, contracts, validation, registration, compilation |
 | Workspace | Mutable component development, research, experiments, configurations |
 
 Preserve the established Engine/Forge separation.
 
-Workshop provides development and build-time infrastructure.
+Workshop provides reusable implementations and development tooling.
 Workspace contains user development artifacts.
 Engine executes computational workloads.
 Forge provides the unified application interface.
 
-Compiled Live executables must operate independently of Workshop,
+Compiled Live executables must operate independently of Workshop tooling,
 Workspace, and Forge during continuous execution.
 
 ## 2. Target Repository Structure
@@ -35,20 +35,19 @@ marketforge/
 │   │   ├── bin/
 │   │   ├── shared/
 │   │   ├── lab/
-│   │   │   └── components/
 │   │   ├── live_legacy/
 │   │   └── live/
 │   │       ├── runtime/
-│   │       ├── infrastructure/
-│   │       └── components/
+│   │       └── infrastructure/
 │   └── tests/
 │
 ├── workshop/
 │   ├── sdk/
+│   ├── components/
 │   ├── development/
 │   ├── registry/
 │   ├── validation/
-│   ├── testing/
+│   ├── conformance/
 │   ├── benchmarking/
 │   ├── templates/
 │   └── builder/
@@ -98,9 +97,9 @@ Distinguish the Cargo workspace from the user-facing `workspace/`.
 Cargo features control conditional compilation and dependency
 activation; they do not establish independent package boundaries.
 
-The intended Engine feature organization distinguishes `lab`,
-`live-legacy`, and `live`. Preserve existing build compatibility
-during migration.
+Keep historical feature and import paths available to Lab consumers.
+Exclude archived Live code, tests and examples from active Cargo builds.
+Use separate packages where needed to isolate dependencies.
 
 ## 4. Engine
 
@@ -137,29 +136,18 @@ the complete Live SDK, lifecycle, or static compilation architecture.
 
 Location: `engine/src/live_legacy/`
 
-Preserve the existing dynamic Live implementation during migration.
-
-Its primary purposes are:
-
-- Exchange-protocol reference.
-- Financial correctness reference.
-- Algorithm and fixture reuse.
-- Regression and acceptance verification.
-
-Maintain a working legacy build while required.
-
-Do not extend the legacy architecture as the foundation of the
-new Live execution system.
-
-Retirement requires replacement of required functionality,
-verification of applicable contracts, and removal of required
-legacy consumers.
+Retain the prototype source and relevant tests for reference only.
+No executable, feature, import or consumer compatibility is required.
+Consult its algorithms and tests only where the component specification
+permits. Derive exchange protocols independently from official sources.
 
 ### Live
 
 Location: `engine/src/live/`
 
-Develop a new statically compiled component-based execution system.
+Live consumes and statically composes selected Workshop implementations.
+Develop it independently of prototype orchestration, runtime architecture,
+interfaces, dispatch, synchronization and communication mechanisms.
 
 - Resolve concrete implementations before compilation.
 - Preserve explicit ownership and execution semantics.
@@ -170,25 +158,22 @@ Develop a new statically compiled component-based execution system.
 - Introduce worker boundaries and runtime infrastructure only
   when required by actual execution contracts.
 
-Potential component categories include acquisition, parsing,
-normalization, integrity, recovery, order books, features,
-inference, strategies, risk, and execution.
-
-These categories do not prescribe mandatory abstractions.
-
 ## 5. Workshop
 
 Location: `workshop/`
 
-Workshop owns component development infrastructure:
+Workshop owns concrete reusable implementations as well as development
+infrastructure. Follow [component implementation ownership](../workshop/components/IMPLEMENTATION.md)
+§§1–5 for dependency direction and Shared reuse.
 
 | Area | Responsibility |
 |---|---|
 | SDK | Interfaces, contracts, capabilities, metadata |
+| Components | Independently selectable Rust implementations under `workshop/components/` for Lab and Live |
 | Development | Scaffolding and development workflows |
 | Registry | Identity, discovery, versioning, registration, promotion |
 | Validation | Contract compliance and compatibility |
-| Testing | Component conformance and integration |
+| Conformance | Contract verification, integration checks and evidence |
 | Benchmarking | Reproducible performance verification |
 | Templates | Component development foundations |
 | Builder | Graph construction, execution planning, static compilation, artifacts |
@@ -216,7 +201,8 @@ Workspace is the mutable user development environment.
 | `pipelines/` | Pipeline specifications |
 | `models/` | Model development and artifacts |
 
-Develop new components under `workspace/components/` by default.
+Use `workspace/components/` for user experiments. Develop reusable
+repository components under `workshop/components/`.
 
 Workshop provides development, validation, and registration
 functionality; Workspace contains their development inputs and outputs.
@@ -232,9 +218,8 @@ artifacts, datasets, and credentials.
 
 | Implementation | Authoritative Location |
 |---|---|
-| Built-in Live | `engine/src/live/components/` |
-| Built-in Lab | `engine/src/lab/components/` |
-| Shared built-in | Appropriate shared module or reusable package |
+| Reusable component | `workshop/components/` |
+| Canonical definitions and foundational infrastructure | `engine/src/shared/` |
 | External | Versioned component package store |
 | Unregistered | `workspace/components/` |
 
@@ -271,7 +256,9 @@ interfaces rather than creating competing application systems.
 
 ## 9. Research Migration
 
-Move the existing root `research/` directory to `workspace/research/`.
+Move tracked research files from `research/` to `workspace/research/`.
+Leave ignored and untracked data in place during repository migration.
+For separate local migration, follow [the research data procedure](../../../docs/content/development/setup.md#local-research-data).
 
 Preserve the distinction between:
 
@@ -295,9 +282,8 @@ Repository restructuring must preserve:
 
 - Existing historical functionality and public interfaces.
 - Existing financial semantics and canonical representations.
-- Exchange-protocol behavior.
-- Relevant regression and acceptance tests.
-- Working build and verification configurations.
+- Regression and acceptance tests for retained functionality.
+- Working build and verification configurations for supported targets.
 - Existing research content and user data.
 
 Separate organizational migration from behavioral changes.

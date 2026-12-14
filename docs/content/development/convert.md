@@ -29,7 +29,7 @@ The conversion engine expresses selected market-data values in a target quote cu
 
 It reads a physical merge publication, evaluates conversion paths against eligible reference trades, and appends target values together with the evidence used to calculate them. The output retains the original prices, quantities, identities, event order, and depth changes.
 
-The implementation lives in `engine/src/historical/convert/`. Its historical execution code handles publication binding, Parquet input, temporal alignment, partition checkpoints, output construction, validation, and publication. Currency graphs, reference-state evaluation, and monetary arithmetic belong to the shared conversion domain.
+The implementation lives in `engine/src/lab/convert/`. Its historical execution code handles publication binding, Parquet input, temporal alignment, partition checkpoints, output construction, validation, and publication. Currency graphs, reference-state evaluation, and monetary arithmetic belong to the shared conversion domain.
 
 The diagram shows the composed execution lifecycle. The caller coordinates preparation, content verification, materialization, receipt persistence, and publication through separate APIs.[^module][^prepared][^publication]
 
@@ -70,7 +70,7 @@ A successfully published dataset can therefore contain unavailable or skipped co
 
 ## Module boundaries
 
-Paths in this table are relative to `engine/src/historical/convert/`.
+Paths in this table are relative to `engine/src/lab/convert/`.
 
 | Module | Responsibility |
 | --- | --- |
@@ -791,63 +791,63 @@ Use decoded Arrow values and serialized conversion evidence for sequential/paral
 
 For a new feature, follow one event through prepared identity, reference eligibility, kernel evaluation, target payload construction, validation, receipt accounting, and publication. That trace reveals whether the feature is implemented consistently across the complete conversion path.
 
-[^module]: [Conversion module and public exports](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/mod.rs).
+[^module]: [Conversion module and public exports](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/mod.rs).
 
-[^shared]: [Graph adapter](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/planning/graph.rs), [reference-state adapter](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/reference/state.rs), [evaluation adapter](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/reference/evaluation.rs), and [decimal adapter](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/shared/decimal.rs).
+[^shared]: [Graph adapter](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/planning/graph.rs), [reference-state adapter](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/reference/state.rs), [evaluation adapter](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/reference/evaluation.rs), and [decimal adapter](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/shared/decimal.rs).
 
-[^prepared]: [Prepared publication binding and content verification](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/planning/prepared.rs).
+[^prepared]: [Prepared publication binding and content verification](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/planning/prepared.rs).
 
-[^catalogue]: [Catalogue resolution and prepared reference selection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/planning/catalog.rs).
+[^catalogue]: [Catalogue resolution and prepared reference selection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/planning/catalog.rs).
 
-[^planner]: [Historical conversion planner](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/planning/planner.rs).
+[^planner]: [Historical conversion planner](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/planning/planner.rs).
 
-[^entrypoints]: [Execution exports](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/mod.rs) and [statistics-only sequential execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/executor.rs).
+[^entrypoints]: [Execution exports](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/mod.rs) and [statistics-only sequential execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/executor.rs).
 
-[^trade-materialization]: [Sequential trade materialization](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/trades/materialize.rs).
+[^trade-materialization]: [Sequential trade materialization](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/trades/materialize.rs).
 
-[^trade-kernel]: [Trade conversion kernel](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/trades/conversion.rs).
+[^trade-kernel]: [Trade conversion kernel](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/trades/conversion.rs).
 
-[^depth-kernel]: [Depth conversion kernel and buffer rollback](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/depth/conversion.rs).
+[^depth-kernel]: [Depth conversion kernel and buffer rollback](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/depth/conversion.rs).
 
-[^combined-kernel]: [Combined conversion and selection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/combined/conversion.rs).
+[^combined-kernel]: [Combined conversion and selection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/combined/conversion.rs).
 
-[^reference-selection]: [Internal and external combined reference selection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/combined/references.rs).
+[^reference-selection]: [Internal and external combined reference selection](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/combined/references.rs).
 
-[^external-references]: [External reference advancement and restoration](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/reference/external.rs) and [physical reference reading](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/reference/reader.rs).
+[^external-references]: [External reference advancement and restoration](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/reference/external.rs) and [physical reference reading](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/reference/reader.rs).
 
-[^alignment]: [Depth reference alignment](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/depth/alignment.rs) and [combined reference alignment](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/combined/alignment.rs).
+[^alignment]: [Depth reference alignment](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/depth/alignment.rs) and [combined reference alignment](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/combined/alignment.rs).
 
-[^readers]: [Physical input validation, causal reading, and reference-history setup](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/shared/reader.rs).
+[^readers]: [Physical input validation, causal reading, and reference-history setup](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/shared/reader.rs).
 
-[^partitions]: [Physical row-group partition planning](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/shared/partition.rs) and [partition reading](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/shared/partition_reader.rs).
+[^partitions]: [Physical row-group partition planning](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/shared/partition.rs) and [partition reading](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/shared/partition_reader.rs).
 
-[^checkpoints]: [Trade reference prepass](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/shared/prepass.rs), [common reference checkpoints](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/shared/checkpoints.rs), [depth checkpoints](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/depth/checkpoints.rs), and [combined checkpoints](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/combined/checkpoints.rs).
+[^checkpoints]: [Trade reference prepass](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/shared/prepass.rs), [common reference checkpoints](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/shared/checkpoints.rs), [depth checkpoints](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/depth/checkpoints.rs), and [combined checkpoints](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/combined/checkpoints.rs).
 
-[^parallel]: [Parallel trade execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/trades/parallel.rs), [parallel depth execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/depth/parallel.rs), and [parallel combined execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/execution/combined/parallel.rs).
+[^parallel]: [Parallel trade execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/trades/parallel.rs), [parallel depth execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/depth/parallel.rs), and [parallel combined execution](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/execution/combined/parallel.rs).
 
-[^schemas]: [Conversion schemas](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/schema/schema.rs), [trade batch construction](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/schema/trade.rs), [depth batch construction](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/schema/depth.rs), and [combined batch construction](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/writers/combined_writer.rs).
+[^schemas]: [Conversion schemas](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/schema/schema.rs), [trade batch construction](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/schema/trade.rs), [depth batch construction](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/schema/depth.rs), and [combined batch construction](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/writers/combined_writer.rs).
 
-[^statuses]: [Status and failure constants](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/schema/schema.rs).
+[^statuses]: [Status and failure constants](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/schema/schema.rs).
 
-[^provenance]: [Currency-path and reference-observation serialization](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/publication/provenance.rs).
+[^provenance]: [Currency-path and reference-observation serialization](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/publication/provenance.rs).
 
-[^numeric-validation]: [Depth numeric validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/validation/depth_numeric.rs) and [combined numeric validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/validation/combined_numeric.rs).
+[^numeric-validation]: [Depth numeric validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/validation/depth_numeric.rs) and [combined numeric validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/validation/combined_numeric.rs).
 
-[^reference-validation]: [Standalone trade validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/validation/trades.rs), [depth validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/validation/depth.rs), and [combined validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/validation/combined.rs).
+[^reference-validation]: [Standalone trade validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/validation/trades.rs), [depth validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/validation/depth.rs), and [combined validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/validation/combined.rs).
 
-[^validation]: [Causal-position validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/validation/causal.rs), [parallel depth validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/validation/depth_parallel.rs), and [parallel combined validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/validation/combined_parallel.rs).
+[^validation]: [Causal-position validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/validation/causal.rs), [parallel depth validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/validation/depth_parallel.rs), and [parallel combined validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/validation/combined_parallel.rs).
 
-[^source-preservation]: [Original-column preservation validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/validation/source.rs).
+[^source-preservation]: [Original-column preservation validation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/validation/source.rs).
 
-[^receipt]: [Execution receipt and accounting reconciliation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/publication/receipt.rs).
+[^receipt]: [Execution receipt and accounting reconciliation](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/publication/receipt.rs).
 
-[^manifest]: [Conversion manifest](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/publication/manifest.rs).
+[^manifest]: [Conversion manifest](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/publication/manifest.rs).
 
-[^publication]: [Conversion publication workflow](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/publication/publication.rs).
+[^publication]: [Conversion publication workflow](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/publication/publication.rs).
 
-[^atomic]: [Platform-specific no-replace publication](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/publication/atomic.rs).
+[^atomic]: [Platform-specific no-replace publication](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/publication/atomic.rs).
 
-[^progress]: [Conversion progress and cooperative interruption](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/progress/reporter.rs).
+[^progress]: [Conversion progress and cooperative interruption](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/progress/reporter.rs).
 
 ## Related development paths
 

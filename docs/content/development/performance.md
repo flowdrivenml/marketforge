@@ -15,13 +15,13 @@ The repository contains `marketforge-normalize-benchmark`. Its CLI accepts an ex
 ```bash
 cargo build --locked --manifest-path engine/Cargo.toml \
   --release --features historical --bin marketforge-normalize-benchmark
-engine/target/release/marketforge-normalize-benchmark \
+target/release/marketforge-normalize-benchmark \
   --input engine/tests/historical/fixtures/normalize.json --project-root . --dry-run
 ```
 
 A real run requires an explicitly supplied workload and authorization under the repository's benchmark guidance. Use an isolated output under `data/benchmarks/historical/`. Preserve the plan, report and retained diagnostics. The target directory in the command is Cargo's default; use the actual binary location if you override it.
 
-For already collected runs, use the harness's `summarize --run PATH` and `compare --baseline PATH --candidate PATH` subcommands. Review the reported comparability before interpreting ratios. The harness records trial status and available process metrics; inspect missing metrics, failed trials and warmups before aggregating. [Benchmark argument model](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/benchmark/model.rs) · [Benchmark runner](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/normalize/benchmark/runner.rs)
+For already collected runs, use the harness's `summarize --run PATH` and `compare --baseline PATH --candidate PATH` subcommands. Review the reported comparability before interpreting ratios. The harness records trial status and available process metrics; inspect missing metrics, failed trials and warmups before aggregating. [Benchmark argument model](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/benchmark/model.rs) · [Benchmark runner](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/normalize/benchmark/runner.rs)
 
 ## Record enough context to reproduce a comparison
 

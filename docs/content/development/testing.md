@@ -30,7 +30,7 @@ To exercise the real converter with Forge-generated jobs and synthetic merge inp
 
 ```bash
 cargo build --locked --manifest-path engine/Cargo.toml --features historical --bin marketforge-convert
-MARKETFORGE_TEST_CONVERT_BINARY="$PWD/engine/target/debug/marketforge-convert" \
+MARKETFORGE_TEST_CONVERT_BINARY="$PWD/target/debug/marketforge-convert" \
   uv run --project forge --locked --group dev --group lab pytest -c forge/pyproject.toml \
   forge/tests/unit/historical/conversion/test_conversion.py -k forge_prepared_job_runs_in_real_engine
 ```

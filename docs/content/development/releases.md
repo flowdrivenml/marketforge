@@ -12,7 +12,7 @@ These version numbers are examples. Choose the next version after reviewing the 
 ## Prepare the release commit
 
 1. Set the same version in `forge/pyproject.toml` and `engine/Cargo.toml`.
-2. Refresh the project entries in `forge/uv.lock` and `engine/Cargo.lock` with the commands below. Check that the locked versions of `marketforge` and `marketforge-engine` match their manifests. Review any unrelated dependency changes before committing.
+2. Refresh the project entries in `forge/uv.lock` and `Cargo.lock` with the commands below. Check that the locked versions of `marketforge` and `marketforge-engine` match their manifests. Review any unrelated dependency changes before committing.
 3. Add the chosen version and UTC publication date to `CHANGELOG.md` and update `CITATION.cff`. Record changes, compatibility notes, and platform limitations in the changelog. If publication moves to another UTC date, update both files before tagging.
 4. Run the [checks appropriate to the changes](testing.md), including the pinned [documentation build and link checks](setup.md#build-and-preview-the-handbook). Review and commit the release changes, push them to `main`, and verify the remote commit and Pages deployment.
 

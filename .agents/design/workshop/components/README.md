@@ -12,7 +12,7 @@ The component ecosystem is extensible. Its inventory evolves according to concre
 
 | Domain | Responsibility |
 |---|---|
-| `engine/shared/` | Canonical financial definitions and foundational domain infrastructure. |
+| `engine/src/shared/` | Canonical financial definitions and foundational domain infrastructure. |
 | `workshop/sdk/` | Component contracts, interfaces and development abstractions. |
 | `workshop/components/` | Concrete, independently selectable component implementations. |
 | Workshop tooling | Validation, registration, benchmarking and composition. |

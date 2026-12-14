@@ -15,7 +15,7 @@ Conversion writes staging beside the destination, uses `execution.json` for coun
 | `output.files[]` | Relative `path`, uint64 `size_bytes`, `rows`, `row_groups` |
 | `integrity` | `status`, booleans `conversion_validation` and `source_preservation`, uint64 `references_checked` and `source_events_compared` |
 
-The four event status counts sum to `events_written`. The published integrity status is `pass`. Depth statistics count `levels_read`, `levels_converted`, `levels_unavailable`, and optional `levels_skipped` (omitted at zero). The final three counts sum to levels read. Numerical checks and source-preservation checks make different assertions. A successful publication can contain unavailable conversions because reference observations were missing or unsuitable. [Manifest and accounting](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/publication/manifest.rs)
+The four event status counts sum to `events_written`. The published integrity status is `pass`. Depth statistics count `levels_read`, `levels_converted`, `levels_unavailable`, and optional `levels_skipped` (omitted at zero). The final three counts sum to levels read. Numerical checks and source-preservation checks make different assertions. A successful publication can contain unavailable conversions because reference observations were missing or unsuitable. [Manifest and accounting](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/publication/manifest.rs)
 
 ## Appended Arrow fields
 
@@ -35,11 +35,11 @@ The final fields, in order, are required UTF-8 `target_quote`, required uint8 `c
 | Failure | 1 missing, 2 stale, 3 future, 4 identity mismatch, 5 arithmetic, 6 no path |
 | Reference direction | 0 direct, 1 inverse |
 
-Python discovery recognizes converted manifests. Use the registry-backed Python opener to resolve a durable output reference or open the publication directory directly. [Converted schema](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/schema/schema.rs) · [Python dataset API](../../research/python-api.md)
+Python discovery recognizes converted manifests. Use the registry-backed Python opener to resolve a durable output reference or open the publication directory directly. [Converted schema](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/schema/schema.rs) · [Python dataset API](../../research/python-api.md)
 
 ## Execution receipt
 
-`execution.json` records version 1, uint64 `job_id`, and uint64 counters `events_read`, `events_written`, `identity_events`, `converted_events`, `unavailable_events`, `reference_updates`, `files_written`, and `row_groups_written`. `skipped_events` defaults to zero and is omitted at zero. Optional `depth` uses the same level accounting as the manifest. The combined fixture writes primary files under `partition-NNNNNN/part-NNNNNN.parquet`. The manifest inventory determines the complete set. [Receipt definition](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/historical/convert/output/publication/receipt.rs)
+`execution.json` records version 1, uint64 `job_id`, and uint64 counters `events_read`, `events_written`, `identity_events`, `converted_events`, `unavailable_events`, `reference_updates`, `files_written`, and `row_groups_written`. `skipped_events` defaults to zero and is omitted at zero. Optional `depth` uses the same level accounting as the manifest. The combined fixture writes primary files under `partition-NNNNNN/part-NNNNNN.parquet`. The manifest inventory determines the complete set. [Receipt definition](https://github.com/flowdrivenml/marketforge/blob/main/engine/src/lab/convert/output/publication/receipt.rs)
 
 ## Read the counts
 

@@ -12,7 +12,7 @@ Follow [DESIGN.md](DESIGN.md). Organize SDK functionality according to its consu
 
 These units do not require three crates immediately. Introduce separate crates where they provide concrete dependency isolation; avoid empty scaffolding.
 
-SDK Core may depend on foundational infrastructure in `engine/shared/`. Shared infrastructure must remain independent of SDK, concrete components and Workshop tooling.
+SDK Core may depend on foundational infrastructure in `engine/src/shared/`. Shared infrastructure must remain independent of SDK, concrete components and Workshop tooling.
 
 Core must not depend on concrete component implementations, Registry, Builder or evidence persistence.
 
@@ -32,7 +32,7 @@ For each contract:
 4. Associate applicable verification cases with those requirements.
 5. Validate the interfaces against concrete implementations and consumers.
 
-Keep canonical financial definitions in `engine/shared/`. Do not duplicate domain semantics inside SDK declarations or component metadata.
+Keep canonical financial definitions in `engine/src/shared/`. Do not duplicate domain semantics inside SDK declarations or component metadata.
 
 Use associated types, generics and lifetime-dependent interfaces where representation or ownership requirements justify them. Use concrete canonical types where they already satisfy the contract.
 
@@ -115,7 +115,7 @@ Follow the existing [Benchmarking implementation architecture](../benchmarking/I
 | Generic benchmark definitions and workloads | Workshop Benchmarking or the relevant component family |
 | Measurement backend integration and experiment execution | Workshop Benchmarking |
 | Performance evidence and PostgreSQL persistence | Workshop Benchmarking |
-| Reusable optional measurement primitives | `engine/shared/measurement/` |
+| Reusable optional measurement primitives | `engine/src/shared/measurement/` |
 | Operational instrumentation components | `workshop/components/observability/` |
 
 SDK Verification does not own a second benchmark framework, measurement engine or experiment runner.

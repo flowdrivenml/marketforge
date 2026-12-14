@@ -14,7 +14,7 @@ export UV_PROJECT_ENVIRONMENT="$PWD/.install/dev"
 
 The development installer selects testing for provisioning, migrations, and market initialization. It verifies Rustfmt and Clippy and installs pinned Zensical in `.install/docs`. The development and standard installations can coexist. Forge commands still default to production. Pass `--testing` for testing registry commands, including `mf tui --testing`.
 
-For manual setup, use Python 3.12 or newer, uv, Neovim, and Rust/Cargo 1.89 or newer. The repository has no checked-in Rust toolchain pin or declared Cargo minimum Rust version. Cargo.lock pins dependencies. Managed Engine builds target the host and reject a configured foreign target. Conversion's atomic no-replace publication implementation is Linux-only.
+For manual setup, use Python 3.12 or newer, uv, Neovim, and Rust/Cargo 1.89 or newer. The repository has no checked-in Rust toolchain pin or declared Cargo minimum Rust version. The repository root contains the Cargo workspace manifest and shared `Cargo.lock`. Engine remains a package with its own `engine/Cargo.toml`. Managed Engine builds target the host and reject a configured foreign target. Conversion's atomic no-replace publication implementation is Linux-only.
 
 ```bash
 uv sync --project forge --locked --group dev --group lab
@@ -34,7 +34,7 @@ cargo test --locked --manifest-path engine/Cargo.toml \
   --features historical --test historical_normalize depth_boundary::
 ```
 
-The Python selection exercises three saved Bybit listing variants through an HTTP mock. The Rust selection covers depth boundary checks. Each command should report tests passing with a nonzero number selected. Neither requires provider access nor a registry. Cargo typically uses `engine/target` and may download locked dependencies on the first build. See [Testing](testing.md) for wider selections and fixture prerequisites.
+The Python selection exercises three saved Bybit listing variants through an HTTP mock. The Rust selection covers depth boundary checks. Each command should report tests passing with a nonzero number selected. Neither requires provider access nor a registry. Cargo writes to the repository root’s `target/` by default and may download locked dependencies on the first build. See [Testing](testing.md) for wider selections and fixture prerequisites.
 
 ## Build the executable Forge will use
 
@@ -45,6 +45,16 @@ uv run --project forge --locked mf engine status
 ```
 
 Use `merge` or `convert` as the explicit target when that stage changes. The default managed build selects normalization. Forge builds approved release targets with the historical and monitor features and installs independent copies under `.bin/`. Cargo's own build output is separate. A direct Cargo test or build leaves Forge's installed executable as it was. `engine status` reports the installed checksum and recorded revision. Compare that revision to the code you intend to exercise, and rebuild after relevant edits. A verified checksum establishes installation integrity. Recorded revision and dirty state are limited source provenance. [Managed Engine implementation](https://github.com/flowdrivenml/marketforge/blob/main/forge/historical/engine/managed.py) · [Engine CLI](../reference/cli/engine.md)
+
+## Local research data
+
+The repository now stores maintained notebooks and research code in
+`workspace/research/`. Updating the checkout leaves ignored and untracked
+files in the original `research/` directory. Migrate local data separately.
+
+1. In the original checkout, inventory both trees with `git status --ignored --short -uall -- research/ workspace/research/`. Include hidden files and inspect symlinks before copying. Back up the source outside the checkout.
+2. Copy only local files to matching relative paths in `workspace/research/`. Stop on existing destinations or symlinked parents. Compare colliding files separately and never overwrite them.
+3. Compare file counts, relative paths and SHA-256 digests with the original inventory. Verify notebook inputs and confirm that private and generated files stay out of Git. Keep the originals until verification is complete.
 
 ## Set up the testing registry when needed
 

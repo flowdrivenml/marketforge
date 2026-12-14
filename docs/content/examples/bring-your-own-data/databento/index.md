@@ -8,7 +8,7 @@ This recording covers AAPL on Nasdaq (`xnas`) from 14:30 to 14:40 UTC on October
 
 ## Obtain the exports
 
-Use existing exports or request `trades` and `mbp-10` for `AAPL` from `XNAS.ITCH`, with start `2024-10-28T14:30:00Z` and exclusive end `2024-10-28T14:40:00Z`. The checkout's `research/marketforge_databento_equities.ipynb` estimates cost, calls the Historical API, and exports the records with the Databento SDK's `to_json` method. Review the estimate before running the download cell. Place the resulting `AAPL_trades.jsonl` and `AAPL_orderbook_L2.jsonl` under `.recordings/` in the checkout. The site does not distribute the licensed recordings.
+Use existing exports or request `trades` and `mbp-10` for `AAPL` from `XNAS.ITCH`, with start `2024-10-28T14:30:00Z` and exclusive end `2024-10-28T14:40:00Z`. Review the estimated cost before downloading. Export the records with the Databento SDK’s `to_json` method. Place the resulting `AAPL_trades.jsonl` and `AAPL_orderbook_L2.jsonl` under `.recordings/` in the checkout. The site does not distribute the licensed recordings.
 
 ## Inspect and register
 
