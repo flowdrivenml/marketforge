@@ -12,7 +12,11 @@ Construction rejects duplicate and ambiguous identities, incompatible endpoints,
 
 ## Classification
 
-Share a parsed JSON value across control handlers and `Classify`. Plain application controls and transport Ping/Pong remain separate. Use the original binary frame for SBE. Hold on to both the frame and the selection set while processing borrowed observations. The callback receives the original subscription index and observation ordinal. The caller decides how to handle data arriving before acceptance. A malformed later row can return an error after a valid prefix, so discard partial work when atomicity is required.
+This reference implementation shares one `serde_json::Value` across control handlers and `Classify`. The component enables `arbitrary_precision` on serde_json so parsing directly from JSON preserves long decimals and large integers. Earlier floating-point rounding cannot be reversed. The SDK permits alternative representations, including borrowed input slices. Preserve numeric precision and envelope semantics in each implementation.
+
+Each hit carries `metadata` alongside its observation. JSON retains the full borrowed envelope and extracts shared fields once, including stream or argument, update kind and native timestamps where present. Binary observations retain the frame, root block, schema identity and native microsecond timestamps. [Bitget](https://www.bitget.com/docs/uta/websocket/sbe/sbe-intro) supplies unsigned `sts` and [Gate](https://github.com/gate/gatews/blob/master/sbe/schemas/prod/gate_fex_ws_latest.xml) signed `time`. Book timestamps are frame-wide. Trade creation timestamps remain in each borrowed trade. Signed price and size exponents are shared except for Gate tickers, where the scale fields belong to each record.
+
+Plain application controls and transport Ping/Pong remain separate. Use the original binary frame for SBE. Hold on to both the frame and the selection set while processing borrowed observations. The callback receives the original subscription index and observation ordinal. The caller decides how to handle data arriving before acceptance. A malformed later row can return an error after a valid prefix, so discard partial work when atomicity is required.
 
 JSON emits one hit per top-level record. OKX liquidation scopes use SWAP or FUTURES and retain the instrument and its entire ordered details array together. Check the actual instrument's contract type before downstream use because these scopes can span markets. Gate ticker records can identify different subscriptions. SBE trades and Gate tickers emit one borrowed record at a time. Book frames stay intact. This layer checks routing fields and framing, leaving financial decoding to consumers.
 
@@ -33,4 +37,4 @@ cargo test --locked -p marketforge-subscription
 cargo test --locked -p marketforge-live --features subscription --test subscription
 ```
 
-`tests/protocol.rs` checks request preparation over the catalog, identity and lifecycle cases. `tests/sbe.rs` checks each eligible template, groups, truncation and mixed controls. The Live test uses dedicated and multiplexed local sockets.
+`tests/protocol.rs` checks request preparation over the catalog, identity and lifecycle cases. `tests/frames.rs` checks shared JSON headers and precision. `tests/sbe.rs` checks each eligible template, root fields, groups, truncation and mixed controls. The Live test uses dedicated and multiplexed local sockets.
