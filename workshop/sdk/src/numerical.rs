@@ -1,0 +1,18 @@
+//! Stateless decoding of one exact numeric field at a time.
+
+/// Decode into a representation chosen by the consumer at composition time.
+///
+/// Successful results preserve the exact input value in the configured field
+/// units. Reject malformed, out-of-domain or inexact inputs without rounding
+/// or mutating the field configuration. No financial unit conversion occurs.
+pub trait DecodeNumber {
+    type Output;
+    type Error;
+
+    /// A complete ASCII integer, decimal or scientific token.
+    fn decode_text(&self, input: &[u8]) -> Result<Self::Output, Self::Error>;
+
+    /// Binary field after wire byte order has been resolved.
+    /// The exact value is `mantissa * 10^(-scale)`.
+    fn decode_scaled(&self, mantissa: i64, scale: u32) -> Result<Self::Output, Self::Error>;
+}
