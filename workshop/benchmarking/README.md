@@ -94,7 +94,8 @@ timed interval. The verification and measurement use separate transactions.
 A failed measurement leaves the independent case history intact. No other
 representation inherits this evidence. The comparison helper accepts
 only repeated runs with the same scope, workload, builds and measurement
-settings. Artifact UUIDs and observed values can vary between runs.
+settings. Both the sample IDs and artifact run UUIDs must differ.
+Multiple samples attached to the same run do not establish repetition.
 
 Each measurement binds the exact canonical verification scope by SHA-256.
 The release test and bench target have separate executable and numerical

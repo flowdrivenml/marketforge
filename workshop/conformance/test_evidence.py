@@ -194,6 +194,11 @@ async def test_guarded_history_and_comparison() -> None:
             await comparable(connection, a, d)
         c = await attach(connection, second, SCOPE, SAMPLE.model_copy(update={"workload": "other"}))
         assert await comparable(connection, a, b) == (SAMPLE, repeat)
+        duplicate = await attach(connection, second, SCOPE, SAMPLE)
+        assert duplicate != a
+        for same in (a, duplicate):
+            with pytest.raises(ValueError, match="independent"):
+                await comparable(connection, a, same)
         with pytest.raises(ValueError, match="Non-equivalent"):
             await comparable(connection, a, c)
 

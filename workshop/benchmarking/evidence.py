@@ -114,4 +114,11 @@ async def comparable(
         a.model_dump(exclude=metrics)
     ) != canonical(b.model_dump(exclude=metrics)):
         raise ValueError("Non-equivalent experiments")
+    if (
+        left == right
+        or a.artifacts is None
+        or b.artifacts is None
+        or a.artifacts.run == b.artifacts.run
+    ):
+        raise ValueError("Repeats require independent benchmark runs")
     return a, b
