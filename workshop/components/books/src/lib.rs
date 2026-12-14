@@ -88,6 +88,18 @@ impl<C, P, Q, M, S, const EMIT: bool> Book<C, P, Q, M, S, EMIT> {
         }
     }
 
+    /// Check the immutable binding before opening a source or applying an image.
+    pub fn context(&self) -> &C {
+        &self.header.context
+    }
+
+    /// Transfer the latest difference to a private publication journal.
+    /// Recycle the caller's scratch allocation on the next commit.
+    pub fn exchange_changes(&mut self, journal: &mut Vec<Change<P, Q, M>>) {
+        journal.clear();
+        std::mem::swap(journal, &mut self.changes);
+    }
+
     /// Last committed sequence, times and coverage. Extra wire metadata stays upstream.
     pub fn header(&self) -> Option<&Header<C, P>> {
         self.initialized.then_some(&self.header)

@@ -9,6 +9,7 @@ name = "marketforge-live"
 path = "main.rs"
 
 [features]
+live-depth = ["recovery", "heartbeat", "subscription", "dep:thiserror"]
 ordering = ["dep:marketforge-ordering", "dep:marketforge-sdk"]
 diagnostics = ["dep:marketforge-observability"]
 observability = ["live-trades", "diagnostics", "marketforge-observability/distribution"]
@@ -150,3 +151,10 @@ required-features = ["ordering", "live-trades", "decode", "causal"]
 [[test]]
 name = "trade_diagnostics"
 required-features = ["live-trades"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "live_depth"
+required-features = ["live-depth"]

@@ -16,7 +16,10 @@ generation. During one connection, new attempts keep the same generation.
 
 Use `Endpoint::Catalog` for the public [B03 routes](../connectivity/exchanges/README.md)
 or `Endpoint::Loopback` for a scripted peer. Each GET takes its market,
-symbol and path from the subscription. Set `Limits.depth` as follows.
+symbol and path from the subscription. Call `Recovery::validate` before
+dialing to check the bound instrument, subscription, request size and
+matching loopback or catalog selection. The [Live depth composition](../../../engine/src/live/DEPTH.md)
+also checks the WebSocket profile and store. Set `Limits.depth` as follows.
 
 | Differential stream | REST depth and request cost |
 |---|---|

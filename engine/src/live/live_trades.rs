@@ -1,30 +1,27 @@
 //! One physical connection, one statically typed venue and one consumer.
 //! The caller owns the generation. Replacing the socket needs fresh state.
-use std::{
-    borrow::Cow,
-    future::pending,
-    net::SocketAddr,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+// Specialize the common protocol against this composition's Error.
+mod session {
+    include!("session.rs");
+}
+pub(crate) use session::*;
+use std::{net::SocketAddr, time::Duration};
 
-use marketforge_exchanges::{Catalog, Encoding, HeartbeatRule, Market};
-use marketforge_heartbeat::{self as hb, Active, Disabled, Input};
+use marketforge_exchanges::{Catalog, Encoding, Market};
+use marketforge_heartbeat::{self as hb, Input};
 use marketforge_sdk::{
     Transmission,
     heartbeat::Heartbeat,
     subscription::{Acknowledgments, Requests},
     websocket::{SendError, WebSocket},
 };
-use marketforge_subscription::{self as sub, Plan, Selection, State, Venue};
+use marketforge_subscription::{self as sub, Plan, Selection, State};
 use marketforge_trades::{
     Feed,
     normalize::{self, Details, Field, Output, Packet, Quantity, Settings},
 };
 use marketforge_websocket::{self as ws, Connection, Message};
-use tokio::{
-    sync::watch,
-    time::{Instant, sleep_until},
-};
+use tokio::{sync::watch, time::Instant};
 
 #[derive(Debug)]
 pub struct Config {
@@ -96,167 +93,6 @@ pub enum Error {
 }
 
 type Result<T> = std::result::Result<T, Error>;
-type ActiveGeneration = Option<watch::Receiver<u64>>;
-
-pub trait Profile: Venue {
-    const TIMING: Option<(Duration, Duration)> = None;
-    type Heart: for<'a> Heartbeat<
-            Time = Duration,
-            Request = Cow<'static, str>,
-            Input<'a> = Input<'a>,
-            Error = hb::Error,
-        >;
-    fn heartbeat(rule: HeartbeatRule) -> Result<Self::Heart>;
-}
-macro_rules! active {
-    ($venue:ident,$interval:literal,$budget:literal) => {
-        impl Profile for sub::$venue {
-            type Heart = Active<hb::$venue>;
-            const TIMING: Option<(Duration, Duration)> =
-                Some((Duration::from_secs($interval), Duration::from_secs($budget)));
-            fn heartbeat(rule: HeartbeatRule) -> Result<Self::Heart> {
-                let (interval, budget) = Self::TIMING.ok_or(Error::Configuration)?;
-                Ok(Active::new(rule, Duration::ZERO, interval, budget)?)
-            }
-        }
-    };
-}
-active!(Bybit, 20, 5);
-active!(Bitget, 30, 5);
-active!(Okx, 15, 15);
-
-macro_rules! passive {
-    ($venue:ident) => {
-        impl Profile for sub::$venue {
-            type Heart = Disabled;
-            fn heartbeat(rule: HeartbeatRule) -> Result<Self::Heart> {
-                Ok(Disabled::new(rule)?)
-            }
-        }
-    };
-}
-passive!(Binance);
-passive!(GateIo);
-
-fn wall() -> Result<Duration> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Clock)
-}
-
-fn current(active: &ActiveGeneration, generation: u64) -> Result<()> {
-    if active
-        .as_ref()
-        .is_some_and(|rx| !matches!(rx.has_changed(), Ok(false)) || *rx.borrow() != generation)
-    {
-        return Err(Error::Retired);
-    }
-    Ok(())
-}
-
-async fn retired(active: &mut ActiveGeneration) {
-    match active {
-        Some(rx) => {
-            let _ = rx.changed().await;
-        }
-        None => pending().await,
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct Deadlines {
-    pub(super) origin: Instant,
-    pub(super) ack: Option<Duration>,
-    pub(super) heartbeat: Option<Duration>,
-}
-impl Deadlines {
-    async fn wake(self) {
-        if let Some(d) = self.ack.into_iter().chain(self.heartbeat).min() {
-            if let Some(at) = self.origin.checked_add(d) {
-                sleep_until(at).await;
-            }
-        } else {
-            pending().await
-        }
-    }
-
-    // Dropping a polled B01 send releases the socket. Neither a due probe nor
-    // an expired acknowledgment can restart the other's budget.
-    pub(super) async fn send(
-        self,
-        active: &mut ActiveGeneration,
-        write: impl Future<Output = std::result::Result<(), SendError<ws::Error>>>,
-    ) -> Result<()> {
-        let mut outcome = Transmission::NotSent;
-        let retired = tokio::select! {
-            biased;
-            _=retired(active)=>true,
-            _=self.wake()=>false,
-            sent=async { outcome=Transmission::Uncertain; write.await }=>return sent.map_err(Error::Send),
-        };
-        let now = self.origin.elapsed();
-        Err(Error::Interrupted {
-            outcome,
-            ack: self.ack.is_some_and(|d| now >= d),
-            heartbeat: self.heartbeat.is_some_and(|d| now >= d),
-            retired,
-        })
-    }
-}
-
-fn delivery(result: &Result<()>) -> std::result::Result<(), Transmission> {
-    match result {
-        Ok(()) => Ok(()),
-        Err(Error::Send(error)) => Err(error.outcome),
-        Err(Error::Interrupted { outcome, .. }) => Err(*outcome),
-        Err(_) => Err(Transmission::Uncertain),
-    }
-}
-
-struct Protocol<V: Profile, const N: usize> {
-    plan: Plan<V, N>,
-    heart: V::Heart,
-    origin: Instant,
-}
-
-impl<V: Profile, const N: usize> Protocol<V, N> {
-    fn timers(&self) -> Deadlines {
-        Deadlines {
-            origin: self.origin,
-            ack: self.plan.deadline(),
-            heartbeat: self.heart.deadline(),
-        }
-    }
-
-    async fn due(
-        &mut self,
-        socket: &mut Connection,
-        active: &mut ActiveGeneration,
-    ) -> Result<Duration> {
-        loop {
-            let now = self.origin.elapsed();
-            if self.plan.deadline().is_some_and(|d| now >= d) {
-                self.plan.expire(now);
-                if let Some(i) = (0..N).find(|i| self.plan.state(*i) == Some(State::TimedOut)) {
-                    return Err(Error::Expired(i));
-                }
-            }
-            // Gate uses transport Ping/Pong here. No selected probe has a
-            // wall clock field, so the protocol operates entirely on offsets.
-            let Some(probe) = self.heart.poll(now, 0)? else {
-                return Ok(now);
-            };
-            let sent = self
-                .timers()
-                .send(active, socket.send(Message::text(probe.into_owned())))
-                .await;
-            let completion = self.heart.sent(self.origin.elapsed(), delivery(&sent));
-            sent?;
-            completion?;
-        }
-    }
-}
-
 /// Validate and bind the same static connection before any exchange I/O.
 pub struct Prepared<V: Profile, const N: usize> {
     pub plan: Plan<V, N>,

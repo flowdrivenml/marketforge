@@ -148,6 +148,11 @@ fn check(condition: bool) -> Result<()> {
 }
 
 impl<'a> Decoder<'a> {
+    /// Resolved identity, including any catalog product defaults.
+    pub fn route(&self) -> Route<'a> {
+        self.route
+    }
+
     /// Bind one unambiguous transport route. Raw Binance streams without
     /// embedded identity require a known connection/subscription binding.
     pub fn websocket(

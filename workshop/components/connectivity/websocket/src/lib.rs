@@ -226,6 +226,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     }
 
     async fn next(&mut self) -> Result<Message, Error> {
+        self.next_observed(|_| {}).await
+    }
+
+    async fn next_observed(&mut self, control: impl FnOnce(&Message)) -> Result<Message, Error> {
         if self.pending.is_empty() {
             let message = self.wire.next().await.ok_or(Error::Closed)??;
             if !matches!(message, Message::Ping(_) | Message::Close(_)) {
@@ -240,6 +244,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
             self.pending.front(),
             Some(Message::Ping(_) | Message::Close(_))
         ) {
+            control(&self.pending[0]);
             self.wire.flush().await?;
         }
         self.pending.pop_front().ok_or(Error::Closed)
@@ -247,6 +252,22 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
 }
 
 impl Connection {
+    /// Observe a queued Ping or Close before its automatic reply may block.
+    /// A cancelled read can report the same queued control again.
+    pub async fn receive_observed(
+        &mut self,
+        control: impl FnOnce(&Message),
+    ) -> Result<Message, Error> {
+        let session = self.session.as_mut().ok_or(Error::Closed)?;
+        let result = timeout(self.config.read_timeout, session.next_observed(control))
+            .await
+            .unwrap_or(Err(Error::Timeout("read")));
+        if !matches!(&result, Ok(message) if !message.is_close()) {
+            self.session = None;
+        }
+        result
+    }
+
     /// Enable one static X- extension flag during upgrade. A fixed value of
     /// "1" keeps user content and credentials out of the request.
     pub async fn connect_with_flag(
@@ -347,14 +368,7 @@ impl WebSocket for Connection {
     }
 
     async fn receive(&mut self) -> Result<Message, Error> {
-        let session = self.session.as_mut().ok_or(Error::Closed)?;
-        let result = timeout(self.config.read_timeout, session.next())
-            .await
-            .unwrap_or(Err(Error::Timeout("read")));
-        if !matches!(&result, Ok(message) if !message.is_close()) {
-            self.session = None;
-        }
-        result
+        self.receive_observed(|_| {}).await
     }
 
     async fn close(mut self) -> Result<(), Error> {
@@ -443,9 +457,15 @@ mod tests {
             peer.write_all(if close { b"\x88\x00" } else { b"\x89\x00" })
                 .await
                 .unwrap();
-            let mut read = Box::pin(slot.as_mut().unwrap().next());
+            let observed = std::cell::Cell::new(None);
+            let mut read = Box::pin(
+                slot.as_mut()
+                    .unwrap()
+                    .next_observed(|m| observed.set(Some(m.is_close()))),
+            );
             assert!(futures_util::poll!(read.as_mut()).is_pending());
             drop(read);
+            assert_eq!(observed.get(), Some(close));
             if close {
                 let error = Session::send(&mut slot, &config, outgoing())
                     .await

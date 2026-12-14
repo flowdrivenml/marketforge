@@ -3,6 +3,8 @@
 Default startup stays offline and dependency-free. The `live-trades`
 feature adds a handwritten, single-connection [composition](live_trades.rs).
 It needs neither an admission policy nor a reference-price service.
+Select [Live depth](DEPTH.md) independently with `live-depth` for current
+order books and bounded recovery.
 
 ## Selecting a session
 
