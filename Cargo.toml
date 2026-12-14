@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "workshop/components/observability",
     "engine/src/shared/merge",
     "workshop/components/ordering",
     "workshop/components/recovery",
@@ -30,6 +31,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+marketforge-observability = { path = "workshop/components/observability" }
 marketforge-merge-core = { path = "engine/src/shared/merge" }
 marketforge-ordering = { path = "workshop/components/ordering" }
 marketforge-recovery = { path = "workshop/components/recovery" }

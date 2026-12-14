@@ -112,20 +112,24 @@ fn start<V: Profile, const N: usize>(
         .build()?;
     // Only keep the first execution per subscription and count subsequent
     // events. Printing and peer delays stay out of the measured path.
-    let mut first: [Option<String>; N] = std::array::from_fn(|_| None);
+    let mut first = [None; N];
     let mut counts = [0usize; N];
     let report = runtime.block_on(run::<V, _, _, N>(config, settings, |_, index, batch| {
         let rows = &batch.frame().trades;
-        first[index].get_or_insert_with(|| format!("{:?}", rows[0]));
-        counts[index] += rows.len();
+        if let Some(row) = rows.first() {
+            first[index].get_or_insert((row.price, row.quantity, row.side, row.event_ns));
+        }
+        counts[index] = counts[index].saturating_add(rows.len());
         true
     }))?;
     for (i, symbol) in symbols.iter().enumerate() {
-        println!(
-            "{symbol} {native:?} rows={} first={}",
-            counts[i],
-            first[i].as_deref().unwrap_or("none")
-        );
+        print!("{symbol} {native:?} rows={} first=", counts[i]);
+        match first[i] {
+            Some((price, quantity, side, event_ns)) => println!(
+                "price: {price:?}, quantity: {quantity:?}, side: {side:?}, event_ns: {event_ns}"
+            ),
+            None => println!("none"),
+        }
     }
     println!(
         "frames={} rows={} early_rows={} processing_ns={}",

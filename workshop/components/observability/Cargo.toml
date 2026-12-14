@@ -1,0 +1,12 @@
+[package]
+name = "marketforge-observability"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+distribution = ["dep:marketforge-measurement"]
+
+[dependencies]
+marketforge-sdk.workspace = true
+marketforge-measurement = { workspace = true, optional = true }

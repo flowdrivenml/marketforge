@@ -10,6 +10,8 @@ path = "main.rs"
 
 [features]
 ordering = ["dep:marketforge-ordering", "dep:marketforge-sdk"]
+diagnostics = ["dep:marketforge-observability"]
+observability = ["live-trades", "diagnostics", "marketforge-observability/distribution"]
 live-trades = ["normalize", "heartbeat", "subscription", "dep:thiserror"]
 recovery = ["integrity", "http", "exchanges", "dep:futures-util", "dep:marketforge-recovery"]
 admission = ["normalize", "observations", "dep:marketforge-admission"]
@@ -33,6 +35,7 @@ exchanges = ["dep:marketforge-exchanges"]
 numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
 
 [dependencies]
+marketforge-observability = { workspace = true, optional = true }
 marketforge-ordering = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 marketforge-recovery = { workspace = true, optional = true }
@@ -143,3 +146,7 @@ required-features = ["live-trades"]
 [[test]]
 name = "ordering"
 required-features = ["ordering", "live-trades", "decode", "causal"]
+
+[[test]]
+name = "trade_diagnostics"
+required-features = ["live-trades"]

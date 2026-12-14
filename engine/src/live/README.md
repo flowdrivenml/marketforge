@@ -32,6 +32,23 @@ trades PEER FEED MARKET ENCODING FRAME_LIMIT SYMBOL@REVISION [SYMBOL@REVISION]
   index, original bytes, header, normalized rows and receipt time sampled
   when B01 returns the message. This time can include read-ahead delay.
 
+## Selecting diagnostics
+
+The command and `run` select early and delivered counts plus cumulative
+local processing duration. The command now copies the first price,
+quantity, side and event nanoseconds for each symbol and revision.
+It prints these fields with the native denomination at shutdown, omitting
+borrowed debug metadata. The synchronous consumer still receives full
+typed executions.
+
+Use `run_with(config, settings, &mut (), consume)` with explicit venue
+and field types to omit diagnostics. The optional `diagnostics` feature
+makes [Workshop collectors](../../../workshop/components/observability/README.md)
+available. Select `observability` for the trade path with histogram support.
+Pass an instance of `Metrics` in place of the unit policy to choose
+individual points. Protocol deadlines, generation checks, receipt wall
+times and the delivery limit apply with every selection.
+
 ## Delivery and failure
 
 [Subscriptions](../../../workshop/components/connectivity/subscription/README.md)
@@ -41,7 +58,7 @@ interrupt reads and writes independently. A deadline wins ties with incoming
 data. Transport Ping/Pong stays in B01. Gate and Binance use transport
 controls only. Bitget, OKX and Bybit use B05 application probes.
 
-Count and drop valid rows received before their own acknowledgment. Admit
+Drop valid rows received before their own acknowledgment and count them when selected. Admit
 the first eligible frame of each accepted selection immediately. A partial
 rejection terminates the connection. Previously published frames from
 accepted siblings remain delivered. Reaching the limit or closing with an
@@ -80,6 +97,6 @@ rows are excluded. Both Gate futures JSON selections fail on the first
 integer size as intended. Their original wire values remain checked by C03.
 Negotiated fractional sizes are verified with a scripted peer only.
 The diagnostic duration sums decoding and inline consumption of delivered
-frames, including first-row formatting. It excludes socket waits, control
+frames, including the first-row copy. It excludes socket waits, control
 processing, protocol scheduling and printing. These local runs establish
 no exchange availability or production latency guarantees.

@@ -1897,9 +1897,13 @@ dependencies = [
  "marketforge-books",
  "marketforge-conformance",
  "marketforge-depth",
+ "marketforge-exchanges",
  "marketforge-measurement",
  "marketforge-numerical",
+ "marketforge-observability",
  "marketforge-sdk",
+ "marketforge-subscription",
+ "marketforge-trades",
  "serde",
  "serde_json",
 ]
@@ -2099,6 +2103,7 @@ dependencies = [
  "marketforge-http",
  "marketforge-integrity",
  "marketforge-numerical",
+ "marketforge-observability",
  "marketforge-observations",
  "marketforge-ordering",
  "marketforge-recovery",
@@ -2135,6 +2140,14 @@ dependencies = [
  "marketforge-sdk",
  "rust_decimal",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "marketforge-observability"
+version = "0.1.0"
+dependencies = [
+ "marketforge-measurement",
+ "marketforge-sdk",
 ]
 
 [[package]]
