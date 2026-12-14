@@ -1,20 +1,16 @@
 """Explicit discovery. Only locally selected typed providers are authorities."""
 
 import hashlib
-import json
 import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
+from workshop.conformance.evidence import canonical
+
 Values = dict[str, JsonValue]
 Provider = Callable[[], str]
-
-
-def canonical(value: object) -> str:
-    """Preserve bool, int and float distinctions across JSON and PostgreSQL."""
-    return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":"))
 
 
 def digest(value: object) -> str:
@@ -110,8 +106,9 @@ class Inventory:
         contracts: dict[tuple[str, str], tuple[str, ...]] = {}
         definitions: dict[tuple[str, str, str, str], str] = {}
         self._exports: dict[str, str] = {}
+        owners: set[str] = set()
         for provider in (_builtin, *providers):
-            seen: set[tuple[str, str, str, str]] = set()
+            current: set[str] = set()
             for binding in _read(provider):
                 d = binding.declaration
                 contract = d.contract, d.revision
@@ -123,15 +120,17 @@ class Inventory:
                 ):
                     raise ValueError("Unknown contract or incompatible requirement set")
                 definition = canonical(d.model_dump())
-                if (key in definitions and key not in seen) or definitions.setdefault(
-                    key, definition
-                ) != definition:
+                if (
+                    d.implementation in owners
+                    or definitions.setdefault(key, definition) != definition
+                ):
                     raise ValueError("Conflicting implementation declaration")
-                seen.add(key)
+                current.add(d.implementation)
                 snapshot = digest([key, binding.configuration])
                 if snapshot in self._exports:
                     raise ValueError("Duplicate configuration")
                 self._exports[snapshot] = canonical(binding.model_dump())
+            owners.update(current)
 
     def __iter__(self) -> Iterator[Binding]:
         for row in self._exports.values():

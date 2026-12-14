@@ -8,7 +8,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import TupleRow
 from pydantic import BaseModel, ConfigDict, Field
 
-from workshop.conformance.evidence import Build, Outcome, Scope, Sha256, read_result
+from workshop.conformance.evidence import Build, Outcome, Scope, Sha256, canonical, read_result
 
 
 class Artifacts(BaseModel, frozen=True):
@@ -58,7 +58,7 @@ class Measurement(BaseModel, frozen=True):
             or self.benchmark_settings_sha256 is None
             or verified.common_settings_sha256 != measured.common_settings_sha256
             or verified.component_features != measured.component_features
-            or verified.component_profile != measured.component_profile
+            or canonical(verified.component_profile) != canonical(measured.component_profile)
         ):
             raise ValueError("Missing or incompatible build evidence")
         if self.scope_sha256 != scope.digest():
@@ -110,8 +110,8 @@ async def comparable(
     a.validate_evidence(scope)
     b.validate_evidence(other)
     metrics = {"mean", "lower", "upper", "artifacts"}
-    if scope.canonical() != other.canonical() or a.model_dump(exclude=metrics) != b.model_dump(
-        exclude=metrics
-    ):
+    if scope.canonical() != other.canonical() or canonical(
+        a.model_dump(exclude=metrics)
+    ) != canonical(b.model_dump(exclude=metrics)):
         raise ValueError("Non-equivalent experiments")
     return a, b

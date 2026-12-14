@@ -19,7 +19,8 @@ callable to `Inventory(provider)`. Return a JSON array with the same
 The provider owns parameter validation, construction details and exclusion
 of sensitive fields. Never use an imported snapshot as a trusted provider.
 The inventory checks known SDK contract revisions, exact requirement lists
-and identity collisions. Before registration it compares every supplied
+and identity collisions. Each implementation name belongs to one provider
+across all versions. Before registration it compares every supplied
 field to the fresh export, preserving JSON scalar types.
 
 Run the following inside an async function. Use the **testing database**
@@ -74,6 +75,10 @@ UUID and independently expected `Scope`. It accepts adverse outcomes too.
 The [migration](../../forge/shared/database/sql/core/0027_workshop_registry.sql)
 keeps original results intact and joins samples by the existing B10 foreign
 key. Historical associations remain available when a suite or fixture changes.
+B09 scopes omit the implementation version, declaration digest and compiler
+target. If several bindings match the same historical scope, Registry refuses
+new associations and eligibility decisions for those bindings. Existing
+links remain intact.
 
 Pass `assess` the **complete current case list** for the selected contract,
 configuration, build and environment from the trusted suite. Registry cannot
