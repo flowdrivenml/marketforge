@@ -1918,6 +1918,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketforge-conversion"
+version = "0.1.0"
+dependencies = [
+ "marketforge-numerical",
+ "marketforge-sdk",
+]
+
+[[package]]
 name = "marketforge-declarations"
 version = "0.1.0"
 dependencies = [
@@ -1946,6 +1954,7 @@ dependencies = [
 name = "marketforge-depth-decoding"
 version = "0.1.0"
 dependencies = [
+ "marketforge-conversion",
  "marketforge-depth",
  "marketforge-exchanges",
  "marketforge-numerical",

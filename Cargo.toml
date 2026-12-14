@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "workshop/components/conversion",
     "workshop/components/parsing/depth",
     "workshop/components/parsing/trades",
     "workshop/components/books",
@@ -23,6 +24,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+marketforge-conversion = { path = "workshop/components/conversion" }
 marketforge-depth-decoding = { path = "workshop/components/parsing/depth" }
 marketforge-trades = { path = "workshop/components/parsing/trades" }
 marketforge-books = { path = "workshop/components/books" }
