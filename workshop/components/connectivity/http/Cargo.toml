@@ -22,3 +22,7 @@ tokio = { workspace = true, features = ["rt", "io-util", "sync", "test-util"] }
 [[bench]]
 name = "local"
 harness = false
+
+[dev-dependencies.marketforge-conformance]
+workspace = true
+features = ["http"]

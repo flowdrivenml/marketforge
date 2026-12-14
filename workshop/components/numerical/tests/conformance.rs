@@ -14,16 +14,8 @@ where
     D::Output: Debug + PartialEq,
     T: Debug + PartialEq,
 {
-    for &(text, cents) in CENTS {
-        assert_eq!(
-            observe(decoder.decode_text(text).unwrap()),
-            expected(cents),
-            "{text:?}"
-        );
-        assert_eq!(
-            observe(decoder.decode_scaled(cents, 2).unwrap()),
-            expected(cents)
-        );
+    marketforge_conformance::exact_cents(&decoder, CENTS, &observe, &expected);
+    for &(_, cents) in CENTS {
         assert_eq!(
             observe(decode_i64_le(&decoder, &cents.to_le_bytes(), 2).unwrap()),
             expected(cents)

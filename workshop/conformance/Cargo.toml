@@ -1,0 +1,16 @@
+[package]
+name = "marketforge-conformance"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+http = ["dep:http", "dep:tokio"]
+websocket = ["dep:tokio-tungstenite", "dep:tokio", "dep:futures-util"]
+
+[dependencies]
+marketforge-sdk.workspace = true
+http = { version = "1.6", optional = true }
+tokio = { workspace = true, features = ["rt", "net", "io-util", "macros", "time"], optional = true }
+tokio-tungstenite = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }

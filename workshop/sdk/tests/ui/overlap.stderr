@@ -1,0 +1,10 @@
+error[E0499]: cannot borrow `*socket` as mutable more than once at a time
+ --> tests/ui/overlap.rs:5:13
+  |
+4 |     let receive = socket.receive();
+  |                   ------ first mutable borrow occurs here
+5 |     let _ = socket.send(payload).await;
+  |             ^^^^^^ second mutable borrow occurs here
+6 |     drop(receive);
+7 | }
+  | - first borrow might be used here, when `receive` is dropped and runs the destructor for type `impl Future<Output = Result<<W as WebSocket>::Inbound<'_>, <W as WebSocket>::Error>>`

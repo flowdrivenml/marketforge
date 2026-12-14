@@ -12,3 +12,6 @@ thiserror.workspace = true
 [[bench]]
 name = "decode"
 harness = false
+
+[dev-dependencies.marketforge-conformance]
+workspace = true
