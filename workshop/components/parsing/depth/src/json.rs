@@ -126,6 +126,7 @@ struct Body<'a> {
     s: Option<&'a str>,
     symbol: Option<&'a str>,
     contract: Option<&'a str>,
+    currency_pair: Option<&'a str>,
     #[serde(alias = "pair")]
     ps: Option<&'a str>,
     st: Option<u8>,
@@ -138,6 +139,7 @@ struct Body<'a> {
     #[serde(
         default,
         alias = "code",
+        alias = "label",
         alias = "error",
         alias = "result",
         deserialize_with = "reject_control"
@@ -156,7 +158,7 @@ enum Shape {
     Count,
     CountFull,
     Total,
-    Object,
+    Object(bool),
 }
 
 #[derive(Deserialize)]
@@ -183,8 +185,9 @@ fn levels<'a>(
     };
     use Size::*;
     match shape {
-        Shape::Object => {
+        Shape::Object(decimal_sizes) => {
             for obj in from_str::<Vec<Obj>>(input.get())? {
+                check(!decimal_sizes || obj.s.get().starts_with('"'))?;
                 push(obj.p, Single(number(obj.s)?), None)?;
             }
         }
@@ -240,6 +243,12 @@ impl<'a> Decoder<'a> {
             Binance => self.binance(meta)?,
             GateIo if r.rest => {
                 let b: Body = from_slice(meta.bytes)?;
+                check(
+                    b.contract.is_none_or(|s| !spot && s == r.symbol)
+                        && b.currency_pair.is_none_or(|s| spot && s == r.symbol)
+                        && b.s.is_none_or(|s| s == r.symbol)
+                        && b.symbol.is_none_or(|s| s == r.symbol),
+                )?;
                 meta.sequence.last = Some(b.id.ok_or(Error::Message)?.into());
                 let (t, s) = if spot {
                     (ms(b.update)?, ms(b.current)?)
@@ -252,7 +261,15 @@ impl<'a> Decoder<'a> {
                 meta.engine = t;
                 meta.service = s;
                 check(t.is_some() && s.is_some())?;
-                (b, if spot { Shape::Pair } else { Shape::Object }, true)
+                (
+                    b,
+                    if spot {
+                        Shape::Pair
+                    } else {
+                        Shape::Object(self.gate_decimal_sizes)
+                    },
+                    true,
+                )
             }
             _ => {
                 let e: Envelope = from_slice(meta.bytes)?;
@@ -265,7 +282,7 @@ impl<'a> Decoder<'a> {
                     GateIo => self.gate(meta, e)?,
                     Bybit => {
                         let b = if r.rest {
-                            check(e.ret_code == Some(0))?;
+                            check(e.ret_code == Some(0) && e.code.is_none())?;
                             e.result.ok_or(Error::Message)?
                         } else {
                             check(e.topic == Some(&self.channel) && e.event.is_none())?;
@@ -452,7 +469,7 @@ impl<'a> Decoder<'a> {
         Ok((
             b,
             if !spot && !obu {
-                Shape::Object
+                Shape::Object(self.gate_decimal_sizes)
             } else {
                 Shape::Pair
             },

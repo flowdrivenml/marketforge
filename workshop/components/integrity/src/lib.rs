@@ -54,7 +54,7 @@ pub enum Decision {
 pub type Binding<'a, P, Q> = Context<Instrument<'a>, P, Q>;
 type Entry = (Side, Level<i64, i64>);
 type Rows = Flat<Vec<Entry>>;
-type Message<'a, O, P, Q> = Batch<O, Header<Binding<'a, P, Q>, i64>, Rows>;
+pub type Message<'a, O, P, Q> = Batch<O, Header<Binding<'a, P, Q>, i64>, Rows>;
 
 /// One connection/subscription generation and one immutable financial binding.
 /// P and Q independently select exact fixed units or tick grids.
@@ -114,6 +114,9 @@ where
     }
     /// Last successful commit for diagnostics, even after invalidation.
     pub fn baseline(&self) -> Option<Baseline> {
+        if self.status == Status::Pending {
+            return None;
+        }
         self.baseline
     }
     pub fn restart(&mut self, generation: u64) -> Result<()> {
@@ -130,6 +133,11 @@ where
     }
     pub fn interrupt(&mut self, generation: u64) -> Result<()> {
         self.check(generation)?;
+        if self.status == Status::Pending {
+            self.baseline = None;
+            self.coverage = None;
+            self.previous.clear();
+        }
         self.status = Status::Invalid(Error::Interrupted);
         Ok(())
     }
@@ -151,6 +159,9 @@ where
         received_ns: i128,
     ) -> Result<Decision> {
         self.check(generation)?;
+        if self.status == Status::Pending {
+            return Err(Error::Invalid);
+        }
         let frame = frame.map_err(|_| Error::Decode);
         if frame
             .as_ref()
@@ -252,7 +263,11 @@ where
         self.baseline = Some(next);
         self.coverage = Some(coverage);
         self.previous.clear();
-        self.previous.extend_from_slice(f.metadata.bytes);
+        // A provisional REST image cannot repeat as a WebSocket frame.
+        // Release its backing storage before waiting for a matching delta.
+        if !f.metadata.route.rest {
+            self.previous.extend_from_slice(f.metadata.bytes);
+        }
         self.status = self.policy.status(d);
         Ok(())
     }
