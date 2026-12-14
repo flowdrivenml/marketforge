@@ -247,9 +247,9 @@ pub(super) fn profile(market: Market) -> Profile {
                     "limit,from,to,offset"
                 },
                 if spot {
-                    "limit*(page-1)<=100000. Discouraged last_id ignores time range"
+                    "page from 1, default limit 100. limit*(page-1)<=100000. Discouraged last_id ignores time range"
                 } else {
-                    "Unix seconds, default limit 100. Truncates at limit, last_id deprecated"
+                    "Unix seconds, offset from 0, default limit 100. Truncates at limit, last_id deprecated"
                 },
                 limit,
             ),
