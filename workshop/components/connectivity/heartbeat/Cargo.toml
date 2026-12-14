@@ -1,0 +1,11 @@
+[package]
+name = "marketforge-heartbeat"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-sdk.workspace = true
+marketforge-exchanges.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

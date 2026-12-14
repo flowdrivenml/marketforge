@@ -9,7 +9,7 @@ pub(super) fn profile(market: Market) -> Profile {
     let protocol = Protocol {
         subscription: "op=subscribe, args=[{instType,topic,symbol}]. Confirm event=subscribe for each arg",
         classification: "arg, action, data or SBE template and instrument",
-        heartbeat: "Text ping every 30s, expect pong. Idle disconnect after 2 min",
+        heartbeat: HeartbeatRule::Bitget,
         limits: "240 subscription requests/hour, 1000 channels, 50 subscribe messages/5s per connection",
     };
     let mut feeds = vec![
