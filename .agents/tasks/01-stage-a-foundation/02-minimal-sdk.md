@@ -2,42 +2,40 @@
 
 ## Objective
 
-Provide an independently buildable Rust SDK package for subsequent capability contracts.
+Provide an independently consumable Rust package under `workshop/sdk/`.
 
 ## Context
 
-Core, Development and Verification are logical layers. The first concrete transport contracts are B01 and B02. Their consumers will determine the API surface. Shared is a module of `marketforge-engine`, with no independently consumable Shared crate today.
+Shared currently belongs to Engine. SDK Core, Development and Verification are logical boundaries. Later consumers will establish concrete contracts.
 
 ## References
 
-- [SDK design](../../design/workshop/sdk/DESIGN.md), §§1.1–1.6 and 12.1–12.6.
-- [Repository architecture](../../design/platform/repository-structure.md), §§3–5.
+- [SDK design](../../design/workshop/sdk/DESIGN.md) §§1 and 12.1–12.6 and `.agents/design/workshop/sdk/IMPLEMENTATION.md` §§1–2 after A01.
+- [Component implementation](../../design/workshop/components/IMPLEMENTATION.md) §§1–4 and [platform](../../design/platform/repository-structure.md) §§3–5 as amended in the [batch](README.md).
 
 ## Skills
 
-- `tasks` for planning. No additional specialized skills selected.
+`tasks` for planning only.
 
 ## Dependencies
 
-- A01’s root Cargo workspace, historical and legacy compatibility, and authoritative shared definitions.
+A01’s locked workspace, corrected SDK references and retained dependency inventory.
 
 ## Requirements
 
-- Introduce one minimal package under `workshop/sdk/`, register it with the workspace, and record its package identity and build entry point for A03 and later consumers.
-- Keep the base package independently buildable. Introduce dependencies or public interfaces only when a concrete Stage A consumer requires them. Leave Engine shared in place, avoid a dependency cycle and preserve a single source of financial definitions.
-- Do not add a dependency on the whole Engine to anticipate Shared usage. If an actual contract would require a cycle, identify the specific type and report the ownership decision before extracting any crate.
-- Keep runtime-facing code independent of Registry, Builder, conformance orchestration and benchmarking backends.
+- Register the minimal SDK library and document its package selector and build invocation. Add only interfaces required by concrete consumers.
+- Exclude legacy code, concrete components and mandatory development, verification or build tooling. Avoid a whole-Engine dependency for hypothetical Shared use. Preserve Shared ownership and acyclic dependencies. Split packages only for demonstrated isolation needs.
 
 ## Out of Scope
 
-- Transport and financial contracts scheduled later, universal component traits, separate development or verification crates, and external SDK publishing.
+Speculative traits, framework scaffolding, transports, financial contracts, Registry and publishing.
 
 ## Verification
 
-Build the SDK alone with locked resolution, then compile a temporary external Rust consumer importing it by path with defaults disabled. Inspect resolved normal dependencies and enabled features separately from test dependencies. Pass the exact package selector and verified invocation to A03.
+Build the package alone with locked resolution and defaults disabled. Compile an external temporary consumer importing the SDK by path. Inspect resolved features and normal and build dependencies separately from test dependencies.
 
 ## Acceptance Criteria
 
-- [ ] A locked package-specific build with default features disabled succeeds. Cargo metadata and effective dependency resolution show the intended dependency direction and no mandatory higher-level tooling.
-- [ ] An isolated Rust consumer can resolve the SDK. Verify any public behavior introduced with a focused test, and report a package build separately from behavioral verification.
-- [ ] Rust formatting and applicable lint checks pass. The workspace still supports the existing Engine package and features.
+- [ ] Both builds succeed independently of legacy Live and Workshop tooling. The resolved graph respects the stated boundaries.
+- [ ] Focused tests cover any introduced behavior. Formatting, lint and affected Lab and Shared checks pass.
+- [ ] A03 receives the verified package identity, invocation and dependency graph.

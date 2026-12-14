@@ -19,32 +19,28 @@ A04 delivers research only. The target inventory describes intended coverage. Na
 
 ## Skills
 
-- `tasks` for planning. No additional specialized skills selected.
+`tasks` for planning only.
 
 ## Dependencies
 
-- No Stage A predecessor.
-- Current official exchange documentation and versioned binary schemas where available. Any native verification needs separate authorization for external probes and access to the relevant public endpoints. The documentation-only handoff can proceed without that access.
+No Stage A predecessor. Access current official exchange documentation and versioned schemas independently of the repository migration.
 
 ## Requirements
 
-- Deliver `04-exchange-research-results.md` in this batch directory, organized by exchange and market. Cover Binance, Bybit, Bitget, OKX and Gate.io across spot, linear and inverse markets, using the design’s target inventory for JSON and publicly available binary feeds. Derive research from official sources independently of legacy Live code, configuration and tests.
-- Record WebSocket URLs and environment, native feed identifiers and variants, auth or eligibility restrictions, subscription request/response semantics, message classification, heartbeat/liveness rules, batching and limits. Distinguish transport Ping/Pong from application heartbeats and JSON control frames from binary payloads. Include encoding/schema version, depth, cadence, snapshot/delta, aggregation, RPI visibility, auto-culling and sequence guarantees where applicable. Track Bitget and Gate.io SBE variants and explicitly flag restricted variants in §4.
-- Record applicable public REST endpoints for snapshots, trade history, instrument metadata and exchange status. Include method, parameters, pagination, application errors and weight/limits where documented.
-- For Bybit Demo Trading and Testnet and OKX Demo Trading, distinguish environment endpoints, regional eligibility, spot, linear and inverse perpetuals and futures, options coverage, signing and timestamp requirements, order operation and private stream availability, order/account event semantics, correlation and rate limits. Distinguish transmission, acknowledgment, rejection, partial fills and uncertain outcomes. Use published sources. Keep credentials and authenticated requests outside the research task.
-- Cite official URLs and review date or schema version for each material finding. Label entries as documented, independently observed if authorized evidence exists, restricted, unsupported or unresolved. Flag mismatches with the planned inventory and identify what later acquisition must confirm.
+- Deliver `04-exchange-research-results.md` in this batch. Use official specifications and schemas exclusively. Do not inspect legacy Live code, configuration, fixtures or tests.
+- Map the five exchanges and spot, linear and inverse markets against exchange connectivity §§2, 4–7. Cover JSON and public binary variants, restrictions, endpoints, feed semantics, limits, subscription acceptance and classification, mixed control frames, heartbeat and REST operations per the cited sections.
+- Separately document Bybit Demo Trading and Testnet and OKX Demo Trading. Cover instrument eligibility, signing and timing, available operations, private events, correlation, uncertain outcomes and limits for G01 and G02.
+- Cite official URLs, review dates and applicable schema versions. Distinguish documented, restricted, unsupported and unresolved cases. Record discrepancies and native checks still needed.
 
 ## Out of Scope
 
-- Endpoint configuration or runtime implementation, fixture acquisition pipelines, authenticated connections, orders and production trading. Subsequent connectivity work owns native availability and subscription-acceptance validation for support claims.
+Endpoint implementation, network probes, fixture capture, credentials, authenticated requests and trading.
 
 ## Verification
 
-Cross-check each market against exchange-endpoints §4, including depth, frequency and encoding variants. Verify links against official specifications and schema revisions. Separate gaps in documentation from confirmed lack of support. List the native checks still needed for each unresolved support claim.
+Cross-check findings against the target inventory and primary sources. Check links, schema revisions and gaps by market and variant.
 
 ## Acceptance Criteria
 
-- [ ] Every exchange/market pair and target feed family is covered or explicitly marked with its evidence gap or restriction.
-- [ ] Public REST and WebSocket findings provide enough protocol detail for the downstream definitions, with specific unknowns recorded.
-- [ ] Bybit and OKX Demo/Testnet notes give G01 and G02 traceable inputs without credentials or claims of authenticated verification.
-- [ ] Review the matrix against the target inventory and check source URLs, dates, schemas and documented versus observed status.
+- [ ] Every target market and feed variant has evidence or an explicit gap. B03 can trace WebSocket and REST requirements to official sources.
+- [ ] G01 and G02 receive environment-specific findings without claims of observed availability, subscription acceptance or authenticated verification.
