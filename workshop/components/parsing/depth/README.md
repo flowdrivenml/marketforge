@@ -37,6 +37,13 @@ checksum verification and recovery stay upstream or downstream.
 
 ## Feed semantics
 
+For [Gate futures](https://www.gate.com/docs/developers/futures/ws/en/)
+JSON order-book objects use `X-Gate-Size-Decimal: 1` on both connections
+and select `Decoder::require_gate_decimal_sizes` for REST and WebSocket.
+[Recovery](../../recovery/README.md) checks this string representation.
+Default decoding still accepts earlier integer-mode fixtures, where
+fractional size may have been discarded before transmission.
+
 | Source | Interpretation |
 |---|---|
 | [Binance](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md) | Partial depth gives bounded observations. Differential and USD-M RPI messages carry absolute sizes and update ranges. |

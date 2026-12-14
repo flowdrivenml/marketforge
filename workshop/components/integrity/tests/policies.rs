@@ -672,3 +672,49 @@ fn bybit_replacement_orders_against_latest_delta_and_new_generation() {
         );
     }
 }
+
+#[test]
+fn pending_rest_never_publishes_until_explicit_finish() {
+    let now = Instant::now();
+    let r = route(Binance, "depth", Spot);
+    for forget in [false, true] {
+        let mut s = stream(r);
+        let mut b = s.recover(1, now, limits(now)).unwrap();
+        assert!(!b.begin_rest(1, now, rest(r, 10)).unwrap());
+        assert_eq!(
+            b.advance(0, now, frame(r, Absolute, 11, 10), 1),
+            Err(Generation)
+        );
+        assert!(b.advance(1, now, frame(r, Absolute, 11, 10), 1).unwrap());
+        if forget {
+            std::mem::forget(b);
+            assert_eq!(s.status(), Status::Pending);
+            assert_eq!(
+                s.receive(1, Ok(frame(r, Absolute, 12, 11)), 2),
+                Err(Invalid)
+            );
+            assert!(s.baseline().is_none());
+            s.interrupt(1).unwrap();
+        } else {
+            drop(b);
+        }
+        assert_eq!(s.status(), Status::Invalid(Interrupted));
+        assert!(s.baseline().is_none());
+        assert!(s.authoritative().is_none());
+    }
+}
+
+#[test]
+fn websocket_only_policy_cannot_install_rest_candidate() {
+    let now = Instant::now();
+    let r = route(GateIo, "obu", Linear);
+    let mut s = stream(r);
+    let mut b = s.recover(1, now, limits(now)).unwrap();
+    assert_eq!(b.begin_rest(1, now, rest(r, 10)), Err(Binding));
+    assert_eq!(
+        b.advance(1, now, frame(r, Absolute, 11, 11), 0),
+        Err(Invalid)
+    );
+    drop(b);
+    assert!(s.baseline().is_none() && s.authoritative().is_none());
+}

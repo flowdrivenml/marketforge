@@ -2095,6 +2095,7 @@ dependencies = [
  "marketforge-integrity",
  "marketforge-numerical",
  "marketforge-observations",
+ "marketforge-recovery",
  "marketforge-sdk",
  "marketforge-subscription",
  "marketforge-trades",
@@ -2134,6 +2135,22 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "marketforge-recovery"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "marketforge-books",
+ "marketforge-conformance",
+ "marketforge-depth",
+ "marketforge-depth-decoding",
+ "marketforge-http",
+ "marketforge-integrity",
+ "marketforge-sdk",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

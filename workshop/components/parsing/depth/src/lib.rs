@@ -131,6 +131,7 @@ enum Wire {
 pub struct Decoder<'a> {
     route: Route<'a>,
     wire: Wire,
+    gate_decimal_sizes: bool,
     channel: String,
     symbol: String,
 }
@@ -255,6 +256,7 @@ impl<'a> Decoder<'a> {
                 encoding: s.encoding,
             },
             wire,
+            gate_decimal_sizes: false,
             channel,
             symbol,
         })
@@ -301,9 +303,18 @@ impl<'a> Decoder<'a> {
                 encoding: Encoding::Json,
             },
             wire: Wire::Json,
+            gate_decimal_sizes: false,
             channel: String::new(),
             symbol: symbol.into(),
         })
+    }
+
+    /// On Gate futures JSON order-book objects require the string sizes
+    /// negotiated by X-Gate-Size-Decimal: 1. Integer-mode feeds can truncate
+    /// fractional contracts. Other representations are unaffected.
+    pub fn require_gate_decimal_sizes(mut self) -> Self {
+        self.gate_decimal_sizes = true;
+        self
     }
 
     fn read(

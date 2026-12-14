@@ -9,6 +9,7 @@ name = "marketforge-live"
 path = "main.rs"
 
 [features]
+recovery = ["integrity", "http", "exchanges", "dep:futures-util", "dep:marketforge-recovery"]
 admission = ["normalize", "observations", "dep:marketforge-admission"]
 causal = ["numerical", "dep:marketforge-conversion", "marketforge-conversion/causal"]
 observations = ["numerical", "dep:marketforge-observations"]
@@ -30,6 +31,7 @@ exchanges = ["dep:marketforge-exchanges"]
 numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
 
 [dependencies]
+marketforge-recovery = { workspace = true, optional = true }
 marketforge-admission = { workspace = true, optional = true, features = ["trades", "liquidations"] }
 marketforge-conversion = { workspace = true, optional = true }
 marketforge-observations = { workspace = true, optional = true }
@@ -121,3 +123,7 @@ required-features = ["causal"]
 [[test]]
 name = "admission"
 required-features = ["admission"]
+
+[[test]]
+name = "recovery"
+required-features = ["recovery"]

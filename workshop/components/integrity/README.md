@@ -53,6 +53,12 @@ without the old baseline. Full-depth deltas follow the separate rule above.
 
 ## Bridges and checksums
 
+[REST recovery](../recovery/README.md) owns acquisition, backing buffers and
+retry limits. `Stream::recover` opens an exclusive attempt in the current
+generation. `begin_rest`, `advance` and `finish` support an image arriving
+before the matching update. Each step can borrow a different frame owner.
+The book and baseline stay private until all buffered updates pass.
+
 `bridge` borrows the stream exclusively. Retain complete frames in arrival
 order within the configured count and bytes, including raw payload length,
 decoded row capacity and buffer slots. The caller owns the backing bytes.

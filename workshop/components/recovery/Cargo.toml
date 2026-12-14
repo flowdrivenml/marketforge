@@ -1,0 +1,20 @@
+[package]
+name = "marketforge-recovery"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-sdk.workspace = true
+marketforge-depth.workspace = true
+marketforge-depth-decoding.workspace = true
+marketforge-integrity.workspace = true
+marketforge-books.workspace = true
+marketforge-http.workspace = true
+tokio = { workspace = true, features = ["time", "macros"] }
+futures-util.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "net", "io-util", "sync"] }
+marketforge-conformance = { workspace = true, features = ["http"] }
