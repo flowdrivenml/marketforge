@@ -11,7 +11,14 @@ SDK and the D01 message component.
 | `DenseBook<C, P, Q, M, BITMAP, EMIT>` | `new(context, min, max, tick)` | Fixed inclusive tick grid per side. Direct addressing and linear or bitmap-assisted scans |
 | `SortedVecBook<C, P, Q, M, BINARY, EMIT>` | `new(context, capacity_per_side)` | Fixed sorted vectors. Linear or binary search, direct extremities and ascending slices |
 
-The last two constructors are fallible. Prices and amounts default to `i64`,
+Use `BTreeBook::bounded(context, capacity_per_side)` to enforce final
+occupancy with the same guard as the vector store. This leaves node
+allocation dynamic. Inspect `context()` before opening a bound stream.
+After a successful apply, `exchange_changes` can move the changes into
+a private journal and recycle a cleared spare buffer. Supply an equally
+sized spare to preserve preallocation on DenseBook.
+
+The dense and sorted vector constructors are fallible. Prices and amounts default to `i64`,
 metadata to `()`, and all static policy flags to `false`. A concrete consumer
 can request just one SDK capability. See [focused examples](tests/stores.rs).
 

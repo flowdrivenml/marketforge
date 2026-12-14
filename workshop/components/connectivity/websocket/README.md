@@ -41,6 +41,9 @@ automatic retries are absent.
 - The caller drives progress by polling operations. Each receive returns an
   owned Tungstenite message in order, including Ping, Pong and Close. Ping
   and Close trigger automatic replies. A received Close ends the session.
+  Use `receive_observed` to fence publication while an automatic reply
+  is blocked. Its callback runs before flushing. Resuming a cancelled
+  receive can report the same queued control again.
 - A single mutable owner serializes application operations. Each send waits
   for a flush and services input during blocked writes. Read-ahead overflow
   terminates the connection with `Backpressure`. Drain queued messages before

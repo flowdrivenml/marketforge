@@ -30,6 +30,13 @@ pub struct Vectors<P, Q, M, const BINARY: bool> {
 }
 
 impl<C, P, Q, M, const E: bool> BTreeBook<C, P, Q, M, E> {
+    /// Reuse the same final-occupancy guard as fixed-capacity stores.
+    pub fn bounded(context: C, capacity_per_side: usize) -> Self {
+        let mut book = Self::new(context);
+        book.capacity = Some(capacity_per_side);
+        book
+    }
+
     pub fn new(context: C) -> Self {
         Self::bind(
             context,

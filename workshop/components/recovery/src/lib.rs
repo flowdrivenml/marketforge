@@ -281,6 +281,19 @@ impl Recovery {
         })
     }
 
+    /// Validate the complete REST/WS pair before dialing either endpoint.
+    /// Keep a loopback session from accidentally requesting a public snapshot.
+    pub fn validate(
+        &self,
+        instrument: marketforge_depth_decoding::Instrument<'_>,
+        loopback: bool,
+    ) -> Result<(), Error> {
+        if matches!(self.endpoint, Endpoint::Loopback(_)) != loopback {
+            return Err(Error::Route);
+        }
+        Plan::new(&self.catalog, instrument, self.limits.depth, self.endpoint).map(|_| ())
+    }
+
     /// Inspect after dropping a polled recovery future and before the next run.
     pub fn failed_transmission(&self) -> Option<Transmission> {
         if self.polled {
