@@ -45,7 +45,10 @@ def _local(path: Path) -> bytes:
 
 def sources(spec: Trades) -> dict[str, bytes]:
     """Project the production sections only. Reject new build inputs until supported."""
-    files = {"src/main.rs": emit(spec).encode()}
+    files = {
+        "src/main.rs": emit(spec).encode(),
+        "src/diagnostics.rs": _local(Path("workshop/builder/diagnostics.rs")),
+    }
     for name in ("live_trades.rs", "session.rs"):
         files[f"src/{name}"] = _local(Path("engine/src/live") / name)
     direct = {k: {"workspace": True, **v} for k, v in _DIRECT.items()}
@@ -105,24 +108,39 @@ def _environment(root: Path) -> dict[str, str]:
     for folder in (cargo, *(d / ".cargo" for d in (root, *root.parents))):
         if any((folder / f).exists() for f in ("config", "config.toml")):
             raise ValueError("Generated builds require an isolated Cargo configuration")
-    return {
+    env = {
         "HOME": str(home),
         "CARGO_HOME": str(cargo),
-        "PATH": f"{home}/.cargo/bin:/usr/bin:/bin",
+        "PATH": "/usr/bin:/bin",
+        "CC": "/usr/bin/cc",
+        "CXX": "/usr/bin/g++",
+        "AR": "/usr/bin/ar",
         "CARGO_NET_OFFLINE": "true",
         "TMPDIR": str(cargo),
         "LC_ALL": "C",
     }
+    # Use rustup only for discovery. Native build scripts and the linker must
+    # never find a different cc, ld or ar through a user installation directory.
+    for name in ("cargo", "rustc"):
+        env[name.upper()] = subprocess.check_output(
+            [home / ".cargo/bin/rustup", "which", name],
+            cwd=root,
+            env=env,
+            text=True,
+            timeout=10,
+        ).strip()
+    return env
 
 
-def _output(root: Path, *args: str) -> str:
+def _output(root: Path, tool: str, *args: str) -> str:
+    env = _environment(root)
     return subprocess.run(
-        args,
+        (env.get(tool.upper(), tool), *args),
         check=True,
         capture_output=True,
         text=True,
         timeout=600,
-        env=_environment(root),
+        env=env,
         cwd=root,
     ).stdout.strip()
 
@@ -139,17 +157,23 @@ class Compiler(Record):
     def host(cls, root: Path) -> "Compiler":
         rustc = _output(root, "rustc", "-Vv")
         (target,) = (s.removeprefix("host: ") for s in rustc.splitlines() if s.startswith("host: "))
-        tools = {
-            name: file_digest(_output(root, "rustup", "which", name)) for name in ("cargo", "rustc")
-        }
-        for tool in ("cc", "ld", "ar", "as", "cmake", "make"):
+        env = _environment(root)
+        tools = {name: file_digest(env[name.upper()]) for name in ("cargo", "rustc")}
+        for tool in ("cc", "g++", "ld", "ar", "as", "cmake", "make"):
             tools[tool] = file_digest(Path("/usr/bin") / tool)
+        for helper in ("collect2", "cc1"):
+            tools[helper] = file_digest(_output(root, "cc", f"-print-prog-name={helper}"))
+        # This rustc's host linker driver invokes the bundled gcc-ld shim
+        # and rust-lld. Record both alongside the native toolchain.
+        bindir = Path(_output(root, "rustc", "--print", "target-libdir")).parent / "bin"
+        tools["ld.lld"] = file_digest(bindir / "gcc-ld/ld.lld")
+        tools["rust-lld"] = file_digest(bindir / "rust-lld")
         return cls(
             rustc=rustc,
             cargo=_output(root, "cargo", "-Vv"),
             target=target,
             tools=tools,
-            environment=digest(_environment(root)),
+            environment=digest(env),
         )
 
 
