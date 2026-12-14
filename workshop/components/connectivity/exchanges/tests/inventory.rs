@@ -241,3 +241,25 @@ fn variant_counts_include_every_cadence_depth_and_encoding() {
         Error::NoExactMatch
     );
 }
+
+#[test]
+fn gate_trade_pagination_is_market_specific() {
+    let c = Catalog::load().unwrap();
+    let spot = c.rest(GateIo, Spot, "trades").unwrap().definition;
+    assert_eq!(spot.required, "currency_pair");
+    assert!(spot.optional.contains("limit=1..1000"));
+    assert!(spot.pagination.contains("page from 1, default limit 100"));
+    assert!(spot.pagination.contains("limit*(page-1)<=100000"));
+    assert!(spot.pagination.contains("last_id ignores time range"));
+    for market in [Linear, Inverse] {
+        let futures = c.rest(GateIo, market, "trades").unwrap().definition;
+        assert_eq!(futures.required, "contract");
+        assert_eq!(futures.optional, "limit,from,to,offset");
+        assert!(
+            futures
+                .pagination
+                .contains("offset from 0, default limit 100")
+        );
+        assert!(futures.pagination.contains("last_id deprecated"));
+    }
+}
