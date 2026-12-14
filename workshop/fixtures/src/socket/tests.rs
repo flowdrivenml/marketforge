@@ -276,3 +276,24 @@ async fn binary_trade_batch_replays_with_unmodified_header_after_text_control() 
         assert_eq!(seen,[0,1]);
     }).await.unwrap()
 }
+
+#[test]
+fn quiet_stream_can_wait_for_the_whole_acquisition_window() {
+    let temp = tempdir().unwrap();
+    let mut cfg = capture(temp.path(), 0);
+    cfg.duration = Duration::from_secs(300);
+    let journal = Journal::open(cfg, "ws://127.0.0.1").unwrap();
+    assert_eq!(
+        transport_config(&journal).read_timeout,
+        Duration::from_secs(300)
+    );
+    assert_eq!(wake(&journal, None, None), journal.end);
+    assert_eq!(
+        wake(&journal, Some(Duration::from_secs(10)), None),
+        journal.start + Duration::from_secs(10)
+    );
+    assert_eq!(
+        wake(&journal, None, Some(Duration::from_secs(25))),
+        journal.start + Duration::from_secs(25)
+    );
+}

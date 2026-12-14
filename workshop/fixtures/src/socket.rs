@@ -64,6 +64,17 @@ pub async fn websocket<const N: usize>(
     }
 }
 
+fn transport_config(j: &Journal) -> marketforge_websocket::Config {
+    marketforge_websocket::Config {
+        // A quiet stream must remain observable until the acquisition deadline.
+        // Earlier acknowledgment and heartbeat deadlines still interrupt receive.
+        read_timeout: j.end.duration_since(j.start),
+        max_message_bytes: j.remaining.min(8 << 20),
+        max_frame_bytes: j.remaining.min(8 << 20),
+        ..Default::default()
+    }
+}
+
 async fn connect<V: Venue, const N: usize, H>(
     mut j: Journal,
     mut plan: Plan<V, N>,
@@ -77,11 +88,7 @@ where
             Error = probe::Error,
         >,
 {
-    let config = marketforge_websocket::Config {
-        max_message_bytes: j.remaining.min(8 << 20),
-        max_frame_bytes: j.remaining.min(8 << 20),
-        ..Default::default()
-    };
+    let config = transport_config(&j);
     let mut ws = match timeout_at(j.end, Connection::connect(&j.manifest.endpoint, config)).await {
         Err(_) => return j.finish("unavailable: handshake deadline"),
         Ok(Err(err)) => {
