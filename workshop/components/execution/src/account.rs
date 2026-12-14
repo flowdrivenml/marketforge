@@ -24,16 +24,19 @@ pub fn check_reply(expected: Request<'_>, reply: &Reply<'_>) -> Result<()> {
     }
     let timeout = |code: &str| {
         if okx {
-            code == "50004"
+            matches!(code, "50004" | "51054" | "51149")
         } else {
-            matches!(code, "10000" | "170146" | "170147" | "170310")
+            matches!(code, "10000" | "170007" | "170146" | "170147" | "170310")
         }
     };
+    let envelope_timeout = timeout(reply.code);
+    let mut acknowledgments = 0;
+    let mut rejections = 0;
     for item in reply.items {
         if !okx && item.time_ms.is_some() {
             return Err(Error::Identity);
         }
-        if timeout(reply.code) && !matches!(item.result, ItemResult::Unresolved { .. }) {
+        if envelope_timeout && !matches!(item.result, ItemResult::Unresolved { .. }) {
             return Err(Error::Status);
         }
         if item.symbol.trim().is_empty() {
@@ -41,18 +44,36 @@ pub fn check_reply(expected: Request<'_>, reply: &Reply<'_>) -> Result<()> {
         }
         intents::check_client(expected.account.environment, item.client_id)?;
         match item.result {
-            ItemResult::Acknowledged { order_id } if order_id.trim().is_empty() => {
-                return Err(Error::Identity);
+            ItemResult::Acknowledged { order_id } => {
+                if order_id.trim().is_empty() {
+                    return Err(Error::Identity);
+                }
+                acknowledgments += 1;
             }
-            ItemResult::Rejected { code, .. }
-                if code.trim().is_empty() || code == "0" || timeout(code) =>
-            {
-                return Err(Error::Status);
+            ItemResult::Rejected { code, .. } => {
+                if code.trim().is_empty() || code == "0" || timeout(code) {
+                    return Err(Error::Status);
+                }
+                rejections += 1;
             }
-            ItemResult::Unresolved { code, .. } if code.trim().is_empty() || code == "0" => {
-                return Err(Error::Status);
+            ItemResult::Unresolved { code, .. } => {
+                if code.trim().is_empty() || code == "0" {
+                    return Err(Error::Status);
+                }
             }
-            _ => {}
+        }
+    }
+    // Bybit can report item failures under retCode 0. OKX summarizes the
+    // batch. Unresolved rows supply no definitive evidence either way.
+    if okx && !reply.items.is_empty() {
+        let count = reply.items.len();
+        let contradiction = match reply.code {
+            "0" => rejections != 0,
+            "2" => acknowledgments == count || rejections == count,
+            _ => acknowledgments != 0,
+        };
+        if contradiction {
+            return Err(Error::Status);
         }
     }
     Ok(())
