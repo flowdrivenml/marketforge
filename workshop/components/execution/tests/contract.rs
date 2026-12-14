@@ -857,3 +857,131 @@ fn linear_settlement_is_a_supported_stablecoin_pair() {
         }
     }
 }
+
+fn check_items(
+    environment: Environment,
+    code: &str,
+    results: &[ItemResult<'_>],
+) -> Result<(), Error> {
+    let instrument = spot(environment).instrument;
+    let request = Request {
+        account: instrument.account,
+        generation: 1,
+        id: "Q1",
+    };
+    let items: Vec<_> = results
+        .iter()
+        .map(|&result| Item {
+            time_ms: None,
+            category: instrument.category,
+            symbol: instrument.symbol,
+            client_id: None,
+            result,
+        })
+        .collect();
+    let timing = if environment == OkxDemo {
+        ReplyTime::Okx {
+            in_us: None,
+            out_us: None,
+        }
+    } else {
+        ReplyTime::Bybit { time_ms: None }
+    };
+    check_reply(
+        request,
+        &Reply {
+            request,
+            timing,
+            code,
+            items: &items,
+        },
+    )
+}
+
+const ACK: ItemResult<'static> = ItemResult::Acknowledged { order_id: "001" };
+const REFUSAL: ItemResult<'static> = ItemResult::Rejected {
+    code: "51008",
+    reason: "insufficient",
+};
+
+fn timeout_cases(environment: Environment, codes: &[&str]) {
+    for &code in codes {
+        let unresolved = ItemResult::Unresolved {
+            code,
+            reason: "timeout",
+        };
+        let rejected = ItemResult::Rejected {
+            code,
+            reason: "timeout",
+        };
+        let outer = if environment == OkxDemo { "1" } else { "0" };
+        assert_eq!(check_items(environment, outer, &[unresolved]), Ok(()));
+        assert_eq!(check_items(environment, code, &[unresolved]), Ok(()));
+        assert_eq!(check_items(environment, code, &[]), Ok(()));
+        let refusal = if environment == OkxDemo {
+            REFUSAL
+        } else {
+            ItemResult::Rejected {
+                code: "170131",
+                reason: "insufficient",
+            }
+        };
+        assert_eq!(
+            [
+                check_items(environment, outer, &[rejected]),
+                check_items(environment, code, &[ACK]),
+                check_items(environment, code, &[refusal]),
+            ],
+            [Err(Error::Status); 3],
+            "{environment:?} item and envelope {code}"
+        );
+    }
+}
+
+#[test]
+fn bybit_demo_timeouts_are_indeterminate() {
+    timeout_cases(
+        BybitDemo,
+        &["10000", "170007", "170146", "170147", "170310"],
+    );
+}
+
+#[test]
+fn bybit_testnet_timeouts_are_indeterminate() {
+    timeout_cases(
+        BybitTestnet,
+        &["10000", "170007", "170146", "170147", "170310"],
+    );
+}
+
+#[test]
+fn okx_timeouts_do_not_establish_outcomes() {
+    timeout_cases(OkxDemo, &["50004", "51149", "51054"]);
+}
+
+#[test]
+fn okx_definitive_envelopes_must_agree_with_items() {
+    let unresolved = ItemResult::Unresolved {
+        code: "50004",
+        reason: "timeout",
+    };
+    for code in ["0", "1", "2", "51008"] {
+        assert_eq!(check_items(OkxDemo, code, &[]), Ok(()));
+        assert_eq!(check_items(OkxDemo, code, &[unresolved]), Ok(()));
+    }
+    assert_eq!(check_items(OkxDemo, "0", &[ACK]), Ok(()));
+    assert_eq!(check_items(OkxDemo, "1", &[REFUSAL]), Ok(()));
+    assert_eq!(check_items(OkxDemo, "2", &[ACK, REFUSAL]), Ok(()));
+    assert_eq!(check_items(OkxDemo, "2", &[ACK, unresolved]), Ok(()));
+    assert_eq!(check_items(OkxDemo, "2", &[unresolved, REFUSAL]), Ok(()));
+    assert_eq!(
+        [
+            check_items(OkxDemo, "0", &[ACK, REFUSAL]),
+            check_items(OkxDemo, "1", &[REFUSAL, ACK]),
+            check_items(OkxDemo, "51008", &[ACK]),
+            check_items(OkxDemo, "2", &[ACK, ACK]),
+            check_items(OkxDemo, "2", &[REFUSAL, REFUSAL]),
+        ],
+        [Err(Error::Status); 5]
+    );
+}
