@@ -2,7 +2,8 @@
 
 The [SDK contracts](../../sdk/src/depth.rs) describe an independently owned
 book and the capabilities a consumer may request. This package supplies
-message layouts. There is no production book implementation here.
+message layouts. The [L2 stores](../books/README.md) consume them independently of
+[depth decoding](../parsing/depth/README.md).
 
 ## Contract revision 1
 

@@ -210,6 +210,40 @@ for public route selection, limits and offline replay. Keep the matrix
 and original application bytes outside Git. Check transport outcomes,
 subscription replies and observed records separately.
 
+## Native decoding and L2 storage
+
+Use the following offline cases to test the selected bindings separately.
+They use synthetic inputs by default. The shared book cases check ordered
+reads, rejection without partial mutation and exact units. They compare
+snapshots and absolute updates with Shared where the contracts agree.
+
+```bash
+cargo test --locked -p marketforge-trades -p marketforge-depth-decoding -p marketforge-books
+cargo test --locked -p marketforge-live --features trades --test trades
+cargo test --locked -p marketforge-live --features decode --test decode
+cargo test --locked -p marketforge-live --features books --test books
+cargo test --locked -p marketforge-conformance --features books --test books
+```
+
+For the original public samples, verify the matrices, records and pinned
+schemas using the [trade replay](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/parsing/trades/README.md)
+and [depth oracle](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/parsing/depth/README.md).
+The following example requires the Binance spot snapshot from the original
+capture. Its body SHA-256 is `5eb0b5fc0b59457e696d95703914057b9bddfb35e7b31f789425ccbbf356b1af`.
+
+```bash
+export MARKETFORGE_B04_FIXTURES="$HOME/.local/share/marketforge/fixtures"
+export MARKETFORGE_B04_DEPTH_RUN="$MARKETFORGE_B04_FIXTURES/b04-19d8a39d"
+cargo test --locked -p marketforge-live --features trades,decode --test trades --test decode
+cargo run --locked -p marketforge-live --features books,decode --example checked_snapshot -- "$MARKETFORGE_B04_DEPTH_RUN/0105/1.bin"
+```
+
+The example checks all 100 levels in aggregate, then applies controlled
+synthetic edits. It establishes local storage compatibility only. Stream
+synchronization and recovery remain outside these checks. The
+[book workloads](https://github.com/flowdrivenml/marketforge/blob/main/workshop/benchmarking/README.md#book-workloads)
+measure validated operations in separate development binaries.
+
 ## Workshop Registry
 
 Use the Forge environment from the repository root. The first check

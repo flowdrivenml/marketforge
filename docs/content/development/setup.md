@@ -150,6 +150,9 @@ The TLS builds use rustls with AWS-LC and need a native C toolchain.
 | `exchanges` | `marketforge-exchanges` | Offline endpoint and feed selection |
 | `numerical` | `marketforge-numerical` | Exact decimal, fixed-point and tick decoding for independent fields |
 | `depth,numerical` | `marketforge-depth` | Borrowed L2 snapshot, instrument context and bounded coverage |
+| `trades` | `marketforge-trades` | Native public trades with independently selected numerical fields |
+| `decode` | `marketforge-depth-decoding` | Native book messages and normalization to typed L2 batches |
+| `books` | `marketforge-books` | Static substitution of tree, dense and sorted-vector stores |
 
 ```bash
 cargo test --locked -p marketforge-live --features websocket --test websocket
