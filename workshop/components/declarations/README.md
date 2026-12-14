@@ -63,3 +63,10 @@ cargo test --locked -p marketforge-declarations --all-features --test consumer
 cargo tree --locked -p marketforge-live --all-features -e normal,build
 cargo tree --locked -p marketforge-declarations --features numerical -e normal,build
 ```
+
+## Registry export
+
+Run `cargo run --locked --offline -p marketforge-declarations --all-features --example registry`
+to inspect fresh development bindings. The [Registry](../../registry/README.md)
+uses this projection to separate implementation declarations from configuration
+snapshots, conditional properties and compiler target facts.

@@ -21,3 +21,7 @@ marketforge-exchanges = { workspace = true, optional = true }
 [dev-dependencies]
 marketforge-sdk.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "net", "time", "io-util"] }
+
+[[example]]
+name = "registry"
+required-features = ["numerical", "websocket", "http", "exchanges"]
