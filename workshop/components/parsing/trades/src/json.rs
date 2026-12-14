@@ -31,7 +31,7 @@ pub enum Feed {
 
 /// Bind the native symbol and market to the actual request. REST responses
 /// without an instrument field inherit that request's symbol.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Route<'a> {
     pub feed: Feed,
     pub symbol: &'a str,
@@ -76,6 +76,19 @@ fn side(token: &str) -> Result<Direction<'_>, Error> {
     }
 }
 
+fn bitget_flags(value: Option<&str>) -> Result<Attributes<'_>, Error> {
+    let rpi = match value {
+        Some("YES" | "yes") => Some(true),
+        Some("NO" | "no") => Some(false),
+        None => None,
+        _ => return Err(Error::Field("isRPI")),
+    };
+    Ok(Attributes {
+        rpi,
+        ..Default::default()
+    })
+}
+
 fn text_id(value: &str) -> Result<Id<'_>, Error> {
     if value.is_empty() {
         return Err(Error::Field("id"));
@@ -97,6 +110,7 @@ struct Binance<'a> {
     l: Option<u64>,
     p: &'a str,
     q: &'a str,
+    nq: Option<&'a str>,
     m: bool,
     #[serde(rename = "T")]
     time: u64,
@@ -140,6 +154,8 @@ struct BinanceRest<'a> {
     time: u64,
     #[serde(rename = "isBuyerMaker")]
     maker: bool,
+    #[serde(rename = "isRPITrade")]
+    rpi: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +176,10 @@ struct Bybit<'a> {
 }
 #[derive(Deserialize)]
 struct BybitRow<'a> {
+    #[serde(rename = "RPI")]
+    rpi: Option<bool>,
+    #[serde(rename = "BT")]
+    block: Option<bool>,
     i: &'a str,
     s: &'a str,
     p: &'a str,
@@ -187,6 +207,9 @@ struct BybitResult<'a> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BybitFill<'a> {
+    #[serde(rename = "isRPITrade")]
+    rpi: Option<bool>,
+    is_block_trade: Option<bool>,
     exec_id: &'a str,
     symbol: &'a str,
     side: &'a str,
@@ -222,6 +245,8 @@ struct Bitget<'a> {
 }
 #[derive(Deserialize)]
 struct BitgetRow<'a> {
+    #[serde(rename = "isRPI")]
+    rpi: Option<&'a str>,
     symbol: Option<&'a str>,
     #[serde(rename = "L")]
     link: Option<&'a str>,
@@ -236,6 +261,8 @@ struct BitgetRow<'a> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BitgetFill<'a> {
+    #[serde(rename = "isRPI")]
+    rpi: Option<&'a str>,
     exec_link_id: Option<&'a str>,
     exec_id: Option<&'a str>,
     trade_id: Option<&'a str>,
@@ -337,6 +364,16 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
     price: &P,
     size: &Q,
 ) -> Result<Message<'a, P::Output, Q::Output>, Error> {
+    project(route, bytes, price, size, Ok)
+}
+
+pub(super) fn project<'a, P: DecodeNumber, Q: DecodeNumber, T>(
+    route: Route<'a>,
+    bytes: &'a [u8],
+    price: &P,
+    size: &Q,
+    mut map: impl FnMut(Trade<'a, P::Output, Q::Output>) -> Result<T, Error>,
+) -> Result<Projection<'a, T>, Error> {
     use Feed::*;
     let Route {
         feed,
@@ -347,8 +384,9 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
     let mut sent_ms = None;
     let mut request_ms = None;
     let mut trades = Vec::new();
-    let mut push = |id, p, q, time, direction, group, sequence, related_id| {
-        trades.push(Trade {
+    let mut push = |id, p, q, time, direction, group, sequence, related_id, attributes| {
+        trades.push(map(Trade {
+            attributes,
             id,
             price: number(price, p, false, "price")?,
             size: number(size, q, direction == Direction::SignedSize, "size")?,
@@ -357,7 +395,7 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
             group,
             sequence,
             related_id,
-        });
+        })?);
         Ok::<(), Error>(())
     };
     let websocket = matches!(
@@ -410,6 +448,10 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
                     group,
                     None,
                     None,
+                    Attributes {
+                        non_rpi_quantity: r.nq,
+                        ..Default::default()
+                    },
                 )
             };
             if websocket {
@@ -448,6 +490,10 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
                     Group::Individual,
                     None,
                     None,
+                    Attributes {
+                        rpi: r.rpi,
+                        ..Default::default()
+                    },
                 )?;
             }
         }
@@ -468,6 +514,11 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
                     Group::Individual,
                     r.seq,
                     None,
+                    Attributes {
+                        rpi: r.rpi,
+                        block: r.block,
+                        ..Default::default()
+                    },
                 )?;
             }
         }
@@ -492,6 +543,11 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
                     Group::Individual,
                     r.seq.map(integer).transpose()?,
                     None,
+                    Attributes {
+                        rpi: r.rpi,
+                        block: r.is_block_trade,
+                        ..Default::default()
+                    },
                 )?;
             }
         }
@@ -521,6 +577,7 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
                     Group::Individual,
                     None,
                     r.link.map(text_id).transpose()?,
+                    bitget_flags(r.rpi)?,
                 )?;
             }
         }
@@ -546,6 +603,7 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
                     Group::Individual,
                     None,
                     r.exec_link_id.map(text_id).transpose()?,
+                    bitget_flags(r.rpi)?,
                 )?;
             }
         }
@@ -589,6 +647,10 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
                     group,
                     r.seq_id,
                     None,
+                    Attributes {
+                        source: r.source,
+                        ..Default::default()
+                    },
                 )?;
             }
         }
@@ -651,12 +713,13 @@ pub fn json<'a, P: DecodeNumber, Q: DecodeNumber>(
                     group,
                     r.sequence_id.map(integer).transpose()?,
                     r.id_market.map(Id::Number),
+                    Attributes::default(),
                 )?;
             }
         }
     }
     require(!websocket || !trades.is_empty())?;
-    Ok(Message {
+    Ok(Projection {
         bytes,
         header: Header::Json {
             route,

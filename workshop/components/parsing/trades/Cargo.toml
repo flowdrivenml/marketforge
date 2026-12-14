@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+marketforge-conversion = { workspace = true, optional = true }
+marketforge-numerical = { workspace = true, optional = true }
 marketforge-sdk.workspace = true
 marketforge-subscription.workspace = true
 marketforge-exchanges.workspace = true
@@ -15,3 +17,10 @@ thiserror.workspace = true
 [dev-dependencies]
 marketforge-numerical.workspace = true
 sha2 = "0.11"
+
+[features]
+normalize = ["dep:marketforge-conversion", "dep:marketforge-numerical"]
+
+[[test]]
+name = "normalize"
+required-features = ["normalize"]

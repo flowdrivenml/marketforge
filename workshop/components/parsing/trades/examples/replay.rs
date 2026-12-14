@@ -1,5 +1,8 @@
 //! Offline B06 financial replay. Inputs are pinned before use. The reference
 //! uses a JSON tree and independent decimal parser or pinned XML byte offsets.
+#[cfg(feature = "normalize")]
+#[path = "replay/normalization.rs"]
+mod normalization;
 use marketforge_numerical::{Decimal, Domain, FixedPoint, FixedPointDecoder};
 use marketforge_subscription::Timestamps;
 use marketforge_trades::*;
@@ -99,6 +102,23 @@ fn json_reference(bytes: &[u8], m: &Message<FixedPoint, FixedPoint>) {
             None
         };
         assert_eq!(t.related_id, link);
+        assert_eq!(
+            t.attributes.block,
+            r.get("BT")
+                .or_else(|| r.get("isBlockTrade"))
+                .map(|v| v.as_bool().unwrap())
+        );
+        assert_eq!(
+            t.attributes.rpi,
+            r.get("RPI")
+                .or_else(|| r.get("isRPITrade"))
+                .map(|v| v.as_bool().unwrap())
+                .or_else(|| r
+                    .get("isRPI")
+                    .map(|v| string(v).eq_ignore_ascii_case("yes")))
+        );
+        assert_eq!(t.attributes.non_rpi_quantity, r.get("nq").map(string));
+        assert_eq!(t.attributes.source, r.get("source").map(string));
         let d = if let Some(maker) = r.get("m").or_else(|| r.get("isBuyerMaker")) {
             Direction::BuyerMaker(maker.as_bool().unwrap())
         } else if let Some(s) = r.get("side").or_else(|| r.get("S")) {
@@ -331,6 +351,8 @@ fn main() {
             counts[3] += 1;
             continue;
         }
+        #[cfg(feature = "normalize")]
+        normalization::verify(&root, x, route, &frames, bit.as_ref(), gate.as_ref());
         let decode = |i: usize| {
             let b = &frames[i];
             if let Some(plan) = &bit {
@@ -367,6 +389,7 @@ fn main() {
         }
         println!("{variant} {} verified messages", frames.len());
     }
+    assert_eq!(observations, 770);
     assert_eq!(counts, [29, 146, 27, 1]);
     println!("Passed {observations} trades, {counts:?} binary/text/pages/rejections");
 }

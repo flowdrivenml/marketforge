@@ -31,6 +31,18 @@ pub fn validate(
     Ok(())
 }
 
+/// Check whether a validated conversion crosses base and quote units.
+pub fn requires_price(from: Denomination, to: Denomination, contract: Option<Contract>) -> bool {
+    let resolve = |unit| {
+        if unit == Denomination::Contracts {
+            contract.map_or(unit, |c| c.unit)
+        } else {
+            unit
+        }
+    };
+    resolve(from) != resolve(to)
+}
+
 /// Produce a scientific token for an independently selected exact field decoder.
 /// A price (quote per base) is required only when crossing base and quote.
 pub fn convert(

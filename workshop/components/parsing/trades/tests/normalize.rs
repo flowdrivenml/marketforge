@@ -1,0 +1,235 @@
+use marketforge_numerical::{
+    Decimal, DecimalDecoder, Domain, FixedPointDecoder, IntegerTickDecoder,
+};
+use marketforge_trades::{
+    normalize::{
+        Denomination::{Base, Contracts, Quote},
+        *,
+    },
+    *,
+};
+
+fn gate_route() -> (Route<'static>, Instrument<'static>) {
+    let route = Route {
+        feed: Feed::GateRecent,
+        market: Market::Inverse,
+        symbol: "BTC_USD",
+    };
+    let i = Instrument {
+        exchange: Exchange::GateIo,
+        market: route.market,
+        symbol: route.symbol,
+        revision: 17,
+        native: Contracts,
+        contract: Some(Contract {
+            amount: 100.into(),
+            unit: Quote,
+        }),
+    };
+    (route, i)
+}
+fn gate_row(price: &str, size: &str) -> String {
+    format!(
+        r#"{{"contract":"BTC_USD","id":13,"size":{size},"price":"{price}","create_time":1599090000.1,"create_time_ms":1599090000.100}}"#
+    )
+}
+fn exact() -> DecimalDecoder {
+    DecimalDecoder::new(Domain::Signed)
+}
+
+#[test]
+fn reject_mislabeled_instrument_or_unit_before_decoding() {
+    let (r, i) = gate_route();
+    let d = exact();
+    for bad in [
+        Instrument {
+            symbol: "BTC_USDT",
+            ..i
+        },
+        Instrument {
+            exchange: Exchange::Bybit,
+            ..i
+        },
+        Instrument {
+            market: Market::Linear,
+            ..i
+        },
+        Instrument { native: Base, ..i },
+        Instrument {
+            contract: Some(Contract {
+                amount: Decimal::ONE,
+                unit: Base,
+            }),
+            ..i
+        },
+        Instrument {
+            contract: Some(Contract {
+                amount: Decimal::ZERO,
+                unit: Quote,
+            }),
+            ..i
+        },
+    ] {
+        assert!(Settings::new(r, bad, d, Native(d)).is_err())
+    }
+    assert!(Settings::new(r, i, d, Native(DecimalDecoder::new(Domain::NonNegative))).is_err());
+    let missing = Instrument {
+        contract: None,
+        ..i
+    };
+    assert!(Settings::new(r, missing, d, Native(d)).is_ok());
+    assert!(Settings::new(r, missing, d, Converted(Destination(Base, d))).is_err());
+    assert!(Settings::new(r, i, d, Converted(Destination(Denomination::Native, d))).is_err());
+}
+
+#[test]
+fn inverse_denominations_are_exact_and_atomic() {
+    let (r, i) = gate_route();
+    let d = exact();
+    let settings = Settings::new(
+        r,
+        i,
+        d,
+        Converted((
+            Destination(Base, d),
+            (Destination(Quote, d), Destination(Contracts, d)),
+        )),
+    )
+    .unwrap();
+    let first = gate_row("400", "-2");
+    let page = format!("[{first}]");
+    let direct = settings.json(page.as_bytes(), None).unwrap();
+    let row = direct.frame().trades[0];
+    assert_eq!(row.quantity, (Decimal::new(5, 1), (200.into(), 2.into())));
+    assert_eq!(row.event_ns, 1_599_090_000_100_000_000);
+    assert_eq!(row.side, Side::Sell);
+    let late = format!("[{first},{}]", gate_row("3", "1"));
+    assert!(settings.json(late.as_bytes(), None).is_err());
+    let parsed = settings.native_json(late.as_bytes(), None).unwrap();
+    assert_eq!(parsed.frame().trades.len(), 2);
+    assert!(parsed.normalize().is_err());
+    let malformed = late.replace("\"size\":1", "\"size\":0");
+    assert!(settings.json(malformed.as_bytes(), None).is_err());
+    assert!(settings.native_json(malformed.as_bytes(), None).is_err());
+}
+
+#[test]
+fn checked_signed_magnitude_and_tick_boundaries() {
+    let (r, i) = gate_route();
+    let price = IntegerTickDecoder::new(Some(Decimal::new(25, 2)), Domain::NonNegative).unwrap();
+    let size = FixedPointDecoder::new(0, Domain::Signed).unwrap();
+    let settings = Settings::new(r, i, price, Native(size)).unwrap();
+    let input = format!("[{}]", gate_row("0.25", "-9223372036854775808"));
+    let parsed = settings.native_json(input.as_bytes(), None).unwrap();
+    assert_eq!(parsed.frame().trades[0].size.units(), i64::MIN);
+    assert!(parsed.normalize().is_err());
+    assert!(settings.json(input.as_bytes(), None).is_err());
+    let input = input.replace("5808", "5807");
+    let row = settings
+        .json(input.as_bytes(), None)
+        .unwrap()
+        .frame()
+        .trades[0];
+    assert_eq!(
+        (row.price.ticks(), row.quantity.units(), row.side),
+        (1, i64::MAX, Side::Sell)
+    );
+    assert!(
+        settings
+            .json(input.replace("0.25", "0.26").as_bytes(), None)
+            .is_err()
+    );
+}
+
+#[test]
+fn gate_fractional_precision_and_inconsistent_units() {
+    let (r, i) = gate_route();
+    let s = Settings::new(r, i, exact(), Native(exact())).unwrap();
+    let input = format!("[{}]", gate_row("0.25", "-1"));
+    for bad in [
+        input.replace(".100}", ".101}"),
+        input.replace(".100}", ".1000000001}"),
+        input
+            .replace("0000.100}", "0000}")
+            .replace("0000.1,", "0000,"),
+    ] {
+        assert!(s.json(bad.as_bytes(), None).is_err(), "{bad}")
+    }
+    let valid = input
+        .replace("0000.100}", "0000123.123456}")
+        .replace("0000.1,", "0000,");
+    assert_eq!(
+        s.json(valid.as_bytes(), None).unwrap().frame().trades[0].event_ns,
+        1_599_090_000_123_123_456
+    );
+}
+
+#[test]
+fn bitget_link_request_time_rpi_and_unknown() {
+    let route = Route {
+        feed: Feed::BitgetRecent,
+        symbol: "BTCUSD_CM",
+        market: Market::Inverse,
+    };
+    let i = Instrument {
+        exchange: Exchange::Bitget,
+        symbol: route.symbol,
+        market: route.market,
+        revision: 7,
+        native: Quote,
+        contract: None,
+    };
+    let config = Settings::new(route, i, exact(), Native(exact()))
+        .unwrap()
+        .detailed();
+    let wire = r#"{"code":"00000","requestTime":49,"data":[{"execId":"7","price":"2","size":"31","side":"buy","ts":"43","execLinkId":"8","isRPI":"YES"}]}"#;
+    let b = config.json(wire.as_bytes(), Some(51_000_000)).unwrap();
+    assert_eq!(
+        (b.request_ns, b.sent_ns, b.received_ns),
+        (Some(49_000_000), None, Some(51_000_000))
+    );
+    let t = b.frame().trades[0];
+    assert_eq!(
+        (
+            t.event_ns,
+            t.metadata.id,
+            t.metadata.related_id,
+            t.metadata.attributes.rpi
+        ),
+        (43_000_000, Id::Text("7"), Some(Id::Text("8")), Some(true))
+    );
+    assert_eq!(
+        config
+            .json(wire.replace(r#","isRPI":"YES""#, "").as_bytes(), None)
+            .unwrap()
+            .frame()
+            .trades[0]
+            .metadata
+            .attributes
+            .rpi,
+        None
+    );
+    assert!(
+        config
+            .json(wire.replace("YES", "UNKNOWN").as_bytes(), None)
+            .is_err()
+    )
+}
+
+#[test]
+fn quote_contract_does_not_narrow_unneeded_tick_price() {
+    let (r, i) = gate_route();
+    let tick = IntegerTickDecoder::new(Some(Decimal::MAX), Domain::NonNegative).unwrap();
+    // Twice Decimal::MAX is an exact two-tick price. This conversion only
+    // needs contract size, so the price must not pass through Decimal.
+    let page = format!("[{}]", gate_row("158456325028528675187087900670", "-1"));
+    let cfg = Settings::new(r, i, tick, Converted(Destination(Quote, exact())))
+        .unwrap()
+        .sequences();
+    let out = cfg.json(page.as_bytes(), None).unwrap();
+    assert_eq!(out.frame().trades[0].metadata, Sequence(None));
+    assert_eq!(out.frame().trades[0].price.ticks(), 2);
+    assert_eq!(out.frame().trades[0].quantity, Decimal::from(100));
+    let crossing = Settings::new(r, i, tick, Converted(Destination(Base, exact()))).unwrap();
+    assert!(crossing.json(page.as_bytes(), None).is_err());
+}

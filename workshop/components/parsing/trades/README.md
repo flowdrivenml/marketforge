@@ -14,7 +14,7 @@ The vector retains native order and is published only on complete success.
 Use the frame for auxiliary fields outside this projection. IDs retain
 their text or integer representation. Native quantity units and signs,
 maker flags, group semantics and timestamp units survive decoding.
-Trade normalization is deferred.
+Enable the optional `normalize` feature for [trade normalization](#normalization).
 
 ## Bindings
 
@@ -42,6 +42,48 @@ Reject reserved minimum signed and maximum unsigned integer values in
 the schema layer. The numerical decoder accepts mathematical inputs
 independently of these wire reservations.
 
+## Normalization
+
+Bind `normalize::Settings` to the actual request or subscription, using an
+authoritative `Instrument` and revision. Keep the connection, generation
+and external acquisition identity with that binding. The route must agree
+with the instrument's exchange, symbol, market and wire unit. A service
+that omits identity cannot prove this binding on its own. Use the standard
+millisecond JSON feeds in the table above. Microsecond JSON extensions
+are outside this selection.
+
+- Direct `json` and `binary` calls construct normalized rows during native
+  validation. `native_json` and `native_binary` retain the bound native
+  message for later `normalize()`. Existing unbound native calls remain
+  available without the feature. Both strategies publish only a complete
+  message and preserve shared frame metadata, original bytes and row order.
+- Use `Native(decoder)` for magnitudes in wire units. Signed Gate futures
+  require a signed decoder. Fixed point and integer ticks stay in their
+  selected representations. `Converted(Destination(unit, decoder))` uses
+  [exact conversion](../../conversion/README.md) with the execution price
+  when crossing base and quote. Pass nested destination pairs to request
+  multiple outputs. A failed conversion rejects the entire message.
+- Select `identities()`, `sequences()`, `detailed()` or no additional row
+  metadata. Detailed rows retain native IDs, links, flags, source, times
+  and sequence where available. Missing flags stay unknown. Binance
+  aggregate non-RPI quantity remains a borrowed native token. Do not
+  infer constituent fills from IDs or counts. Normalization performs no
+  deduplication, cross-source matching or recovery.
+
+| Binding | Interpretation |
+|---|---|
+| [Binance](https://raw.githubusercontent.com/binance/binance-spot-api-docs/master/web-socket-streams.md) | Buyer maker implies a sell aggressor. Keep aggregate ID and inclusive range apart from individual fills. Spot and linear quantities are base, inverse quantities are contracts. |
+| [Bybit](https://bybit-exchange.github.io/docs/v5/websocket/public/trade) | Use the taker side and preserve block and RPI flags. Spot and linear amounts are base, inverse amounts are quote. |
+| [Bitget](https://www.bitget.com/legacy-docs/uta/websocket/public/New-Trades-Channel) | Preserve the fill side and execution link. Coin futures use quote, other products use base. The pinned SBE schema maps 0 to buy and 1 to sell. |
+| [OKX](https://www.okx.com/docs-v5/en/#websocket-api-public-channel-trades-channel) | Keep the count, last ID and source for grouped observations. Derivatives use contracts and spot uses base. |
+| [Gate](https://www.gate.com/docs/developers/futures/ws/en/) | Positive futures size is a buy, negative a sell. Keep the absolute number of contracts. Spot carries base amount and an explicit side. Retain the native range or its absence. |
+
+Execution, server send, request and receipt times remain distinct. All
+normalized times use i128 nanoseconds. Gate spot fractional milliseconds
+must agree with whole seconds. Captured Gate futures GETs repeat fractional
+seconds in both fields. Accept that exception only when both fractions are
+present and equal. Reject inconsistent fields or sub-nanosecond precision.
+
 ## Verification
 
 Run the synthetic suite and optional offline B06 replay at the workspace root.
@@ -51,6 +93,9 @@ cargo test --locked -p marketforge-numerical -p marketforge-trades
 cargo test --locked -p marketforge-live --features trades --test trades
 export MARKETFORGE_B04_FIXTURES="$HOME/.local/share/marketforge/fixtures"
 cargo run --locked -p marketforge-trades --example replay -- "$MARKETFORGE_B04_FIXTURES"
+cargo test --locked -p marketforge-trades --features normalize
+cargo run --locked --release -p marketforge-trades --features normalize --example replay -- "$MARKETFORGE_B04_FIXTURES"
+cargo test --locked -p marketforge-live --features normalize --test normalize
 cargo test --locked -p marketforge-live --features trades --test trades
 ~~~
 
@@ -69,3 +114,15 @@ extend to continuous operation, complete history or privileged endpoints.
 truncation, mixed signs, precision, identity and atomic rejection. Live uses
 synthetic projections by default and original B06 records when the fixture
 environment variable is present.
+
+
+The [normalization replay](examples/replay/normalization.rs) adds exact
+native-unit checks across 23 WebSocket and 27 successful GET variants.
+It checks both strategies against the independently verified native fields,
+then verifies quote outputs using exact decimal multiplication and pinned
+instrument responses for contract sizes. The captured Gate inverse
+`BTC_USD` metadata reports a zero multiplier. Only native contracts are
+verified there and cross-unit requests fail closed. The revision identifier
+is a local fixture index prefix, without a claim about exchange versioning.
+Eight preloaded passes time transformation, fused execution and consumption
+separately. These diagnostics do not establish comparative performance.

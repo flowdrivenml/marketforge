@@ -10,7 +10,9 @@ typed error and leaves subsequent inputs independent.
 | `FixedPointDecoder` | `FixedPoint` with `units()` | Signed 64-bit multiples of 10 raised to the negative configured scale (0–28) |
 | `IntegerTickDecoder` | `TickIndex` with `ticks()` | Signed 64-bit multiples of a positive instrument tick size |
 
-All three support `Domain::Signed` and `Domain::NonNegative`. Nonnegative
+All three support `Domain::Signed` and `Domain::NonNegative`. Use
+`domain()` to validate a binding before decoding. Integer outputs provide
+`checked_abs()` to reject a magnitude exceeding the signed range. Nonnegative
 fields retain the i64 upper bound for integer representations. Zero is the
 origin. Take the price quantum from instrument metadata. Missing and
 nonpositive tick sizes fail initialization.

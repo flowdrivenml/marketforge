@@ -61,6 +61,10 @@ pub struct DecimalDecoder {
 }
 
 impl DecimalDecoder {
+    pub fn domain(self) -> Domain {
+        self.domain
+    }
+
     pub fn new(domain: Domain) -> Self {
         Self { domain }
     }
@@ -89,6 +93,10 @@ impl DecodeNumber for DecimalDecoder {
 pub struct FixedPoint(i64);
 
 impl FixedPoint {
+    pub fn checked_abs(self) -> Option<Self> {
+        self.0.checked_abs().map(Self)
+    }
+
     pub fn units(self) -> i64 {
         self.0
     }
@@ -102,6 +110,10 @@ pub struct FixedPointDecoder {
 }
 
 impl FixedPointDecoder {
+    pub fn domain(self) -> Domain {
+        self.domain
+    }
+
     pub fn new(scale: u32, domain: Domain) -> Result<Self, Error> {
         if scale > Decimal::MAX_SCALE {
             return Err(Error::InvalidScale);
@@ -139,6 +151,10 @@ impl DecodeNumber for FixedPointDecoder {
 pub struct TickIndex(i64);
 
 impl TickIndex {
+    pub fn checked_abs(self) -> Option<Self> {
+        self.0.checked_abs().map(Self)
+    }
+
     pub fn ticks(self) -> i64 {
         self.0
     }
@@ -153,6 +169,10 @@ pub struct IntegerTickDecoder {
 }
 
 impl IntegerTickDecoder {
+    pub fn domain(self) -> Domain {
+        self.domain
+    }
+
     pub fn new(tick_size: Option<Decimal>, domain: Domain) -> Result<Self, Error> {
         let tick_size = tick_size.ok_or(Error::MissingTick)?.normalize();
         if tick_size <= Decimal::ZERO {
