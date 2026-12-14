@@ -305,6 +305,10 @@ impl<'a> Session<'a> {
         if okx && payload == "pong" {
             return self.pong();
         }
+        // Derived struct deserialization also accepts positional arrays.
+        if !payload.trim_start().starts_with('{') {
+            return Err(Error::Protocol);
+        }
         let frame: Envelope<'_> = serde_json::from_str(payload).map_err(|_| Error::Protocol)?;
         let action = if okx { frame.event } else { frame.op };
         if (okx && frame.op.is_some())

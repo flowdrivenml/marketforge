@@ -544,3 +544,66 @@ fn okx_exact_scope_ignores_retired_ack_and_preserves_private_metadata() {
         assert!(session.ready(channel));
     }
 }
+
+#[test]
+fn positional_login_is_not_authentication() {
+    for (env, service, head) in [
+        (BybitDemo, Service::Private, r#""auth",null,true,null,null"#),
+        (BybitTestnet, Service::Trade, r#""auth",null,null,0,null"#),
+        (OkxDemo, Service::Private, r#"null,"login",null,null,"0""#),
+    ] {
+        let mut session = Session::new(scope(env));
+        session.service = service;
+        let g = session.begin_login().unwrap();
+        let data = format!(" [{head},null,null,null,null,null,null,null]");
+        assert_eq!(session.accept(g, &data), Err(Error::Protocol));
+        assert!(!session.ready(Channel::Balance));
+    }
+}
+
+#[test]
+fn positional_subscription_and_data_are_not_events() {
+    for env in [BybitDemo, BybitTestnet, OkxDemo] {
+        let okx = env == OkxDemo;
+        let ack = if okx {
+            r#"{"id":"1","event":"subscribe","arg":{"channel":"account"}}"#
+        } else {
+            r#"{"op":"subscribe","success":true,"req_id":"1"}"#
+        };
+        let array_ack = if okx {
+            r#"[null,"subscribe",null,null,null,null,null,"1",null,null,{"channel":"account"},null]"#
+        } else {
+            r#"["subscribe",null,true,null,null,"1",null,null,null,null,null,null]"#
+        };
+        let array_push = if okx {
+            r#"[null,null,null,null,null,null,null,null,null,null,{"channel":"account"},[]]"#
+        } else {
+            r#"[null,null,null,null,null,null,null,null,"wallet",null,null,[]]"#
+        };
+        for payload in [
+            array_ack,
+            array_push,
+            r#"{"event":"subscribe","id":"1","arg":["account"]}"#,
+            r#"{"arg":["account"],"data":[]}"#,
+        ] {
+            if !okx && payload.starts_with('{') {
+                continue;
+            }
+            let mut session = Session::new(scope(env));
+            let g = session.begin_login().unwrap();
+            session.accept(g, if okx { LOGIN } else { AUTH }).unwrap();
+            session.begin_subscription(g, Channel::Balance).unwrap();
+            if payload == array_push || payload.contains("data") {
+                assert_eq!(session.accept(g, ack), Ok(Event::Ready(Channel::Balance)));
+                let push = if okx {
+                    r#"{"arg":{"channel":"account"},"data":[]}"#
+                } else {
+                    r#"{"topic":"wallet","data":[]}"#
+                };
+                assert!(matches!(session.accept(g, push), Ok(Event::Private { .. })));
+            }
+            assert_eq!(session.accept(g, payload), Err(Error::Protocol));
+            assert!(!session.ready(Channel::Balance));
+        }
+    }
+}

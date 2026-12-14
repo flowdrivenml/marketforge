@@ -104,7 +104,8 @@ Cancellation or body rejection cannot shorten it.
 
 `ws::Client::connect` sends login and returns the generation. Drive
 `receive` continuously to process authentication, controls, a 20 s
-heartbeat and independent five-second reply deadlines. Subscribe to one
+heartbeat and independent five-second reply deadlines. JSON envelopes and OKX channel
+arguments require objects. Private data arrays remain intact. Subscribe to one
 channel at a time after `Event::Authenticated`. Login correlates by the
 single outstanding operation on the physical generation. Subscription
 replies require the request ID and OKX success replies also require the
