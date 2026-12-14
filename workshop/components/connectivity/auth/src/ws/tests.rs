@@ -545,6 +545,97 @@ fn okx_exact_scope_ignores_retired_ack_and_preserves_private_metadata() {
     }
 }
 
+#[tokio::test]
+async fn cancelled_close_revokes_readiness() {
+    let mut client = Client::new(scope(BybitDemo), Service::Private).unwrap();
+    let (g, mut peer, _) = connect(
+        &mut client,
+        &mut Budget::default(),
+        BybitDemo,
+        &hmac(BybitDemo),
+    )
+    .await;
+    respond(&mut client, g, &mut peer, AUTH).await.unwrap();
+    client.subscribe(g, Channel::Balance).await.unwrap();
+    read(&mut peer).await;
+    respond(
+        &mut client,
+        g,
+        &mut peer,
+        r#"{"op":"subscribe","success":true,"req_id":"1"}"#,
+    )
+    .await
+    .unwrap();
+    assert!(client.ready(g, Channel::Balance));
+    client.hold_close = true;
+    peer.send(Message::Close(None)).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !client.observed_close {
+            assert!(futures_util::FutureExt::now_or_never(client.receive(g)).is_none());
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!client.ready(g, Channel::Balance));
+    assert_eq!(client.receive(g).await, Err(Error::Disconnected));
+}
+
+#[tokio::test]
+async fn late_poll_cannot_extend_heartbeat_window() {
+    for env in [BybitDemo, OkxDemo] {
+        for subscribe in [false, true] {
+            let mut client = Client::new(scope(env), Service::Private).unwrap();
+            let (g, mut peer, _) =
+                connect(&mut client, &mut Budget::default(), env, &hmac(env)).await;
+            respond(
+                &mut client,
+                g,
+                &mut peer,
+                if env == OkxDemo { LOGIN } else { AUTH },
+            )
+            .await
+            .unwrap();
+            tokio::time::pause();
+            tokio::time::advance(HEARTBEAT + ACK).await;
+            if subscribe {
+                assert_eq!(
+                    client
+                        .subscribe(g, Channel::Balance)
+                        .await
+                        .unwrap_err()
+                        .cause,
+                    Error::Timeout
+                );
+            } else {
+                assert_eq!(
+                    futures_util::FutureExt::now_or_never(client.receive(g)),
+                    Some(Err(Error::Timeout))
+                );
+            }
+            tokio::time::resume();
+        }
+    }
+}
+
+#[tokio::test]
+async fn subscription_services_due_ping() {
+    let mut client = Client::new(scope(OkxDemo), Service::Private).unwrap();
+    let (g, mut peer, _) =
+        connect(&mut client, &mut Budget::default(), OkxDemo, &hmac(OkxDemo)).await;
+    respond(&mut client, g, &mut peer, LOGIN).await.unwrap();
+    tokio::time::pause();
+    tokio::time::advance(HEARTBEAT + Duration::from_secs(2)).await;
+    client.subscribe(g, Channel::Balance).await.unwrap();
+    assert_eq!(
+        peer.next().await.unwrap().unwrap().to_text().unwrap(),
+        "ping"
+    );
+    read(&mut peer).await;
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert_eq!(client.receive(g).await, Err(Error::Timeout));
+}
+
 #[test]
 fn positional_login_is_not_authentication() {
     for (env, service, head) in [

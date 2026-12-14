@@ -20,6 +20,10 @@ pub struct Client<'a> {
     received: Message,
     #[cfg(test)]
     peer: Option<std::net::SocketAddr>,
+    #[cfg(test)]
+    hold_close: bool,
+    #[cfg(test)]
+    observed_close: bool,
 }
 
 fn transport(e: TransportError) -> Error {
@@ -43,6 +47,10 @@ impl<'a> Client<'a> {
             received: Message::text(""),
             #[cfg(test)]
             peer: None,
+            #[cfg(test)]
+            hold_close: false,
+            #[cfg(test)]
+            observed_close: false,
         })
     }
 
@@ -120,6 +128,9 @@ impl<'a> Client<'a> {
     pub async fn subscribe(&mut self, generation: u64, channel: Channel) -> Result<u64, Failure> {
         self.failed = Some(Transmission::NotSent);
         self.check(generation)?;
+        let heartbeat = self.heartbeat().await;
+        self.failed = Some(Transmission::NotSent);
+        heartbeat?;
         let request = self.state.begin_subscription(generation, channel)?;
         let message = if self.state.okx() {
             json!({"op":"subscribe","args":[channel.args()],"id":request.to_string()})
@@ -139,6 +150,21 @@ impl<'a> Client<'a> {
                 self.disconnect();
             }
             return Err(e);
+        }
+        Ok(())
+    }
+
+    async fn heartbeat(&mut self) -> Result<(), Error> {
+        let due = self.state.ping_due;
+        if self.state.pong_due.is_none() && Instant::now() >= due {
+            self.state.pong_due = Some(due + ACK);
+            self.state.ping_due = due + HEARTBEAT;
+            let ping = if self.state.okx() {
+                "ping"
+            } else {
+                r#"{"op":"ping"}"#
+            };
+            self.send(Message::text(ping)).await.map_err(|e| e.cause)?;
         }
         Ok(())
     }
@@ -183,20 +209,15 @@ impl<'a> Client<'a> {
     pub async fn receive(&mut self, generation: u64) -> Result<Event<'_>, Error> {
         loop {
             self.check(generation)?;
-            let now = Instant::now();
-            if self.state.pong_due.is_none() && now >= self.state.ping_due {
-                self.state.pong_due = Some(now + ACK);
-                self.state.ping_due = now + HEARTBEAT;
-                let ping = if self.state.okx() {
-                    "ping"
-                } else {
-                    r#"{"op":"ping"}"#
-                };
-                self.send(Message::text(ping)).await.map_err(|e| e.cause)?;
-            }
+            self.heartbeat().await?;
             let deadline = self.deadline();
             let active = self.active.as_mut().ok_or(Error::Disconnected)?;
-            let message = match timeout_at(deadline, active.socket.receive()).await {
+            let read = active.socket.receive_observed(|control| {
+                if control.is_close() {
+                    self.state.disconnect();
+                }
+            });
+            let message = match timeout_at(deadline, read).await {
                 Err(_) => continue,
                 Ok(Err(e)) => {
                     self.disconnect();
@@ -204,6 +225,13 @@ impl<'a> Client<'a> {
                 }
                 Ok(Ok(message)) => message,
             };
+            // Hold completion at the cancellation boundary in the unit test.
+            // B01's duplex tests exercise the blocked reply itself.
+            #[cfg(test)]
+            if message.is_close() && self.hold_close {
+                self.observed_close = true;
+                std::future::pending::<()>().await;
+            }
             self.check(generation)?;
             match message {
                 Message::Text(_) => {

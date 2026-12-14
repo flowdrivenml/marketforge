@@ -248,10 +248,8 @@ impl<'a> Session<'a> {
 
     fn expired(&self) -> bool {
         let now = Instant::now();
-        [self.deadline, self.pong_due]
-            .into_iter()
-            .flatten()
-            .any(|d| now >= d)
+        self.deadline.is_some_and(|d| now >= d)
+            || now >= self.pong_due.unwrap_or(self.ping_due + ACK)
     }
 
     fn check(&mut self, generation: u64) -> Result<(), Error> {

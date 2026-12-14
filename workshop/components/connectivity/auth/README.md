@@ -104,7 +104,10 @@ Cancellation or body rejection cannot shorten it.
 
 `ws::Client::connect` sends login and returns the generation. Drive
 `receive` continuously to process authentication, controls, a 20 s
-heartbeat and independent five-second reply deadlines. JSON envelopes and OKX channel
+heartbeat and independent five-second reply deadlines. Both receive and
+subscribe service a due ping. The pong deadline runs from the scheduled
+ping time even when polling resumes late. A peer Close revokes readiness
+before the automatic reply can block. JSON envelopes and OKX channel
 arguments require objects. Private data arrays remain intact. Subscribe to one
 channel at a time after `Event::Authenticated`. Login correlates by the
 single outstanding operation on the physical generation. Subscription
