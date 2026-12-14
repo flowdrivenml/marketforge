@@ -1,0 +1,14 @@
+# Batch 08 independent review
+
+Four reviewers worked in separate detached checkouts. Each checked the assignment against source, tests and integration changes. The coordinator reproduced the defects, corrected them on the staging branch and requested independent rechecks. Live peer tests used only loopback connections. Guarded database checks, compiled inspection and measurements are recorded in [the result](RESULT.md).
+
+| Scope | Finding | Correction and recheck |
+|---|---|---|
+| E01 · `19f2c11d..89b35256` | A four-nanosecond wait starting three nanoseconds below the clock maximum could never expire. Inactivity had the same boundary. | `8b26da38` rejects unrepresentable deadlines before changing time or source state. Two regressions failed before correction. All eight [ordering cases](../../../workshop/components/ordering/tests/order.rs) passed on recheck, including exact-boundary success. |
+| C05 · `8b26da38..43c4a361` | Nested settings could change while cached identities and evidence survived. Local request ceilings also needed clearer labels. | `39d1361e` checks the entire resolved record before returning identity or exporting a snapshot. Nested settings and evidence edits fail. The [guide](../../../workshop/builder/README.md) distinguishes venue grouping from local limits. Independent recheck passed 14 offline tests. |
+| E06 · `43c4a361..b379ab6b` | The peer reported a rejection on read timeout. Interrupted writes could mislabel deadlines or retirement. HDR documentation missed the lower bucket edge for quantile zero. | `120f20e5` distinguishes stalls, rejections and retirement. [Loopback](../../../engine/src/live/tests/live_trades.rs) and [Shared](../../../engine/src/shared/measurement/src/lib.rs) regressions cover the signal sequence and wide buckets. All 21 selected checks passed on recheck. |
+| D10 · `120f20e5..c66d3661` | After publication at 11 and a gap at 15, a replacement ending at 13 incorrectly restored authority. Bybit full could accept a bridge at cross-sequence 33 after observing a reset at 34. | `c8574bc3` retains a same-generation minimum position without publishing a tentative baseline. [Live](../../../engine/src/live/tests/live_depth.rs) and [bridge](../../../workshop/components/recovery/tests/bridges.rs) cases cover stale and caught-up replacements, resets, retry and unread tails. CLI formatting moved to shutdown. |
+
+The initial Builder and diagnostics merge temporarily lost the heartbeat constants used by development declarations. Integration review restored them at `b379ab6b` before depth extracted the shared session. All later checks used the common preflight.
+
+D10 re-review passed 57 focused tests and a separate regression probe. All required findings are resolved. Review establishes local implementation behavior within the [reported evidence limits](RESULT.md#evidence-limits).
