@@ -111,11 +111,14 @@ verification requirements still apply.
 
 [Generation](generate.py) binds one venue, symbol array, feed, encoding,
 instrument revisions, native units, decoder types, scales and domains.
-The emitted Rust calls C04 directly with a synchronous diagnostic consumer.
-Each accepted frame writes its generation, index and complete typed Debug
-value to stdout. Drain stdout promptly. Output can block and a write failure
-retires the connection. This diagnostic format has no persistence or stable
-wire contract. The three arguments are the peer (loopback address or
+The emitted Rust calls C04 directly. The inline consumer attempts to enqueue
+one owned diagnostic per complete frame. A [writer](diagnostics.rs) prints
+the generation, index and typed Debug value to stdout. Drain stdout promptly.
+A full four-frame queue rejects the new frame without emitting any part of
+it. A write failure interrupts the connection, including an idle read.
+Shutdown allows one second for queued output. Even a previously accepted
+frame may be lost on output failure or drain timeout. This diagnostic format
+has no persistence or stable wire contract. The three arguments are the peer (loopback address or
 `catalog`), acknowledgment timeout in milliseconds and frame limit
 (positive count or `none`). Use the command from the assessed artifact.
 Changing runtime parameters can invalidate evidence. The binary alone
@@ -126,7 +129,11 @@ private workspace and removes development targets and dependencies.
 Cargo prunes the repository lock offline. New external pins are rejected.
 The release build uses the resulting lock and host target with standard
 CPU settings. Ambient Rust flags, profile overrides and wrappers are
-excluded. Cargo configuration files on the generated path are unsupported.
+excluded. Rustup resolves the absolute Cargo and rustc executables. Native
+tools use a system-only search path. The manifest includes both the bundled
+`gcc-ld/ld.lld` shim and `rust-lld` alongside native tool digests. The build
+requires the standard Linux GNU toolchain and a Rust host with those bundled
+tools. Cargo configuration files on the generated path are unsupported.
 This local model trusts the installed toolchain, system libraries and Cargo
 registry cache. It does not promise byte-identical cross-host compilation.
 
@@ -161,7 +168,9 @@ the [artifact-dependent Rust peer test](../../engine/src/live/tests/combined/gen
 explicitly for each executable. Ordinary Cargo runs ignore this one test
 because they lack the selected binaries. The harness compares accepted
 frames, early rows, malformed tails, rejection and close behavior against
-C04, independently checking values and bounding variable clocks. Run pytest
+C04, independently checking values and bounding variable clocks. A dedicated
+JSON case exercises a closed output pipe and a stalled reader. A changed
+linker fingerprint must invalidate the previous executable cache. Run pytest
 with `-s` to print the case identities. Use `nm -C` and `objdump -Cd` on
 the returned executable to inspect the selected protocol specialization,
 preflight and direct projection calls.

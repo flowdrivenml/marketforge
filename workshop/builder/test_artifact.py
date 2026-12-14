@@ -11,7 +11,7 @@ from typing import Literal
 
 import pytest
 
-from workshop.builder import artifact
+from workshop.builder import artifact, compile
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.compile import Recipe
 from workshop.builder.generate import emit
@@ -207,6 +207,33 @@ def test_corrupt_copy_never_promoted(tmp_path: Path, file: str) -> None:
     assert damaged.read_bytes() == b"corrupt"
     assert not list(store.glob("assessment-*"))
     assert file_digest(original.executable) == original.sha256
+
+
+def test_linker_change_invalidates_cached_recipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = asyncio.run(resolve(BASE))
+    previous = asyncio.run(build(plan))
+    folder = previous.executable.parent
+    store = tmp_path / "private"
+    store.mkdir(mode=0o700)
+    shutil.copytree(folder, store / folder.name)
+    prior = json.loads((folder / "manifest.json").read_text())["recipe"]["compiler"]["tools"]
+    assert {"ld.lld", "rust-lld", "cc", "ld"} <= prior.keys()
+
+    def changed(path: str | Path) -> str:
+        return "0" * 64 if Path(path).name == "rust-lld" else file_digest(path)
+
+    def miss(_source: Path, recipe: Recipe, _cache: Path) -> Path:
+        assert recipe.identity != previous.build
+        assert recipe.compiler.tools["rust-lld"] == "0" * 64
+        raise InterruptedError("cache miss")
+
+    monkeypatch.setattr(compile, "file_digest", changed)
+    monkeypatch.setattr(artifact, "compile_release", miss)
+    with pytest.raises(InterruptedError, match="cache miss"):
+        asyncio.run(build(plan, store=store))
+    assert list(store.iterdir()) == [store / folder.name]
 
 
 def test_compilation_and_commit_interruptions(

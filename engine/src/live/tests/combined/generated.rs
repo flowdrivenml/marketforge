@@ -191,6 +191,54 @@ async fn compare<D: Field + Debug, const N: usize>(
     }
 }
 
+async fn output_failure(executable: &Path, closed: bool) {
+    let (peer, config) = listener(Encoding::Json).await;
+    let mut child = Command::new(executable)
+        .env_clear()
+        .current_dir("/")
+        .args([
+            config.peer.unwrap().to_string(),
+            "10000".into(),
+            "none".into(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    if closed {
+        drop(child.stdout.take());
+    }
+    // A closed pipe must interrupt even an idle socket. An unread pipe must
+    // saturate the bounded queue without blocking the connection owner.
+    if timeout(LIMIT, async {
+        let mut ws = accept(peer, &[A]).await;
+        ws.send(confirm(A)).await.unwrap();
+        for _ in 0..if closed { 1 } else { 1024 } {
+            if ws.send(trade(A, Encoding::Json)).await.is_err() {
+                break;
+            }
+        }
+        while child.try_wait().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .is_err()
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("diagnostic output stalled shutdown")
+    }
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success());
+    if closed {
+        assert!(stderr.contains("BrokenPipe"), "{stderr}");
+    } else {
+        assert!(stderr.contains("Backpressure"), "{stderr}");
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires a C06 artifact, exercised by workshop/builder/test_artifact.py"]
 async fn differential() {
@@ -201,6 +249,10 @@ async fn differential() {
         "sbe" => SBE,
         _ => panic!(),
     };
+    if encoding == Encoding::Json && env::var("C06_BINDING").unwrap() == "decimal1" {
+        output_failure(exe, true).await;
+        output_failure(exe, false).await;
+    }
     for case in [Scenario::Accepted, Scenario::Rejected, Scenario::Malformed] {
         timeout(3 * LIMIT, async {
             match env::var("C06_BINDING").unwrap().as_str() {

@@ -76,6 +76,7 @@ def emit(spec: Trades) -> str:
             )?
         }},""")
     return f"""// Generated C04 diagnostic composition. Rust infers P and Q from Settings.
+mod diagnostics;
 mod live_trades;
 use live_trades::{{Config, run}};
 use marketforge_exchanges::{{Encoding, Exchange, Market}};
@@ -85,7 +86,7 @@ use marketforge_trades::{{
     Feed, Route,
     normalize::{{Denomination, Instrument, Native, Settings}},
 }};
-use std::{{io::Write, time::Duration}};
+use std::{{io, time::Duration}};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {{
     let args: Vec<_> = std::env::args_os().skip(1)
@@ -105,16 +106,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {{
     let settings = [
 {chr(10).join(settings)}
     ];
-    // One socket owner, borrowed projection, no queue or runtime dispatch.
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let mut out = std::io::stdout().lock();
-    let report = runtime.block_on(run::<{venue}, _, _, {len(settings)}>(
-        config, settings, |generation, index, batch| {{
-            writeln!(out, "{{generation}} {{index}} {{batch:?}}").is_ok()
-        }},
-    ))?;
-    writeln!(out, "frames={{}} rows={{}} early={{}} ns={{}}",
-        report.frames, report.rows, report.early_rows, report.processing.as_nanos())?;
-    Ok(())
+    runtime.block_on(async move {{
+        let mut output = diagnostics::Diagnostics::start()?;
+        let result = tokio::select! {{
+            biased;
+            done = &mut output.finished => {{
+                done??;
+                return Err("diagnostic writer stopped".into());
+            }}
+            r = run::<{venue}, _, _, {len(settings)}>(
+                config, settings, |generation, index, batch| {{
+                    output.frames.try_send(format!("{{generation}} {{index}} {{batch:?}}")).is_ok()
+                }},
+            ) => r,
+        }};
+        let summary = result.as_ref().ok().map(|report| format!(
+            "frames={{}} rows={{}} early={{}} ns={{}}",
+            report.frames, report.rows, report.early_rows, report.processing.as_nanos()));
+        if let Err(e) = output.drain(summary).await {{
+            if e.kind() == io::ErrorKind::TimedOut {{
+                result?;
+            }}
+            return Err(e.into());
+        }}
+        result?;
+        Ok(())
+    }})
 }}
 """
