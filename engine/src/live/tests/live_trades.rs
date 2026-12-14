@@ -600,6 +600,10 @@ async fn stalled_websocket_write_loses_to_each_deadline_or_retirement() {
         assert!(matches!(error,Error::Interrupted{
             outcome:Transmission::Uncertain,ack:a,heartbeat:h,retired
         } if (a,h,retired)==(ack,heartbeat,!ack && !heartbeat)));
+        assert_eq!(
+            error.signal(),
+            (ack || heartbeat).then_some(marketforge_sdk::observability::Signal::Stalled)
+        );
         assert_eq!(timeout(LIMIT, peer.read_u8()).await.unwrap().unwrap(), 0x81);
     }
 }
@@ -826,3 +830,47 @@ async fn metrics_overflow_and_report_failure_leave_delivery_unchanged() {
 #[cfg(all(feature = "ordering", feature = "diagnostics"))]
 #[path = "combined/trades.rs"]
 mod combined;
+
+#[cfg(feature = "diagnostics")]
+#[tokio::test]
+async fn transport_timeout_signals_stall_before_disconnect() {
+    use marketforge_observability::Metrics;
+    use marketforge_sdk::observability::{Observe, Signal};
+
+    #[derive(Default)]
+    struct Trace(Vec<Signal>);
+    impl Observe<Signal> for Trace {
+        fn observe(&mut self, signal: Signal) {
+            self.0.push(signal);
+        }
+    }
+
+    timeout(LIMIT, async {
+        let (peer, mut config) = listener(Encoding::Json).await;
+        config.transport.read_timeout = Duration::from_millis(50);
+        let server = async {
+            let mut socket = accept(peer, &[A]).await;
+            let _ = socket.next().await;
+        };
+        let mut metrics = Metrics::<(), (), (), Trace>::default();
+        let client = live_trades::run_with::<Bitget, _, _, 1>(
+            config,
+            [setting(A, 2)],
+            &mut metrics,
+            |_, _, _| panic!("unexpected batch"),
+        );
+        let ((), result) = tokio::join!(server, client);
+        assert!(matches!(
+            result,
+            Err(Error::Transport(marketforge_websocket::Error::Timeout(
+                "read"
+            )))
+        ));
+        assert_eq!(
+            metrics.health.0,
+            [Signal::Connected, Signal::Stalled, Signal::Disconnected]
+        );
+    })
+    .await
+    .unwrap()
+}

@@ -20,7 +20,9 @@ Counters saturate at u64::MAX and flag overflow. A gauge distinguishes
 empty from zero. The elapsed sum saturates at Duration::MAX. Durations use
 a local monotonic clock. Neither exchange timestamps nor receipt wall times
 are subtracted from it. All observations accumulate until the owner replaces
-the collector.
+the collector. Transport timeouts and missed acknowledgment or heartbeat
+deadlines indicate a stall. Retiring a generation disconnects without
+reporting a rejection, including during a write.
 
 Enable `distribution` to preallocate a bounded [Shared HDR histogram](../../../engine/src/shared/measurement/src/lib.rs)
 per selected point. Specify a valid upper limit in nanoseconds (at least

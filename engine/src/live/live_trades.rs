@@ -412,18 +412,32 @@ pub async fn run_with<V: Profile, P: Field, Q: Quantity, const N: usize>(
     }
     let session = Session(metrics);
     let result = execute::<V, P, Q, N>(config, settings, session.0, consume).await;
-    if let Err(error) = &result {
-        match error {
-            Error::Heartbeat(_)
-            | Error::Expired(_)
-            | Error::Interrupted {
-                heartbeat: true, ..
-            } => session.0.signal(Signal::Stalled),
-            Error::Retired => (),
-            _ => session.0.signal(Signal::Rejected),
-        }
+    if let Err(error) = &result
+        && let Some(signal) = error.signal()
+    {
+        session.0.signal(signal);
     }
     result
+}
+
+impl Error {
+    pub(crate) fn signal(&self) -> Option<Signal> {
+        match self {
+            Self::Retired | Self::Interrupted { retired: true, .. } => None,
+            Self::Heartbeat(_)
+            | Self::Expired(_)
+            | Self::Interrupted { ack: true, .. }
+            | Self::Interrupted {
+                heartbeat: true, ..
+            }
+            | Self::Transport(ws::Error::Timeout(_))
+            | Self::Send(SendError {
+                source: ws::Error::Timeout(_),
+                ..
+            }) => Some(Signal::Stalled),
+            _ => Some(Signal::Rejected),
+        }
+    }
 }
 
 async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(

@@ -44,8 +44,9 @@ impl Latencies {
             .map_err(|_| LatencyError::OutOfRange)
     }
 
-    /// HDR bucket upper bound, clamped to the configured range. Invalid
-    /// quantiles and empty histograms have no estimate.
+    /// HDR returns the first occupied bucket's lower bound for zero and the
+    /// selected bucket's upper bound otherwise. Clamp to the configured range.
+    /// Invalid quantiles and empty histograms have no estimate.
     pub fn quantile(&self, q: f64) -> Option<Duration> {
         (!self.histogram.is_empty() && (0.0..=1.0).contains(&q))
             .then(|| Duration::from_nanos(self.histogram.value_at_quantile(q).min(self.max_ns)))
@@ -83,6 +84,14 @@ mod tests {
                 p99: Duration::from_micros(1)
             })
         );
+    }
+
+    #[test]
+    fn zero_quantile_uses_the_lower_edge_of_a_wide_bucket() {
+        let mut h = Latencies::new(Duration::from_secs(1)).unwrap();
+        h.record(Duration::from_nanos(4097)).unwrap();
+        assert_eq!(h.quantile(0.0), Some(Duration::from_nanos(4096)));
+        assert_eq!(h.quantile(1.0), Some(Duration::from_nanos(4099)));
     }
 
     #[test]
