@@ -103,3 +103,15 @@ python3 docs/check_links.py
 The build writes to ignored `docs/site/`. Stop the preview with Ctrl-C. Inspect navigation, links and diagrams in the browser. The native Mermaid fence added in `docs/zensical.toml` lets Zensical initialize rendering on pages with diagrams. A Markdown build verifies page generation. A browser check verifies Mermaid rendering. The pinned Zensical theme fetches the Mermaid runtime when a diagram page loads. [Zensical diagrams](https://zensical.org/docs/authoring/diagrams/)
 
 The commands in this handbook work without a clipboard helper. If your shell has `cpout`, use it separately for human-readable output. In Bash or Zsh, enable `set -o pipefail` before piping a check so the check's failure reaches the shell. Keep interactive commands and machine-consumed output in their original form.
+
+## Workshop SDK
+
+The workspace package `marketforge-sdk` at `workshop/sdk/` is a library with
+no dependencies or capability interfaces yet. Rust consumers can use a path
+dependency and import `marketforge_sdk`. Verify the isolated build and inspect
+the dependencies from the repository root.
+
+```bash
+cargo build --locked -p marketforge-sdk --no-default-features
+cargo tree --locked -p marketforge-sdk --edges normal,build,features
+```

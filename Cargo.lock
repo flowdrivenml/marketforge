@@ -1612,6 +1612,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketforge-sdk"
+version = "0.1.0"
+
+[[package]]
 name = "md-5"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
