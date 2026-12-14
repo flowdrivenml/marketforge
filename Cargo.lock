@@ -1943,6 +1943,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketforge-depth-decoding"
+version = "0.1.0"
+dependencies = [
+ "marketforge-depth",
+ "marketforge-exchanges",
+ "marketforge-numerical",
+ "marketforge-sdk",
+ "marketforge-subscription",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "marketforge-engine"
 version = "0.1.0"
 dependencies = [
@@ -2037,6 +2051,7 @@ dependencies = [
  "futures-util",
  "marketforge-books",
  "marketforge-depth",
+ "marketforge-depth-decoding",
  "marketforge-exchanges",
  "marketforge-heartbeat",
  "marketforge-http",

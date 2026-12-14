@@ -9,6 +9,7 @@ name = "marketforge-live"
 path = "main.rs"
 
 [features]
+decode = ["depth", "numerical", "dep:marketforge-depth-decoding"]
 trades = ["numerical", "dep:marketforge-trades"]
 books = ["depth", "dep:marketforge-books"]
 default = []
@@ -24,6 +25,7 @@ exchanges = ["dep:marketforge-exchanges"]
 numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
 
 [dependencies]
+marketforge-depth-decoding = { workspace = true, optional = true }
 marketforge-trades = { workspace = true, optional = true }
 marketforge-books = { workspace = true, optional = true }
 marketforge-depth = { workspace = true, optional = true }
@@ -82,3 +84,11 @@ required-features = ["books"]
 [[test]]
 name = "trades"
 required-features = ["trades"]
+
+[[test]]
+name = "decode"
+required-features = ["decode"]
+
+[[example]]
+name = "checked_snapshot"
+required-features = ["books", "decode"]
