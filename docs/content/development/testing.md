@@ -161,6 +161,7 @@ Run the following checks from the repository root. They use local peers,
 synthetic messages and controlled monotonic deadlines.
 
 ```bash
+cargo test --locked -p marketforge-subscription -p marketforge-websocket
 cargo test --locked -p marketforge-live --features subscription --test subscription
 cargo test --locked -p marketforge-live --features heartbeat --test heartbeat
 cargo test --locked -p marketforge-live --features subscription,heartbeat --test protocols
@@ -172,12 +173,19 @@ cargo test --locked -p marketforge-measurement -p marketforge-benchmarking
 The compiler checks include an intentionally invalid overlapping borrow.
 The combined case distinguishes transport Pong from an application reply
 and checks that traffic cannot extend a pending subscription deadline.
+A bounded WebSocket write stays pending across acknowledgment expiry.
+Subscription tests check exact JSON numbers, borrowed envelopes and SBE
+root timestamps and exponents. The JSON tree is a reference implementation.
 Synthetic schema fixtures establish no native subscription acceptance.
 
 Use the Forge environment on a clean checkout to run
 `python -m workshop.benchmarking.verify_cents`. It verifies a signed
 scale-two field before running bounded Criterion samples. The mean and
 confidence interval cover a batch of ten fields. The default command
-requires no database. Optional testing-only evidence storage is described
+requires no database. Keep the printed manifest and its raw Criterion
+files together. Use `--artifacts DIR` outside the checkout to choose their
+location. The manifest identifies verification and benchmark builds
+separately and binds the measurement to its verified case.
+Optional testing-only evidence storage is described
 in `workshop/benchmarking/README.md`. Measurements apply only to the
 recorded workload, build, configuration and host.

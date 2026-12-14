@@ -304,7 +304,7 @@ impl<V: Venue, const N: usize> Classify for Plan<V, N> {
                 }
                 let arg = &value["arg"];
                 (
-                    Route::Fixed(self.identify(|b| b.matches_arg(arg))?),
+                    Route::Fixed(self.identify(control::matches_arg::<V>(arg))?),
                     &value["data"],
                     JsonHeader::Argument {
                         arg,

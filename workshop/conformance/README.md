@@ -23,8 +23,10 @@ for one row establishes no result for another.
 | B03.1 | exchanges.websocket | inventory / all_variants_round_trip_without_substitution, binary_families_require_the_documented_schema | Catalog keys and documented exclusions only |
 | B04.1 | subscription.requests | protocol / every_catalog_variant_can_prepare_a_request | Fixed subscription preparation against the pinned catalog |
 | B04.2 | subscription.acknowledgments | protocol / independent_absolute_deadlines_and_replacement | Scripted confirmation windows and generation changes |
+| B04.2, B04.3 | subscription.classify | protocol / bitget_product_wide_and_filtered_liquidations | Product-only replies, ambiguous plans, per-record symbol validation |
+| B04.3 | subscription.classify | frames / all four cases | Borrowed JSON envelopes, exact numbers and native headers |
 | B04.3 | subscription.classify | Live subscription / dedicated_and_multiplexed | Ordered per-row identity on synthetic Bybit frames |
-| B04.3 | subscription.classify | sbe / gate_tickers_preserve_multiple_subscription_identities, bitget_mixed_controls_and_trade_records | Ordered identifiers and record boundaries from synthetic schema layouts |
+| B04.3 | subscription.classify | sbe / gate_tickers_preserve_multiple_subscription_identities, bitget_mixed_controls_and_trade_records | Ordered identifiers and borrowed record boundaries. All four SBE cases check root timestamps and exponent availability against synthetic XML layouts |
 | B05.1 | heartbeat | periodic_public_probes_match_exact_controls | Specification-derived requests and matched responses |
 | B05.2 | heartbeat | expiry_has_priority_and_is_terminal | Deterministic absolute clock and timeout priority |
 | B04.2, B04.3, B05.2 | Live composition | protocols / independent_deadlines_and_shared_frames | Bitget text controls, JSON and SBE observations, partial acceptance and independent expiry |

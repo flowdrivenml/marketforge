@@ -156,7 +156,7 @@ impl<V: Venue, const N: usize> Acknowledgments for Plan<V, N> {
                     let index = self
                         .bindings
                         .iter()
-                        .position(|b| b.matches_arg(arg))
+                        .position(matches_arg::<V>(arg))
                         .ok_or(Error::Correlation)?;
                     let i = self
                         .requests
@@ -207,23 +207,25 @@ fn string_id(id: &Value) -> Result<usize, Error> {
     n.checked_sub(1).ok_or(Error::Correlation)
 }
 
-impl Binding {
-    pub(super) fn matches_arg(&self, arg: &Value) -> bool {
-        if self.product.is_some() {
-            arg["topic"] == self.name
-                && arg["instType"] == self.argument["instType"]
-                && match arg.get("symbol") {
-                    Some(symbol) => self.symbol != "*" && symbol == self.symbol.as_str(),
-                    // Bitget's liquidation reply can identify just the product.
-                    None => self.name == "liquidation",
-                }
-        } else {
-            arg["channel"] == self.name
-                && arg[if self.name == "liquidation-orders" {
-                    "instType"
-                } else {
-                    "instId"
-                }] == self.symbol
-        }
+/// Extract the reply or data identity once, before scanning subscriptions.
+pub(super) fn matches_arg<V: Venue>(arg: &Value) -> impl Fn(&Binding) -> bool + '_ {
+    let bitget = V::EXCHANGE == Exchange::Bitget;
+    let name = &arg[if bitget { "topic" } else { "channel" }];
+    let product = &arg["instType"];
+    let symbol = if bitget {
+        arg.get("symbol")
+    } else if name == "liquidation-orders" {
+        Some(product)
+    } else {
+        arg.get("instId")
+    };
+    move |binding| {
+        name == binding.name
+            && (!bitget || product == &binding.argument["instType"])
+            && match symbol {
+                Some(id) => binding.symbol != "*" && id == binding.symbol.as_str(),
+                // A Bitget liquidation confirmation may identify only the product.
+                None => bitget && binding.name == "liquidation",
+            }
     }
 }
