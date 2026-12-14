@@ -420,6 +420,11 @@ fn bitget_product_wide_and_filtered_liquidations() {
     let mut p = plan::<Bitget, 1>(Linear, [all]);
     let arg = json!({"instType":"usdt-futures","topic":"liquidation"});
     assert_eq!(launch(&mut p), json!({"op":"subscribe","args":[arg]}));
+    let literal = json!({"instType":"usdt-futures","topic":"liquidation","symbol":"*"});
+    assert_eq!(
+        p.ack(0, T, &json!({"event":"subscribe","arg":literal})),
+        Err(Error::Correlation)
+    );
     p.ack(0, T, &json!({"event":"subscribe","arg":arg}))
         .unwrap();
     let msg =
@@ -438,8 +443,41 @@ fn bitget_product_wide_and_filtered_liquidations() {
         ..all
     };
     let mut p = plan::<Bitget, 1>(Linear, [one]);
-    assert_eq!(launch(&mut p)["args"][0]["symbol"], "BTCUSDT");
+    assert_eq!(
+        launch(&mut p),
+        json!({"op":"subscribe","args":[{"instType":"usdt-futures",
+            "topic":"liquidation","symbol":"BTCUSDT"}]})
+    );
+    for wrong in [
+        json!({"instType":"usdt-futures","topic":"liquidation","symbol":"ETHUSDT"}),
+        json!({"instType":"usdc-futures","topic":"liquidation"}),
+    ] {
+        assert_eq!(
+            p.ack(0, T, &json!({"event":"subscribe","arg":wrong})),
+            Err(Error::Correlation)
+        );
+    }
+    // A product-only confirmation says nothing about native filtering.
+    p.ack(0, T, &json!({"event":"subscribe","arg":arg}))
+        .unwrap();
+    let single = json!({"arg":arg,"action":"update","data":[{"symbol":"BTCUSDT"}]});
+    assert_eq!(hits(&p, Frame::Json(&single)), Ok(vec![0]));
     assert_eq!(hits(&p, Frame::Json(&msg)), Err(Error::Unexpected));
+    assert!(matches!(
+        Plan::<Bitget, 2>::new(
+            &Catalog::load().unwrap(),
+            Linear,
+            [
+                one,
+                Selection {
+                    symbol: "ETHUSDT",
+                    ..one
+                }
+            ],
+            Config::default()
+        ),
+        Err(Error::Ambiguous)
+    ));
     assert!(matches!(
         Plan::<Bitget, 2>::new(
             &Catalog::load().unwrap(),

@@ -212,8 +212,11 @@ impl Binding {
         if self.product.is_some() {
             arg["topic"] == self.name
                 && arg["instType"] == self.argument["instType"]
-                && (arg["symbol"] == self.symbol
-                    || (self.name == "liquidation" && arg.get("symbol").is_none()))
+                && match arg.get("symbol") {
+                    Some(symbol) => self.symbol != "*" && symbol == self.symbol.as_str(),
+                    // Bitget's liquidation reply can identify just the product.
+                    None => self.name == "liquidation",
+                }
         } else {
             arg["channel"] == self.name
                 && arg[if self.name == "liquidation-orders" {
