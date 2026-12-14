@@ -13,22 +13,6 @@ cargo test --manifest-path engine/Cargo.toml --features historical,monitor-tui,n
 cargo test --manifest-path engine/Cargo.toml --features historical,monitor-tui,normalization-test-hooks --lib tui::processing::tests:: 2>&1 | cpout
 ```
 
-Cargo honors each target's required features. Use the following to compile and
-run the additional live, stream, and management targets. Ignored network,
-database, and performance cases require explicit opt-in.
-
-```sh
-set -o pipefail
-cargo test --manifest-path engine/Cargo.toml --features management-api,management-tui,stream-client --tests --no-run 2>&1 | cpout
-cargo test --manifest-path engine/Cargo.toml --features management-api,management-tui,stream-client --no-fail-fast \
-  --test live_application --test live_config --test live_derived --test live_exchange_contracts \
-  --test live_integrity --test live_metrics --test live_network --test live_normalization \
-  --test live_processing --test live_recovery --test live_rest --test live_router \
-  --test live_source --test live_websocket --test management --test management_client \
-  --test management_tui --test stream_client --test stream_performance --test stream_protocol \
-  --test stream_transport 2>&1 | cpout
-```
-
 ## Per-case deadlines
 
 Use the supervisor from the repository root for a 30-second deadline per selected test,
@@ -40,7 +24,7 @@ set -o pipefail
 run_dir=$(mktemp -d)
 export CARGO_TARGET_DIR="$run_dir/target"
 (
-  for features in historical,monitor-tui historical management-api,management-tui,stream-client; do
+  for features in historical,monitor-tui historical; do
     artifacts="$run_dir/$features.jsonl"
     cargo test --manifest-path engine/Cargo.toml --locked --offline --features "$features" --tests --no-run \
       --message-format=json > "$artifacts" || exit 1

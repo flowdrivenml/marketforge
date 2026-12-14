@@ -417,9 +417,7 @@ def test_merge_runtime_uses_real_engine(
     from forge.shared.errors import MarketForgeError
 
     root = Path(__file__).resolve().parents[4]
-    binary = Path(
-        os.environ.get("MF_MERGE_TEST_ENGINE", root / "engine/target/debug/marketforge-merge")
-    )
+    binary = Path(os.environ.get("MF_MERGE_TEST_ENGINE", root / "target/debug/marketforge-merge"))
     if (
         not binary.is_file()
         or subprocess.run(

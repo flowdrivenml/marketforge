@@ -499,8 +499,8 @@
     {"path": "feeds.<feed>.source.workbook_sheets", "section": "feeds", "title": "Workbook sheets", "variants": [{"type": "literal", "required": "conditional", "default": null, "description": "Number of worksheets supported by the fixed workbook layout.", "allowed_values": [{"value": 1, "meaning": "Exactly one worksheet."}], "constraints": [], "dependencies": ["Required for XLSX and forbidden otherwise. XLSX requires header=true, timestamp-sortable input, exactly timestamp/asks/bids, Unix seconds, and ascending timestamp sort."], "related": [], "profile_types": ["depth"], "source_formats": ["xlsx"], "examples": ["workbook_sheets = 1"], "control": "select"}], "children": []}
   ],
   "rust_sources": {
-    "src/historical/config/catalog.rs": "e3b6375e9ba3871f4986e9395538b8bfab2e09182be5ed6d62eee06a491e7b71",
-    "src/historical/config/catalog/unified.rs": "4ccd1cda9747aa9d4874b92a29ef3cf48069955623e7eed2971629c6650e24c6",
+    "src/lab/config/catalog.rs": "e3b6375e9ba3871f4986e9395538b8bfab2e09182be5ed6d62eee06a491e7b71",
+    "src/lab/config/catalog/unified.rs": "4ccd1cda9747aa9d4874b92a29ef3cf48069955623e7eed2971629c6650e24c6",
     "src/shared/domain/canonical/enums.rs": "78cc58acf77ac5eaa47beb85e46b9c3674fa898ebb580796bdcb46fc7b58270c",
     "src/shared/domain/instrument/spec.rs": "02347c92f8adab7001e1e2345c78e11dbdf81b5c3ec9ab829be73375ebbb3ff0",
     "src/shared/formats/depth/scalar.rs": "3b40412372a308884c007b959151ca1b80e7e0936d778291f3313be2ccc18cef",

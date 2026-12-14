@@ -15,8 +15,8 @@ OUTPUT = ENGINE.parent / "forge/historical/profiles/schema.json"
 DOC = ENGINE.parent / "docs/content/reference/configuration/profile-fields.md"
 
 SOURCES = {
-    "wire": "src/historical/config/catalog/unified.rs",
-    "catalogue": "src/historical/config/catalog.rs",
+    "wire": "src/lab/config/catalog/unified.rs",
+    "catalogue": "src/lab/config/catalog.rs",
     "trade": "src/shared/formats/trades/spec.rs",
     "depth": "src/shared/formats/depth/spec.rs",
     "identity": "src/shared/formats/trades/native_identity.rs",

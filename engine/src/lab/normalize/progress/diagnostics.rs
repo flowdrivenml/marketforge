@@ -202,7 +202,7 @@ mod tests {
     fn config() -> ProcessingConfig {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         crate::shared::historical::config::load_processing_config(
-            "data/.config/engine/normalize.toml",
+            "engine/src/shared/historical/config/fixtures/runtime.toml",
             root,
         )
         .unwrap()

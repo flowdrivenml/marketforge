@@ -161,7 +161,20 @@ def test_readonly_editor(
     monkeypatch.setattr(profiles, "interactive", lambda: True)
 
     def launch(args: list[str], *, check: bool) -> subprocess.CompletedProcess[str]:
-        assert args == ["nvim", "-u", "NONE", "-i", "NONE", "-n", "-R", "-M", "--", str(target)]
+        assert args == [
+            "nvim",
+            "-u",
+            "NONE",
+            "-i",
+            "NONE",
+            "-n",
+            "-R",
+            "-M",
+            "--cmd",
+            "set nomodeline",
+            "--",
+            str(target),
+        ]
         return subprocess.CompletedProcess(args, 7 if check else 0)
 
     monkeypatch.setattr(editor.subprocess, "run", launch)
@@ -266,7 +279,11 @@ def test_metadata_and_installed_definitions_are_covered() -> None:
 
 def test_reference_is_current() -> None:
     result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/engine/generation/generate_profile_schema.py"), "--check"],
+        [
+            sys.executable,
+            str(ROOT / "scripts/engine/generation/generate_profile_schema.py"),
+            "--check",
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -296,13 +313,13 @@ def test_publication_aliases_still_use_conflict_safe_service(
     ("path", "existing", "replacement", "message"),
     [
         (
-            "src/historical/config/catalog/unified.rs",
+            "src/lab/config/catalog/unified.rs",
             "    header: Option<bool>,",
             "    header: Option<bool>,\n    delimiter: Option<String>,",
             "Rust field inventory changed",
         ),
         (
-            "src/historical/config/catalog/unified.rs",
+            "src/lab/config/catalog/unified.rs",
             "    header: Option<bool>,\n",
             "",
             "Rust field inventory changed",
@@ -314,7 +331,7 @@ def test_publication_aliases_still_use_conflict_safe_service(
             "must describe every allowed value",
         ),
         (
-            "src/historical/config/catalog/unified.rs",
+            "src/lab/config/catalog/unified.rs",
             "    #[serde(default)]\n    feeds:",
             "    feeds:",
             "Stale profile reference",
@@ -342,7 +359,11 @@ def test_generator_detects_rust_drift(
     assert existing in content
     changed.write_text(content.replace(existing, replacement, 1))
     result = subprocess.run(
-        [sys.executable, str(tmp_path / "scripts/engine/generation/generate_profile_schema.py"), "--check"],
+        [
+            sys.executable,
+            str(tmp_path / "scripts/engine/generation/generate_profile_schema.py"),
+            "--check",
+        ],
         capture_output=True,
         text=True,
         check=False,

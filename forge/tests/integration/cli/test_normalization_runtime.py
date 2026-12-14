@@ -32,7 +32,7 @@ def readable_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(scope="module")
 def runtime_engine(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
     path = Path(
-        os.environ.get("MF_RUNTIME_TEST_ENGINE", ROOT / "engine/target/debug/marketforge-normalize")
+        os.environ.get("MF_RUNTIME_TEST_ENGINE", ROOT / "target/debug/marketforge-normalize")
     )
     if not path.is_file():
         pytest.skip("Supply MF_RUNTIME_TEST_ENGINE pointing at a built normalization Engine.")

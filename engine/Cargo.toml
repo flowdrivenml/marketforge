@@ -5,10 +5,6 @@ edition = "2024"
 
 [features]
 default = []
-stream-client = ["dep:tokio"]
-management-api = ["live", "dep:axum", "dep:tokio-stream", "dep:toml_edit"]
-management-client = ["dep:libc", "dep:reqwest", "dep:tokio", "dep:futures-util"]
-management-tui = ["management-client", "monitor-tui"]
 postgres = ["dep:sqlx", "dep:libc", "dep:tracing", "dep:url"]
 # Synchronization hooks for deterministic production-path regression tests only.
 normalization-test-hooks = ["historical"]
@@ -32,24 +28,6 @@ parquet = [
     "dep:arrow-schema",
     "dep:parquet"
 ]
-live = [
-    "postgres",
-    "dep:hyper",
-    "dep:tracing",
-    "dep:tracing-subscriber",
-    "dep:libc",
-    "dep:hyper-util",
-    "dep:http-body-util",
-    "dep:httpdate",
-    "dep:toml",
-    "dep:tokio",
-    "dep:rand",
-    "dep:url",
-    "dep:reqwest",
-    "dep:tokio-tungstenite",
-    "dep:futures-util",
-    "dep:parking_lot",
-]
 monitor-tui = [
     "dep:ratatui",
     "dep:crossterm"
@@ -61,52 +39,13 @@ arrow-select = [
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 csv-core = { version = "0.1.13", optional = true }
-axum = {
-  version = "0.8",
-  features = ["json", "tokio", "http1"],
-  optional = true
-}
-tokio-stream = {
-  version = "0.1",
-  optional = true
-}
 tracing = { 
   version = "0.1",
-  optional = true
-}
-tracing-subscriber = {
-  version = "0.3",
-  features = ["json"],
   optional = true
 }
 libc = {
   version = "0.2",
   optional = true
-}
-hyper = {
-  version = "1.12.0",
-  features = ["server", "http1"],
-  optional = true
-}
-hyper-util = {
-  version = "0.1.21",
-  features = ["tokio"],
-  optional = true
-}
-http-body-util = {
-  version = "0.1.5",
-  optional = true
-}
-ciborium = "0.2.2"
-parking_lot = {
-  version = "0.12.5",
-  optional = true
-}
-toml_edit = {
-    version = "=0.25.17",
-    default-features = false,
-    features = ["parse", "display"],
-    optional = true
 }
 clap = {
   version = "4.6.7",
@@ -181,33 +120,8 @@ toml = {
   version = "1.1.8",
   optional = true
 }
-tokio = {
-  version = "1.54.1",
-  features = ["full"],
-  optional = true
-}
-rand = {
-  version = "0.10.3",
-  optional = true
-}
 url = {
   version = "2.5.8",
-  optional = true
-}
-httpdate = { version = "1", optional = true }
-reqwest = {
-    version = "0.12.28",
-    default-features = false,
-    features = ["json", "rustls-tls", "stream"],
-    optional = true
-}
-tokio-tungstenite = {
-    version = "0.30",
-    features = ["rustls-tls-webpki-roots"],
-    optional = true
-}
-futures-util = {
-  version = "0.3.34",
   optional = true
 }
 sqlx = {
@@ -230,11 +144,6 @@ tempfile = "3.27.0"
 name = "marketforge-normalize"
 path = "src/bin/marketforge-normalize.rs"
 required-features = ["historical"]
-
-[[bin]]
-name = "marketforge-live"
-path = "src/bin/marketforge-live.rs"
-required-features = ["live"]
 
 [[bin]]
 name = "marketforge-normalize-benchmark"
@@ -376,70 +285,9 @@ name = "instrument_catalog"
 path = "tests/shared/contracts/instrument/catalog.rs"
 
 [[test]]
-name = "live_websocket"
-path = "tests/live/integration/websocket/main.rs"
-required-features = ["live"]
-
-[[test]]
-name = "live_rest"
-path = "tests/live/integration/rest/main.rs"
-required-features = ["live"]
-
-[[test]]
-name = "live_normalization"
-path = "tests/live/integration/normalization/main.rs"
-required-features = ["live"]
-
-[[test]]
-name = "live_integrity"
-path = "tests/live/integration/integrity/main.rs"
-required-features = ["live"]
-
-[[test]]
-name = "live_config"
-path = "tests/live/integration/config/main.rs"
-required-features = ["live"]
-
-[[test]]
-name = "live_metrics"
-path = "tests/live/integration/metrics/main.rs"
-required-features = ["live"]
-
-[[test]]
-name = "live_exchange_contracts"
-path = "tests/live/exchanges/main.rs"
-required-features = ["live"]
-
-[[test]]
-name = "live_network"
-path = "tests/live/network/main.rs"
-required-features = ["live"]
-
-[[test]]
-name = "live_recovery"
-path = "tests/live/integration/recovery/main.rs"
-required-features = ["live"]
-
-# ============================================================
-# LIVE — SOURCE STREAM INTEGRATION TESTS
-# ============================================================
-
-[[test]]
-name = "live_source"
-path = "tests/live/integration/source/main.rs"
-required-features = ["live"]
-
-
-
-[[test]]
 name = "source_compatibility"
 path = "tests/shared/integration/source/compatibility.rs"
 required-features = ["historical"]
-
-[[test]]
-name = "live_router"
-path = "tests/live/integration/router/main.rs"
-required-features = ["live"]
 
 [[test]]
 name = "historical_convert"
@@ -471,71 +319,6 @@ name = "shared_merge"
 path = "tests/shared/merge/main.rs"
 
 [[test]]
-name = "live_processing"
-path = "tests/live/integration/processing/main.rs"
-required-features = ["live"]
-
-[[test]]
-name = "live_derived"
-path = "tests/live/integration/derived/main.rs"
-required-features = ["live"]
-
-[[test]]
-name = "stream_protocol"
-path = "tests/live/streaming/protocol.rs"
-required-features = ["stream-client"]
-
-[[test]]
-name = "stream_transport"
-path = "tests/live/streaming/transport.rs"
-required-features = ["live", "stream-client"]
-
-[[example]]
-name = "stream-consumer"
-path = "../examples/engine/live/stream-consumer.rs"
-required-features = ["stream-client"]
-
-[[test]]
-name = "stream_client"
-path = "tests/live/streaming/client.rs"
-required-features = ["stream-client"]
-
-[[test]]
-name = "stream_performance"
-path = "tests/live/streaming/performance.rs"
-required-features = ["live", "stream-client"]
-
-[[test]]
-name = "live_application"
-path = "tests/live/application/main.rs"
-required-features = ["live", "stream-client"]
-
-[[bin]]
-name = "marketforge-tui"
-path = "src/bin/marketforge-tui.rs"
-required-features = ["management-tui"]
-
-[[test]]
-name = "management"
-path = "tests/live/management/main.rs"
-required-features = ["management-api", "management-client", "stream-client"]
-
-[[test]]
-name = "management_tui"
-path = "tests/live/management/tui.rs"
-required-features = ["management-tui"]
-
-[[bin]]
-name = "marketforge-live-tui"
-path = "src/bin/marketforge-live-tui.rs"
-required-features = ["management-tui"]
-
-[[test]]
-name = "management_client"
-path = "tests/live/management/client.rs"
-required-features = ["management-client"]
-
-[[test]]
 name = "historical_normalize_support"
 path = "tests/historical/support/main.rs"
 required-features = ["historical"]
@@ -557,5 +340,5 @@ required-features = ["historical"]
 
 [[example]]
 name = "normalize-admission"
-path = "../examples/engine/historical/normalize-admission.rs"
+path = "examples/normalize-admission.rs"
 required-features = ["historical"]

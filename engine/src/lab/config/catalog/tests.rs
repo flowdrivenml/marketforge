@@ -315,7 +315,7 @@ fn published_profile_schema_matches_its_rust_authority() {
     assert_eq!(metadata["metadata_version"], 1);
     assert_eq!(metadata["schema_version"], 2);
     let sources = metadata["rust_sources"].as_object().unwrap();
-    assert!(sources.contains_key("src/historical/config/catalog/unified.rs"));
+    assert!(sources.contains_key("src/lab/config/catalog/unified.rs"));
     for (path, expected) in sources {
         let bytes = std::fs::read(engine.join(path)).unwrap();
         let actual: String = Sha256::digest(bytes)

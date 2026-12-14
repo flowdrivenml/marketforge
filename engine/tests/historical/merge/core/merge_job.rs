@@ -208,36 +208,22 @@ fn selected_trade_index_preserves_original_offsets_and_excludes_gaps() {
     assert!(index.resolve(5, 7).is_err());
 }
 
+const MERGE_RUNTIME: &str = r#"schema_version = 1
+[resources]
+workers = 1
+memory_limit_mb = 2048
+max_open_files = 64
+[parquet]
+row_group_target_mb = 1
+file_target_mb = 4
+"#;
+
 #[test]
 fn validates_runtime_toml_separately() {
     use marketforge_engine::shared::historical::config::load_merge_runtime_settings;
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("runtime.toml");
-    let rules = [
-        "parse_failure",
-        "invalid_record",
-        "sequence_gap",
-        "timestamp_regression",
-        "missing_snapshot",
-        "invalid_book",
-        "transformation_failure",
-    ]
-    .map(|name| format!("{name} = {{ action = \"fail\" }}\n"))
-    .concat();
-    let runtime = format!(
-        r#"schema_version = 1
-[resources]
-workers = 2
-memory_budget_bytes = 268435456
-scratch_budget_bytes = 268435456
-scratch_path = "scratch"
-[resources.parquet]
-row_group_target_bytes = 1048576
-file_target_bytes = 4194304
-[integrity_policy]
-enabled = false
-{rules}"#
-    );
+    let runtime = MERGE_RUNTIME.replace("workers = 1", "workers = 2");
     std::fs::write(&path, &runtime).unwrap();
     let settings = load_merge_runtime_settings(&path, root.path()).unwrap();
     assert_eq!(settings.resources.workers, 2);
@@ -482,16 +468,7 @@ fn merges_two_explicit_v5_streams_and_preserves_selected_part_offsets() {
         run.output.dataset_path = root.join(format!("output-{workers}"));
         let document = root.join("merge.json");
         std::fs::write(&document, serde_json::to_vec(&run).unwrap()).unwrap();
-        let config = include_str!("../../../../src/shared/historical/config/fixtures/runtime.toml")
-            .replace("workers = 1", &format!("workers = {workers}"))
-            .replace(
-                "row_group_target_bytes = 67108864",
-                "row_group_target_bytes = 1048576",
-            )
-            .replace(
-                "file_target_bytes = 268435456",
-                "file_target_bytes = 4194304",
-            );
+        let config = MERGE_RUNTIME.replace("workers = 1", &format!("workers = {workers}"));
         std::fs::write(root.join("runtime.toml"), config).unwrap();
         let result = std::process::Command::new(env!("CARGO_BIN_EXE_marketforge-merge"))
             .current_dir(root.parent().unwrap())
@@ -584,19 +561,16 @@ fn cli_resolves_and_persists_runtime_from_the_explicit_root() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path();
     let cwd = tempfile::tempdir().unwrap();
-    let config = root.join("data/.config/engine/normalize.toml");
+    let config = root.join("data/.config/engine/merge.toml");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
-    let initial = include_str!("../../../../src/shared/historical/config/fixtures/runtime.toml");
+    let initial = MERGE_RUNTIME;
     fs::write(&config, initial.replace("workers = 1", "workers = 0")).unwrap();
     let alternate = root.join("override.toml");
     let runtime = initial
         .replace("workers = 1", "workers = 3")
-        .replace("67108864", "2097152")
-        .replace("268435456", "8388608")
-        .replace(
-            "schema_version = 1",
-            "schema_version = 1\n[merge]\npartitions_per_worker = 2\ncompression_level = 7",
-        );
+        .replace("row_group_target_mb = 1", "row_group_target_mb = 2")
+        .replace("file_target_mb = 4", "file_target_mb = 8")
+        + "compression_level = 7\n[partitioning]\npartitions_per_worker = 2\n";
     fs::write(&alternate, &runtime).unwrap();
     let job = crate::publication::make_job(root, &[12], &[]);
     fs::write(root.join("job.json"), serde_json::to_vec(&job).unwrap()).unwrap();

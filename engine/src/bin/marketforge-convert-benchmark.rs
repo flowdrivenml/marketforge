@@ -295,7 +295,7 @@ fn run_benchmark(config: BenchmarkConfig) -> Result<(), String> {
 
     fs::create_dir_all(&scratch).map_err(|error| error.to_string())?;
 
-    let binary = root.join("engine/target/release/marketforge-convert");
+    let binary = root.join("target/release/marketforge-convert");
 
     if !binary.is_file() {
         return Err(format!(

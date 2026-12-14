@@ -159,7 +159,7 @@ pub fn environment(root: &Path) -> Environment {
         executable_sha256: file_sha256(&exe).ok(),
         normalization_executable_identity:
             "production normalization library linked into isolated benchmark trial process".into(),
-        cargo_lock_sha256: file_sha256(&root.join("engine/Cargo.lock")).ok(),
+        cargo_lock_sha256: file_sha256(&root.join("Cargo.lock")).ok(),
         architecture: std::env::consts::ARCH.into(),
         operating_system: std::env::consts::OS.into(),
         kernel: output("uname", &["-sr"], root),
