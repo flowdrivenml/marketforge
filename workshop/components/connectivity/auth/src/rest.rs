@@ -95,8 +95,8 @@ impl<'a> Client<'a> {
             .request(path, "GET")
             .body(Vec::new())
             .map_err(|_| Error::InvalidRequest)?;
-        reserve(&mut budget.rest, Duration::from_secs(1))?;
         self.submitted = false;
+        reserve(&mut budget.rest, Duration::from_secs(1))?;
         let sent = Instant::now();
         let reply = self.exchange(budget, request).await.map_err(|e| e.cause)?;
         let received = Instant::now();
@@ -210,23 +210,33 @@ impl<'a> Client<'a> {
     ) -> Result<Reply<'a>, Failure> {
         self.sequence = self.sequence.checked_add(1).ok_or(Error::InvalidRequest)?;
         self.submitted = true;
-        let response = self.transport.execute(request).await.map_err(|e| Failure {
-            cause: match e.cause {
-                Cause::Timeout | Cause::ConnectTimeout => Error::Timeout,
-                Cause::Capacity => Error::Backpressure,
-                _ => Error::Transport,
-            },
-            transmission: e.transmission,
-        })?;
+        // A refused request consumes its cooldown even if reading the body
+        // is cancelled or the transport rejects it for exceeding capacity.
+        let observe = |status| {
+            let seconds = match status {
+                403 => 600,
+                429 => 60,
+                _ => return,
+            };
+            budget.rest = Some(Instant::now() + Duration::from_secs(seconds));
+        };
+        let response = self
+            .transport
+            .execute_observed_status(request, || {}, observe, || {})
+            .await
+            .map_err(|e| Failure {
+                cause: match e.cause {
+                    Cause::Timeout | Cause::ConnectTimeout => Error::Timeout,
+                    Cause::Capacity => Error::Backpressure,
+                    _ => Error::Transport,
+                },
+                transmission: e.transmission,
+            })?;
         let status = response.status().as_u16();
         let remaining = response
             .headers()
             .get("x-bapi-limit-status")
             .and_then(|v| v.to_str().ok()?.parse().ok());
-        if status == 403 || status == 429 {
-            budget.rest =
-                Some(Instant::now() + Duration::from_secs(if status == 403 { 600 } else { 60 }));
-        }
         if response.status().is_redirection() {
             return Err(Failure {
                 cause: Error::Unsupported,

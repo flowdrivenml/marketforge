@@ -36,6 +36,13 @@ are marked sensitive. The WebSocket selection enables the `log` crate's
 `max_level_info` feature because Tungstenite traces complete frames and can
 debug-log peer close reasons. This compile-time ceiling also affects other
 users of that `log` version in the same Cargo build graph.
+The WebSocket client fails compilation if a release override raises this
+ceiling. To check the guard, expect the following negative probe to fail
+with `private WebSocket sessions require log level Info or lower`.
+
+```sh
+cargo check --locked --release -p marketforge-auth --features websocket,log/release_max_level_trace
+```
 
 ## Signing and time
 
@@ -89,6 +96,8 @@ POST signing is exercised only on a test-only loopback path. No mutating
 or order endpoints are exposed. A reply preserves the local per-client
 request number, HTTP status, remaining Bybit quota if present and raw body.
 Interpret exchange envelope codes separately. There is no automatic replay.
+A 403 or 429 starts the local cooldown at receipt of the response headers.
+Cancellation or body rejection cannot shorten it.
 
 `ws::Client::connect` sends login and returns the generation. Drive
 `receive` continuously to process authentication, controls, a 20 s

@@ -6,6 +6,19 @@ use tokio::time::Instant;
 
 use super::{Environment, Error, Scope, Service, websocket_url};
 
+// Cargo unifies downstream features. A release-only override can defeat
+// max_level_info and let Tungstenite trace signed, unmasked frame bytes.
+const _: () = assert!(
+    matches!(
+        log::STATIC_MAX_LEVEL,
+        log::LevelFilter::Off
+            | log::LevelFilter::Error
+            | log::LevelFilter::Warn
+            | log::LevelFilter::Info
+    ),
+    "private WebSocket sessions require log level Info or lower"
+);
+
 mod client;
 pub use client::Client;
 

@@ -317,3 +317,34 @@ async fn wrong_key_misses_the_reference_and_large_responses_fail_closed() {
     );
     assert!(!format!("{error} {error:?}").contains("marker"));
 }
+
+#[tokio::test]
+async fn quota_holds_survive_oversized_refusal_bodies() {
+    for (status, seconds) in [(403, 600), (429, 60)] {
+        let (mut client, listener) = setup(BybitDemo).await;
+        client.transport = marketforge_http::Client::new(Config {
+            max_response_bytes: 8,
+            ..Config::default()
+        })
+        .unwrap();
+        let mut budget = Budget::default();
+        let credentials = hmac(BybitDemo);
+        let time = clock(BybitDemo);
+        let start = Instant::now();
+        let (result, _) = tokio::join!(
+            client.execute(&mut budget, &credentials, &time, Probe::Balance("")),
+            peer(&listener, 0, status, "oversized refusal")
+        );
+        assert_eq!(result.unwrap_err().cause, Error::Backpressure);
+        assert!(budget.rest.unwrap() >= start + Duration::from_secs(seconds));
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert_eq!(
+            client.synchronize(&mut budget).await.unwrap_err(),
+            Error::Quota
+        );
+        assert_eq!(client.failed_transmission(), Some(Transmission::NotSent));
+        assert_eq!(client.request_id(), 1);
+        tokio::time::resume();
+    }
+}
