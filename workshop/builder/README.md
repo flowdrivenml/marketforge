@@ -70,7 +70,10 @@ For a Registry assessment pass a guarded connection as `db` and an independent
 Construct the latter separately to run both B03.1 cases against the local
 compiled catalog. It supplies the current suite, fixture, toolchain,
 environment and verification binary identities. Only the exact linked
-passes can establish catalog selection. The [rollback example](test_plan.py)
+passes can establish catalog selection. An exact current failure vetoes
+generation and cache reuse even before binding registration. Inspect its
+UUID and case digest in the requirement evidence. Missing or stale bindings
+alone leave that requirement unresolved. The [rollback example](test_plan.py)
 registers a binding, links the two results and demonstrates a contradictory
 unlinked failure. Other contracts have declarations and ordinary tests.
 Their configuration-specific scopes remain open. No benchmark or test

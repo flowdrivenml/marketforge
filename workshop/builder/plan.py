@@ -12,7 +12,7 @@ from workshop.builder.inputs import Inputs, current
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import Outcome, Scope, canonical
 from workshop.registry.catalog import Binding, Candidate, Inventory, Record, Values, digest
-from workshop.registry.evidence import assess
+from workshop.registry.evidence import AmbiguousBinding, adverse, assess
 from workshop.registry.store import Connection, Query, discover
 
 
@@ -293,20 +293,23 @@ async def _findings(
         ),
     )
     matches = [r for r in rows if r.identity == candidate.identity]
-    if not matches:
-        return all_requirements(
-            Finding(
-                status="unresolved",
-                reason="stale Registry binding" if rows else "missing Registry binding",
-                cases=cases,
-            )
-        )
-    if len(matches) != 1 or canonical(matches[0].model_dump()) != canonical(candidate.model_dump()):
+    if matches and (
+        len(matches) != 1 or canonical(matches[0].model_dump()) != canonical(candidate.model_dump())
+    ):
         return all_requirements(
             Finding(status="incompatible", reason="conflicting Registry declaration")
         )
+    unresolved = None
     try:
-        result = await assess(db, candidate.identity, cases)
+        result = (
+            await assess(db, candidate.identity, cases)
+            if matches
+            else await adverse(db, candidate, cases)
+        )
+    except AmbiguousBinding as exc:
+        # Ambiguity prevents promotion. An exact failure still vetoes this build.
+        unresolved = str(exc)
+        result = await adverse(db, candidate, cases)
     except ValueError as exc:
         return all_requirements(Finding(status="unresolved", reason=str(exc)))
     findings: dict[str, Finding] = {}
@@ -318,6 +321,11 @@ async def _findings(
             status, reason = "verified", "all required current cases passed"
         elif any(outcome == Outcome.FAILED for _, outcome in refs.values()):
             status, reason = "incompatible", "failed current case"
+        elif unresolved:
+            status, reason = "unresolved", unresolved
+        elif not matches:
+            status = "unresolved"
+            reason = "stale Registry binding" if rows else "missing Registry binding"
         elif any(outcome != Outcome.PASSED for _, outcome in refs.values()):
             status, reason = "unresolved", "adverse or incomplete current result"
         elif not required:

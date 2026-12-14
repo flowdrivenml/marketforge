@@ -186,8 +186,31 @@ async def test_registry_required_cases_and_vetoes(tmp_path: Path) -> None:
         assert initial.status == "incompatible"
         assert initial.nodes["0.feed"].requirements["B03.1"].status == "unresolved"
         candidate = initial.nodes["0.feed"].candidate
-        assert await register(db, exports, candidate.provenance, candidate.binding) == candidate
         cases = await asyncio.to_thread(suite.required, candidate)
+        async with db.transaction(force_rollback=True):
+            for case in cases:
+                await record(db, case, Outcome.PASSED, "unlinked")
+            await record(
+                db, cases[0].model_copy(update={"fixture": "other"}), Outcome.FAILED, "other"
+            )
+            unlinked = await resolve(SPEC, db=db, catalog=suite)
+            assert unlinked.status == "experimental"
+            assert unlinked.nodes["0.feed"].requirements["B03.1"].status == "unresolved"
+            veto = await record(db, cases[0], Outcome.FAILED, "before registration")
+            with pytest.raises(ValueError, match="Imported plan"):
+                await build(unlinked, db=db, catalog=suite, store=store)
+            for registered in (False, True):
+                if registered:
+                    await register(db, exports, candidate.provenance, candidate.binding)
+                rejected = await resolve(SPEC, db=db, catalog=suite)
+                assert rejected.status == "incompatible"
+                assert rejected.nodes["0.feed"].requirements["B03.1"].evidence == {
+                    veto: (cases[0].digest(), Outcome.FAILED)
+                }
+                for destination in (store, tmp_path / "fresh"):
+                    with pytest.raises(ValueError, match="Requirements unsatisfied"):
+                        await build(rejected, db=db, catalog=suite, store=destination)
+        assert await register(db, exports, candidate.provenance, candidate.binding) == candidate
         assert len(cases) == 2 and cases[0].digest() != cases[1].digest()
         old = cases[1].model_copy(update={"suite": "obsolete"})
         stale = await record(db, old, Outcome.FAILED, "synthetic stale contradiction")
