@@ -327,3 +327,39 @@ async fn tls_timeout_and_cancel_before_handshake_do_not_transmit_http() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn status_visible_before_oversized_body_rejection() {
+    bounded(async {
+        let (listener, uri) = peer().await;
+        let server = async {
+            let mut socket = listener.accept().await.unwrap().0;
+            head(&mut socket).await;
+            socket
+                .write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 3\r\n\r\n")
+                .await
+                .unwrap();
+        };
+        let client = async {
+            let mut client = Client::new(Config {
+                max_response_bytes: 2,
+                ..Default::default()
+            })
+            .unwrap();
+            let mut status = None;
+            let failure = client
+                .execute_observed_status(
+                    get(&uri),
+                    || {},
+                    |s| status = Some(s),
+                    || panic!("no data"),
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(failure.cause, Cause::Capacity));
+            assert_eq!(status, Some(429));
+        };
+        tokio::join!(server, client);
+    })
+    .await;
+}

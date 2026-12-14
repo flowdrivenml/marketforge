@@ -25,6 +25,10 @@ Trailers, when present, are available as a header map in response extensions.
 Header names follow HTTP case-insensitive semantics. Wire header casing and
 field order are outside the contract.
 
+For acquisition tools, `execute_observed_status` reports the status from
+the response head even when the body is subsequently rejected or interrupted.
+The observation establishes neither body completeness nor application success.
+
 ## Bounds and cancellation
 
 | Setting | Default | Scope |
