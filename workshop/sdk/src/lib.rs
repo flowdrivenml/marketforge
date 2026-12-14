@@ -1,6 +1,7 @@
 //! Capability contracts for statically composed MarketForge components.
 //!
 //! Concrete implementations choose their own representations and runtimes.
+pub mod causal;
 pub mod depth;
 pub mod heartbeat;
 pub mod http;

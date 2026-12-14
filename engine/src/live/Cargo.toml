@@ -9,6 +9,7 @@ name = "marketforge-live"
 path = "main.rs"
 
 [features]
+causal = ["numerical", "dep:marketforge-conversion", "marketforge-conversion/causal"]
 observations = ["numerical", "dep:marketforge-observations"]
 normalize = ["trades", "marketforge-trades/normalize"]
 integrity = ["decode", "books", "dep:marketforge-integrity"]
@@ -28,6 +29,7 @@ exchanges = ["dep:marketforge-exchanges"]
 numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
 
 [dependencies]
+marketforge-conversion = { workspace = true, optional = true }
 marketforge-observations = { workspace = true, optional = true }
 marketforge-integrity = { workspace = true, optional = true }
 marketforge-depth-decoding = { workspace = true, optional = true }
@@ -109,3 +111,7 @@ required-features = ["normalize"]
 [[test]]
 name = "observations"
 required-features = ["observations"]
+
+[[test]]
+name = "causal"
+required-features = ["causal"]

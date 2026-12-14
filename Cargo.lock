@@ -1921,6 +1921,7 @@ dependencies = [
 name = "marketforge-conversion"
 version = "0.1.0"
 dependencies = [
+ "marketforge-exchanges",
  "marketforge-numerical",
  "marketforge-sdk",
 ]
@@ -2072,6 +2073,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "marketforge-books",
+ "marketforge-conversion",
  "marketforge-depth",
  "marketforge-depth-decoding",
  "marketforge-exchanges",
