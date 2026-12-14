@@ -12,7 +12,7 @@ use marketforge_sdk::{
 use marketforge_subscription::{Bitget, Config, Frame, Plan, Selection, State};
 use marketforge_websocket::{Connection, Message};
 use serde_json::{Value, json};
-use tokio::{net::TcpListener, time::timeout};
+use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 
 const SBE: Encoding = Encoding::Sbe {
     schema_id: 1,
@@ -66,6 +66,7 @@ async fn session<const N: usize>(encoding: Encoding, symbols: [&str; N]) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let path = plan.endpoint().strip_prefix("wss://ws.bitget.com").unwrap();
     let url = format!("ws://{}{path}", listener.local_addr().unwrap());
+    let (release, wait_for_expiry) = oneshot::channel();
     let peer = async {
         let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
             .await
@@ -89,6 +90,7 @@ async fn session<const N: usize>(encoding: Encoding, symbols: [&str; N]) {
         .await
         .unwrap();
         ws.send(trades(encoding)).await.unwrap();
+        wait_for_expiry.await.unwrap();
         ws.send(Message::text("pong")).await.unwrap();
         assert!(ws.next().await.unwrap().unwrap().is_close());
         ws.flush().await.unwrap();
@@ -140,11 +142,18 @@ async fn session<const N: usize>(encoding: Encoding, symbols: [&str; N]) {
             heart.observe(now, Input::Activity).unwrap();
         }
         assert_eq!(hits, [(0, 0), (0, 1)]);
-        // The second subscription times out even though the socket is active.
-        plan.expire(at(34));
+        // Interrupt another real receive at the outstanding acknowledgment deadline.
+        // The peer cannot send the application pong until we resume reading.
         if N > 1 {
+            let mut read = Box::pin(ws.receive());
+            assert!(futures_util::poll!(read.as_mut()).is_pending());
+            let wake = plan.deadline().unwrap().min(heart.deadline().unwrap());
+            assert_eq!(wake, at(34));
+            plan.expire(wake);
             assert_eq!(plan.state(1), Some(State::TimedOut));
+            assert_eq!(heart.poll(wake, 0), Ok(None));
         }
+        release.send(()).unwrap();
         assert_eq!(plan.state(0), Some(State::Accepted));
         assert_eq!(heart.deadline(), Some(at(35)));
         let reply = ws.receive().await.unwrap();
@@ -169,51 +178,4 @@ async fn independent_deadlines_and_shared_frames() {
     })
     .await
     .unwrap();
-}
-
-#[test]
-fn acknowledgment_expiry_during_heartbeat_backpressure() {
-    use marketforge_heartbeat::Error;
-    use marketforge_sdk::Transmission;
-
-    let at = Duration::from_secs;
-    let catalog = Catalog::load().unwrap();
-    let mut plan = Plan::<Bitget, 1>::new(
-        &catalog,
-        Market::Spot,
-        [Selection::new("publicTrade", "BTCUSDT")],
-        Config {
-            ack_timeout: at(4),
-            ..Config::default()
-        },
-    )
-    .unwrap();
-    let rule = catalog
-        .websocket(
-            Exchange::Bitget,
-            Market::Spot,
-            "publicTrade",
-            Encoding::Json,
-            None,
-            None,
-        )
-        .unwrap()
-        .endpoint
-        .protocol
-        .heartbeat;
-    let mut heart = Active::<Probe>::new(rule, at(0), at(30), at(5)).unwrap();
-    plan.begin(0, at(28), 0).unwrap();
-    assert!(heart.poll(at(30), 0).unwrap().is_some());
-    // The transport remains pending. Waking to expire one timer cannot reset the other.
-    let wake = plan.deadline().unwrap().min(heart.deadline().unwrap());
-    assert_eq!(wake, at(32));
-    plan.expire(wake);
-    assert_eq!(plan.state(0), Some(State::TimedOut));
-    assert_eq!(heart.poll(wake, 0), Ok(None));
-    assert_eq!(heart.deadline(), Some(at(35)));
-    assert_eq!(
-        heart.poll(at(35), 0),
-        Err(Error::Send(Transmission::Uncertain))
-    );
-    assert_eq!(plan.state(0), Some(State::TimedOut));
 }

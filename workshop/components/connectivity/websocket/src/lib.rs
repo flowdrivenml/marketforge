@@ -371,7 +371,11 @@ mod tests {
     // Fixed-capacity pipes force partial frames and blocked sends without
     // relying on machine-specific kernel TCP buffer sizes or sleep timing.
     async fn pipe() -> (Option<Session<DuplexStream>>, DuplexStream) {
-        let (client, peer) = duplex(16);
+        pipe_with_capacity(16).await
+    }
+
+    async fn pipe_with_capacity(capacity: usize) -> (Option<Session<DuplexStream>>, DuplexStream) {
+        let (client, peer) = duplex(capacity);
         let wire = WebSocketStream::from_raw_socket(
             client,
             Role::Client,
@@ -504,6 +508,96 @@ mod tests {
         assert_eq!(error.outcome, Transmission::Uncertain);
         assert!(matches!(error.source, Error::Backpressure));
         assert!(slot.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn acknowledgment_expiry_during_heartbeat_backpressure() {
+        use marketforge_exchanges::{Catalog, Encoding, Exchange, Market};
+        use marketforge_heartbeat::{Active, Bitget as Probe, Error as HeartbeatError};
+        use marketforge_sdk::{
+            heartbeat::Heartbeat,
+            subscription::{Acknowledgments, Requests},
+        };
+        use marketforge_subscription::{Bitget, Config as PlanConfig, Plan, Selection, State};
+        use tokio::time::{Instant, timeout_at};
+
+        let at = Duration::from_secs;
+        let catalog = Catalog::load().unwrap();
+        let mut plan = Plan::<Bitget, 1>::new(
+            &catalog,
+            Market::Spot,
+            [Selection::new("publicTrade", "BTCUSDT")],
+            PlanConfig {
+                ack_timeout: at(4),
+                ..PlanConfig::default()
+            },
+        )
+        .unwrap();
+        let rule = catalog
+            .websocket(
+                Exchange::Bitget,
+                Market::Spot,
+                "publicTrade",
+                Encoding::Json,
+                None,
+                None,
+            )
+            .unwrap()
+            .endpoint
+            .protocol
+            .heartbeat;
+        let mut heart = Active::<Probe>::new(rule, at(0), at(30), at(5)).unwrap();
+
+        let config = Config::default();
+        let start = Instant::now();
+        tokio::time::advance(at(28)).await;
+        let request = plan.begin(0, start.elapsed(), 0).unwrap().to_owned();
+        // One short masked subscription frame (six header bytes) and only
+        // the first two bytes of the application ping fit before the peer reads.
+        assert!(request.len() < 126);
+        let subscription_len = request.len() + 6;
+        let (mut slot, mut peer) = pipe_with_capacity(subscription_len + 2).await;
+        Session::send(&mut slot, &config, Message::text(request))
+            .await
+            .unwrap();
+        assert_eq!(plan.deadline(), Some(at(32)));
+
+        let due = heart.deadline().unwrap();
+        assert_eq!(due, at(30));
+        assert!(
+            timeout_at(start + due, slot.as_mut().unwrap().next())
+                .await
+                .is_err()
+        );
+        let ping = heart.poll(start.elapsed(), 0).unwrap().unwrap();
+        assert_eq!(ping, "ping");
+        let mut send = Box::pin(Session::send(
+            &mut slot,
+            &config,
+            Message::text(ping.into_owned()),
+        ));
+        assert!(futures_util::poll!(send.as_mut()).is_pending());
+
+        // Borrow the same blocked send through the earlier wakeup.
+        let wake = plan.deadline().unwrap().min(heart.deadline().unwrap());
+        assert_eq!(wake, at(32));
+        assert!(timeout_at(start + wake, &mut send).await.is_err());
+        plan.expire(start.elapsed());
+        assert_eq!(plan.state(0), Some(State::TimedOut));
+        assert_eq!(heart.poll(start.elapsed(), 0), Ok(None));
+        let expiry = heart.deadline().unwrap();
+        assert_eq!(expiry, at(35));
+        assert!(timeout_at(start + expiry, &mut send).await.is_err());
+        assert_eq!(
+            heart.poll(start.elapsed(), 0),
+            Err(HeartbeatError::Send(Transmission::Uncertain))
+        );
+        drop(send);
+        assert!(slot.is_none());
+        let mut received = Vec::new();
+        peer.read_to_end(&mut received).await.unwrap();
+        assert_eq!(&received[subscription_len..], &[0x81, 0x84]);
+        assert_eq!(plan.state(0), Some(State::TimedOut));
     }
 
     #[tokio::test(start_paused = true)]
