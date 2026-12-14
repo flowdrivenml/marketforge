@@ -8,8 +8,7 @@ pub(super) fn profile(market: Market) -> Profile {
     };
     let spot = market == Market::Spot;
     let protocol = Protocol {
-        subscription: "op=subscribe, args=[topic], req_id. Match success, op, req_id and ret_msg",
-        classification: "topic, symbol and type. Use topic.{symbol} or orderbook.{depth}.{symbol}",
+        subscription: Subscription::Topic,
         heartbeat: "JSON op=ping every 20 s. Expect ret_msg=pong or op=pong",
         limits: "21000 argument characters/connection, spot 10 topics/request. 500 connections per 5 min/domain, 1000 market connections/IP/category",
     };

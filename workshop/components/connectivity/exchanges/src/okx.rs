@@ -7,8 +7,7 @@ pub(super) fn profile(market: Market) -> Profile {
         Market::Inverse => "SWAP or FUTURES with ctType=inverse",
     };
     let protocol = Protocol {
-        subscription: "op=subscribe, args=[{channel,instId}], optional id. Confirm each event=subscribe and arg",
-        classification: "arg, action and data. Distinguish event=error and code",
+        subscription: Subscription::Channel,
         heartbeat: "Text ping after N idle seconds (N < 30), expect pong within N",
         limits: "64 KB request, 3 connects/s/IP, 480 login/subscribe/unsubscribe per connection per hour",
     };
