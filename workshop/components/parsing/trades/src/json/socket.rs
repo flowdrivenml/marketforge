@@ -17,14 +17,6 @@ fn argument<'de, D: serde::Deserializer<'de>>(
     Record::deserialize(d).map(|arg| Some(arg.0))
 }
 
-/// Preserve a present null (notably Binance success) and reject duplicate
-/// control keys through the derived struct deserializer.
-fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
-}
-
 #[derive(Deserialize)]
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 struct Operation<'a, T> {
@@ -159,7 +151,7 @@ struct Channel<'a> {
 
 enum Body<'a> {
     Status(&'a str),
-    Spot(GateRow<'a>),
+    Spot(Vec<GateRow<'a>>),
     Futures(Vec<GateRow<'a>>),
 }
 
@@ -168,6 +160,12 @@ enum Body<'a> {
 #[derive(Deserialize)]
 struct Object<'a> {
     status: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
+    stock: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
+    money: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
+    trade_mode: Option<u8>,
     id_market: Option<u64>,
     #[serde(borrow)]
     id: Option<&'a RawValue>,
@@ -220,7 +218,10 @@ impl<'de: 'a, 'a> Deserialize<'de> for Body<'a> {
                     }
                     return Ok(Body::Status(status));
                 }
-                Ok(Body::Spot(GateRow {
+                Ok(Body::Spot(vec![GateRow {
+                    stock: r.stock,
+                    money: r.money,
+                    trade_mode: r.trade_mode,
                     id_market: r.id_market,
                     id: r.id.ok_or_else(|| M::Error::missing_field("id"))?,
                     price: r.price.ok_or_else(|| M::Error::missing_field("price"))?,
@@ -237,7 +238,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for Body<'a> {
                     size: None,
                     range: r.range,
                     sequence_id: r.sequence_id,
-                }))
+                }]))
             }
         }
         d.deserialize_any(Read)
@@ -426,7 +427,7 @@ pub(crate) fn inspect<
             match required(result)? {
                 Body::Spot(r) => (
                     GateTrades,
-                    required(r.currency_pair)?,
+                    required(required(r.first())?.currency_pair)?,
                     Wire::GateSpot(Gate {
                         channel,
                         event,

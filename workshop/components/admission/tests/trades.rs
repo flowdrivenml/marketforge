@@ -228,6 +228,42 @@ fn gate_market_growth_and_range_are_only_local_evidence() {
 }
 
 #[test]
+fn gate_ordinary_execution_assets_precede_content_admission() {
+    let cfg = config(Feed::GateTrades, Exchange::GateIo, "BTC_USDT").detailed();
+    let mut gate = TradeGate::new(
+        cfg.route(),
+        cfg.instrument(),
+        1,
+        1,
+        ContentAwareWindow::<TradeContent>::new(4, 64, Eviction::Fifo).unwrap(),
+        Unordered,
+        RejectInvalid,
+    )
+    .unwrap();
+    let plain = r#"{"time_ms":10,"channel":"spot.trades","event":"update","result":{"id_market":4,"id":12,"create_time":0,"create_time_ms":"10","side":"buy","currency_pair":"BTC_USDT","amount":"1","price":"4"}}"#;
+    let full = plain.replace(
+        r#""id":12"#,
+        r#""id":12,"stock":"BTC","money":"USDT","trade_mode":0"#,
+    );
+    let plain = cfg.json(plain.as_bytes(), None).unwrap();
+    assert_eq!(gate.admit(1, &plain).unwrap()[0].action, Action::Accept);
+    for bad in [
+        full.replace("mode\":0", "mode\":1"),
+        full.replace("\"BTC\"", "\"ETH\""),
+        full.replace("\"USDT\"", "\"USDC\""),
+        full.replace("\"USDT\"", "null"),
+    ] {
+        assert!(cfg.json(bad.as_bytes(), None).is_err(), "{bad}");
+    }
+    assert_eq!(
+        gate.admit(1, &cfg.json(full.as_bytes(), None).unwrap())
+            .unwrap()[0]
+            .action,
+        Action::Suppress
+    );
+}
+
+#[test]
 fn gate_futures_literal_identity_matches_sbe_without_aliases() {
     let market = Market::Linear;
     let symbol = "BTC_USDT";

@@ -64,6 +64,14 @@ fn read_rows<'de, T: Deserialize<'de>, S: SeqAccess<'de>>(
     Ok(rows)
 }
 
+/// Preserve a present null (notably Binance success) and reject duplicate
+/// control keys through the derived struct deserializer.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
 #[cfg(feature = "normalize")]
 pub(crate) use socket::inspect;
 
@@ -391,6 +399,12 @@ struct Gate<'a, T> {
 }
 #[derive(Deserialize)]
 struct GateRow<'a> {
+    #[serde(default, deserialize_with = "present")]
+    stock: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
+    money: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
+    trade_mode: Option<u8>,
     id_market: Option<u64>,
     #[serde(borrow)]
     id: &'a RawValue,
@@ -450,7 +464,22 @@ pub(super) fn project<'a, P: DecodeNumber, Q: DecodeNumber, T>(
         BybitTrade => Some(Wire::Bybit(from_slice(bytes)?)),
         BitgetTrade | BitgetUsdcTrade => Some(Wire::Bitget(from_slice(bytes)?)),
         OkxTrades | OkxAll | OkxRecent | OkxHistorical => Some(Wire::Okx(from_slice(bytes)?)),
-        GateTrades if route.market == Market::Spot => Some(Wire::GateSpot(from_slice(bytes)?)),
+        GateTrades if route.market == Market::Spot => {
+            let Gate {
+                channel,
+                event,
+                time_ms,
+                result,
+                _control,
+            } = from_slice::<Gate<GateRow>>(bytes)?;
+            Some(Wire::GateSpot(Gate {
+                channel,
+                event,
+                time_ms,
+                result: vec![result],
+                _control,
+            }))
+        }
         GateTrades => Some(Wire::GateFutures(from_slice(bytes)?)),
         _ => None,
     };
@@ -464,7 +493,7 @@ enum Wire<'a> {
     Bybit(Bybit<'a>),
     Bitget(Bitget<'a>),
     Okx(Page<'a, OkxRow<'a>>),
-    GateSpot(Gate<'a, GateRow<'a>>),
+    GateSpot(Gate<'a, Vec<GateRow<'a>>>),
     GateFutures(Gate<'a, Vec<GateRow<'a>>>),
 }
 
@@ -786,7 +815,7 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
                 };
                 require(f.channel == "spot.trades" && f.event == "update")?;
                 sent_ms = Some(f.time_ms);
-                vec![f.result]
+                f.result
             } else {
                 let Some(Wire::GateFutures(f)) = wire else {
                     return Err(Error::Identity);
@@ -801,6 +830,17 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
                     require(market == Market::Spot && integer(first)? <= integer(last)?)?;
                 }
                 let (q, direction, group) = if market == Market::Spot {
+                    // Only ordinary executions have the pair's base/quote units.
+                    require(r.trade_mode.unwrap_or(0) == 0)?;
+                    if r.stock.is_some() || r.money.is_some() {
+                        let (base, quote) = symbol.rsplit_once('_').ok_or(Error::Identity)?;
+                        require(
+                            !base.is_empty()
+                                && !quote.is_empty()
+                                && r.stock.is_none_or(|v| v == base)
+                                && r.money.is_none_or(|v| v == quote),
+                        )?;
+                    }
                     require(
                         r.currency_pair == Some(symbol) && r.contract.is_none() && r.size.is_none(),
                     )?;

@@ -392,6 +392,25 @@ fn gate_escaped_identifiers_cannot_alias_opaque_ids() {
     assert!(json(route, wire.replace("X01", r"X0\u0031").as_bytes(), &d, &d).is_err());
 }
 #[test]
+fn gate_spot_rest_asset_scope() {
+    let d = DecimalDecoder::new(Domain::NonNegative);
+    let route = Route {
+        feed: Feed::GateRecent,
+        market: Market::Spot,
+        symbol: "BTC_USDT",
+    };
+    let wire = r#"[{"id":12,"create_time":0,"create_time_ms":"10","side":"buy","currency_pair":"BTC_USDT","amount":"1","price":"4","money":"USDT","stock":"BTC","trade_mode":0}]"#;
+    json(route, wire.as_bytes(), &d, &d).unwrap();
+    for bad in [
+        wire.replace("mode\":0", "mode\":2"),
+        wire.replace("\"BTC\"", "\"ETH\""),
+        wire.replace("\"USDT\"", "\"USD\""),
+    ] {
+        assert!(json(route, bad.as_bytes(), &d, &d).is_err());
+    }
+}
+
+#[test]
 fn bitget_rest_requires_named_rows() {
     let d = DecimalDecoder::new(Domain::NonNegative);
     for (feed, wire) in [

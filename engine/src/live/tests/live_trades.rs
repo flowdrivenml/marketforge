@@ -877,3 +877,41 @@ async fn transport_timeout_signals_stall_before_disconnect() {
 
 #[path = "combined/generated.rs"]
 mod generated;
+
+#[test]
+fn gate_spot_live_execution_assets() {
+    let field = FixedPointDecoder::new(1, Domain::NonNegative).unwrap();
+    let market = Market::Spot;
+    let symbol = "BTC_USDT";
+    let settings = [Settings::new(
+        Route {
+            feed: Feed::GateTrades,
+            symbol,
+            market,
+        },
+        Instrument {
+            exchange: Exchange::GateIo,
+            market,
+            symbol,
+            revision: 1,
+            native: Base,
+            contract: None,
+        },
+        field,
+        Native(field),
+    )
+    .unwrap()];
+    let wire = r#"{"time_ms":10,"channel":"spot.trades","event":"update","result":{"id":12,"create_time":0,"create_time_ms":"10","side":"buy","currency_pair":"BTC_USDT","amount":"1","price":"4","stock":"BTC","money":"USDT","trade_mode":0}}"#;
+    for (frame, valid) in [
+        (wire.to_owned(), true),
+        (wire.replace("mode\":0", "mode\":1"), false),
+        (wire.replace("\"BTC\"", "\"ETH\""), false),
+        (wire.replace("\"USDT\"", "\"USD\""), false),
+    ] {
+        assert_eq!(
+            marketforge_trades::normalize::text::<GateIo, _, _, 1>(&settings, frame.as_bytes(), 0)
+                .is_ok(),
+            valid
+        );
+    }
+}
