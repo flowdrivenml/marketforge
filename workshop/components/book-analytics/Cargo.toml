@@ -1,0 +1,16 @@
+[package]
+name = "marketforge-book-analytics"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+decoding = ["dep:marketforge-depth-decoding"]
+
+[dependencies]
+marketforge-books.workspace = true
+marketforge-conversion.workspace = true
+marketforge-depth.workspace = true
+marketforge-depth-decoding = { workspace = true, optional = true }
+marketforge-numerical.workspace = true
+marketforge-sdk.workspace = true

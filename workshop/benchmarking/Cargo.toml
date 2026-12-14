@@ -8,6 +8,8 @@ publish = false
 marketforge-sdk.workspace = true
 
 [dev-dependencies]
+marketforge-book-analytics.workspace = true
+marketforge-conversion.workspace = true
 marketforge-observability = { workspace = true, features = ["distribution"] }
 marketforge-trades = { workspace = true, features = ["normalize"] }
 marketforge-exchanges.workspace = true
@@ -31,4 +33,8 @@ harness = false
 
 [[bench]]
 name = "observability"
+harness = false
+
+[[bench]]
+name = "analytics"
 harness = false

@@ -97,15 +97,15 @@ fn batch<O, Q>(operation: O, rows: Vec<(Side, Row<Q>)>) -> Message<O, Q> {
     )
 }
 
-struct Phase<Q> {
-    image: Message<Snapshot, Q>,
-    absolute: Message<Absolute, Q>,
+pub struct Phase<Q> {
+    pub image: Message<Snapshot, Q>,
+    pub absolute: Message<Absolute, Q>,
     relative: Message<Relative, Q>,
 }
 
 pub struct Trace<Q> {
     pub case: Case,
-    phases: [Phase<Q>; 2],
+    pub phases: [Phase<Q>; 2],
 }
 
 pub fn commit<B: Apply<M>, M>(book: &mut B, message: &M) {
@@ -118,7 +118,7 @@ pub fn commit<B: Apply<M>, M>(book: &mut B, message: &M) {
 }
 
 impl<Q: Copy + From<i16> + Eq + Debug> Trace<Q> {
-    fn new(case: Case) -> Self {
+    pub fn new(case: Case) -> Self {
         // Independent expected images by position. No store output is used as an oracle.
         let phase = |changed: bool| {
             let mut rows = Vec::new();

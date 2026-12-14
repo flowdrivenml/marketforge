@@ -226,3 +226,45 @@ separately. Differences between classes also reflect operation type.
 The report brackets reversals between separated observations. Overlap
 and unsampled intermediate points limit resolution. These synthetic
 trials support neither automated policy selection nor Registry promotion.
+
+## Book analytics
+
+The [analytics workload](analytics/mod.rs) uses D07 mixed phases over
+BTreeBook with i64 units, full coverage and changes disabled. It compares
+[direct and occupied-prefix valuation](../components/book-analytics/README.md)
+on the same validated two-sided spot book. Both policies consume exact
+base quantities and quote values. Independent expected totals use the
+fixture rows before timing. D06 preflight checks the storage separately.
+
+Each case name includes depth per side `d` and price stride `s`. The
+pairs (8, 3), (64, 3) and (64, 12) cover spans of 48, 384 and 1,536 ticks.
+The occupied fraction of the full two-sided span is 1/3 or 1/12.
+Width `w` selects two or all occupied bids through inclusive price bounds.
+
+| Boundary | One completed cycle |
+|---|---|
+| build | Construct book, commit first snapshot, bind units and prepare selected view. Excludes teardown. |
+| rebuild | Replace the snapshot and prepare the view with reusable allocations. |
+| query | Consume one range answer on the prepared view. |
+| mixed1, mixed16 | Commit two batches restoring the initial state. Each inserts and removes a best bid, prepares the view and consumes one or sixteen range answers. |
+
+Run verification separately from timing. Use a fresh directory for each
+run and an isolated measurement window without competing compilation.
+
+```sh
+dir=$(mktemp -d)
+cargo test --locked --release -p marketforge-benchmarking --test analytics -- --nocapture > "$dir/memory.log"
+cargo bench --locked -p marketforge-benchmarking --bench analytics --no-run
+CRITERION_HOME="$dir/raw" cargo bench --locked -p marketforge-benchmarking --bench analytics > "$dir/timing.log" 2>&1
+```
+
+The [allocation probe](tests/analytics.rs) uses the D07 meter. Build
+reports retained heap bytes and inline state size. Other rows report
+net added bytes after warm-up. Requested bytes include temporary traffic.
+The [timing executable](benches/analytics.rs) uses the ordinary allocator.
+Criterion warms each case for 50 ms and targets 150 ms over 20 samples
+with 95% confidence intervals. Throughput counts complete cycles per
+second. Three closed-loop repetitions of 1,024 samples use Shared HDR
+in nanoseconds with clock overhead and no queueing. Keep Criterion JSON,
+both logs, source revision, build identities and host settings together.
+These measurements do not establish native support or a Registry promotion.
