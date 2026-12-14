@@ -1955,6 +1955,27 @@ name = "marketforge-exchanges"
 version = "0.1.0"
 
 [[package]]
+name = "marketforge-fixtures"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "marketforge-conformance",
+ "marketforge-exchanges",
+ "marketforge-heartbeat",
+ "marketforge-http",
+ "marketforge-sdk",
+ "marketforge-subscription",
+ "marketforge-websocket",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "marketforge-heartbeat"
 version = "0.1.0"
 dependencies = [

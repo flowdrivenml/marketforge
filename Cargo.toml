@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "workshop/fixtures",
     "workshop/components/connectivity/subscription",
     "workshop/benchmarking",
     "engine/src/shared/measurement",
