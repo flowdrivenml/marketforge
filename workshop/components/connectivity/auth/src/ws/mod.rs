@@ -266,6 +266,28 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// Next wake-up for a ping, outstanding pong or protocol acknowledgment.
+    pub fn deadline(&self) -> Option<Instant> {
+        let ping = self.pong_due.unwrap_or(self.ping_due);
+        (self.phase != Phase::Offline).then(|| self.deadline.map_or(ping, |ack| ack.min(ping)))
+    }
+
+    /// Claim one due ping. Send it immediately and disconnect on interrupted
+    /// or failed transmission. Late polling never shifts the scheduled window.
+    pub fn heartbeat(&mut self, generation: u64) -> Result<Option<&'static str>, Error> {
+        self.check(generation)?;
+        if self.pong_due.is_some() || Instant::now() < self.ping_due {
+            return Ok(None);
+        }
+        self.pong_due = Some(self.ping_due + ACK);
+        self.ping_due += HEARTBEAT;
+        Ok(Some(if self.okx() {
+            "ping"
+        } else {
+            r#"{"op":"ping"}"#
+        }))
+    }
+
     pub fn ready(&self, channel: Channel) -> bool {
         self.phase == Phase::Authenticated && !self.expired() && self.ready[channel as usize]
     }

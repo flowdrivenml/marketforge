@@ -1,4 +1,5 @@
 use super::*;
+use crate::ws::HEARTBEAT;
 use crate::{
     Environment::{self, *},
     sample::*,
@@ -424,21 +425,28 @@ async fn authenticated_session_pong_survives_transport_controls() {
         )
         .await
         .unwrap();
-        client.state.ping_due = Instant::now();
-        let (result, ()) = tokio::join!(client.receive(g), async {
-            let ping = peer.next().await.unwrap().unwrap();
-            assert!(ping.is_text());
-            peer.send(Message::Pong(vec![7].into())).await.unwrap();
-            peer.send(Message::text(if env == OkxDemo {
-                "pong"
-            } else {
-                r#"{"op":"pong","args":["1700000000123"]}"#
-            }))
-            .await
-            .unwrap();
-        });
-        assert_eq!(result, Ok(Event::Heartbeat));
-        assert_eq!(client.state.pong_due, None);
+        let first = client.state.ping_due;
+        for cycle in 0..3 {
+            let due = first + HEARTBEAT * cycle;
+            assert_eq!(client.state.deadline(), Some(due));
+            tokio::time::pause();
+            tokio::time::advance(due - Instant::now()).await;
+            tokio::time::resume();
+            let (result, ()) = tokio::join!(client.receive(g), async {
+                let ping = peer.next().await.unwrap().unwrap();
+                assert!(ping.is_text());
+                peer.send(Message::Pong(vec![7].into())).await.unwrap();
+                peer.send(Message::text(if env == OkxDemo {
+                    "pong"
+                } else {
+                    r#"{"op":"pong","args":["1700000000123"]}"#
+                }))
+                .await
+                .unwrap();
+            });
+            assert_eq!(result, Ok(Event::Heartbeat));
+            assert_eq!(client.state.pong_due, None);
+        }
     }
 }
 
@@ -696,5 +704,56 @@ fn positional_subscription_and_data_are_not_events() {
             assert_eq!(session.accept(g, payload), Err(Error::Protocol));
             assert!(!session.ready(Channel::Balance));
         }
+    }
+}
+
+#[tokio::test]
+async fn cancelled_preflight_ping_does_not_send_subscription() {
+    let mut client = Client::new(scope(OkxDemo), Service::Private).unwrap();
+    let (g, mut peer, _) =
+        connect(&mut client, &mut Budget::default(), OkxDemo, &hmac(OkxDemo)).await;
+    respond(&mut client, g, &mut peer, LOGIN).await.unwrap();
+    client.hold_ping = true;
+    tokio::time::pause();
+    tokio::time::advance(HEARTBEAT).await;
+    tokio::select! {
+        result = client.subscribe(g, Channel::Balance) => panic!("{result:?}"),
+        msg = peer.next() => assert_eq!(msg.unwrap().unwrap().to_text().unwrap(),"ping"),
+    }
+    assert_eq!(client.failed_transmission(), Some(Transmission::NotSent));
+    assert_eq!(client.state.request, 0);
+    assert_eq!(client.receive(g).await, Err(Error::Disconnected));
+}
+
+#[tokio::test(start_paused = true)]
+async fn standalone_heartbeat_cycles_are_scheduled_and_fenced() {
+    for (env, login, ping, pong) in [
+        (BybitDemo, AUTH, r#"{"op":"ping"}"#, r#"{"op":"pong"}"#),
+        (OkxDemo, LOGIN, "ping", "pong"),
+    ] {
+        let mut session = Session::new(scope(env));
+        let g = session.begin_login().unwrap();
+        session.accept(g, login).unwrap();
+        let start = Instant::now();
+        for cycle in 1..=3 {
+            let due = start + HEARTBEAT * cycle;
+            assert_eq!(session.deadline(), Some(due));
+            tokio::time::advance(due - Instant::now() + Duration::from_secs(2)).await;
+            assert_eq!(session.heartbeat(g - 1), Err(Error::Generation));
+            assert_eq!(session.heartbeat(g), Ok(Some(ping)));
+            assert_eq!(session.deadline(), Some(due + ACK));
+            assert_eq!(session.heartbeat(g), Ok(None));
+            assert_eq!(session.accept(g - 1, pong), Err(Error::Generation));
+            assert_eq!(session.accept(g, pong), Ok(Event::Heartbeat));
+        }
+        assert_eq!(session.accept(g, pong), Err(Error::Correlation));
+        assert_eq!(session.deadline(), None);
+        let g = session.begin_login().unwrap();
+        session.accept(g, login).unwrap();
+        tokio::time::advance(HEARTBEAT).await;
+        assert_eq!(session.heartbeat(g), Ok(Some(ping)));
+        tokio::time::advance(ACK).await;
+        assert_eq!(session.accept(g, pong), Err(Error::Timeout));
+        assert_eq!(session.heartbeat(g), Err(Error::Disconnected));
     }
 }

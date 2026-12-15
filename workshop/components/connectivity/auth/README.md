@@ -106,11 +106,17 @@ Cancellation or body rejection cannot shorten it.
 `receive` continuously to process authentication, controls, a 20 s
 heartbeat and independent five-second reply deadlines. Both receive and
 subscribe service a due ping. The pong deadline runs from the scheduled
-ping time even when polling resumes late. A peer Close revokes readiness
-before the automatic reply can block. JSON envelopes and OKX channel
-arguments require objects. Private data arrays remain intact. Subscribe to one
-channel at a time after `Event::Authenticated`. Login correlates by the
-single outstanding operation on the physical generation. Subscription
+ping time even when polling resumes late. Standalone adapters use
+`Session::deadline()` for the next wake-up and call
+`Session::heartbeat(generation)` before waiting. Send a returned ping
+immediately, disconnect on interruption or failure, and pass the venue
+pong to `accept`. An unsolicited pong retires the session.
+
+A peer Close revokes readiness before the automatic reply can block.
+JSON envelopes and OKX channel arguments require objects. Private data
+arrays remain intact. Subscribe to one channel at a time after
+`Event::Authenticated`. Login correlates by the single outstanding
+operation on the physical generation. Subscription
 replies require the request ID and OKX success replies also require the
 exact subscription argument. Unrequested selectors such as `ccy`, `instId`
 or `instFamily` invalidate a broad confirmation. The same fields can
@@ -130,9 +136,10 @@ A ready subscription establishes no initial snapshot or financial outcome.
 The transports bound frames, read-ahead, requests and responses. No
 additional queue exists. Inspect `failed_transmission()` immediately after
 cancelling an attempted write. An interrupted WS send retires its socket.
-Interrupted reads retain progress and deadlines unless a heartbeat write
-was itself interrupted. Uncertain delivery must never imply rejection or
-trigger an automatic replay.
+A cancelled preflight ping leaves the requested subscription `NotSent`
+even if the peer received the ping. Interrupted reads retain progress and
+deadlines unless a heartbeat write was itself interrupted. Uncertain
+delivery must never imply rejection or trigger an automatic replay.
 
 ## Local verification
 

@@ -5,7 +5,7 @@ use marketforge_websocket::{Config, Connection, Error as TransportError, Message
 use serde_json::json;
 use tokio::time::{Instant, timeout_at};
 
-use super::{ACK, Channel, Event, HEARTBEAT, Session};
+use super::{ACK, Channel, Event, Session};
 use crate::{Budget, Clock, Credentials, Error, Failure, Scope, Service, reserve, websocket_url};
 
 struct Active {
@@ -24,6 +24,8 @@ pub struct Client<'a> {
     hold_close: bool,
     #[cfg(test)]
     observed_close: bool,
+    #[cfg(test)]
+    hold_ping: bool,
 }
 
 fn transport(e: TransportError) -> Error {
@@ -51,6 +53,8 @@ impl<'a> Client<'a> {
             hold_close: false,
             #[cfg(test)]
             observed_close: false,
+            #[cfg(test)]
+            hold_ping: false,
         })
     }
 
@@ -127,10 +131,11 @@ impl<'a> Client<'a> {
 
     pub async fn subscribe(&mut self, generation: u64, channel: Channel) -> Result<u64, Failure> {
         self.failed = Some(Transmission::NotSent);
-        self.check(generation)?;
-        let heartbeat = self.heartbeat().await;
-        self.failed = Some(Transmission::NotSent);
-        heartbeat?;
+        if let Some(ping) = self.heartbeat(generation)? {
+            // A cancelled preflight can retire the socket, but the
+            // subscription itself has not entered the transport.
+            self.write(Message::text(ping)).await.map_err(|e| e.cause)?;
+        }
         let request = self.state.begin_subscription(generation, channel)?;
         let message = if self.state.okx() {
             json!({"op":"subscribe","args":[channel.args()],"id":request.to_string()})
@@ -154,49 +159,48 @@ impl<'a> Client<'a> {
         Ok(())
     }
 
-    async fn heartbeat(&mut self) -> Result<(), Error> {
-        let due = self.state.ping_due;
-        if self.state.pong_due.is_none() && Instant::now() >= due {
-            self.state.pong_due = Some(due + ACK);
-            self.state.ping_due = due + HEARTBEAT;
-            let ping = if self.state.okx() {
-                "ping"
-            } else {
-                r#"{"op":"ping"}"#
-            };
-            self.send(Message::text(ping)).await.map_err(|e| e.cause)?;
+    fn heartbeat(&mut self, generation: u64) -> Result<Option<&'static str>, Error> {
+        if self.active.is_none() {
+            return Err(Error::Disconnected);
         }
-        Ok(())
-    }
-
-    fn deadline(&self) -> Instant {
-        let ping = self.state.pong_due.unwrap_or(self.state.ping_due);
-        self.state.deadline.map_or(ping, |ack| ack.min(ping))
+        let result = self.state.heartbeat(generation);
+        if matches!(result, Err(Error::Timeout | Error::Disconnected)) {
+            self.disconnect();
+        }
+        result
     }
 
     async fn send(&mut self, message: Message) -> Result<(), Failure> {
+        self.failed = Some(Transmission::Uncertain);
+        let result = self.write(message).await;
+        self.failed = result.as_ref().err().map(|e| e.transmission);
+        result
+    }
+
+    async fn write(&mut self, message: Message) -> Result<(), Failure> {
         // Cancellation after polling permanently removes the socket. Unsent
         // queued bytes can never be flushed by a subsequent operation.
         let mut active = self.active.take().ok_or(Error::Disconnected)?;
-        let deadline = self.deadline();
+        let deadline = self.state.deadline().ok_or(Error::Disconnected)?;
         if Instant::now() >= deadline {
-            self.failed = Some(Transmission::NotSent);
             return Err(Error::Timeout.into());
         }
-        self.failed = Some(Transmission::Uncertain);
+        #[cfg(test)]
+        let hold = self.hold_ping && message.to_text().ok() == Some("ping");
         match timeout_at(deadline, active.socket.send(message)).await {
             Ok(Ok(())) if Instant::now() < deadline => {
+                // Model cancellation after peer visibility, before local completion.
+                #[cfg(test)]
+                if hold {
+                    std::future::pending::<()>().await;
+                }
                 self.active = Some(active);
-                self.failed = None;
                 Ok(())
             }
-            Ok(Err(e)) => {
-                self.failed = Some(e.outcome);
-                Err(Failure {
-                    cause: transport(e.source),
-                    transmission: e.outcome,
-                })
-            }
+            Ok(Err(e)) => Err(Failure {
+                cause: transport(e.source),
+                transmission: e.outcome,
+            }),
             _ => Err(Failure {
                 cause: Error::Timeout,
                 transmission: Transmission::Uncertain,
@@ -208,9 +212,10 @@ impl<'a> Client<'a> {
     /// and frame progress. Cancellation during heartbeat send retires the socket.
     pub async fn receive(&mut self, generation: u64) -> Result<Event<'_>, Error> {
         loop {
-            self.check(generation)?;
-            self.heartbeat().await?;
-            let deadline = self.deadline();
+            if let Some(ping) = self.heartbeat(generation)? {
+                self.send(Message::text(ping)).await.map_err(|e| e.cause)?;
+            }
+            let deadline = self.state.deadline().ok_or(Error::Disconnected)?;
             let active = self.active.as_mut().ok_or(Error::Disconnected)?;
             let read = active.socket.receive_observed(|control| {
                 if control.is_close() {
