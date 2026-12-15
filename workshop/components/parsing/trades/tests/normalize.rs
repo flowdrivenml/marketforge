@@ -298,3 +298,102 @@ fn contradictory_binance_rest_hints_reject_the_whole_page() {
     };
     assert!(json(inverse, page(r#""quoteQty":"84""#).as_bytes(), &d, &d).is_err());
 }
+
+#[test]
+fn positional_trade_shapes_reject_before_normalization() {
+    let spot = r#"["BTC","USDT",0,null,12,"4",0,"10","BTC_USDT",null,"buy","1",null,null,null]"#;
+    let gate =
+        format!(r#"{{"channel":"spot.trades","event":"update","time_ms":10,"result":{spot}}}"#);
+    let recent = format!("[{spot}]");
+    let cases = [
+        (
+            Exchange::GateIo,
+            Feed::GateTrades,
+            "BTC_USDT",
+            gate.as_str(),
+        ),
+        (
+            Exchange::GateIo,
+            Feed::GateRecent,
+            "BTC_USDT",
+            recent.as_str(),
+        ),
+        (
+            Exchange::Binance,
+            Feed::BinanceHistorical,
+            "BTCUSDT",
+            r#"[[null,null,null,null,null,null,1,"2","1",3,false,null]]"#,
+        ),
+        (
+            Exchange::Bybit,
+            Feed::BybitRecent,
+            "BTCUSDT",
+            r#"{"retCode":0,"result":{"category":"spot","list":[[null,null,"7","BTCUSDT","Buy","11","2","1",null]]}}"#,
+        ),
+        (
+            Exchange::Bybit,
+            Feed::BybitRecent,
+            "BTCUSDT",
+            r#"{"retCode":0,"result":["spot",[]]}"#,
+        ),
+        (
+            Exchange::Bybit,
+            Feed::BybitRecent,
+            "BTCUSDT",
+            r#"[0,null,{"category":"spot","list":[]}]"#,
+        ),
+        (
+            Exchange::Bitget,
+            Feed::BitgetTrade,
+            "BTCUSDT",
+            r#"{"action":"update","arg":["spot","publicTrade","BTCUSDT"],"data":[{"i":"1","p":"10","v":"1","T":"11","S":"buy"}],"ts":13}"#,
+        ),
+        (
+            Exchange::Okx,
+            Feed::OkxRecent,
+            "BTC-USDT",
+            r#"{"code":"0","data":[[null,"BTC-USDT","1","2","1","buy","11",null,null]]}"#,
+        ),
+        (
+            Exchange::Okx,
+            Feed::OkxAll,
+            "BTC-USDT",
+            r#"{"arg":["trades-all","BTC-USDT"],"data":[{"instId":"BTC-USDT","tradeId":"1","px":"2","sz":"1","side":"buy","ts":"11"}]}"#,
+        ),
+    ];
+    for (exchange, feed, symbol, wire) in cases {
+        let market = Market::Spot;
+        let route = Route {
+            feed,
+            symbol,
+            market,
+        };
+        let settings = Settings::new(
+            route,
+            Instrument {
+                exchange,
+                market,
+                symbol,
+                revision: 1,
+                native: Base,
+                contract: None,
+            },
+            exact(),
+            Native(exact()),
+        )
+        .unwrap();
+        let bytes = wire.as_bytes();
+        assert!(
+            matches!(json(route, bytes, &exact(), &exact()), Err(Error::Json(_))),
+            "{feed:?}"
+        );
+        assert!(
+            matches!(settings.native_json(bytes, None), Err(Error::Json(_))),
+            "{feed:?}"
+        );
+        assert!(
+            matches!(settings.json(bytes, None), Err(Error::Json(_))),
+            "{feed:?}"
+        );
+    }
+}

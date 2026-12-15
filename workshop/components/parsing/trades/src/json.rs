@@ -31,6 +31,31 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Record<T> {
     }
 }
 
+fn envelope<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, Error> {
+    Ok(from_slice::<Record<T>>(bytes)?.0)
+}
+
+fn named<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<T, D::Error> {
+    Record::deserialize(d).map(|row| row.0)
+}
+
+fn argument<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    named(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(transparent, bound(deserialize = "T: Deserialize<'de>"))]
+struct Rows<T>(#[serde(deserialize_with = "named_rows")] Vec<T>);
+
+fn page_rows<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<T>>, D::Error> {
+    // A REST failure can carry an explicit null instead of a page.
+    Option::<Rows<T>>::deserialize(d).map(|rows| rows.map(|r| r.0))
+}
+
 #[cfg(feature = "normalize")]
 fn records<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     d: D,
@@ -203,7 +228,7 @@ fn reject_control<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error
 #[derive(Deserialize)]
 struct Combined<'a> {
     stream: &'a str,
-    #[serde(borrow)]
+    #[serde(borrow, deserialize_with = "named")]
     data: Binance<'a>,
     #[serde(
         default,
@@ -241,7 +266,7 @@ struct Bybit<'a> {
     topic: &'a str,
     ts: u64,
     r#type: &'a str,
-    #[serde(borrow)]
+    #[serde(borrow, deserialize_with = "named_rows")]
     data: Vec<BybitRow<'a>>,
     #[serde(
         default,
@@ -273,13 +298,13 @@ struct BybitRow<'a> {
 struct BybitRest<'a> {
     ret_code: i64,
     time: Option<u64>,
-    #[serde(borrow)]
+    #[serde(borrow, deserialize_with = "named")]
     result: BybitResult<'a>,
 }
 #[derive(Deserialize)]
 struct BybitResult<'a> {
     category: &'a str,
-    #[serde(borrow)]
+    #[serde(borrow, deserialize_with = "named_rows")]
     list: Vec<BybitFill<'a>>,
 }
 #[derive(Deserialize)]
@@ -308,7 +333,7 @@ struct BitgetArg<'a> {
 struct Bitget<'a> {
     action: &'a str,
     ts: u64,
-    #[serde(borrow)]
+    #[serde(borrow, deserialize_with = "named")]
     arg: BitgetArg<'a>,
     #[serde(borrow, deserialize_with = "named_rows")]
     data: Vec<BitgetRow<'a>>,
@@ -373,11 +398,13 @@ struct OkxRow<'a> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 struct Page<'a, T> {
     code: Option<&'a str>,
     request_time: Option<u64>,
-    #[serde(borrow)]
+    #[serde(borrow, default, deserialize_with = "argument")]
     arg: Option<OkxArg<'a>>,
+    #[serde(default, deserialize_with = "page_rows")]
     data: Option<Vec<T>>,
     #[serde(
         default,
@@ -397,6 +424,18 @@ struct Gate<'a, T> {
     #[serde(default, alias = "error", deserialize_with = "reject_control")]
     _control: (),
 }
+impl<'a, T> Gate<'a, T> {
+    fn map<U>(self, f: impl FnOnce(T) -> U) -> Gate<'a, U> {
+        Gate {
+            channel: self.channel,
+            event: self.event,
+            time_ms: self.time_ms,
+            result: f(self.result),
+            _control: (),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct GateRow<'a> {
     #[serde(default, deserialize_with = "present")]
@@ -460,27 +499,18 @@ pub(super) fn project<'a, P: DecodeNumber, Q: DecodeNumber, T>(
 ) -> Result<Projection<'a, T>, Error> {
     use Feed::*;
     let wire = match route.feed {
-        BinanceTrade | BinanceAggregate => Some(Wire::Binance(from_slice(bytes)?)),
-        BybitTrade => Some(Wire::Bybit(from_slice(bytes)?)),
-        BitgetTrade | BitgetUsdcTrade => Some(Wire::Bitget(from_slice(bytes)?)),
-        OkxTrades | OkxAll | OkxRecent | OkxHistorical => Some(Wire::Okx(from_slice(bytes)?)),
+        BinanceTrade | BinanceAggregate => Some(Wire::Binance(envelope(bytes)?)),
+        BybitTrade => Some(Wire::Bybit(envelope(bytes)?)),
+        BitgetTrade | BitgetUsdcTrade => Some(Wire::Bitget(envelope(bytes)?)),
+        OkxTrades | OkxAll | OkxRecent | OkxHistorical => Some(Wire::Okx(envelope(bytes)?)),
         GateTrades if route.market == Market::Spot => {
-            let Gate {
-                channel,
-                event,
-                time_ms,
-                result,
-                _control,
-            } = from_slice::<Gate<GateRow>>(bytes)?;
-            Some(Wire::GateSpot(Gate {
-                channel,
-                event,
-                time_ms,
-                result: vec![result],
-                _control,
-            }))
+            let frame: Gate<Record<GateRow>> = envelope(bytes)?;
+            Some(Wire::GateSpot(frame.map(|Record(row)| vec![row])))
         }
-        GateTrades => Some(Wire::GateFutures(from_slice(bytes)?)),
+        GateTrades => {
+            let frame: Gate<Rows<GateRow>> = envelope(bytes)?;
+            Some(Wire::GateFutures(frame.map(|Rows(rows)| rows)))
+        }
         _ => None,
     };
     project_wire(route, bytes, price, size, map, wire)
@@ -593,7 +623,7 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
                 };
                 let r: Binance = if matches!(feed, BinanceCombinedTrade | BinanceCombinedAggregate)
                 {
-                    let c: Combined = from_slice(bytes)?;
+                    let c: Combined = envelope(bytes)?;
                     let (pair, channel) = c.stream.split_once('@').ok_or(Error::Identity)?;
                     require(pair.eq_ignore_ascii_case(symbol) && channel == name)?;
                     c.data
@@ -606,14 +636,14 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
                 sent_ms = r.sent;
                 add(r)?;
             } else {
-                for r in from_slice::<Vec<Binance>>(bytes)? {
+                for r in from_slice::<Rows<Binance>>(bytes)?.0 {
                     require(r.e.is_none() && r.s.is_none() && r.sent.is_none())?;
                     add(r)?;
                 }
             }
         }
         BinanceRecent | BinanceHistorical => {
-            for r in from_slice::<Vec<BinanceRest>>(bytes)? {
+            for r in from_slice::<Rows<BinanceRest>>(bytes)?.0 {
                 require(
                     r.symbol.is_none_or(|v| v == symbol)
                         && r.s.is_none_or(|v| v == symbol)
@@ -671,7 +701,7 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
             }
         }
         BybitRecent => {
-            let f: BybitRest = from_slice(bytes)?;
+            let f: BybitRest = envelope(bytes)?;
             if f.ret_code != 0 {
                 return Err(Error::Response);
             }
@@ -732,13 +762,13 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
             }
         }
         BitgetRecent | BitgetHistorical => {
-            let f: Page<Record<BitgetFill>> = from_slice(bytes)?;
+            let f: Page<BitgetFill> = envelope(bytes)?;
             if f.code != Some("00000") {
                 return Err(Error::Response);
             }
             request_ms = f.request_time;
             require(f.arg.is_none())?;
-            for Record(r) in f.data.ok_or(Error::Response)? {
+            for r in f.data.ok_or(Error::Response)? {
                 let id = match (feed, r.exec_id, r.trade_id) {
                     (BitgetRecent, Some(i), None) if r.symbol.is_none_or(|s| s == symbol) => i,
                     (BitgetHistorical, None, Some(i)) if r.symbol == Some(symbol) => i,
@@ -808,7 +838,7 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
         }
         GateTrades | GateRecent | GateHistorical => {
             let rows = if !websocket {
-                from_slice::<Vec<GateRow>>(bytes)?
+                from_slice::<Rows<GateRow>>(bytes)?.0
             } else if market == Market::Spot {
                 let Some(Wire::GateSpot(f)) = wire else {
                     return Err(Error::Identity);

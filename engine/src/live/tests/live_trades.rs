@@ -309,6 +309,8 @@ async fn malformed_tails_rejections_and_mixed_controls_publish_nothing() {
 async fn positional_arrays_cannot_confirm_or_publish_trades() {
     let trade = trade(A, Encoding::Json);
     let mut malformed: Value = serde_json::from_slice(&trade.clone().into_data()).unwrap();
+    let mut positional = malformed.clone();
+    positional["arg"] = json!(["spot", "publicTrade", A]);
     malformed["data"][1] = json!([null, A, null, "2", "12.35", "0.124", "15", "buy"]);
     let bad_arg = json!({"event":"subscribe","arg":["publicTrade",A,"spot",null,null]});
     let bad_envelope = json!([
@@ -330,6 +332,7 @@ async fn positional_arrays_cannot_confirm_or_publish_trades() {
     for messages in [
         vec![Message::text(bad_arg.to_string()), trade.clone()],
         vec![Message::text(bad_envelope.to_string()), trade],
+        vec![confirm(A), Message::text(positional.to_string())],
         vec![confirm(A), Message::text(malformed.to_string())],
     ] {
         let (error, published) = failed(Encoding::Json, messages, None, true).await;
@@ -904,6 +907,7 @@ fn gate_spot_live_execution_assets() {
     let wire = r#"{"time_ms":10,"channel":"spot.trades","event":"update","result":{"id":12,"create_time":0,"create_time_ms":"10","side":"buy","currency_pair":"BTC_USDT","amount":"1","price":"4","stock":"BTC","money":"USDT","trade_mode":0}}"#;
     for (frame, valid) in [
         (wire.to_owned(), true),
+        (r#"{"time_ms":10,"channel":"spot.trades","event":"update","result":["BTC","USDT",0,null,12,"4",0,"10","BTC_USDT",null,"buy","1",null,null,null]}"#.to_owned(), false),
         (wire.replace("mode\":0", "mode\":1"), false),
         (wire.replace("\"BTC\"", "\"ETH\""), false),
         (wire.replace("\"USDT\"", "\"USD\""), false),

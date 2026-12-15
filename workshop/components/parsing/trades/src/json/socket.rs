@@ -7,16 +7,6 @@ use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, Error>;
 
-fn envelope<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T> {
-    Ok(from_slice::<Record<T>>(bytes)?.0)
-}
-
-fn argument<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<Option<Argument<'de>>, D::Error> {
-    Record::deserialize(d).map(|arg| Some(arg.0))
-}
-
 #[derive(Deserialize)]
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 struct Operation<'a, T> {

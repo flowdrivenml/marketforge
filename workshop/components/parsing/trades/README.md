@@ -34,7 +34,10 @@ nor exchange-wide support.
 | [OKX](https://www.okx.com/docs-v5/en/#websocket-api-public-channel-trades-channel) | Grouped trades retain count, source and last ID. Keep trades-all and REST pages distinct. |
 | [Gate](https://www.gate.com/docs/developers/apiv4/ws/en/) | Spot ranges, market IDs and signed futures sizes. Preserve both native time tokens. Captured futures REST create_time_ms repeats fractional seconds from create_time. |
 
-Bitget JSON trades and fills require named fields in each object.
+JSON envelopes, argument objects and trade records require named fields
+across native, separated, fused and Live decoding. REST lists and batched
+updates retain their array boundaries. Gate spot sends a single result
+object while Gate futures sends an array of objects.
 Gate spot supports ordinary trades with absent or zero `trade_mode`.
 When supplied, `stock` and `money` must match the bound base and quote.
 Reject other modes and contradictory assets before normalization or
