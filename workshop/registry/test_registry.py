@@ -383,7 +383,9 @@ async def test_measurement(
 
 @pytest.mark.database
 @pytest.mark.asyncio
+@pytest.mark.parametrize("link", [False, True], ids=["assess", "associate"])
 async def test_concurrent_pass_and_competitor(
+    link: bool,
     cents: Binding,
     provenance: Provenance,
     monkeypatch: pytest.MonkeyPatch,
@@ -429,7 +431,10 @@ async def test_concurrent_pass_and_competitor(
                             result = await record(
                                 writer, scope, Outcome.PASSED, "concurrent pass"
                             )
-                            await associate(writer, candidate.identity, result, scope)
+                            if not link:
+                                await associate(
+                                    writer, candidate.identity, result, scope
+                                )
                             await register(writer, alternative, provenance, changed)
                     local = query.replace("workshop_registry.", schema + ".").replace(
                         "workshop_conformance.", schema + "."
@@ -457,6 +462,20 @@ async def test_concurrent_pass_and_competitor(
                 update={"compiler": cents.compiler.model_copy(update={"arch": "other"})}
             )
             alternative = Inventory(lambda: canonical([changed.model_dump()]))
+            if link:
+                # The UUID is known before the writer publishes the result.
+                # No snapshot contains both the result and a unique candidate.
+                key = uuid4()
+                monkeypatch.setattr("workshop.conformance.evidence.uuid4", lambda: key)
+                with pytest.raises(ValueError, match="Ambiguous"):
+                    await associate(reader, candidate.identity, key, scope)
+                assert raced
+                cursor = await reader.execute(
+                    "SELECT id, verification FROM workshop_conformance.results "
+                    "LEFT JOIN workshop_registry.verifications ON verification = id"
+                )
+                assert await cursor.fetchall() == [(key, None)]
+                return
             try:
                 result = await assess(reader, candidate.identity, (scope,))
             except ValueError as exc:

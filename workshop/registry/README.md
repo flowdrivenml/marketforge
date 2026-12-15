@@ -72,6 +72,9 @@ retains a separate revision. Export records with `model_dump_json()`.
 
 Use [associate](evidence.py) with the binding identity, immutable B09 result
 UUID and independently expected `Scope`. It accepts adverse outcomes too.
+Association reads the immutable result before checking binding uniqueness.
+This prevents a concurrent commit from pairing a new result with an earlier
+view of the candidate set.
 The [migration](../../forge/shared/database/sql/core/0027_workshop_registry.sql)
 keeps original results intact and joins samples by the existing B10 foreign
 key. Historical associations remain available when a suite or fixture changes.
@@ -99,7 +102,7 @@ Neither a benchmark nor a declaration grants promotion.
 ## Verification
 
 Run offline discovery and guarded database tests separately. The concurrency
-case uses two testing connections and a disposable schema for committed
+cases use two testing connections and disposable schemas for committed
 writes. All other database cases roll back.
 
 ```sh

@@ -71,9 +71,11 @@ async def associate(
 ) -> None:
     """Link any current outcome, including failures. Do not copy or rewrite results."""
     async with connection.transaction():
+        # Results are immutable. The later uniqueness check must see at
+        # least the registrations visible when the result was published.
+        scope, _, _ = await read_result(connection, verification)
         candidate = await _unique_candidate(connection, identity)
         _check(candidate, expected)
-        scope, _, _ = await read_result(connection, verification)
         if scope.canonical() != expected.canonical():
             raise ValueError("Stale verification scope")
         await connection.execute(
