@@ -1,0 +1,149 @@
+{
+  "schema": "marketforge.g08.synthetic.v1",
+  "origin": "synthetic",
+  "repository_revision": "2c312da91dea577591698d022c4a0c8720512701",
+  "native_capture": false,
+  "scope": {
+    "environment": "HyperliquidTestnet",
+    "account": "acct-A",
+    "signer": "signer-B",
+    "delegated_authority": "grant-C",
+    "subaccount": null,
+    "product": "perpetual",
+    "market": "standard",
+    "symbol": "SYN",
+    "asset_index": 37,
+    "instrument_revision": 7,
+    "quantity_unit": "base",
+    "settlement": "USDC",
+    "multiplier": "1",
+    "szDecimals": 3,
+    "min_notional": "10",
+    "attempt": "P1",
+    "slot": 0,
+    "order_id": "901"
+  },
+  "grid_cases": [
+    ["1234.5","1.001",true],
+    ["1234.56","1",false],
+    ["0.0001","1",false],
+    ["123456","1",true],
+    ["1234.5","1.0001",false],
+    ["0","1",false],
+    ["1","0",false],
+    ["1.2345","10",false]
+  ],
+  "fills": {
+    "a": {
+      "coin": "SYN",
+      "oid": 901,
+      "tid": 51,
+      "px": "1234.5",
+      "sz": "0.4",
+      "time": 1000,
+      "side": "buy",
+      "fee": "0.12345",
+      "feeToken": "USDC"
+    },
+    "b": {
+      "coin": "SYN",
+      "oid": 901,
+      "tid": 52,
+      "px": "1234.5",
+      "sz": "0.6",
+      "time": 1000,
+      "side": "buy",
+      "fee": "-0.02345",
+      "feeToken": "USDC"
+    }
+  },
+  "events": [
+    {
+      "kind": "dispatch",
+      "send": "Uncertain",
+      "price": "1234.5",
+      "size": "1",
+      "limit": "GTC",
+      "side": "buy"
+    },
+    {
+      "kind": "associate",
+      "proof": "independent placement lookup",
+      "oid": 901
+    },
+    {
+      "kind": "fill",
+      "row": "a"
+    },
+    {
+      "kind": "fill",
+      "row": "a"
+    },
+    {
+      "kind": "report",
+      "status": "PartiallyFilled",
+      "cumulative": "0.4",
+      "order_revision": 1
+    },
+    {
+      "kind": "prove_placement",
+      "effect_revision": 1
+    },
+    {
+      "kind": "lose_continuity",
+      "family": "fills"
+    },
+    {
+      "kind": "report",
+      "status": "Filled",
+      "cumulative": "1",
+      "order_revision": 2
+    },
+    {
+      "kind": "history",
+      "rows": [
+        "a"
+      ],
+      "complete": false
+    },
+    {
+      "kind": "history",
+      "rows": [
+        "b",
+        "a"
+      ],
+      "complete": true,
+      "origin": 0,
+      "through": 2,
+      "proof": "synthetic complete membership"
+    }
+  ],
+  "columns": [
+    "outbound",
+    "bound",
+    "effect_proven",
+    "cumulative",
+    "distinct",
+    "identified",
+    "net_fee_USDC",
+    "execution_gap",
+    "unfilled",
+    "executable"
+  ],
+  "expected": [
+    [1,false,false,null,0,"0",null,"Incomplete",null,null],
+    [1,true,false,null,0,"0",null,"Incomplete",null,null],
+    [1,true,false,null,1,"0.4","0.12345","Incomplete",null,null],
+    [1,true,false,null,1,"0.4","0.12345","Incomplete",null,null],
+    [1,true,false,"0.4",1,"0.4","0.12345",null,null,null],
+    [1,true,true,"0.4",1,"0.4","0.12345",null,"0.6","0.6"],
+    [1,true,true,"0.4",1,"0.4","0.12345","Interrupted",null,null],
+    [1,true,true,"1",1,"0.4","0.12345","Interrupted",null,"0"],
+    [1,true,true,"1",1,"0.4","0.12345","Incomplete",null,"0"],
+    [1,true,true,"1",2,"1","0.10000",null,"0","0"]
+  ],
+  "notional_cases": [
+    ["1","9",false],
+    ["1","10",true]
+  ]
+}

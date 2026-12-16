@@ -12,9 +12,8 @@ private evidence and reconciled after a lost reply. Produce a capability
 matrix with replayable evidence and explicit gaps. Scope the broader
 [roadmap](../ROADMAP.md) G05 entry to Testnet. Preserve Demo and OKX
 behavior and tests. Defer OKX G06, generated execution G07, durable
-recovery, worker changes and robot development. The separate
-[Hyperliquid proposal](PROPOSED-AMENDMENT-HYPERLIQUID.md) is outside
-this batch.
+recovery, worker changes and robot development. [G08 offline review](../13-hyperliquid-testnet-integration/README.md)
+proceeds independently outside this batch.
 
 | Input | Established locally | G05 gap |
 | --- | --- | --- |
@@ -44,7 +43,7 @@ decoder work can then proceed independently against frozen fixtures.
 One integrator owns public interfaces, manifests, shared fixtures,
 composition and final acceptance. Serialize shared-target builds and
 isolate measurements. Review the offline integration before proposing
-any native session. No separate parallel venue assignment.
+any native session. Keep all Batch 12 work scoped to Bybit.
 
 Report exact commits, fixture identities, capability decisions, redacted
 traces, missing proofs, measurements and unresolved orders in RESULT.md.

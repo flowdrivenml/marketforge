@@ -1,0 +1,34 @@
+# G08-A offline result
+
+**Offline assessment complete. Native support unverified.** Exact
+synthetic accounting is feasible. Existing binary venue selection,
+fixed-grid admission and single-owner recovery prevent safe direct use.
+See [mapping and missing proofs](G08-A.md) and [independent review](REVIEW.md).
+
+Reviewed main `2c312da91dea577591698d022c4a0c8720512701` and lifecycle
+changes through `c38f2cc3`. Input patch SHA-256
+`a6aebd6c94d96f09241a5fba31a40428e7ab25cc976344f8bf98d765e0541f13`
+passed applicability check. Reproduce from this directory with
+`sha256sum fixture.json` and `python3 check_fixture.py` (3.11+).
+The [checker](check_fixture.py) verifies the supplied byte digest in
+[G08-A](G08-A.md), including final LF, before deriving each row from
+events using exact decimals. The fixture and expected rows remain unchanged.
+
+- Passed 8 supplied and 5 boundary grid decisions, 2 minimum decisions,
+  4 wrong venue, account or revision controls and 8 same-ID mutations.
+  All ten prefixes matched. One uncertain send remains without a reply.
+  Binding 901 alone gives no authority. Partial cumulative and identified
+  size 0.4 allow residual 0.6 only after effect proof. Loss removes it.
+  Filled gives zero executable while the incomplete walk preserves fill
+  51. Complete synthetic history includes 52 at the same time. Size
+  reaches 1 and USDC cost 0.12345 less rebate 0.02345 gives 0.10000.
+- Ruff formatting and lint, Pyright, local links and whitespace passed.
+  Existing simulated execution, feature and resource checks are recorded
+  in [11.5](../11-order-lifecycle-and-composition-benchmarks/RESULT.md#corrective-revision-115).
+- The oracle checks normalized examples only. Correlation failure,
+  ambiguous item replies, native precision and fee conventions, signing
+  vectors, nonce continuity, pagination limits, selective retirement,
+  disconnect races and native acceptance remain untested. External
+  links and protocol limits are supplied references without fresh venue
+  verification. No environment access or supported listing is implied.
+  G05-B retains its [entry gates](../12-bybit-testnet-integration/G05-A.md#entry-decision-for-b).

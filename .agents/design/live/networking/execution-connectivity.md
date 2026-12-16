@@ -5,9 +5,9 @@
 | Capability | Exchanges |
 |---|---|
 | Public market-data acquisition | Binance, Bybit, Bitget, OKX, Gate.io |
-| Authenticated connectivity | Bybit, OKX |
-| Order execution | Bybit, OKX |
-| Private financial streams | Bybit, OKX |
+| Authenticated connectivity | Bybit, OKX, Hyperliquid Testnet (planned) |
+| Order execution | Bybit, OKX, Hyperliquid Testnet (planned) |
+| Private financial streams | Bybit, OKX, Hyperliquid Testnet (planned) |
 
 Authenticated connectivity and execution for other exchanges remain deferred.
 
@@ -48,6 +48,11 @@ REST and WebSocket execution should remain independently selectable where suppor
 
 ## 5. Implementation Status
 
-Planned extension. Initial authenticated connectivity and execution experiments are restricted to Bybit and OKX.
+Bybit and OKX have simulated components. Preserve their current
+evidence. [Stage G](../../../tasks/ROADMAP.md#stage-g--execution)
+prioritizes Bybit Testnet and [Hyperliquid Testnet](../execution/hyperliquid.md)
+independently. Additional OKX Demo acceptance is deferred. Restrict
+new work to the authorized scope of each assignment. A roadmap entry
+alone grants no access.
 
 Concrete endpoints, authentication mechanisms, execution contracts and implementation variants remain subject to subsequent design and verification.

@@ -9,13 +9,16 @@ Develop and verify execution components using exchange-operated Demo Trading and
 | Exchange | Target environment |
 |---|---|
 | Bybit | Demo Trading / Testnet |
-| OKX | Demo Trading |
+| OKX | Demo Trading, additional acceptance deferred |
+| Hyperliquid | Testnet, one candidate perpetual under G08 |
 
 Production order execution and real funds are excluded.
 
 ## 2. Instrument Coverage
 
-Test all available instrument categories supported by the selected testing environments.
+Test the instrument categories in each approved venue assignment.
+For G08 evaluate one perpetual first under the [Hyperliquid plan](hyperliquid.md).
+Other G08 markets remain deferred.
 
 | Category | Coverage |
 |---|---|
@@ -62,8 +65,12 @@ Do not extrapolate simulated fills, matching-engine latency, slippage, liquidity
 
 ## 6. Implementation Status
 
-Planned.
-
 Exchange-specific environment capabilities and instrument coverage must be verified before implementation.
+
+The [G08 offline evidence review](../../../tasks/13-hyperliquid-testnet-integration/README.md)
+can proceed without an account. It grants no implementation or native
+access. Keep review, public Testnet verification and authenticated
+acceptance distinct. [G05 entry conditions](../../../tasks/12-bybit-testnet-integration/G05-A.md#entry-decision-for-b)
+remain in force.
 
 Production execution remains outside the authorized scope.

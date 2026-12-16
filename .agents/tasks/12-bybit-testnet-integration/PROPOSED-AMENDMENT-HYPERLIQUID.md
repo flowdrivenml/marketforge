@@ -1,8 +1,10 @@
 # Proposed roadmap amendment — Hyperliquid Testnet
 
-**Pending separate approval. Outside Batch 12.** This proposal records
-the local roadmap and Hyperliquid design drafts without adopting them.
-It grants no implementation, signing, wallet access or network authority.
+**Historical proposal, outside Batch 12.** The [Stage G roadmap](../ROADMAP.md#stage-g--execution)
+at `2c312da9` adopts G08 as an independent priority alongside G05,
+defers G06 and splits G07 by accepted venue. See [Batch 13](../13-hyperliquid-testnet-integration/README.md)
+for offline review. The original proposal below is retained for provenance.
+No implementation, signing, wallet access or network authority follows.
 
 ## Proposed changes to execution work
 
@@ -39,5 +41,5 @@ venue acceptance claim.
   allocations and disabled-path isolation. No Mainnet, real funds,
   automatic fallback, autonomous replay or shared production secrets.
 
-Open decisions include priority, staffing, nonce coordination, supported
-wallet models, acceptable evidence for reconciliation and the G07 split.
+Remaining decisions include staffing, nonce coordination, supported
+wallet models and acceptable evidence for reconciliation.
