@@ -5,6 +5,8 @@ use marketforge_execution::lifecycle::{
     Tracker, WIDTH,
 };
 
+mod evidence;
+
 const OWNER: Owner = Owner {
     physical: 1,
     generation: 1,
@@ -1759,6 +1761,14 @@ fn earlier_effect_cannot_erase_or_outrun_a_field_conflict() {
         assert_eq!(t.view().executable, None);
         let winner = if replace { a } else { c };
         t.resolve(source(6), winner, true).unwrap();
+        if !replace {
+            // C is effective at 3. Confirmation at 6 cannot settle the
+            // competing evidence at 5. Restore the same size independently.
+            assert_eq!(t.view().order_gap, Some(Fault::Conflict));
+            assert_eq!(t.view().executable, None);
+            let fresh = audit_amend(&mut t, Some("7"), None);
+            t.resolve(source(7), fresh, true).unwrap();
+        }
         assert_eq!(
             t.view().executable,
             Some(Decimal::from(if replace { 8 } else { 7 }))
@@ -1831,6 +1841,10 @@ fn review_nested_ties_survive_supersession() {
         t.resolve(source(2), c, true).unwrap();
         assert_eq!(t.view().unfilled, None);
         t.resolve(source(7), a, true).unwrap();
+        assert_eq!(t.view().order_gap, Some(Fault::Conflict));
+        assert_eq!(t.view().unfilled, None);
+        let fresh = audit_amend(&mut t, (!price).then_some("8"), price.then_some("8"));
+        t.resolve(source(8), fresh, true).unwrap();
         assert!(t.view().unfilled.is_some());
     }
 }
@@ -2087,6 +2101,10 @@ fn review_out_of_order_nested_conflicts() {
     t.resolve(source(2), e, true).unwrap();
     assert_eq!(t.view().unfilled, None);
     t.resolve(source(7), a, true).unwrap();
+    assert_eq!(t.view().order_gap, Some(Fault::Conflict));
+    assert_eq!(t.view().unfilled, None);
+    let fresh = audit_amend(&mut t, Some("8"), None);
+    t.resolve(source(8), fresh, true).unwrap();
     assert_eq!(t.view().unfilled, Some(8.into()));
 }
 

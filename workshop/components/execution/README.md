@@ -115,9 +115,28 @@ report and require a compatible snapshot beyond both revisions.
 Disputes about placement or either effective term fence derived
 residuals. A price change alone cannot supersede a size proof. A field
 tie between incompatible values exposes an order conflict and withholds
-residuals. A strictly newer confirmation from any matching current
-witness can settle that field. A denial of a particular action still
-requires its own resolution while it contributes to either current field.
+residuals. Keep the highest contested revision for each supplied field.
+At that revision an unambiguous matching witness can settle the tie
+with a strictly newer confirmation. A witness effective before the
+dispute cannot settle it, even with a later confirmation. An independently
+proven later change can supersede the disputed field. If reconstruction
+moves the winner below the dispute, withhold authority again. A denial
+still requires its own resolution while it contributes to a current field.
+
+For example, consider two different totals at revision 5. One witness
+is then backdated to 2. A third total effective at 3 and confirmed at 6
+cannot resolve what took effect at 5. Publishing the third total would
+disagree with delivering the revision 2 evidence first. Wait for proof
+covering the disputed revision or an independent later total. If the
+rejected amendment also specified a price, the same protection applies
+to that price even after an independent size update.
+
+A quantity below identified fills can veto a change whose price would
+otherwise win. Preserve that price revision too. If the proposed price
+agrees with the current undisputed winner, that exact witness remains
+usable. Replacing or backdating it rechecks the veto. This prevents a
+delayed intermediate price from becoming actionable merely because it
+arrived after a rejected quantity.
 
 For comparable proofs of an applied action, use the earliest admitted
 revision for field precedence and retain the latest confirmation on the
@@ -131,10 +150,12 @@ after refusal requires a fresh decision on the placement.
 
 A positive amendment rejected at an equal-revision tie is not an
 effective date. A later successful lookup may establish the effect
-without dating it. For each supplied field, keep the earliest rejected
-tie as a lower bound and compare it with the most recent preceding
-witness. A strictly intervening witness or a separately confirmed
-competitor at that lower bound makes precedence uncertain. In this case
+without dating it. A valid older positive received during a dispute
+can widen the interval even before the competing witness arrives. It
+does not adjudicate the dispute. Neither a denial nor an invalid client
+creates a timing bound. A subsequent challenged revision, a strictly
+intervening witness or an independently confirmed competitor at the
+lower bound makes precedence uncertain. In this case
 the view retains candidate terms for diagnosis, exposes an order conflict
 and withholds residual authority. Reconfirming the same attempt cannot
 order these actions. An independent newer replacement can supersede the
@@ -151,6 +172,18 @@ conflicting execution IDs, including those after the first failed join.
 A failed client check on the bound order cannot erase a contradictory
 fee. A replacement must cover both sides of any known fee dispute.
 A stale replacement leaves its predecessor intact.
+
+A client-only refusal is scoped to the supplied client. A financial
+contradiction against staged or committed evidence survives omission
+of the optional client ID. Check both identities even when a replay
+disagrees with a subsequently bound client.
+
+If another row supplies the disputed client, preserve any independent
+financial conflict on the affected ID, including clientless observations.
+If the joined quantity exceeds the order limit, quarantine the observed
+forms of every new history ID. Rows already committed on the live side
+retain their original identity. Increasing an order total later does
+not authorize a rejected fill to backdate membership or add a fee.
 An inexact residual exposes an overflow gap. Terminal orders still
 have zero executable quantity.
 
@@ -187,12 +220,10 @@ backing for the selected toolchain. Bound the number of simultaneous
 owners in the caller.
 
 Each attempt has a preallocated proof slot. The tracker counts disputed
-contributors separately for price and total. Each field retains the
-highest unresolved tie and a sorted list of older ties, allocated on
-demand up to the attempt limit. Settling a newer winner cannot settle
-an unrelated lower revision. Inserting a hidden tie may shift the bounded
-list. Confirmation locates the remaining prefix by binary search. Failure
-to retain a tie permanently fences the field at the maximum revision.
+contributors separately for price and total. Each field retains one
+maximum contested revision and whether its current witness has settled
+that revision. All lower revisions remain fenced by the maximum. No
+historical list or allocation is required for this comparison.
 Ordinary updates, replacement and residual checks use direct indexing. Only a strictly
 earlier admissible proof of an already applied term requires a pass over
 the bounded attempt slots. That pass uses constant scratch space and
@@ -248,4 +279,21 @@ is outside the interval. Reserve one additional unused slot. After timing,
 a different total at the expected final effective revision must conflict.
 This catches an implementation that ignores every earlier proof while
 preserving the latest confirmation. This measures a successful bounded pass.
-First-time conflicts and allocation of older tie storage are separate costs.
+First-time conflicts and rejected evidence storage are separate costs.
+
+### Delivery-order regression
+
+[Evidence tests](tests/lifecycle/evidence.rs) compare actionable quantity
+and price for permutations of identical positive amendment observations.
+Three action configurations cover size changes, simultaneous size and
+price changes, and independent fields. Each uses four possible revisions
+per action. Enumerate sets of three or four distinct observations by
+default. Set `MARKETFORGE_G04_EXTENDED=1` to include five and six.
+Run `cargo test --locked --release -p marketforge-execution --test contract
+lifecycle::evidence:: -- --nocapture` to inspect counts.
+
+The extended case covers 7,293 sets and 2,320,560 deliveries. It checks
+uniqueness of actionable terms within each set. It permits explicit
+conflicts and checks selected outcomes independently to rule out
+blanket rejection. This finite check does not imply confluence of
+availability, arbitrary histories, denials or native revisions.

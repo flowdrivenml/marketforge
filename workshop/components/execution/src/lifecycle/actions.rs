@@ -127,10 +127,12 @@ impl Tracker<'_> {
 
     // A rejected backdate cannot move the action. Its timing can
     // nevertheless overlap a different winner after a later confirmation.
-    fn note_tie(&mut self, index: usize, revision: u64) {
+    fn note_possible_effect(&mut self, index: usize, revision: u64) {
         let slot = &mut self.proofs[index];
-        let earliest = slot.first_tie.map_or(revision, |old| old.min(revision));
-        slot.first_tie = Some(earliest);
+        let earliest = slot
+            .possible_since
+            .map_or(revision, |old| old.min(revision));
+        slot.possible_since = Some(earliest);
         if let Some(proof) = slot.accepted {
             let action = &self.actions[index];
             self.total
@@ -159,19 +161,19 @@ impl Tracker<'_> {
                 at,
                 action.total,
                 action.dispute.is_some(),
-                slot.first_tie,
+                slot.possible_since,
                 confirmed,
             );
             price.admit(
                 at,
                 action.price,
                 action.dispute.is_some(),
-                slot.first_tie,
+                slot.possible_since,
                 confirmed,
             );
         }
         if total.tied() || price.tied() {
-            self.note_tie(index, revision);
+            self.note_possible_effect(index, revision);
             return Err(Fault::Conflict);
         }
         if !self.accepts_total(total.value) {
@@ -179,8 +181,8 @@ impl Tracker<'_> {
         }
         // Backdating alone is never the newer evidence required to
         // adjudicate an outstanding field conflict.
-        total.conflict = self.total.conflict;
-        price.conflict = self.price.conflict;
+        total.inherit_conflict(&self.total);
+        price.inherit_conflict(&self.price);
         let ordinal = self.tick()?;
         let proof = self.proofs[index]
             .accepted
@@ -518,30 +520,28 @@ impl Tracker<'_> {
                 && s.revision < p.first.revision
                 && Some(s.revision) > p.rejected_through
         });
-        if !earlier
+        let disputed = action.dispute.is_some()
             && action
-                .conflict_revision
-                .is_some_and(|floor| s.revision <= floor)
+                .resolution
+                .is_some_and(|last| s.revision <= last.revision);
+        if !earlier
+            && (disputed
+                || action
+                    .conflict_revision
+                    .is_some_and(|floor| s.revision <= floor))
         {
-            // Stale claims cannot adjudicate a dispute. A demonstrable
-            // earlier collision can only widen a pending interval.
+            // A valid older positive bounds possible timing even before
+            // another witness arrives. It cannot settle an active denial.
+            let slot = &self.proofs[a.index];
             if applied
-                && self.proofs[a.index].first_tie.is_some_and(|at| s.revision < at)
-                // A superseded witness still establishes a collision.
-                && self.actions.iter().zip(&self.proofs).any(|(other, slot)| {
-                    slot.accepted.is_some_and(|p| p.first.revision == s.revision)
-                        && (other.total.zip(action.total).is_some_and(|(x, y)| x != y)
-                            || other.price.zip(action.price).is_some_and(|(x, y)| x != y))
-                })
+                && (slot.possible_since.is_some_and(|at| s.revision < at)
+                    || (disputed && slot.accepted.is_some_and(|p| s.revision < p.first.revision)))
             {
-                self.note_tie(a.index, s.revision);
+                self.note_possible_effect(a.index, s.revision);
             }
             return Err(Fault::Stale);
         }
         if let Some(old) = action.resolution {
-            if action.dispute.is_some() && s.revision <= old.revision {
-                return Err(Fault::Stale);
-            }
             if earlier {
                 if let Err(fault) = self.earlier_effect(a.index, s.revision) {
                     if fault == Fault::Conflict && !self.replay(rejected(None)) {
@@ -559,18 +559,10 @@ impl Tracker<'_> {
                 let ordinal = self.tick()?;
                 self.set_dispute(a.index, None);
                 if let Some(proof) = self.proofs[a.index].accepted {
-                    self.total.confirm(
-                        proof.first.revision,
-                        action.total,
-                        s.revision,
-                        &mut self.total_ties,
-                    );
-                    self.price.confirm(
-                        proof.first.revision,
-                        action.price,
-                        s.revision,
-                        &mut self.price_ties,
-                    );
+                    self.total
+                        .confirm(proof.first.revision, action.total, s.revision);
+                    self.price
+                        .confirm(proof.first.revision, action.price, s.revision);
                 }
                 self.actions[a.index].resolution = Some(Resolution {
                     owner: s.owner,
@@ -585,21 +577,30 @@ impl Tracker<'_> {
         let mut total = self.total;
         let mut price = self.price;
         if applied {
-            let since = self.proofs[a.index].first_tie;
+            let since = self.proofs[a.index].possible_since;
             let size_conflict = total.admit(s.revision, action.total, false, since, false);
             let price_conflict = price.admit(s.revision, action.price, false, since, false);
             if size_conflict || price_conflict || !self.accepts_total(total.value) {
                 if !self.replay(rejected(None)) {
+                    // A quantity veto can hide an otherwise winning price when
+                    // a later total arrives first in a different delivery.
                     if size_conflict || price_conflict {
-                        self.note_tie(a.index, s.revision);
-                    }
-                    if size_conflict {
-                        self.total
-                            .contest(s.revision, &mut self.total_ties, self.limits.attempts);
-                    }
-                    if price_conflict {
-                        self.price
-                            .contest(s.revision, &mut self.price_ties, self.limits.attempts);
+                        self.note_possible_effect(a.index, s.revision);
+                        // Reject the whole amendment, including a companion
+                        // field that cannot be published independently.
+                        if action.total.is_some() {
+                            self.total.contest(s.revision);
+                        }
+                        if action.price.is_some() {
+                            self.price.contest(s.revision);
+                        }
+                    } else if action.price.is_some() && Some(s.revision) > self.price.revision {
+                        self.note_possible_effect(a.index, s.revision);
+                        // Equal prices agree for this winner only. A change of
+                        // witness must recheck the rejected price's precedence.
+                        let agrees = price.value == self.price.value && !self.price.disputed();
+                        self.price.contest(s.revision);
+                        self.price.settled = agrees;
                     }
                     self.set_dispute(a.index, Some(Fault::Conflict));
                     self.actions[a.index].conflict_revision = Some(s.revision);

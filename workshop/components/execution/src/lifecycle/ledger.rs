@@ -490,8 +490,10 @@ impl Tracker<'_> {
         value: Execution,
         client: Option<Text>,
     ) -> Fault {
-        let claim = Self::claim(key, value, client);
-        if self.rejected.contains(&claim) {
+        let generic = Self::claim(key, value, None);
+        if self.rejected.contains(&generic)
+            || (client.is_some() && self.rejected.contains(&Self::claim(key, value, client)))
+        {
             return fault;
         }
         let staged = self.scan.as_ref().and_then(|scan| {
@@ -506,9 +508,20 @@ impl Tracker<'_> {
         let fee = staged.as_ref().and_then(|(fee, ..)| *fee);
         let revision = value.stamp.revision;
         if let Some((_, true, at, claims)) = staged {
-            self.remember(claims.chain(std::iter::once(claim)));
+            // An economic contradiction survives omission of the client.
+            self.remember(claims.chain(std::iter::once(generic)));
             self.record_loss(Fault::Conflict, revision.max(at));
         } else if fault == Fault::Conflict && Some(revision) > self.unindexed_fill {
+            let claim = if client.is_some()
+                && !self
+                    .ledger
+                    .get(&key)
+                    .is_some_and(|old| old.conflicts(&value))
+            {
+                Self::claim(key, value, client)
+            } else {
+                generic
+            };
             self.remember(std::iter::once(claim));
         }
         let result = self.compare_fees(key, fee, value.fee);
@@ -622,26 +635,39 @@ impl Tracker<'_> {
     fn client_conflict(
         &mut self,
         scan: &Scan,
-        incoming: Option<(Text, Execution, Text)>,
+        key: Text,
+        row: Execution,
+        client: Text,
     ) -> Result<()> {
-        // A changed live binding can invalidate the client of the whole
-        // walk. Keep the staged claims but never reject the committed rows.
+        // A different key can have supplied the walk's client. Preserve
+        // the financial rejection even for clientless forms of this key.
         let prior = scan
             .staged
             .keys
             .iter()
             .flat_map(|&id| Self::staged_claims(scan, id, scan.client));
-        let extra = incoming.map(|(key, row, client)| Self::claim(key, row, Some(client)));
-        self.remember(prior.chain(extra));
-        for &key in &scan.staged.keys {
-            if let Some(live) = self.ledger.get(&key) {
-                self.retain_fee_dispute(key, live.fee, scan.staged.rows[&key].row.fee)?;
-            }
-        }
-        if let Some((key, row, _)) = incoming {
-            self.compare_history_fees(scan, key, row)?;
-        }
+        let rejected = self.client_rejections(scan, key, row, Some(client));
+        self.remember(prior.chain(rejected));
+        self.compare_history_fees(scan, key, row)?;
+        // discarded_overlap handles any other concurrent live conflicts.
         Err(Fault::Conflict)
+    }
+
+    fn client_rejections(
+        &self,
+        scan: &Scan,
+        key: Text,
+        row: Execution,
+        client: Option<Text>,
+    ) -> impl Iterator<Item = Rejected> + Clone + use<> {
+        let conflicting = scan.staged.get(&key).is_some_and(|old| old.conflicts(&row));
+        // Quarantine an economic disagreement across client variants.
+        // A purely administrative mismatch remains scoped to its client.
+        let financial = conflicting || self.ledger.get(&key).is_some_and(|old| old.conflicts(&row));
+        let incoming = Self::claim(key, row, if financial { None } else { client });
+        Self::staged_claims(scan, key, None)
+            .filter(move |_| conflicting)
+            .chain(std::iter::once(incoming))
     }
 
     #[cold]
@@ -871,18 +897,17 @@ impl Tracker<'_> {
                 let client = match self.client_for(r.order) {
                     Err(Fault::Conflict) => {
                         let client = r.order.client_id.map(id).transpose()?;
-                        let prior = Self::staged_claims(&scan, key, None).filter(|_| {
-                            scan.staged.get(&key).is_some_and(|old| old.conflicts(&row))
-                        });
-                        self.remember(prior.chain(std::iter::once(Self::claim(key, row, client))));
+                        let rejected = self.client_rejections(&scan, key, row, client);
+                        self.remember(rejected);
                         self.compare_history_fees(&scan, key, row)?;
                         return Err(Fault::Conflict);
                     }
                     result => result?,
                 };
-                if scan.client.is_some() && client.is_some() && client != scan.client {
-                    let incoming = client.map(|id| (key, row, id));
-                    return self.client_conflict(&scan, incoming);
+                if let (Some(bound), Some(other)) = (scan.client, client)
+                    && bound != other
+                {
+                    return self.client_conflict(&scan, key, row, other);
                 }
                 scan.client = scan.client.or(client);
                 let live = self.ledger.get(&key);
@@ -942,7 +967,24 @@ impl Tracker<'_> {
                     merged.fee_stamp = row.fee_stamp
                 }
             }
-            self.check_sum(scan.staged.sum)
+            self.check_sum(scan.staged.sum).inspect_err(|&fault| {
+                if fault == Fault::Conflict {
+                    // Only new history IDs increased the joined quantity.
+                    // Never reject committed overlap or post-cutover live rows.
+                    let added = scan
+                        .staged
+                        .keys
+                        .iter()
+                        .filter(|key| !self.ledger.rows.contains_key(*key))
+                        .flat_map(|&key| Self::staged_claims(&scan, key, None));
+                    Self::remember_in(
+                        &mut self.rejected,
+                        &mut self.unindexed_fill,
+                        self.limits,
+                        added,
+                    );
+                }
+            })
         })();
         if let Err(fault) = result {
             let fault = self.discarded_overlap(&mut scan).err().unwrap_or(fault);

@@ -122,8 +122,12 @@ struct Term<T> {
     // still provide no evidence of their relative effective order.
     predecessor: Option<(u64, bool)>,
     confirmed: bool,
-    // Retain a tie across supersession. An earlier proof can expose it again.
+    // Greatest challenged revision. Only a witness effective there can
+    // settle equality. A later winner can supersede it but never erase it.
     conflict: Option<u64>,
+    // Also true for a rejected total whose companion price agrees
+    // with this exact winner. Changing witnesses revokes that exemption.
+    settled: bool,
 }
 impl<T: Copy + Eq> Term<T> {
     const EMPTY: Self = Self {
@@ -134,6 +138,7 @@ impl<T: Copy + Eq> Term<T> {
         predecessor: None,
         confirmed: false,
         conflict: None,
+        settled: false,
     };
 
     fn disputed(&self) -> bool {
@@ -142,8 +147,10 @@ impl<T: Copy + Eq> Term<T> {
 
     fn ambiguous(&self) -> bool {
         self.possible_since.is_some_and(|start| {
-            self.predecessor
-                .is_some_and(|(at, confirmed)| at > start || (at == start && confirmed))
+            self.conflict.is_some_and(|at| at > start)
+                || self
+                    .predecessor
+                    .is_some_and(|(at, confirmed)| at > start || (at == start && confirmed))
         })
     }
 
@@ -154,7 +161,7 @@ impl<T: Copy + Eq> Term<T> {
     }
 
     fn tied(&self) -> bool {
-        self.conflict.is_some() && self.revision <= self.conflict
+        self.conflict.is_some() && self.revision <= self.conflict && !self.settled
     }
 
     fn adjust(&mut self, revision: u64, supplied: bool, denied: bool) {
@@ -189,13 +196,14 @@ impl<T: Copy + Eq> Term<T> {
                 value,
                 revision: Some(revision),
                 conflict: self.conflict,
+                settled: false,
                 denials: 0,
                 possible_since,
                 predecessor: self.revision.map(|at| (at, self.confirmed)),
                 confirmed,
             };
         } else if self.value != value {
-            self.conflict = self.conflict.max(Some(revision));
+            self.contest(revision);
             return true;
         } else if let Some(at) = possible_since {
             self.possible_since = Some(self.possible_since.map_or(at, |prior| prior.min(at)));
@@ -205,29 +213,20 @@ impl<T: Copy + Eq> Term<T> {
         false
     }
 
-    // Keep distinct superseded ties in ascending order. Confirming
-    // today's winner cannot settle a lower, currently hidden revision.
-    #[cold]
-    fn contest(&mut self, revision: u64, older: &mut Vec<u64>, limit: usize) {
-        if let Some(old) = self.conflict {
-            if old == revision {
-                return;
-            }
-            let lower = old.min(revision);
-            let Err(position) = older.binary_search(&lower) else {
-                return;
-            };
-            if older.len() >= limit || older.try_reserve(1).is_err() {
-                // Never lose a fence on exhaustion.
-                self.conflict = Some(u64::MAX);
-                return;
-            }
-            older.insert(position, lower);
+    fn contest(&mut self, revision: u64) {
+        if Some(revision) >= self.conflict {
+            self.conflict = Some(revision);
+            self.settled = false;
         }
-        self.conflict = self.conflict.max(Some(revision));
     }
 
-    fn confirm(&mut self, effective: u64, value: Option<T>, revision: u64, older: &mut Vec<u64>) {
+    fn inherit_conflict(&mut self, previous: &Self) {
+        self.conflict = previous.conflict;
+        self.settled =
+            previous.settled && self.revision == previous.revision && self.value == previous.value;
+    }
+
+    fn confirm(&mut self, effective: u64, value: Option<T>, revision: u64) {
         if value.is_none() {
             return;
         }
@@ -239,9 +238,11 @@ impl<T: Copy + Eq> Term<T> {
             return;
         }
         self.confirmed = true;
-        if self.tied() && Some(revision) > self.conflict {
-            older.truncate(older.partition_point(|&r| r < effective));
-            self.conflict = older.pop();
+        if self.conflict == Some(effective)
+            && revision > effective
+            && self.possible_since.is_none_or(|first| first >= effective)
+        {
+            self.settled = true;
         }
     }
 }
@@ -249,9 +250,9 @@ impl<T: Copy + Eq> Term<T> {
 #[derive(Default)]
 struct ProofSlot {
     accepted: Option<Proof>,
-    // Only a collision of positive term claims creates this timing
-    // uncertainty. A denial or an invalid client ID cannot create it.
-    first_tie: Option<u64>,
+    // Earliest valid positive held back by a tie or active dispute.
+    // Neither a denial nor an invalid client ID creates this bound.
+    possible_since: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -282,8 +283,6 @@ pub struct Tracker<'a> {
     rejected: HashSet<Rejected>,
     unindexed_fill: Option<u64>,
     disputed_fees: HashSet<Text>,
-    total_ties: Vec<u64>,
-    price_ties: Vec<u64>,
     total: Term<Quantity<Decimal>>,
     price: Term<Decimal>,
     report: Option<OrderState>,
@@ -342,8 +341,6 @@ impl Scope {
             rejected: HashSet::new(),
             unindexed_fill: None,
             disputed_fees: HashSet::new(),
-            total_ties: Vec::new(),
-            price_ties: Vec::new(),
             total: Term::EMPTY,
             price: Term::EMPTY,
             report: None,
