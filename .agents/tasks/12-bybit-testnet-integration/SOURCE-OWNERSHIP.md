@@ -115,12 +115,7 @@ T, P and R denote Trade, private and REST leases. Start with one bound placement
 
 For a future offline harness, bind every trace to the [manifest](G05-A.md#manifest-v1) using one evidence-set alias, separate source records and distinct expected outcomes. Verify byte hashes, redaction, ordering and mutation provenance before replay. Test zero, exact and excess capacities, stale callbacks after suspension, independent retirements in both orders and the unchanged single-owner suite. Account for bounded table entries, dependencies and retained provenance. Review the API and resource costs before integration.
 
-
-Extend the manifest proposal before implementing that harness. Record
-issuer and table aliases, slot and capability epochs, dependencies,
-dispatch phases, revocations and the writer's cross-lane event order.
-Include explicit causal barriers linking receipt, dispatch, cancellation
-and commit across sessions. Per-session ordinals do not establish that
-schedule. The writer order is never a financial revision. Review the
-schema version, bounded costs, issuer construction and compatibility
-before adoption. No change to SDK, G04 code or native access is implied.
+The [v2 manifest proposal](SOURCE-MANIFEST.md) specifies the versioned
+schedule, causal barriers, issuer identity, bounded costs and review
+examples. Adoption, issuer implementation and the harness remain gated
+on independent review. No SDK, G04 runtime or native access change follows.
