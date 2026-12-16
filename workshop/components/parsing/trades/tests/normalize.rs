@@ -397,3 +397,65 @@ fn positional_trade_shapes_reject_before_normalization() {
         );
     }
 }
+
+#[test]
+fn conflicting_binance_aggregate_symbol_rejects_all_projections() {
+    let symbol = "BTCUSD_PERP";
+    let market = Market::Inverse;
+    let fields = r#""p":"10","q":"1","f":1,"l":2,"T":37,"m":true,"ps":"BTCUSD","st":2"#;
+    let mut accepted = vec![];
+    for feed in [
+        Feed::BinanceAggregate,
+        Feed::BinanceCombinedAggregate,
+        Feed::BinanceAggregates,
+    ] {
+        let route = Route {
+            feed,
+            market,
+            symbol,
+        };
+        let settings = Settings::new(
+            route,
+            Instrument {
+                exchange: Exchange::Binance,
+                market,
+                symbol,
+                revision: 7,
+                native: Contracts,
+                contract: None,
+            },
+            exact(),
+            Native(exact()),
+        )
+        .unwrap();
+        let direct = format!(r#"{{"e":"aggTrade","s":"BTCUSD_PERP","E":41,"a":2,{fields}}}"#);
+        let wire = match feed {
+            Feed::BinanceAggregate => direct,
+            Feed::BinanceCombinedAggregate => {
+                format!(r#"{{"stream":"btcusd_perp@aggTrade","data":{direct}}}"#)
+            }
+            _ => format!("[{{\"a\":1,{fields}}},{{\"a\":2,{fields}}}]"),
+        };
+        for hint in ["BTCUSD_PERP", "ETHUSD_PERP"] {
+            let frame = wire.replace(r#""a":2"#, &format!(r#""a":2,"symbol":"{hint}""#));
+            let bytes = frame.as_bytes();
+            let valid = hint == symbol;
+            for (method, ok) in [
+                ("native", json(route, bytes, &exact(), &exact()).is_ok()),
+                ("separated", settings.native_json(bytes, None).is_ok()),
+                ("fused", settings.json(bytes, None).is_ok()),
+            ] {
+                if ok != valid {
+                    accepted.push((feed, method, hint));
+                }
+            }
+            if feed == Feed::BinanceAggregate
+                && text::<marketforge_subscription::Binance, _, _, 1>(&[settings], bytes, 1).is_ok()
+                    != valid
+            {
+                accepted.push((feed, "socket", hint));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+}

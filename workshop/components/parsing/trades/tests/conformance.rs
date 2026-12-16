@@ -427,3 +427,22 @@ fn bitget_rest_requires_named_rows() {
         assert!(json(Route { feed, ..COINS }, wire, &d, &d).is_err());
     }
 }
+
+#[test]
+fn binance_combined_envelope_must_agree_with_row_and_stream() {
+    let d = DecimalDecoder::new(Domain::NonNegative);
+    let route = Route {
+        feed: Feed::BinanceCombinedAggregate,
+        ..COINS
+    };
+    for hint in [
+        r#""symbol":"ETHUSDT""#,
+        r#""s":"ETHUSDT""#,
+        r#""ps":"ETHUSDT""#,
+        r#""st":2"#,
+        r#""symbol":null"#,
+    ] {
+        let wire = format!(r#"{{"stream":"btcusdt@aggTrade",{hint},"data":{AGG}}}"#);
+        assert!(json(route, wire.as_bytes(), &d, &d).is_err(), "{wire}");
+    }
+}

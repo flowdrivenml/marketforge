@@ -96,9 +96,14 @@ impl<T> Operation<'_, T> {
 
 #[derive(Deserialize)]
 struct Stream<'a> {
+    #[serde(default, deserialize_with = "present")]
+    symbol: Option<&'a str>,
     e: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
     s: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
     st: Option<u8>,
+    #[serde(default, deserialize_with = "present")]
     ps: Option<&'a str>,
     #[serde(rename = "E")]
     sent: Option<u64>,
@@ -258,6 +263,7 @@ pub(crate) fn inspect<
             if r.result.is_some() || r.code.is_some() {
                 require(
                     r.e.is_none()
+                        && r.symbol.is_none()
                         && r.s.is_none()
                         && r.p.is_none()
                         && r.q.is_none()
@@ -289,6 +295,7 @@ pub(crate) fn inspect<
                 feed,
                 required(r.s)?,
                 Wire::Binance(Binance {
+                    symbol: r.symbol,
                     e: r.e,
                     s: r.s,
                     st: r.st,
