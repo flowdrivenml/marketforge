@@ -43,6 +43,10 @@ message, `received_before_send` identifies complete messages from bytes
 already read at that mark. It covers the queued prefix and bytes retained
 inside TLS and the frame codec. A fragmented message requires the read
 completing it. Bytes still in the kernel have no user-space receipt yet.
+B01 drains previously buffered TLS plaintext separately from fresh
+socket input. When no plaintext is pending, TLS can still combine reads.
+Both paths use the TLS stream's ordinary read interface so an earlier
+deferred error takes precedence over queued plaintext.
 The mark survives ordinary sends and reads during a blocked flush.
 Only the owner places a new mark. The transport does no payload parsing
 for correlation and needs no additional frame storage.
@@ -90,6 +94,7 @@ Run from the repository root.
 cargo test --locked -p marketforge-websocket
 cargo test --locked -p marketforge-live --features websocket --test websocket
 cargo bench --locked -p marketforge-websocket --bench loopback
+cargo run --locked --release -p marketforge-websocket --example wss
 ```
 
 The generic ordering case checks independent frame bytes and message
@@ -108,3 +113,13 @@ A bounded three-significant-digit [Shared histogram](../../../../engine/src/shar
 records latencies in nanoseconds outside the timed interval. The reported
 percentiles describe closed-loop bursts only. This workload
 does not measure exchange latency or TLS throughput.
+
+The WSS example uses an ephemeral loopback certificate and one current-thread
+runtime. It compares 16 individually flushed 98-byte writes with one
+1568-byte write containing the same frames. Each of five repetitions per
+shape excludes setup and 64 warmup bursts, checks 4096 measured bursts and
+reports frames/s and burst-start to frame-receipt p50 and p99. Client
+receive allocation counts and requested bytes include runtime work during
+that interval. Timing includes peer writes and frame checks. TLS write
+grouping does not prescribe TCP packet boundaries. The separate duplex
+tests force buffered plaintext, interrupted reads and blocked writes.

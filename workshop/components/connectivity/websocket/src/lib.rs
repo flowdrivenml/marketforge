@@ -178,6 +178,58 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Input<S> {
     }
 }
 
+// TlsStream::poll_read can drain buffered plaintext and then read more
+// from the socket. Keep already complete frames on their original side
+// of the dispatch boundary without disabling coalescing for fresh reads.
+struct FrameIo<S>(MaybeTlsStream<Input<S>>);
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for FrameIo<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let stream = &mut self.get_mut().0;
+        let MaybeTlsStream::Rustls(tls) = stream else {
+            return Pin::new(stream).poll_read(cx, buf);
+        };
+        if buf.remaining() == 0 {
+            return Poll::Ready(Ok(()));
+        }
+        // A pending plaintext chunk suppresses wants_read. Limit poll_read
+        // to that chunk so it cannot also consume new socket input. Use
+        // poll_read throughout to preserve tokio-rustls deferred errors.
+        if tls.get_ref().1.wants_read() {
+            return Pin::new(tls).poll_read(cx, buf);
+        }
+        let limit = match tls.get_mut().1.reader().into_first_chunk() {
+            Ok(chunk) if !chunk.is_empty() => chunk.len().min(buf.remaining()),
+            _ => return Pin::new(tls).poll_read(cx, buf),
+        };
+        let mut bounded = ReadBuf::new(buf.initialize_unfilled_to(limit));
+        std::task::ready!(Pin::new(tls).poll_read(cx, &mut bounded))?;
+        let n = bounded.filled().len();
+        buf.advance(n);
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for FrameIo<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
 /// One owner. No worker, implicit retry or runtime creation.
 pub struct Connection {
     session: Option<Session<TcpStream>>,
@@ -190,7 +242,7 @@ pub struct Connection {
 pub struct InputBoundary(u64);
 
 struct Session<S> {
-    wire: WebSocketStream<MaybeTlsStream<Input<S>>>,
+    wire: WebSocketStream<FrameIo<S>>,
     dispatch: InputBoundary,
     last: InputBoundary,
     pending: VecDeque<(Message, InputBoundary)>,
@@ -247,7 +299,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     }
 
     fn input_boundary(&self) -> InputBoundary {
-        InputBoundary(self.wire.get_ref().get_ref().reads)
+        InputBoundary(self.wire.get_ref().0.get_ref().reads)
     }
 
     fn mark_input(&mut self) {
@@ -462,7 +514,7 @@ impl Connection {
                 None => MaybeTlsStream::Plain(stream),
             };
             let (wire, _) =
-                client_async_with_config(request, stream, Some(config.framing())).await?;
+                client_async_with_config(request, FrameIo(stream), Some(config.framing())).await?;
             Ok::<_, Error>(wire)
         })
         .await
@@ -535,6 +587,210 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
     use tokio_tungstenite::tungstenite::protocol::Role;
 
+    async fn tls_pipe() -> (
+        FrameIo<DuplexStream>,
+        tokio_rustls::server::TlsStream<DuplexStream>,
+    ) {
+        use rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
+        use tokio_rustls::TlsAcceptor;
+        let identity = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let cert = identity.cert.der().clone();
+        let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
+        let mut roots = RootCertStore::empty();
+        roots.add(cert.clone()).unwrap();
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let server = ServerConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key.into())
+            .unwrap();
+        let client = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let (io, peer) = duplex(65536);
+        let name = ServerName::try_from("localhost").unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(server));
+        let connector = TlsConnector::from(Arc::new(client));
+        let (client, peer) = tokio::join!(
+            connector.connect(
+                name,
+                Input {
+                    inner: io,
+                    reads: 0
+                }
+            ),
+            acceptor.accept(peer)
+        );
+        (
+            FrameIo(MaybeTlsStream::Rustls(client.unwrap())),
+            peer.unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn tls_buffered_frame_keeps_its_original_receipt() {
+        use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+        timeout(Duration::from_secs(5), async {
+            let (client, mut peer) = tls_pipe().await;
+            let config = Config::default();
+            let handshake =
+                client_async_with_config("wss://localhost/", client, Some(config.framing()));
+            let welcome = async {
+                let mut request = vec![];
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(peer.read_u8().await.unwrap());
+                }
+                let key = std::str::from_utf8(&request)
+                    .unwrap()
+                    .lines()
+                    .find_map(|s| s.strip_prefix("Sec-WebSocket-Key: "))
+                    .unwrap();
+                let accept = derive_accept_key(key.as_bytes());
+                let mut block = format!(
+                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                     Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+                )
+                .into_bytes();
+                // End one ordinary data frame at the upgrade reader's 4096-byte boundary.
+                let payload = 4096 - block.len() - 4;
+                block.extend([0x82, 126]);
+                block.extend_from_slice(&(payload as u16).to_be_bytes());
+                block.resize(4096, b'x');
+                block.extend_from_slice(b"\x81\x03old\x81\x03n");
+                peer.write_all(&block).await.unwrap();
+                peer.flush().await.unwrap();
+                payload
+            };
+            let (wire, payload) = tokio::join!(handshake, welcome);
+            let mut session = Session {
+                wire: wire.unwrap().0,
+                pending: VecDeque::new(),
+                dispatch: InputBoundary(0),
+                last: InputBoundary(0),
+            };
+            assert_eq!(
+                session.next().await.unwrap(),
+                Message::binary(vec![b'x'; payload])
+            );
+            let MaybeTlsStream::Rustls(tls) = &mut session.wire.get_mut().0 else {
+                unreachable!()
+            };
+            // Inspect the plaintext without consuming it. No assumption about TCP segmentation.
+            assert_eq!(
+                tls.get_mut().1.reader().into_first_chunk().unwrap(),
+                b"\x81\x03old\x81\x03n"
+            );
+            let boundary = session.input_boundary();
+            session
+                .transmit(Message::text("tick"), config.max_read_ahead, || {})
+                .await
+                .unwrap();
+            // Only the second frame still needs bytes after dispatch.
+            peer.write_all(b"ew").await.unwrap();
+            peer.flush().await.unwrap();
+            assert_eq!(session.next().await.unwrap(), Message::text("old"));
+            let old = session.last;
+            assert_eq!(session.next().await.unwrap(), Message::text("new"));
+            assert!(session.last > boundary);
+            assert!(
+                old <= boundary,
+                "dispatch {boundary:?}, old {old:?}, new {:?}",
+                session.last
+            );
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn tls_deferred_error_precedes_buffered_plaintext() {
+        timeout(Duration::from_secs(5), async {
+            let (mut client, mut peer) = tls_pipe().await;
+            let mut out = [0; 8192];
+            // Drain handshake traffic, then fill one 4096-byte rustls read
+            // with a TLS 1.3 record (22 bytes of record overhead).
+            assert!(futures_util::poll!(Box::pin(client.read(&mut out))).is_pending());
+            peer.write_all(&[1; 4074]).await.unwrap();
+            peer.flush().await.unwrap();
+            peer.write_all(b"later").await.unwrap();
+            peer.flush().await.unwrap();
+            // The second read contains a valid record followed by an invalid one.
+            peer.get_mut().0.write_all(&[0; 8]).await.unwrap();
+            let n = client.read(&mut out).await.unwrap();
+            assert_eq!(n, 4074);
+            let MaybeTlsStream::Rustls(tls) = &mut client.0 else {
+                unreachable!()
+            };
+            assert_eq!(
+                tls.get_mut().1.reader().into_first_chunk().unwrap(),
+                b"later"
+            );
+            assert_eq!(
+                client.read(&mut out).await.unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn tls_read_ahead_preserves_independent_receipts_and_cancellation() {
+        timeout(Duration::from_secs(5), async {
+            let (client, mut peer) = tls_pipe().await;
+            let config = Config::default();
+            let wire =
+                WebSocketStream::from_raw_socket(client, Role::Client, Some(config.framing()))
+                    .await;
+            let mut slot = Some(Session {
+                wire,
+                pending: VecDeque::new(),
+                dispatch: InputBoundary(0),
+                last: InputBoundary(0),
+            });
+            // A cancelled read retains a fragmented message and a partial continuation.
+            peer.write_all(b"\x01\x02ab\x80\x02c").await.unwrap();
+            peer.flush().await.unwrap();
+            let session = slot.as_mut().unwrap();
+            assert!(futures_util::poll!(Box::pin(session.next())).is_pending());
+            let first = session.input_boundary();
+            // The outgoing frame exceeds the pipe and cannot finish until the peer drains it.
+            let large = Message::binary(vec![42; 128 * 1024]);
+            let mut send = Box::pin(Session::send(&mut slot, &config, large.clone()));
+            assert!(futures_util::poll!(send.as_mut()).is_pending());
+            peer.write_all(b"d\x81\x03two").await.unwrap();
+            peer.flush().await.unwrap();
+            assert!(futures_util::poll!(send.as_mut()).is_pending());
+            let mut reader = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+            let (sent, received) = tokio::join!(send, reader.next());
+            sent.unwrap();
+            assert_eq!(received.unwrap().unwrap(), large);
+            let session = slot.as_mut().unwrap();
+            assert_eq!(session.pending.len(), 2);
+            let second = session.input_boundary();
+            Session::send(&mut slot, &config, Message::text("next"))
+                .await
+                .unwrap();
+            let session = slot.as_mut().unwrap();
+            for text in ["abcd", "two"] {
+                assert_eq!(session.next().await.unwrap(), Message::text(text));
+                assert!(first < session.last && session.last <= second);
+            }
+            reader.send(Message::text("fresh")).await.unwrap();
+            assert_eq!(session.next().await.unwrap(), Message::text("fresh"));
+            assert!(session.last > second);
+            let mut send = Box::pin(Session::send(&mut slot, &config, large));
+            assert!(futures_util::poll!(send.as_mut()).is_pending());
+            drop(send);
+            assert!(slot.is_none());
+        })
+        .await
+        .unwrap()
+    }
+
     // Fixed-capacity pipes force partial frames and blocked sends without
     // relying on machine-specific kernel TCP buffer sizes or sleep timing.
     async fn pipe() -> (Option<Session<DuplexStream>>, DuplexStream) {
@@ -544,10 +800,10 @@ mod tests {
     async fn pipe_with_capacity(capacity: usize) -> (Option<Session<DuplexStream>>, DuplexStream) {
         let (client, peer) = duplex(capacity);
         let wire = WebSocketStream::from_raw_socket(
-            MaybeTlsStream::Plain(Input {
+            FrameIo(MaybeTlsStream::Plain(Input {
                 inner: client,
                 reads: 0,
-            }),
+            })),
             Role::Client,
             Some(Config::default().framing()),
         )
@@ -583,7 +839,7 @@ mod tests {
             peer.write_all(&input).await.unwrap();
             let session = slot.as_mut().unwrap();
             assert_eq!(session.next().await.unwrap(), Message::text("x"));
-            assert_eq!(session.wire.get_ref().get_ref().reads, 1);
+            assert_eq!(session.wire.get_ref().0.get_ref().reads, 1);
             assert!(session.pending.is_empty());
             session.mark_input();
             let mut send = Box::pin(Session::send(&mut slot, &config, Message::text("ping")));
@@ -603,7 +859,7 @@ mod tests {
                 .await
                 .unwrap();
             let session = slot.as_mut().unwrap();
-            assert_eq!(session.wire.get_ref().get_ref().reads, 2);
+            assert_eq!(session.wire.get_ref().0.get_ref().reads, 2);
             for i in 0..=stale {
                 assert_eq!(session.next().await.unwrap(), Message::text("pong"));
                 assert_eq!(session.last <= session.dispatch, i < stale);
