@@ -134,9 +134,12 @@ fn workload(scope: &mut Scope, n: usize) {
 // Every timed proof moves an already applied amendment strictly earlier
 // while keeping it above all predecessors. Exclude construction and I/O.
 fn reconstruct(attempts: usize) {
-    let mut t = Scope::default()
-        .tracker(terms(), OWNER, Limits { attempts, ..LIMITS })
-        .unwrap();
+    const INITIAL: u64 = 50000;
+    let limits = Limits {
+        attempts: attempts + 1, // Reserve one extra slot for the untimed check.
+        ..LIMITS
+    };
+    let mut t = Scope::default().tracker(terms(), OWNER, limits).unwrap();
     let p = t
         .reserve(
             0,
@@ -167,7 +170,7 @@ fn reconstruct(attempts: usize) {
         t.transmit(last, SendState::Written).unwrap();
         t.resolve(
             source(if i + 1 == attempts {
-                50000
+                INITIAL
             } else {
                 i as u64 + 1
             }),
@@ -176,11 +179,34 @@ fn reconstruct(attempts: usize) {
         )
         .unwrap();
     }
-    run("reconstruct", attempts, |i| {
-        t.resolve(source(49999 - i as u64), last, true).unwrap();
+    let steps = run("reconstruct", attempts, |i| {
+        t.resolve(source(INITIAL - 1 - i as u64), last, true)
+            .unwrap();
         black_box(t.view().total);
     });
-    assert_eq!(t.action(last).unwrap().resolution.unwrap().revision, 50000);
+    assert_eq!(
+        t.action(last).unwrap().resolution.unwrap().revision,
+        INITIAL
+    );
+
+    // A conflicting total must tie at the final effective revision. Ignoring
+    // earlier proofs would leave the confirmation intact but miss this tie.
+    let probe = t
+        .reserve(
+            0,
+            Intent::Amend {
+                amend_id: None,
+                total: Some(quantity("899")),
+                price: None,
+                cancel_on_fail: false,
+            },
+        )
+        .unwrap();
+    t.transmit(probe, SendState::Written).unwrap();
+    assert_eq!(
+        t.resolve(source(INITIAL - steps as u64), probe, true),
+        Err(Fault::Conflict)
+    );
 }
 
 fn main() {

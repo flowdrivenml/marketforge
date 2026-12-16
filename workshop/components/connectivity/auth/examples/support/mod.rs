@@ -68,15 +68,17 @@ pub fn classify(p: &Prepared<'_>) -> marketforge_auth::orders::Report {
 }
 
 /// Samples exclude setup and printing. Rate includes clock reads and sample writes.
-pub fn run(label: &str, occupancy: usize, mut step: impl FnMut(usize)) {
+/// Returns the number of steps including warmup.
+pub fn run(label: &str, occupancy: usize, mut step: impl FnMut(usize)) -> usize {
+    const WARMUP: usize = 512;
     const N: usize = 8192;
-    for i in 0..512 {
+    for i in 0..WARMUP {
         step(i)
     }
     let mut ns = Vec::with_capacity(N);
     let (elapsed, traffic) = measured(|| {
         let start = Instant::now();
-        for i in 512..N + 512 {
+        for i in WARMUP..N + WARMUP {
             let t = Instant::now();
             step(black_box(i));
             ns.push(t.elapsed().as_nanos());
@@ -90,4 +92,5 @@ pub fn run(label: &str, occupancy: usize, mut step: impl FnMut(usize)) {
         serde_json::json!({"case":label,"occupancy":occupancy,"samples":N,"rate":N as f64/elapsed.as_secs_f64(),"p50":ns[N/2-1],"p99":ns[(N*99).div_ceil(100)-1],"max":ns[N-1],"heap":traffic,"retained":retained})
     );
     assert_eq!(retained, 0);
+    WARMUP + N
 }

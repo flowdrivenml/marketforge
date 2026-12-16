@@ -99,7 +99,7 @@ impl Tracker<'_> {
         if !changed {
             return;
         }
-        if let Some(proof) = self.proofs[index] {
+        if let Some(proof) = self.proofs[index].accepted {
             self.total.adjust(
                 proof.first.revision,
                 action.total.is_some(),
@@ -125,6 +125,21 @@ impl Tracker<'_> {
         })
     }
 
+    // A rejected backdate cannot move the action. Its timing can
+    // nevertheless overlap a different winner after a later confirmation.
+    fn note_tie(&mut self, index: usize, revision: u64) {
+        let slot = &mut self.proofs[index];
+        let earliest = slot.first_tie.map_or(revision, |old| old.min(revision));
+        slot.first_tie = Some(earliest);
+        if let Some(proof) = slot.accepted {
+            let action = &self.actions[index];
+            self.total
+                .note_interval(proof.first.revision, action.total, earliest);
+            self.price
+                .note_interval(proof.first.revision, action.price, earliest);
+        }
+    }
+
     // Only an earlier proof of an already accepted action can move a
     // current field back in time. Rebuild both candidates before publishing
     // either. Historical losers need not cover today's cumulative fills.
@@ -132,17 +147,34 @@ impl Tracker<'_> {
     fn earlier_effect(&mut self, index: usize, revision: u64) -> Result<()> {
         let mut total = Term::EMPTY;
         let mut price = Term::EMPTY;
-        for (i, (action, proof)) in self.actions.iter().zip(&self.proofs).enumerate() {
-            let Some(proof) = proof else { continue };
+        for (i, (action, slot)) in self.actions.iter().zip(&self.proofs).enumerate() {
+            let Some(proof) = slot.accepted else { continue };
             let at = if i == index {
                 revision
             } else {
                 proof.first.revision
             };
-            total.admit(at, action.total, action.dispute.is_some());
-            price.admit(at, action.price, action.dispute.is_some());
+            let confirmed = action.resolution.is_some_and(|last| last.revision > at);
+            total.admit(
+                at,
+                action.total,
+                action.dispute.is_some(),
+                slot.first_tie,
+                confirmed,
+            );
+            price.admit(
+                at,
+                action.price,
+                action.dispute.is_some(),
+                slot.first_tie,
+                confirmed,
+            );
         }
-        if total.tied() || price.tied() || !self.accepts_total(total.value) {
+        if total.tied() || price.tied() {
+            self.note_tie(index, revision);
+            return Err(Fault::Conflict);
+        }
+        if !self.accepts_total(total.value) {
             return Err(Fault::Conflict);
         }
         // Backdating alone is never the newer evidence required to
@@ -150,7 +182,10 @@ impl Tracker<'_> {
         total.conflict = self.total.conflict;
         price.conflict = self.price.conflict;
         let ordinal = self.tick()?;
-        let proof = self.proofs[index].as_mut().expect("previously applied");
+        let proof = self.proofs[index]
+            .accepted
+            .as_mut()
+            .expect("previously applied");
         proof.first.revision = revision;
         proof.first.ordinal = ordinal;
         proof.first.owner = self.owner;
@@ -222,7 +257,7 @@ impl Tracker<'_> {
         };
         let reserved = self.tick()?;
         self.client = client;
-        self.proofs.push(None);
+        self.proofs.push(ProofSlot::default());
         self.actions.push(ActionState {
             attempt,
             owner: self.owner,
@@ -478,7 +513,7 @@ impl Tracker<'_> {
                 Some(action.conflict_revision.unwrap_or_default().max(s.revision));
             return Err(Fault::Conflict);
         }
-        let earlier = self.proofs[a.index].is_some_and(|p| {
+        let earlier = self.proofs[a.index].accepted.is_some_and(|p| {
             action.dispute.is_none()
                 && s.revision < p.first.revision
                 && Some(s.revision) > p.rejected_through
@@ -488,6 +523,19 @@ impl Tracker<'_> {
                 .conflict_revision
                 .is_some_and(|floor| s.revision <= floor)
         {
+            // Stale claims cannot adjudicate a dispute. A demonstrable
+            // earlier collision can only widen a pending interval.
+            if applied
+                && self.proofs[a.index].first_tie.is_some_and(|at| s.revision < at)
+                // A superseded witness still establishes a collision.
+                && self.actions.iter().zip(&self.proofs).any(|(other, slot)| {
+                    slot.accepted.is_some_and(|p| p.first.revision == s.revision)
+                        && (other.total.zip(action.total).is_some_and(|(x, y)| x != y)
+                            || other.price.zip(action.price).is_some_and(|(x, y)| x != y))
+                })
+            {
+                self.note_tie(a.index, s.revision);
+            }
             return Err(Fault::Stale);
         }
         if let Some(old) = action.resolution {
@@ -500,6 +548,7 @@ impl Tracker<'_> {
                         self.set_dispute(a.index, Some(fault));
                         self.actions[a.index].conflict_revision = Some(old.revision);
                         self.proofs[a.index]
+                            .accepted
                             .as_mut()
                             .expect("previously applied")
                             .rejected_through = Some(s.revision);
@@ -509,7 +558,7 @@ impl Tracker<'_> {
             } else if s.revision > old.revision {
                 let ordinal = self.tick()?;
                 self.set_dispute(a.index, None);
-                if let Some(proof) = self.proofs[a.index] {
+                if let Some(proof) = self.proofs[a.index].accepted {
                     self.total.confirm(
                         proof.first.revision,
                         action.total,
@@ -536,10 +585,14 @@ impl Tracker<'_> {
         let mut total = self.total;
         let mut price = self.price;
         if applied {
-            let size_conflict = total.admit(s.revision, action.total, false);
-            let price_conflict = price.admit(s.revision, action.price, false);
+            let since = self.proofs[a.index].first_tie;
+            let size_conflict = total.admit(s.revision, action.total, false, since, false);
+            let price_conflict = price.admit(s.revision, action.price, false, since, false);
             if size_conflict || price_conflict || !self.accepts_total(total.value) {
                 if !self.replay(rejected(None)) {
+                    if size_conflict || price_conflict {
+                        self.note_tie(a.index, s.revision);
+                    }
                     if size_conflict {
                         self.total
                             .contest(s.revision, &mut self.total_ties, self.limits.attempts);
@@ -564,7 +617,7 @@ impl Tracker<'_> {
         self.total = total;
         self.price = price;
         if applied && (action.total.is_some() || action.price.is_some()) {
-            self.proofs[a.index] = Some(Proof {
+            self.proofs[a.index].accepted = Some(Proof {
                 first: resolution,
                 rejected_through: action.conflict_revision,
             });

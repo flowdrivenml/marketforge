@@ -1484,6 +1484,68 @@ fn audit_amend(t: &mut Tracker<'_>, size: Option<&str>, price: Option<&str>) -> 
     a
 }
 
+// Hold submission order, economic facts and revision domain fixed.
+// Reordering observations cannot justify two different executable terms.
+fn check_superseded_tie(price: bool) {
+    let mut decisions = std::collections::BTreeMap::new();
+    for x in 0..4 {
+        for y in 0..4 {
+            if x == y {
+                continue;
+            }
+            for z in 0..4 {
+                if z == x || z == y {
+                    continue;
+                }
+                let order = [x, y, z, 6 - x - y - z];
+                let (mut t, place) = start(Limits::default());
+                t.resolve(source(1), place, true).unwrap();
+                t.report(source(1), report(Live, "0")).unwrap();
+                let [a, b, c] = ["8", "9", "7"]
+                    .map(|v| audit_amend(&mut t, (!price).then_some(v), price.then_some(v)));
+                let obs = [(2, a), (2, b), (3, c), (4, a)];
+                for i in order {
+                    let (r, attempt) = obs[i];
+                    let res = t.resolve(source(r), attempt, true);
+                    assert!(matches!(
+                        res,
+                        Ok(()) | Err(Fault::Conflict) | Err(Fault::Stale)
+                    ));
+                }
+                let v = t.view();
+                let key = v
+                    .executable
+                    .map(|quantity| if price { v.price.unwrap() } else { quantity });
+                if key.is_none() {
+                    assert!(
+                        v.order_gap == Some(Fault::Conflict)
+                            || [a, b, c]
+                                .into_iter()
+                                .any(|a| t.action(a).unwrap().needs_lookup())
+                    );
+                }
+                *decisions.entry(key).or_insert(0usize) += 1;
+            }
+        }
+    }
+    assert_eq!(decisions.values().sum::<usize>(), 24);
+    assert_eq!(
+        decisions.keys().flatten().copied().collect::<Vec<_>>(),
+        vec![Decimal::from(7)],
+        "contradictory actionable outcomes: {decisions:?}"
+    );
+}
+
+#[test]
+fn audit_superseded_total_tie_is_delivery_independent() {
+    check_superseded_tie(false);
+}
+
+#[test]
+fn audit_superseded_price_tie_is_delivery_independent() {
+    check_superseded_tie(true);
+}
+
 #[test]
 fn audit_delayed_effect_and_refresh_commute() {
     // All six deliveries describe A effective at 2, B at 3 and A confirmed at 4.
@@ -2201,5 +2263,398 @@ fn review_three_way_fee_conflicts_require_explicit_history() {
         let next = t.begin(source(5)).unwrap();
         t.page(next, 0, &[(live, "USDT")], true).unwrap();
         assert_eq!(t.view().execution_gap, None);
+    }
+}
+
+#[test]
+fn audit_all_conflicting_live_fees_require_explicit_recovery() {
+    for reverse in [false, true] {
+        let (mut t, _) = start(Limits::default());
+        let scan = t.begin(source(2)).unwrap();
+        let staged = ["A", "B"].map(|id| (fill(id, "3"), "USDT"));
+        t.page(scan, 0, &staged, false).unwrap();
+        let [a, b] = ["A", "B"].map(|id| Fill {
+            execution_id: id,
+            ..changed_fee("3")
+        });
+        for row in if reverse { [b, a] } else { [a, b] } {
+            t.fill(source(3), row, "USDT").unwrap();
+        }
+        assert_eq!(t.page(scan, 1, &[], true), Err(Fault::Conflict));
+        for omit in ["A", "B"] {
+            let scan = t.begin(source(4)).unwrap();
+            let rows = [a, b].map(|mut row| {
+                if row.execution_id == omit {
+                    row.fee = None;
+                }
+                (row, "USDT")
+            });
+            assert_eq!(
+                t.page(scan, 0, &rows, true),
+                Err(Fault::Incomplete),
+                "reverse={reverse} omit={omit}"
+            );
+        }
+        let scan = t.begin(source(5)).unwrap();
+        t.page(scan, 0, &[(a, "USDT"), (b, "USDT")], true).unwrap();
+        for (row, asset) in staged {
+            assert_eq!(t.fill(source(2), row, asset), Err(Fault::Conflict));
+        }
+        assert_eq!(t.view().execution_gap, None);
+        check(&t, None, 2, 6, -4);
+    }
+}
+
+#[test]
+fn audit_client_mismatch_cannot_bypass_fee_proof() {
+    for history in [true, false] {
+        let (mut t, _) = start(Limits::default());
+        let mut accepted = changed_fee("3");
+        accepted.order.client_id = Some("Y");
+        let mut rejected = fill("A", "3");
+        rejected.order.client_id = Some("X");
+        t.fill(
+            Source {
+                order: accepted.order,
+                ..source(1)
+            },
+            accepted,
+            "USDT",
+        )
+        .unwrap();
+        let rejected_source = Source {
+            order: rejected.order,
+            ..source(2)
+        };
+        let result = if history {
+            let scan = t.begin(source(2)).unwrap();
+            t.page(scan, 0, &[(rejected, "USDT")], true)
+        } else {
+            t.fill(rejected_source, rejected, "USDT")
+        };
+        assert_eq!(result, Err(Fault::Conflict));
+        let scan = t.begin(source(3)).unwrap();
+        assert_eq!(
+            t.page(scan, 0, &[(bare_a("3"), "USDT")], true),
+            Err(Fault::Incomplete),
+            "history={history}"
+        );
+        let scan = t.begin(source(4)).unwrap();
+        t.page(scan, 0, &[(accepted, "USDT")], true).unwrap();
+        assert_eq!(
+            t.fill(rejected_source, rejected, "USDT"),
+            Err(Fault::Conflict)
+        );
+        assert_eq!(t.view().execution_gap, None);
+        assert_eq!(t.client_id(), Some("Y"));
+        check(&t, None, 1, 3, -2);
+    }
+}
+
+#[test]
+fn audit_fee_dispute_survives_abandoned_recovery() {
+    for path in ["restart", "interrupt", "disconnect", "incomplete"] {
+        let (mut t, _) = start(Limits::default());
+        if path == "incomplete" {
+            t.fill(source(1), fill("B", "2"), "USDT").unwrap();
+        }
+        let original = t.begin(source(2)).unwrap();
+        t.page(original, 0, &[(fill("A", "3"), "USDT")], false)
+            .unwrap();
+        let live = changed_fee("3");
+        t.fill(source(3), live, "USDT").unwrap();
+        let mut next = source(4);
+        match path {
+            "restart" => {
+                assert_eq!(t.begin(source(3)), Err(Fault::Stale));
+            }
+            "interrupt" => {
+                t.interrupt(original).unwrap();
+            }
+            "disconnect" => {
+                t.disconnect(OWNER).unwrap();
+                next.owner.generation += 1;
+                t.reconnect(next.owner).unwrap();
+            }
+            _ => {
+                assert_eq!(t.page(original, 1, &[], true), Err(Fault::Conflict));
+            }
+        }
+        let scan = t.begin(next).unwrap();
+        assert_eq!(t.page(original, 1, &[], true), Err(Fault::Stale));
+        let mut rows = vec![(bare_a("3"), "USDT")];
+        if path == "incomplete" {
+            rows.push((fill("B", "2"), "USDT"));
+        }
+        assert_eq!(
+            t.page(scan, 0, &rows, true),
+            Err(Fault::Incomplete),
+            "path={path}"
+        );
+        next.revision += 1;
+        let scan = t.begin(next).unwrap();
+        rows[0].0 = live;
+        t.page(scan, 0, &rows, true).unwrap();
+        assert_eq!(t.view().execution_gap, None);
+    }
+}
+
+#[test]
+fn audit_refused_live_fill_cannot_erase_staged_fee_evidence() {
+    for cap in [true, false] {
+        let (mut t, _) = start(Limits {
+            overlap: 0,
+            ..Limits::default()
+        });
+        if !cap {
+            t.fill(source(1), bare_a("3"), "USDT").unwrap();
+        }
+        let scan = t.begin(source(2)).unwrap();
+        t.page(scan, 0, &[(fill("A", "3"), "USDT")], false).unwrap();
+        let incoming = changed_fee(if cap { "3" } else { "4" });
+        assert_eq!(
+            t.fill(source(3), incoming, "USDT"),
+            Err(if cap {
+                Fault::Capacity
+            } else {
+                Fault::Conflict
+            })
+        );
+        assert_eq!(t.page(scan, 1, &[], true), Err(Fault::Stale));
+        let scan = t.begin(source(4)).unwrap();
+        assert_eq!(
+            t.page(scan, 0, &[(bare_a("3"), "USDT")], true),
+            Err(Fault::Incomplete)
+        );
+        assert_eq!(t.fee("USDT"), None);
+        let scan = t.begin(source(5)).unwrap();
+        t.page(scan, 0, &[(fill("A", "3"), "USDT")], true).unwrap();
+        check(&t, None, 1, 3, -1);
+    }
+}
+
+#[test]
+fn audit_uncertain_amendment_time_needs_independent_replacement() {
+    for price in [false, true] {
+        for late in [false, true] {
+            let (mut t, p) = start(Limits::default());
+            t.resolve(source(1), p, true).unwrap();
+            t.report(source(1), report(Live, "0")).unwrap();
+            let [a, b, c, d] = ["8", "9", "7", "6"]
+                .map(|v| audit_amend(&mut t, (!price).then_some(v), price.then_some(v)));
+            t.resolve(source(2), b, true).unwrap();
+            assert_eq!(t.resolve(source(2), a, true), Err(Fault::Conflict));
+            if !late {
+                t.resolve(source(3), c, true).unwrap();
+            }
+            t.resolve(source(4), a, true).unwrap();
+            if late {
+                t.resolve(source(3), c, true).unwrap();
+            }
+            assert_eq!(t.view().order_gap, Some(Fault::Conflict));
+            assert_eq!(t.view().executable, None);
+            t.resolve(source(5), a, true).unwrap();
+            assert_eq!(t.view().executable, None);
+            let unrelated = audit_amend(&mut t, price.then_some("11"), (!price).then_some("11"));
+            t.resolve(source(6), unrelated, true).unwrap();
+            assert_eq!(t.view().executable, None);
+            t.resolve(source(7), d, true).unwrap();
+            assert_eq!(
+                t.view().executable,
+                Some(Decimal::from(if price { 11 } else { 6 }))
+            );
+            assert_eq!(
+                t.view().price,
+                Some(Decimal::from(if price { 6 } else { 11 }))
+            );
+            // Backdating the replacement exposes the unresolved interval again.
+            t.resolve(source(3), d, true).unwrap();
+            assert_eq!(t.view().executable, None);
+        }
+    }
+}
+
+#[test]
+fn audit_two_confirmations_cannot_order_a_contested_pair() {
+    for price in [false, true] {
+        for reverse in [false, true] {
+            for late in [false, true] {
+                let (mut t, p) = start(Limits::default());
+                t.resolve(source(1), p, true).unwrap();
+                t.report(source(1), report(Live, "0")).unwrap();
+                let [a, b, c] = ["8", "9", "7"]
+                    .map(|v| audit_amend(&mut t, (!price).then_some(v), price.then_some(v)));
+                let [first, second] = if reverse { [b, a] } else { [a, b] };
+                t.resolve(source(2), first, true).unwrap();
+                assert_eq!(t.resolve(source(2), second, true), Err(Fault::Conflict));
+                let mut facts = [(4, a), (5, b)];
+                if late {
+                    facts.reverse();
+                }
+                for (revision, action) in facts {
+                    t.resolve(source(revision), action, true).unwrap();
+                }
+                assert_eq!(t.view().order_gap, Some(Fault::Conflict));
+                assert_eq!(t.view().executable, None);
+                t.resolve(source(6), c, true).unwrap();
+                assert_eq!(
+                    t.view().executable,
+                    Some(Decimal::from(if price { 10 } else { 7 }))
+                );
+                assert_eq!(
+                    t.view().price,
+                    Some(Decimal::from(if price { 7 } else { 10 }))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn extension_rejected_backdate_survives_refresh() {
+    for price in [false, true] {
+        let (mut t, p) = start(Limits::default());
+        t.resolve(source(1), p, true).unwrap();
+        t.report(source(1), report(Live, "0")).unwrap();
+        let [a, b, c, d] = ["8", "9", "7", "6"]
+            .map(|v| audit_amend(&mut t, (!price).then_some(v), price.then_some(v)));
+        t.resolve(source(4), a, true).unwrap();
+        t.resolve(source(2), b, true).unwrap();
+        assert_eq!(t.resolve(source(2), a, true), Err(Fault::Conflict));
+        t.resolve(source(3), c, true).unwrap();
+        t.resolve(source(5), a, true).unwrap();
+        assert_eq!(t.view().unfilled, None);
+        assert_eq!(t.view().order_gap, Some(Fault::Conflict));
+        t.resolve(source(6), d, true).unwrap();
+        assert!(t.view().executable.is_some());
+    }
+}
+
+#[test]
+fn extension_lower_contested_positive_cannot_become_authoritative() {
+    let (mut t, p) = start(Limits::default());
+    t.resolve(source(1), p, true).unwrap();
+    t.report(source(1), report(Live, "0")).unwrap();
+    let [a, b, c, d] = ["8", "9", "7", "6"].map(|v| audit_amend(&mut t, Some(v), None));
+    t.resolve(source(6), d, true).unwrap();
+    assert_eq!(t.resolve(source(6), a, true), Err(Fault::Conflict));
+    t.resolve(source(2), d, true).unwrap();
+    t.resolve(source(3), b, true).unwrap();
+    assert_eq!(t.resolve(source(3), a, true), Err(Fault::Stale));
+    t.resolve(source(5), c, true).unwrap();
+    t.resolve(source(8), a, true).unwrap();
+    assert_eq!(t.view().executable, None);
+}
+
+#[test]
+fn extension_membership_veto_keeps_both_fee_revisions() {
+    let (mut t, _) = start(Limits::default());
+    let scan = t.begin(source(2)).unwrap();
+    t.page(scan, 0, &[], true).unwrap();
+    t.fill(source(3), fill("A", "3"), "USDT").unwrap();
+    let scan = t.begin(source(2)).unwrap();
+    assert_eq!(
+        t.page(scan, 0, &[(changed_fee("3"), "USDT")], true),
+        Err(Fault::Conflict)
+    );
+    assert_eq!(t.begin(source(3)), Err(Fault::Stale));
+    let scan = t.begin(source(4)).unwrap();
+    assert_eq!(
+        t.page(scan, 0, &[(bare_a("3"), "USDT")], true),
+        Err(Fault::Incomplete)
+    );
+    check(&t, None, 1, 3, -1);
+}
+
+#[test]
+fn extension_interrupted_client_and_financial_conflicts_are_independent() {
+    let (mut t, _) = start(Limits::default());
+    let scan = t.begin(source(2)).unwrap();
+    let mut b = fill("B", "2");
+    b.order.client_id = Some("X");
+    let a = fill("A", "3");
+    t.page(scan, 0, &[(a, "USDT"), (b, "USDT")], false).unwrap();
+    let mut live = changed_fee("3");
+    live.order.client_id = Some("Y");
+    t.fill(
+        Source {
+            order: live.order,
+            ..source(3)
+        },
+        live,
+        "USDT",
+    )
+    .unwrap();
+    t.interrupt(scan).unwrap();
+    let scan = t.begin(source(4)).unwrap();
+    t.page(scan, 0, &[(live, "USDT")], true).unwrap();
+    assert_eq!(t.fill(source(2), a, "USDT"), Err(Fault::Conflict));
+    assert_eq!(t.view().execution_gap, None);
+    check(&t, None, 1, 3, -2);
+}
+
+#[test]
+fn extension_refused_quantity_preserves_discarded_claim() {
+    let (mut t, _) = start(Limits {
+        overlap: 0,
+        ..Limits::default()
+    });
+    let scan = t.begin(source(2)).unwrap();
+    let a = fill("A", "3");
+    t.page(scan, 0, &[(a, "USDT")], false).unwrap();
+    assert_eq!(
+        t.fill(source(3), fill("A", "4"), "USDT"),
+        Err(Fault::Capacity)
+    );
+    let scan = t.begin(source(4)).unwrap();
+    t.page(scan, 0, &[(fill("A", "4"), "USDT")], true).unwrap();
+    assert_eq!(t.fill(source(2), a, "USDT"), Err(Fault::Conflict));
+    assert_eq!(t.view().execution_gap, None);
+}
+
+#[test]
+fn extension_client_rejection_preserves_staged_financial_claim() {
+    let (mut t, p) = start(Limits::default());
+    let mut s = source(1);
+    s.order.client_id = Some("Y");
+    t.resolve(s, p, true).unwrap();
+    let mut a = fill("A", "3");
+    a.order = s.order;
+    let scan = t.begin(source(2)).unwrap();
+    t.page(scan, 0, &[(a, "USDT")], false).unwrap();
+    let mut bad = changed_fee("4");
+    bad.order.client_id = Some("X");
+    assert_eq!(
+        t.page(scan, 1, &[(bad, "USDT")], true),
+        Err(Fault::Conflict)
+    );
+    let scan = t.begin(source(3)).unwrap();
+    t.page(scan, 0, &[(changed_fee("4"), "USDT")], true)
+        .unwrap();
+    s.revision = 2;
+    assert_eq!(t.fill(s, a, "USDT"), Err(Fault::Conflict));
+    assert_eq!(t.view().execution_gap, None);
+}
+
+#[test]
+fn extension_historical_collision_survives_supersession() {
+    for late in [false, true] {
+        let (mut t, p) = start(Limits::default());
+        t.resolve(source(1), p, true).unwrap();
+        t.report(source(1), report(Live, "0")).unwrap();
+        let [a, b, c, d] = ["8", "9", "7", "6"].map(|v| audit_amend(&mut t, Some(v), None));
+        t.resolve(source(6), d, true).unwrap();
+        assert_eq!(t.resolve(source(6), a, true), Err(Fault::Conflict));
+        t.resolve(source(2), d, true).unwrap();
+        t.resolve(source(3), b, true).unwrap();
+        t.resolve(source(5), c, true).unwrap();
+        if late {
+            t.resolve(source(8), a, true).unwrap();
+        }
+        assert_eq!(t.resolve(source(3), a, true), Err(Fault::Stale));
+        if !late {
+            t.resolve(source(8), a, true).unwrap();
+        }
+        assert_eq!(t.view().executable, None);
     }
 }

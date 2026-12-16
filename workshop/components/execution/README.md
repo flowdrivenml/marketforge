@@ -129,10 +129,28 @@ resolution on the action. An earlier observation cannot clear an active
 denial or reinstate a previously rejected effect. A contrary association
 after refusal requires a fresh decision on the placement.
 
+A positive amendment rejected at an equal-revision tie is not an
+effective date. A later successful lookup may establish the effect
+without dating it. For each supplied field, keep the earliest rejected
+tie as a lower bound and compare it with the most recent preceding
+witness. A strictly intervening witness or a separately confirmed
+competitor at that lower bound makes precedence uncertain. In this case
+the view retains candidate terms for diagnosis, exposes an order conflict
+and withholds residual authority. Reconfirming the same attempt cannot
+order these actions. An independent newer replacement can supersede the
+affected field. Rebuild the same checks on earlier evidence. This
+conservative policy can withhold authority in a delivery order where
+another order retained an undisputed earlier proof.
+
 A disputed fee requires explicit matching history for that execution.
 Omission cannot certify an earlier amount. If two rows in one staged
 scan conflict, neither is committed. Record both financial identities
 for replay across the history and live paths within the rejection limit.
+Before discarding a walk with overlapping live mutations, compare all
+conflicting execution IDs, including those after the first failed join.
+A failed client check on the bound order cannot erase a contradictory
+fee. A replacement must cover both sides of any known fee dispute.
+A stale replacement leaves its predecessor intact.
 An inexact residual exposes an overflow gap. Terminal orders still
 have zero executable quantity.
 
@@ -226,5 +244,8 @@ The reconstruction case fills four or 32 attempt slots with one placement
 and applied amendments. Each timed observation moves the latest winner
 one revision earlier while keeping it ahead of all other witnesses.
 The sample includes rebuilding both terms and reading the view. Setup
-is outside the interval. This measures a successful bounded pass.
+is outside the interval. Reserve one additional unused slot. After timing,
+a different total at the expected final effective revision must conflict.
+This catches an implementation that ignores every earlier proof while
+preserving the latest confirmation. This measures a successful bounded pass.
 First-time conflicts and allocation of older tie storage are separate costs.

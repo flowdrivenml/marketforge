@@ -114,6 +114,14 @@ struct Term<T> {
     value: Option<T>,
     revision: Option<u64>,
     denials: usize,
+    // A positive claim rejected at a tie is not proof of its effective
+    // date. A later successful lookup may only date the confirmation.
+    possible_since: Option<u64>,
+    // Greatest preceding effective revision and whether it has independent
+    // confirmation. At the lower endpoint, two confirmed competitors
+    // still provide no evidence of their relative effective order.
+    predecessor: Option<(u64, bool)>,
+    confirmed: bool,
     // Retain a tie across supersession. An earlier proof can expose it again.
     conflict: Option<u64>,
 }
@@ -122,11 +130,27 @@ impl<T: Copy + Eq> Term<T> {
         value: None,
         revision: None,
         denials: 0,
+        possible_since: None,
+        predecessor: None,
+        confirmed: false,
         conflict: None,
     };
 
     fn disputed(&self) -> bool {
-        self.tied() || self.denials != 0
+        self.tied() || self.ambiguous() || self.denials != 0
+    }
+
+    fn ambiguous(&self) -> bool {
+        self.possible_since.is_some_and(|start| {
+            self.predecessor
+                .is_some_and(|(at, confirmed)| at > start || (at == start && confirmed))
+        })
+    }
+
+    fn note_interval(&mut self, revision: u64, value: Option<T>, start: u64) {
+        if value.is_some() && self.revision == Some(revision) && self.value == value {
+            self.possible_since = Some(self.possible_since.map_or(start, |at| at.min(start)));
+        }
     }
 
     fn tied(&self) -> bool {
@@ -145,8 +169,19 @@ impl<T: Copy + Eq> Term<T> {
 
     // Return true only for a new incompatible value. An equal witness
     // neither resolves the tie nor inherits another action's denial.
-    fn admit(&mut self, revision: u64, value: Option<T>, denied: bool) -> bool {
-        if value.is_none() || self.revision > Some(revision) {
+    fn admit(
+        &mut self,
+        revision: u64,
+        value: Option<T>,
+        denied: bool,
+        possible_since: Option<u64>,
+        confirmed: bool,
+    ) -> bool {
+        if value.is_none() {
+            return false;
+        }
+        if self.revision > Some(revision) {
+            self.predecessor = self.predecessor.max(Some((revision, confirmed)));
             return false;
         }
         if self.revision != Some(revision) {
@@ -155,11 +190,17 @@ impl<T: Copy + Eq> Term<T> {
                 revision: Some(revision),
                 conflict: self.conflict,
                 denials: 0,
+                possible_since,
+                predecessor: self.revision.map(|at| (at, self.confirmed)),
+                confirmed,
             };
         } else if self.value != value {
             self.conflict = self.conflict.max(Some(revision));
             return true;
+        } else if let Some(at) = possible_since {
+            self.possible_since = Some(self.possible_since.map_or(at, |prior| prior.min(at)));
         }
+        self.confirmed |= confirmed;
         self.denials += usize::from(denied);
         false
     }
@@ -187,15 +228,30 @@ impl<T: Copy + Eq> Term<T> {
     }
 
     fn confirm(&mut self, effective: u64, value: Option<T>, revision: u64, older: &mut Vec<u64>) {
-        if self.tied()
-            && self.revision == Some(effective)
-            && self.value == value
-            && Some(revision) > self.conflict
-        {
+        if value.is_none() {
+            return;
+        }
+        if self.revision > Some(effective) {
+            self.predecessor = self.predecessor.max(Some((effective, true)));
+            return;
+        }
+        if self.revision != Some(effective) || self.value != value {
+            return;
+        }
+        self.confirmed = true;
+        if self.tied() && Some(revision) > self.conflict {
             older.truncate(older.partition_point(|&r| r < effective));
             self.conflict = older.pop();
         }
     }
+}
+
+#[derive(Default)]
+struct ProofSlot {
+    accepted: Option<Proof>,
+    // Only a collision of positive term claims creates this timing
+    // uncertainty. A denial or an invalid client ID cannot create it.
+    first_tie: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -222,7 +278,7 @@ pub struct Tracker<'a> {
     association: Option<u64>,
     // Earliest applied evidence by attempt, even for superseded terms.
     // ActionState::resolution separately retains the latest confirmation.
-    proofs: Vec<Option<Proof>>,
+    proofs: Vec<ProofSlot>,
     rejected: HashSet<Rejected>,
     unindexed_fill: Option<u64>,
     disputed_fees: HashSet<Text>,
@@ -327,7 +383,7 @@ impl Tracker<'_> {
         self.tick()?;
         self.online = false;
         self.execution_floor = self.execution_floor.max(self.ledger.latest);
-        self.scan = None;
+        self.retire_scan();
         self.order_gap.get_or_insert(reason);
         self.execution_gap.get_or_insert(reason);
         Ok(())
@@ -418,27 +474,38 @@ impl Tracker<'_> {
     // at all. Never let the first row consume the last available slot.
     #[cold]
     fn remember(&mut self, facts: impl Iterator<Item = Rejected> + Clone) {
-        let limit = self
-            .limits
+        Self::remember_in(
+            &mut self.rejected,
+            &mut self.unindexed_fill,
+            self.limits,
+            facts,
+        )
+    }
+
+    fn remember_in(
+        rejected: &mut HashSet<Rejected>,
+        unindexed_fill: &mut Option<u64>,
+        limits: Limits,
+        facts: impl Iterator<Item = Rejected> + Clone,
+    ) {
+        let limit = limits
             .attempts
-            .saturating_add(self.limits.fills)
+            .saturating_add(limits.fills)
             .saturating_add(1);
         let needed = facts
             .clone()
-            .filter(|fact| !self.rejected.contains(fact))
+            .filter(|fact| !rejected.contains(fact))
             .count();
-        if needed <= limit.saturating_sub(self.rejected.len())
-            && self.rejected.try_reserve(needed).is_ok()
-        {
+        if needed <= limit.saturating_sub(rejected.len()) && rejected.try_reserve(needed).is_ok() {
             for fact in facts {
-                self.rejected.insert(fact);
+                rejected.insert(fact);
             }
         } else {
             // A discarded fee might become compatible later. If an exact
             // identity cannot fit, keep a conservative financial floor.
             for fact in facts {
                 if let Rejected::Fill(revision, ..) = fact {
-                    self.unindexed_fill = self.unindexed_fill.max(Some(revision));
+                    *unindexed_fill = (*unindexed_fill).max(Some(revision));
                 }
             }
         }
