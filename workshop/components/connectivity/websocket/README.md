@@ -47,6 +47,12 @@ The mark survives ordinary sends and reads during a blocked flush.
 Only the owner places a new mark. The transport does no payload parsing
 for correlation and needs no additional frame storage.
 
+For overlapping requests, take an independent `input_boundary()` immediately
+before each dispatch. After receive, compare the matching request with
+`received_before(boundary)` on that same connection. Read-ahead retains
+one read counter per queued message. Later writes and diagnostic marks
+do not change receipt order. Discard all snapshots on replacement.
+
 ## Progress and failure
 
 - The caller drives progress by polling operations. Each receive returns an

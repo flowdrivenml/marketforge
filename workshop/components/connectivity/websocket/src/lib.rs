@@ -118,7 +118,7 @@ impl Config {
             || self.max_message_bytes == 0
             || self.max_write_bytes <= WRITE_RESERVE
             || self.max_read_ahead == 0
-            || self.max_read_ahead > isize::MAX as usize / size_of::<Message>()
+            || self.max_read_ahead > isize::MAX as usize / size_of::<(Message, InputBoundary)>()
             || self.max_frame_bytes > isize::MAX as usize - 14
             || self.max_write_bytes > isize::MAX as usize
             || self
@@ -157,7 +157,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for Input<S> {
         let before = buf.filled().len();
         let result = Pin::new(&mut self.inner).poll_read(cx, buf);
         if buf.filled().len() != before {
-            self.reads = self.reads.wrapping_add(1);
+            self.reads = self.reads.saturating_add(1);
         }
         result
     }
@@ -184,12 +184,16 @@ pub struct Connection {
     config: Config,
 }
 
+/// Successful input reads on one physical connection. Compare only on
+/// the same connection and discard all boundaries when it is retired.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct InputBoundary(u64);
+
 struct Session<S> {
     wire: WebSocketStream<MaybeTlsStream<Input<S>>>,
-    dispatch: u64,
-    prior: usize,
-    last_prior: bool,
-    pending: VecDeque<Message>,
+    dispatch: InputBoundary,
+    last: InputBoundary,
+    pending: VecDeque<(Message, InputBoundary)>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
@@ -221,7 +225,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         if slot
             .as_ref()
             .and_then(|s| s.pending.front())
-            .is_some_and(Message::is_close)
+            .is_some_and(|(message, _)| message.is_close())
         {
             return Err(rejected(Error::Closed));
         }
@@ -242,10 +246,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         Ok(())
     }
 
+    fn input_boundary(&self) -> InputBoundary {
+        InputBoundary(self.wire.get_ref().get_ref().reads)
+    }
+
     fn mark_input(&mut self) {
-        // FIFO order makes the pre-dispatch messages a single prefix.
-        self.dispatch = self.wire.get_ref().get_ref().reads;
-        self.prior = self.pending.len();
+        self.dispatch = self.input_boundary();
     }
 
     // Drive both directions when the socket stops accepting writes. A peer can
@@ -284,10 +290,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                         if self.pending.len() == limit {
                             return Poll::Ready(Err(Error::Backpressure));
                         }
-                        if self.wire.get_ref().get_ref().reads == self.dispatch {
-                            self.prior += 1;
-                        }
-                        self.pending.push_back(message);
+                        self.pending.push_back((message, self.input_boundary()));
                     }
                 }
             }
@@ -302,30 +305,43 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     async fn next_observed(&mut self, control: impl FnOnce(&Message)) -> Result<Message, Error> {
         if self.pending.is_empty() {
             let message = self.wire.next().await.ok_or(Error::Closed)??;
-            self.last_prior = self.wire.get_ref().get_ref().reads == self.dispatch;
+            self.last = self.input_boundary();
             if !matches!(message, Message::Ping(_) | Message::Close(_)) {
                 return Ok(message);
             }
             // Keep the control event in the session across cancellation while
             // Tungstenite flushes its automatic reply. Partial frames already
             // live in the codec.
-            self.prior = usize::from(self.last_prior);
-            self.pending.push_back(message);
+            self.pending.push_back((message, self.last));
         }
         if matches!(
             self.pending.front(),
-            Some(Message::Ping(_) | Message::Close(_))
+            Some((Message::Ping(_) | Message::Close(_), _))
         ) {
-            control(&self.pending[0]);
+            control(&self.pending[0].0);
             self.wire.flush().await?;
         }
-        self.last_prior = self.prior != 0;
-        self.prior = self.prior.saturating_sub(1);
-        self.pending.pop_front().ok_or(Error::Closed)
+        let (message, receipt) = self.pending.pop_front().ok_or(Error::Closed)?;
+        self.last = receipt;
+        Ok(message)
     }
 }
 
 impl Connection {
+    /// Snapshot input immediately before dispatch. Retain one snapshot
+    /// per outstanding request. Later sends cannot change earlier snapshots.
+    pub fn input_boundary(&self) -> InputBoundary {
+        self.session
+            .as_ref()
+            .map_or(InputBoundary(u64::MAX), Session::input_boundary)
+    }
+
+    /// Whether the last message completed from input already available at
+    /// this boundary on the same connection. Sample after successful receive.
+    pub fn received_before(&self, boundary: InputBoundary) -> bool {
+        self.session.as_ref().is_none_or(|s| s.last <= boundary)
+    }
+
     /// Capture the input boundary immediately before a correlated send.
     /// Other writes leave it intact, including while a reply is queued.
     pub fn mark_input(&mut self) {
@@ -337,7 +353,7 @@ impl Connection {
     /// Did the last delivered message complete from bytes read before
     /// the latest input mark? Sample immediately after receive.
     pub fn received_before_send(&self) -> bool {
-        self.session.as_ref().is_some_and(|s| s.last_prior)
+        self.session.as_ref().is_some_and(|s| s.last <= s.dispatch)
     }
 
     /// Complete messages queued during blocked sends (excludes codec bytes).
@@ -455,9 +471,8 @@ impl Connection {
             session: Some(Session {
                 wire,
                 pending: VecDeque::new(),
-                dispatch: 0,
-                prior: 0,
-                last_prior: false,
+                dispatch: InputBoundary(0),
+                last: InputBoundary(0),
             }),
             config,
         })
@@ -486,7 +501,11 @@ impl WebSocket for Connection {
         let Some(mut session) = self.session.take() else {
             return Ok(());
         };
-        if session.pending.front().is_some_and(Message::is_close) {
+        if session
+            .pending
+            .front()
+            .is_some_and(|(message, _)| message.is_close())
+        {
             return timeout(self.config.close_timeout, session.wire.flush())
                 .await
                 .map_err(|_| Error::Timeout("close"))?
@@ -537,9 +556,8 @@ mod tests {
             Some(Session {
                 wire,
                 pending: VecDeque::new(),
-                dispatch: 0,
-                prior: 0,
-                last_prior: false,
+                dispatch: InputBoundary(0),
+                last: InputBoundary(0),
             }),
             peer,
         )
@@ -579,6 +597,7 @@ mod tests {
             assert_eq!(reader.next().await.unwrap().unwrap(), Message::text("ping"));
             let session = slot.as_mut().unwrap();
             assert_eq!(session.pending.len(), stale + 1);
+            let subscription = session.input_boundary();
             // An unrelated subscription write cannot reclassify the reply.
             Session::send(&mut slot, &config, Message::text("subscribe"))
                 .await
@@ -587,9 +606,36 @@ mod tests {
             assert_eq!(session.wire.get_ref().get_ref().reads, 2);
             for i in 0..=stale {
                 assert_eq!(session.next().await.unwrap(), Message::text("pong"));
-                assert_eq!(session.last_prior, i < stale);
+                assert_eq!(session.last <= session.dispatch, i < stale);
+                assert!(session.last <= subscription);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn read_ahead_during_first_send_cannot_confirm_second_request() {
+        let (mut slot, mut peer) = pipe_with_capacity(64).await;
+        let config = Config::default();
+        let first = slot.as_ref().unwrap().input_boundary();
+        let mut send = Box::pin(Session::send(&mut slot, &config, outgoing()));
+        assert!(futures_util::poll!(send.as_mut()).is_pending());
+        peer.write_all(b"\x81\x04ack1\x81\x04ack2").await.unwrap();
+        assert!(futures_util::poll!(send.as_mut()).is_pending());
+        let mut reader = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+        let (result, message) = tokio::join!(send, reader.next());
+        result.unwrap();
+        assert_eq!(message.unwrap().unwrap(), outgoing());
+        let session = slot.as_ref().unwrap();
+        assert_eq!(session.pending.len(), 2);
+        let second = session.input_boundary();
+        Session::send(&mut slot, &config, Message::text("second"))
+            .await
+            .unwrap();
+        let session = slot.as_mut().unwrap();
+        assert_eq!(session.next().await.unwrap(), Message::text("ack1"));
+        assert!(session.last > first);
+        assert_eq!(session.next().await.unwrap(), Message::text("ack2"));
+        assert!(session.last <= second);
     }
 
     #[tokio::test]
@@ -609,7 +655,7 @@ mod tests {
         peer.write_all(b"g").await.unwrap();
         let session = slot.as_mut().unwrap();
         assert_eq!(session.next().await.unwrap(), Message::text("pong"));
-        assert!(!session.last_prior);
+        assert!(session.last > session.dispatch);
     }
 
     #[tokio::test]
@@ -622,6 +668,24 @@ mod tests {
         drop(read);
         peer.write_all(b"b").await.unwrap();
         assert_eq!(session.next().await.unwrap(), Message::text("ab"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pending_close_reply_obeys_read_bound() {
+        let (mut slot, mut peer) = pipe().await;
+        let config = Config::default();
+        Session::send(&mut slot, &config, Message::text("0123456789"))
+            .await
+            .unwrap();
+        peer.write_all(b"\x88\x00").await.unwrap();
+        let session = slot.as_mut().unwrap();
+        let observed = std::cell::Cell::new(false);
+        let start = tokio::time::Instant::now();
+        let read = session.next_observed(|message| observed.set(message.is_close()));
+        assert!(timeout(config.read_timeout, read).await.is_err());
+        assert!(observed.get());
+        assert_eq!(start.elapsed(), config.read_timeout);
+        assert!(session.pending.front().unwrap().0.is_close());
     }
 
     #[tokio::test]
