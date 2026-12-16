@@ -119,6 +119,7 @@ impl Prepared<'_> {
             || v.get(if okx { "reqId" } else { "id" }).is_some()
             || v.get(if okx { "retCode" } else { "code" }).is_some()
             || !self.ws && ["id", "op", "reqId"].iter().any(|k| v.get(k).is_some())
+            || self.ws && v.get("channel").is_some()
             || ["event", "topic", "arg", "req_id", "success"]
                 .iter()
                 .any(|k| v.get(k).is_some())

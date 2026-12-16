@@ -85,8 +85,19 @@ impl<'a> Client<'a> {
         self.received = Message::text("");
     }
 
+    fn operation_expired(&self) -> bool {
+        #[cfg(feature = "orders")]
+        if let Some((_, until, _)) = &self.order {
+            return Instant::now() >= *until;
+        }
+        false
+    }
+
     pub fn ready(&self, generation: u64, channel: Channel) -> bool {
-        self.active.is_some() && self.state.generation == generation && self.state.ready(channel)
+        self.active.is_some()
+            && self.state.generation == generation
+            && self.state.ready(channel)
+            && !self.operation_expired()
     }
 
     pub fn failed_transmission(&self) -> Option<Transmission> {
@@ -103,6 +114,7 @@ impl<'a> Client<'a> {
     ) -> Result<u64, Failure> {
         self.failed = Some(Transmission::NotSent);
         if self.active.is_some() {
+            self.check(self.state.generation)?;
             return Err(Error::Pending.into());
         }
         self.disconnect();
@@ -216,6 +228,10 @@ impl<'a> Client<'a> {
         if self.active.is_none() {
             return Err(Error::Disconnected);
         }
+        if generation == self.state.generation && self.operation_expired() {
+            self.disconnect();
+            return Err(Error::Timeout);
+        }
         if let Err(e) = self.state.check(generation) {
             if e != Error::Generation {
                 self.disconnect();
@@ -226,9 +242,7 @@ impl<'a> Client<'a> {
     }
 
     fn heartbeat(&mut self, generation: u64) -> Result<Option<&'static str>, Error> {
-        if self.active.is_none() {
-            return Err(Error::Disconnected);
-        }
+        self.check(generation)?;
         let result = self.state.heartbeat(generation);
         if matches!(result, Err(Error::Timeout | Error::Disconnected)) {
             self.disconnect();
@@ -285,16 +299,6 @@ impl<'a> Client<'a> {
     /// and frame progress. Cancellation during heartbeat send retires the socket.
     pub async fn receive(&mut self, generation: u64) -> Result<Event<'_>, Error> {
         loop {
-            #[cfg(feature = "orders")]
-            if generation == self.state.generation
-                && self
-                    .order
-                    .as_ref()
-                    .is_some_and(|(_, until, _)| Instant::now() >= *until)
-            {
-                self.disconnect();
-                return Err(Error::Timeout);
-            }
             if let Some(ping) = self.heartbeat(generation)? {
                 self.send(Message::text(ping)).await.map_err(|e| e.cause)?;
             }
@@ -313,6 +317,7 @@ impl<'a> Client<'a> {
             let message = match timeout_at(deadline, read).await {
                 Err(_) => continue,
                 Ok(Err(e)) => {
+                    self.check(generation)?;
                     self.disconnect();
                     return Err(transport(e));
                 }
@@ -331,12 +336,7 @@ impl<'a> Client<'a> {
                     self.received = message;
                     let raw = self.received.to_text().map_err(|_| Error::Protocol)?;
                     #[cfg(feature = "orders")]
-                    if let Some((n, until, p)) = &self.order {
-                        if Instant::now() >= *until {
-                            self.active = None;
-                            self.state.disconnect();
-                            return Err(Error::Timeout);
-                        }
+                    if let Some((n, _, p)) = &self.order {
                         let report = p.classify(raw.as_bytes(), Some(&format!("o{n}")));
                         if report.code.is_some() {
                             let request = *n;

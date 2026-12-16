@@ -174,7 +174,9 @@ fn supplied<'de, D: de::Deserializer<'de>, T: Deserialize<'de>>(
 
 #[derive(Deserialize)]
 struct Envelope<'a> {
+    #[serde(default, deserialize_with = "supplied")]
     op: Option<&'a str>,
+    #[serde(default, deserialize_with = "supplied")]
     event: Option<&'a str>,
     #[serde(default, deserialize_with = "supplied")]
     success: Option<bool>,
@@ -190,9 +192,12 @@ struct Envelope<'a> {
     trade_id: Option<&'a str>,
     #[serde(default, deserialize_with = "supplied")]
     id: Option<&'a str>,
+    #[serde(default, deserialize_with = "supplied")]
     topic: Option<&'a str>,
+    #[serde(default, deserialize_with = "supplied")]
     channel: Option<&'a str>,
     #[serde(borrow)]
+    #[serde(default, deserialize_with = "supplied")]
     arg: Option<Arg<'a>>,
     data: Option<serde::de::IgnoredAny>,
 }
@@ -430,6 +435,18 @@ impl<'a> Session<'a> {
                 })
             }
             None if frame.data.is_some() => {
+                // Push metadata is venue-specific. Bybit may supply its own
+                // update id, but neither push can carry reply correlation.
+                if frame.channel.is_some()
+                    || frame.code.is_some()
+                    || frame.req_id.is_some()
+                    || frame.success.is_some()
+                    || frame.ret_code.is_some()
+                    || (okx && (frame.id.is_some() || frame.topic.is_some()))
+                    || (!okx && frame.arg.is_some())
+                {
+                    return Err(Error::Protocol);
+                }
                 let name = if okx {
                     frame.arg.map(|arg| arg.channel)
                 } else {

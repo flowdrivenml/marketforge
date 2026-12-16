@@ -124,7 +124,10 @@ replies require the request ID and OKX success replies also require the
 exact subscription argument. Unrequested selectors such as `ccy`, `instId`
 or `instFamily` invalidate a broad confirmation. The same fields can
 legitimately describe individual private updates and remain in the borrowed
-payload. Each channel becomes ready independently. A subsequent
+payload. A push carrying conflicting top-level status or request fields
+retires the session. Bybit update IDs and nested order fields remain valid.
+A private selector cannot double as an operation reply.
+Each channel becomes ready independently. A subsequent
 OKX connection-limit error revokes its readiness. Unmatched replies, early
 data, invalid framing, disconnect and expiry retire the stream. Reconnect
 explicitly and authenticate again. Reuse the same owner to advance the
@@ -206,7 +209,9 @@ five-second REST POST spacing, rolling windows apply per account and operation.
 Retain `Prepared::unresolved()` with the original actions before sending.
 Drive receive after sending. Each physical WS owner admits one outstanding
 operation with a four-second deadline, monotonic prefixed request IDs and
-a separate subscription ID space. Expiry retires the socket. On interruption
+a separate subscription ID space. At the deadline readiness is false
+even before receive. The next mutable operation on that generation
+reports timeout and retires the socket before new transmission. On interruption
 or lost response treat every unconfirmed action as unresolved. Never replay
 automatically. [Reports](src/orders/reply.rs) retain input positions and
 available native codes and clocks. Malformed reply timestamps, extra rows
