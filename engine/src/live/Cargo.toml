@@ -153,9 +153,14 @@ name = "trade_diagnostics"
 required-features = ["live-trades"]
 
 [dev-dependencies]
+serde.workspace = true
 marketforge-book-analytics = { workspace = true, features = ["decoding"] }
 tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]
 name = "live_depth"
 required-features = ["live-depth"]
+
+[[example]]
+name = "trade_topology"
+required-features = ["live-trades"]

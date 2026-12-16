@@ -269,3 +269,32 @@ second. Three closed-loop repetitions of 1,024 samples use Shared HDR
 in nanoseconds with clock overhead and no queueing. Keep Criterion JSON,
 both logs, source revision, build identities and host settings together.
 These measurements do not establish native support or a Registry promotion.
+
+## Direct trade workload
+
+The [trade topology example](../../engine/src/live/examples/trade_topology.rs)
+runs the C04 Bitget JSON and SBE peers with a local turnover consumer.
+The [E07 decision contract](../../.agents/tasks/10-market-state-topologies-and-orders/E07.md)
+defines the offered load and interpretation. The test binary uses the
+book workload's thread-local allocator meter around the client runtime.
+The timing binary uses the ordinary allocator.
+
+Build and test first. Then stop competing jobs and select two available
+physical cores on Linux. Keep each independent process's six JSON lines,
+UUID, executable digest and build settings together.
+
+```sh
+cargo test --locked --release -p marketforge-live --features live-trades --example trade_topology --test live_trades -- --nocapture
+cargo build --locked --release -p marketforge-live --features live-trades --example trade_topology
+dir=$(mktemp -d)
+sha256sum target/release/examples/trade_topology
+for i in 1 2 3; do
+    taskset -c 10,11 target/release/examples/trade_topology > "$dir/$(cat /proc/sys/kernel/random/uuid).jsonl" || exit 1
+done
+sha256sum "$dir"/*.jsonl
+```
+
+Check all attempts against commits. Timing arrays contain nearest-rank
+p50, p99, p99.9 and maximum nanoseconds. Compare like encodings and
+rates only. The results are development evidence with no Registry
+promotion.
