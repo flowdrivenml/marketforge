@@ -1986,10 +1986,13 @@ version = "0.1.0"
 dependencies = [
  "marketforge-books",
  "marketforge-depth",
+ "marketforge-depth-decoding",
  "marketforge-exchanges",
  "marketforge-heartbeat",
  "marketforge-http",
+ "marketforge-integrity",
  "marketforge-numerical",
+ "marketforge-recovery",
  "marketforge-sdk",
  "marketforge-sdk-development",
  "marketforge-subscription",
