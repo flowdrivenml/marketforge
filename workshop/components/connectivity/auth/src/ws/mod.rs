@@ -67,10 +67,18 @@ impl Channel {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Event<'a> {
+    #[cfg(feature = "orders")]
+    Order {
+        request: u64,
+        report: &'a crate::orders::Report,
+    },
     Authenticated,
     Ready(Channel),
     Rejected(Channel),
-    Private { channel: Channel, payload: &'a str },
+    Private {
+        channel: Channel,
+        payload: &'a str,
+    },
     Heartbeat,
     Count,
 }
@@ -82,6 +90,8 @@ impl fmt::Debug for Event<'_> {
                 .debug_struct("Private")
                 .field("channel", channel)
                 .finish_non_exhaustive(),
+            #[cfg(feature = "orders")]
+            Self::Order { .. } => f.write_str("Order"),
             Self::Authenticated => f.write_str("Authenticated"),
             Self::Ready(c) => f.debug_tuple("Ready").field(c).finish(),
             Self::Rejected(c) => f.debug_tuple("Rejected").field(c).finish(),

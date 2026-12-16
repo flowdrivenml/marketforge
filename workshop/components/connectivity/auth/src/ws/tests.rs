@@ -757,3 +757,196 @@ async fn standalone_heartbeat_cycles_are_scheduled_and_fenced() {
         assert_eq!(session.heartbeat(g), Err(Error::Disconnected));
     }
 }
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn g03_socket_orders_use_authenticated_owners_and_disjoint_ids() {
+    use crate::orders::Outcome;
+    for env in [BybitTestnet, OkxDemo] {
+        let okx = env == OkxDemo;
+        let mut client = Client::new(
+            scope(env),
+            if okx {
+                Service::Private
+            } else {
+                Service::Trade
+            },
+        )
+        .unwrap();
+        let mut budget = Budget::default();
+        let (g, mut peer, _) = connect(&mut client, &mut budget, env, &hmac(env)).await;
+        assert_eq!(
+            respond(
+                &mut client,
+                g,
+                &mut peer,
+                if okx {
+                    LOGIN
+                } else {
+                    r#"{"op":"auth","retCode":0}"#
+                }
+            )
+            .await,
+            Ok(Event::Authenticated)
+        );
+        for batch in [false, true] {
+            for index in 0..3 {
+                let n = client
+                    .order(
+                        g,
+                        &mut budget,
+                        &clock(env),
+                        operation(env, true, batch, index),
+                    )
+                    .await
+                    .unwrap();
+                let wire = read(&mut peer).await;
+                let (op, args) = expected(env, true, batch, index);
+                assert_eq!(wire["op"], op);
+                assert_eq!(wire["args"], args);
+                let id = format!("o{n}");
+                assert_eq!(wire[if okx { "id" } else { "reqId" }], id);
+                let response = if okx {
+                    let mut data = vec![json!({"ordId":"42","clOrdId":"L1","sCode":"0"})];
+                    if batch {
+                        data.push(json!({"ordId":"43","clOrdId":"L2","sCode":"0"}))
+                    }
+                    json!({"op":op,"id":id,"code":"0","data":data})
+                } else if batch {
+                    json!({"op":op,"reqId":id,"retCode":0,"data":{"list":[{"orderId":"42","orderLinkId":"L1"},{"orderId":"43","orderLinkId":"L2"}]},"retExtInfo":{"list":[{"code":0},{"code":0}]}})
+                } else {
+                    json!({"op":op,"reqId":id,"retCode":0,"data":{"orderId":"42","orderLinkId":"L1"}})
+                };
+                let Event::Order { request, report } =
+                    respond(&mut client, g, &mut peer, &response.to_string())
+                        .await
+                        .unwrap()
+                else {
+                    panic!()
+                };
+                assert_eq!(request, n);
+                assert!(
+                    report
+                        .items
+                        .iter()
+                        .all(|i| i.outcome == Outcome::Acknowledged)
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn g03_independent_owners_interleave_and_retire_late_replies() {
+    let mut budget = Budget::default();
+    let mut a = Client::new(scope(OkxDemo), Service::Private).unwrap();
+    let mut b = Client::new(scope(OkxDemo), Service::Private).unwrap();
+    let mut other = Budget::default();
+    let (g, mut pa, _) = connect(&mut a, &mut budget, OkxDemo, &hmac(OkxDemo)).await;
+    let (h, mut pb, _) = connect(&mut b, &mut other, OkxDemo, &hmac(OkxDemo)).await;
+    assert_eq!(g, h);
+    for (client, peer) in [(&mut a, &mut pa), (&mut b, &mut pb)] {
+        respond(client, g, peer, LOGIN).await.unwrap();
+        client.subscribe(g, Channel::Orders).await.unwrap();
+        assert_eq!(read(peer).await["id"], "1");
+        assert_eq!(
+            client
+                .order(
+                    g,
+                    &mut budget,
+                    &clock(OkxDemo),
+                    operation(OkxDemo, true, false, 2)
+                )
+                .await,
+            Ok(1)
+        );
+        assert_eq!(read(peer).await["id"], "o1");
+        assert!(!client.ready(g, Channel::Orders));
+    }
+    let reply = r#"{"id":"o1","op":"cancel-order","code":"0","data":[{"ordId":"42","clOrdId":"L1","sCode":"0"}]}"#;
+    assert_eq!(
+        respond(
+            &mut a,
+            g,
+            &mut pa,
+            r#"{"event":"subscribe","id":"1","arg":{"channel":"orders","instType":"ANY"}}"#
+        )
+        .await,
+        Ok(Event::Ready(Channel::Orders))
+    );
+    assert!(matches!(
+        respond(
+            &mut a,
+            g,
+            &mut pa,
+            r#"{"arg":{"channel":"orders","instType":"ANY"},"data":[]}"#
+        )
+        .await,
+        Ok(Event::Private { .. })
+    ));
+    assert!(matches!(
+        respond(&mut a, g, &mut pa, reply).await,
+        Ok(Event::Order { request: 1, .. })
+    ));
+    assert!(!b.ready(h, Channel::Orders));
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(4)).await;
+    assert_eq!(b.receive(h).await, Err(Error::Timeout));
+    tokio::time::resume();
+    let (next, mut peer, _) = connect(&mut b, &mut other, OkxDemo, &hmac(OkxDemo)).await;
+    assert!(next > h);
+    respond(&mut b, next, &mut peer, LOGIN).await.unwrap();
+    assert_eq!(
+        b.order(
+            next,
+            &mut budget,
+            &clock(OkxDemo),
+            operation(OkxDemo, true, false, 2)
+        )
+        .await,
+        Ok(2)
+    );
+    assert_eq!(read(&mut peer).await["id"], "o2");
+    assert_eq!(b.receive(h).await, Err(Error::Generation));
+    assert_eq!(
+        respond(&mut b, next, &mut peer, reply).await,
+        Err(Error::Protocol)
+    );
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn g03_cancel_order_during_preflight_and_after_peer_observation() {
+    for preflight in [true, false] {
+        let mut client = Client::new(scope(OkxDemo), Service::Private).unwrap();
+        let mut budget = Budget::default();
+        let (g, mut peer, _) = connect(&mut client, &mut budget, OkxDemo, &hmac(OkxDemo)).await;
+        respond(&mut client, g, &mut peer, LOGIN).await.unwrap();
+        tokio::time::pause();
+        if preflight {
+            tokio::time::advance(HEARTBEAT).await;
+        }
+        client.hold_ping = preflight;
+        client.hold_order = !preflight;
+        let time = clock(OkxDemo);
+        tokio::select! {
+        _=client.order(g,&mut budget,&time,operation(OkxDemo,true,false,0))=>panic!(),
+        msg=peer.next()=>{
+        let frame=msg.unwrap().unwrap();
+        if preflight{assert_eq!(frame.to_text().unwrap(),"ping")}
+        else{assert!(frame.to_text().unwrap().contains("\"op\":\"order\""))}
+        }}
+        assert_eq!(
+            client.failed_transmission(),
+            Some(if preflight {
+                Transmission::NotSent
+            } else {
+                Transmission::Uncertain
+            })
+        );
+        assert_eq!(budget.orders.len(), usize::from(!preflight));
+        assert_eq!(client.receive(g).await, Err(Error::Disconnected));
+        tokio::time::resume();
+    }
+}

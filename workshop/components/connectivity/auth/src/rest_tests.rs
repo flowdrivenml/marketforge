@@ -401,3 +401,141 @@ async fn signed_post_preserves_unicode_whitespace_and_number_spelling() {
     )
     .unwrap();
 }
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn g03_order_signatures_cover_exact_closed_routes() {
+    use base64::prelude::*;
+    for env in [BybitDemo, BybitTestnet, OkxDemo] {
+        for batch in [false, true] {
+            for index in 0..3 {
+                let p = operation(env, false, batch, index);
+                let (path, body) = expected(env, false, batch, index);
+                let body = body.to_string();
+                let wire = probe(env, Probe::Order(&p), body.len(), &hmac(env)).await;
+                assert!(wire.starts_with(&format!("POST {path} HTTP/1.1\r\n")));
+                assert!(wire.ends_with(&body));
+                let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"marker-secret");
+                if env == OkxDemo {
+                    assert_eq!(header(&wire, "x-simulated-trading"), "1");
+                    let tag = ring::hmac::sign(
+                        &key,
+                        format!("2023-11-14T22:13:20.123ZPOST{path}{body}").as_bytes(),
+                    );
+                    assert_eq!(header(&wire, "ok-access-sign"), BASE64_STANDARD.encode(tag));
+                } else {
+                    let tag = ring::hmac::sign(
+                        &key,
+                        format!("1700000000123marker-key5000{body}").as_bytes(),
+                    );
+                    assert_eq!(
+                        header(&wire, "x-bapi-sign"),
+                        tag.as_ref()
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect::<String>()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn g03_order_failure_boundaries_and_no_replay() {
+    let p = operation(OkxDemo, false, false, 0);
+    let (mut client, listener) = setup(OkxDemo).await;
+    let mut budget = Budget::default();
+    let key = hmac(OkxDemo);
+    let time = clock(OkxDemo);
+    for wrong in [
+        operation(BybitTestnet, false, false, 0),
+        operation(OkxDemo, true, false, 0),
+    ] {
+        assert!(matches!(
+            client.order(&mut budget, &key, &time, &wrong).await,
+            Err(Failure {
+                transmission: Transmission::NotSent,
+                ..
+            })
+        ));
+    }
+    assert_eq!(client.request_id(), 0);
+    assert!(budget.orders.is_empty() && budget.rest.is_none());
+    let (result, wire) = tokio::join!(
+        client.order(&mut budget, &key, &time, &p),
+        peer(
+            &listener,
+            p.bytes().len(),
+            429,
+            r#"{"code":"0","data":[{"ordId":"42","clOrdId":"L1","sCode":"0"}]}"#
+        )
+    );
+    let (reply, report) = result.unwrap();
+    assert_eq!(reply.status, 429);
+    assert_eq!(report.items[0].outcome, crate::orders::Outcome::Unresolved);
+    assert!(wire.ends_with(std::str::from_utf8(p.bytes()).unwrap()));
+    assert!(matches!(
+        client.order(&mut budget, &key, &time, &p).await,
+        Err(Failure {
+            cause: Error::Quota,
+            ..
+        })
+    ));
+    assert_eq!(client.request_id(), 1);
+    for cancel in [false, true] {
+        let (mut client, listener) = setup(OkxDemo).await;
+        let mut budget = Budget::default();
+        let receive = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_request(&mut socket, p.bytes().len()).await;
+            assert!(request.starts_with("POST /api/v5/trade/order "));
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{")
+                .await
+                .unwrap();
+        };
+        if cancel {
+            tokio::select! {_=client.order(&mut budget,&key,&time,&p)=>panic!(),_=receive=>{}}
+            assert_eq!(client.failed_transmission(), Some(Transmission::Uncertain));
+        } else {
+            let (r, ()) = tokio::join!(client.order(&mut budget, &key, &time, &p), receive);
+            assert!(matches!(
+                r,
+                Err(Failure {
+                    transmission: Transmission::Uncertain,
+                    ..
+                })
+            ));
+        }
+        assert_eq!(client.request_id(), 1);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn g03_exhausted_operation_budget_leaves_rest_slot_untouched() {
+    let p = operation(OkxDemo, false, false, 0);
+    let (mut client, _) = setup(OkxDemo).await;
+    let mut budget = Budget::default();
+    for _ in 0..60 {
+        budget.reserve_order(&p).unwrap();
+    }
+    assert!(matches!(
+        client
+            .order(&mut budget, &hmac(OkxDemo), &clock(OkxDemo), &p)
+            .await,
+        Err(Failure {
+            cause: Error::Quota,
+            transmission: Transmission::NotSent
+        })
+    ));
+    assert!(budget.rest.is_none());
+    assert_eq!(client.request_id(), 0);
+}

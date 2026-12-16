@@ -9,7 +9,7 @@ use marketforge_sdk::numerical::{DecodeNumber, Denomination};
 mod account;
 mod intents;
 
-pub use account::{balance, check_reply, margin};
+pub use account::{balance, check_reply, is_timeout, margin};
 pub use intents::{BybitIntent, OkxIntent, TradeMode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
