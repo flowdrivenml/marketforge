@@ -1,5 +1,33 @@
 # Batch 10 independent review
 
+## Revision 10.1
+
+Tested implementation `57ba6dd9cb0c7f7b16479540e3913936952ded9b`
+includes `2c0d1429` (02 and 03), `270233eb` (04) and `57ba6dd9` (01 and 05).
+
+Reviewed the [approved plan](PLAN-10.1.md) at
+`b91c4afc0be3b8f4f78ad55101effaaab49900d2` and the additional blocked
+flush, contaminated reply and Close requirements. Three parallel read-only
+reviewers inspected the working changes by ownership. One modifying agent
+ran the tests and measurements in [RESULT.md](RESULT.md). Reviewers did
+not run builds. No branch or worktree integration was involved.
+
+| Area | Finding and disposition |
+|---|---|
+| 01 · B01 and Live | Counting queued messages missed complete frames inside the codec. The first read-counter fix moved its mark on every write, which could exclude a legitimate reply queued during a probe flush. The final explicit mark survives an intervening subscription write. Reviewed the one-read and blocked-flush duplex evidence and shared trade/depth receipt handling. |
+| 05 · C04 | The first Close flag made the trade future lose Send. A compile probe reproduced the failure. A stack-local relaxed flag now shares observation between select branches without a lock or cross-task synchronization. Reviewed zero attempted probes, ACK and response expiry at equality, pending confirmation and cancellation controls. |
+| 02 · G03 | Readiness omitted operation expiry. Review requested coverage before receive at exactly four seconds, just before expiry, wrong generation, queued Bybit success and entry through order, subscribe, heartbeat, receive and connect. The tests check serial, quota and transmission state separately from unresolved prior work. |
+| 03 · G01/G03 | Private pushes could smuggle status or correlation fields. Existing Prepared validation already excludes arg. A matching contaminated OKX reply now has a Client regression alongside matching and mismatched push IDs. Added the channel-only case and limited that guard to sockets. Rechecked valid metadata, nulls and standalone Session cases. |
+| 04 · D02 | The wrapper was replaced before its identities were checked. Review added derivative pair and market checks, conflicting aliases, required inner fields, partial and REST controls. Handwritten recovery and generated peers now check the publication sequence through invalidation and a fresh valid run. |
+
+**Outcome.** No outstanding required code correction after follow-up review.
+The direct compile-time Send guard and precise handwritten decode-error
+assertion supplement the reviewers' source checks. Native venue behavior,
+kernel packet arrival time and unmeasured traffic patterns remain outside
+the evidence. No architecture amendment or new worker authorization.
+
+## Historical Batch 10 review
+
 Reviewed the [assignments](README.md) and [AMD-01](AMENDMENTS.md) against
 the integrated implementation starting at `8e5608db`. Three independent
 read-only reviewers examined the implementation, tests and prior evidence
