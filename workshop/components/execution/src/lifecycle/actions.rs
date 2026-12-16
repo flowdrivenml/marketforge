@@ -296,10 +296,12 @@ impl Tracker<'_> {
         }
         self.binding.order(order)?;
         let key = id(order.order_id)?;
-        if self.order.is_some_and(|k| k != key) {
-            return Err(Fault::Conflict);
+        let client = if self.order.is_some_and(|k| k != key) {
+            Err(Fault::Conflict)
+        } else {
+            self.client_for(order)
         }
-        let client = self.client_for(order)?;
+        .inspect_err(|&fault| self.actions[a.index].dispute = Some(fault))?;
         let at = self.tick()?;
         self.order = Some(key);
         self.client = client;
@@ -327,10 +329,13 @@ impl Tracker<'_> {
                 Some(state.conflict_revision.unwrap_or_default().max(revision));
             return Err(Fault::Conflict);
         }
-        if state.conflict_revision.is_some_and(|r| revision <= r) {
+        if state.conflict_revision.is_some_and(|r| revision <= r)
+            || (state.dispute.is_some()
+                && state.resolution.is_some_and(|old| revision <= old.revision))
+        {
             return Err(Fault::Stale);
         }
-        if state.resolution.is_none() || state.dispute.is_some() {
+        if state.resolution.is_none_or(|old| revision > old.revision) {
             let ordinal = self.tick()?;
             self.actions[a.index].resolution = Some(Resolution {
                 owner,
@@ -345,8 +350,14 @@ impl Tracker<'_> {
     /// Explicit proof of the effect of this exact action, including all
     /// supplied amended fields. Amend quantities are always total, never leaves.
     pub fn resolve(&mut self, s: Source<'_>, a: Attempt, applied: bool) -> Result<()> {
-        let client = self.validate(s)?;
         let action = *self.action(a).ok_or(Fault::Unbound)?;
+        let client = self.validate(s).inspect_err(|&fault| {
+            if matches!(fault, Fault::Conflict | Fault::Capacity) {
+                self.actions[a.index].dispute = Some(fault);
+                self.actions[a.index].conflict_revision =
+                    Some(action.conflict_revision.unwrap_or_default().max(s.revision));
+            }
+        })?;
         if !matches!(action.send, Some(SendState::Written | SendState::Uncertain)) {
             return Err(Fault::Unbound);
         }
@@ -366,10 +377,11 @@ impl Tracker<'_> {
             return Err(Fault::Stale);
         }
         if let Some(old) = action.resolution {
-            if action.dispute.is_some() {
-                if s.revision <= old.revision {
-                    return Err(Fault::Stale);
-                }
+            if action.dispute.is_some() && s.revision <= old.revision {
+                return Err(Fault::Stale);
+            }
+            // Refresh proof authority without reapplying historical terms.
+            if s.revision > old.revision {
                 let ordinal = self.tick()?;
                 self.actions[a.index].dispute = None;
                 self.actions[a.index].resolution = Some(Resolution {
@@ -379,6 +391,7 @@ impl Tracker<'_> {
                     applied,
                 });
             }
+            self.client = client;
             return Ok(());
         }
         let changes_total = applied
@@ -410,6 +423,7 @@ impl Tracker<'_> {
         }
         let ordinal = self.tick()?;
         if changes_total {
+            self.total_action = Some(a.index);
             self.total = action.total;
             self.total_revision = Some(s.revision);
         }

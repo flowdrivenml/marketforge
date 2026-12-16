@@ -666,3 +666,219 @@ fn fee_enrichment_advances_disconnect_floor() {
     t.reconnect(owner).unwrap();
     assert_eq!(t.begin(Source { owner, ..source(6) }), Err(Fault::Stale));
 }
+
+#[test]
+fn audit_delayed_terminal_contradicts_later_active_report() {
+    let (mut t, a) = start(Limits::default());
+    t.resolve(source(1), a, true).unwrap();
+    t.report(source(5), report(Live, "0")).unwrap();
+    assert_eq!(t.report(source(3), report(Live, "0")), Err(Fault::Stale));
+    assert_eq!(t.view().executable, Some(Decimal::from(10)));
+
+    let result = t.report(source(4), report(Cancelled, "0"));
+    let v = t.view();
+    assert_eq!(
+        (result, v.status, v.order_gap, v.executable),
+        (
+            Err(Fault::Conflict),
+            Some(Live),
+            Some(Fault::Conflict),
+            None
+        )
+    );
+    assert_eq!(t.snapshot(source(5), report(Live, "0")), Err(Fault::Stale));
+    t.snapshot(source(6), report(Live, "0")).unwrap();
+    assert_eq!(t.view().executable, Some(Decimal::from(10)));
+}
+
+#[test]
+fn audit_disputed_effective_size_fences_residuals() {
+    let (mut t, a) = start(Limits::default());
+    t.resolve(source(1), a, true).unwrap();
+    t.report(source(1), report(Live, "0")).unwrap();
+    let amend = Intent::Amend {
+        amend_id: None,
+        total: Some(quantity("8", Base)),
+        price: None,
+        cancel_on_fail: false,
+    };
+    let m = t.reserve(0, amend).unwrap();
+    t.transmit(m, SendState::Written).unwrap();
+    t.resolve(source(2), m, true).unwrap();
+    assert_eq!(t.view().executable, Some(Decimal::from(8)));
+    assert_eq!(t.resolve(source(3), m, false), Err(Fault::Conflict));
+    assert!(t.action(m).unwrap().needs_lookup());
+    assert_eq!((t.view().unfilled, t.view().executable), (None, None));
+    t.resolve(source(4), m, true).unwrap();
+    assert_eq!(t.view().executable, Some(Decimal::from(8)));
+}
+
+#[test]
+fn audit_bound_client_conflict_fences_fills_and_pending_scan() {
+    for scanning in [false, true] {
+        let (mut t, a) = start(Limits::default());
+        let mut s = source(1);
+        s.order.client_id = Some("A");
+        t.resolve(s, a, true).unwrap();
+        t.report(source(2), report(Live, "0")).unwrap();
+        assert_eq!(t.view().executable, Some(Decimal::from(10)));
+        let scan = scanning.then(|| t.begin(source(2)).unwrap());
+        let mut other = source(3);
+        other.order.client_id = Some("B");
+        let mut row = fill("X", "3");
+        row.order = other.order;
+        assert_eq!(t.fill(other, row, "USDT"), Err(Fault::Conflict));
+        if let Some(scan) = scan {
+            assert_eq!(t.page(scan, 0, &[], true), Err(Fault::Stale));
+        }
+        assert_eq!(t.client_id(), Some("A"));
+        let v = t.view();
+        assert_eq!(
+            (v.execution_gap, v.fills, v.executable),
+            (Some(Fault::Conflict), 0, None)
+        );
+        assert_eq!(t.begin(source(3)), Err(Fault::Stale));
+        let next = t.begin(source(4)).unwrap();
+        t.page(next, 0, &[], true).unwrap();
+        assert_eq!(t.view().executable, Some(Decimal::from(10)));
+    }
+}
+
+#[test]
+fn audit_prior_absence_survives_later_inclusive_scan() {
+    let (mut t, _) = start(Limits::default());
+    let scan = t.begin(source(5)).unwrap();
+    t.page(scan, 0, &[], true).unwrap();
+    let a = fill("A", "3");
+    let bare = Fill { fee: None, ..a };
+    t.fill(source(10), bare, "USDT").unwrap();
+    let scan = t.begin(source(11)).unwrap();
+    t.page(scan, 0, &[(bare, "USDT")], true).unwrap();
+
+    let result = t.fill(source(4), a, "USDT");
+    let known = t.execution("A").unwrap().known_by;
+    assert_eq!(
+        (result, known, t.fee("USDT")),
+        (Err(Fault::Conflict), 10, None)
+    );
+    assert_eq!(t.view().execution_gap, Some(Fault::Conflict));
+}
+
+#[test]
+fn audit_replayed_refusal_cannot_clear_late_ack_dispute() {
+    for revision in [9, 10] {
+        let terms = spot(BybitDemo);
+        let mut t = Scope::default()
+            .tracker(terms, OWNER, Limits::default())
+            .unwrap();
+        let a = t.reserve(0, placement()).unwrap();
+        t.transmit(a, SendState::Written).unwrap();
+        t.refused(OWNER, a, terms.instrument, 10).unwrap();
+        let mut ack = receipt(Decision::Acknowledged);
+        ack.order_id = Some("123");
+        assert_eq!(t.record(a, OWNER, None, 0, ack), Err(Fault::Conflict));
+        assert!(t.action(a).unwrap().needs_lookup());
+        let result = t.refused(OWNER, a, terms.instrument, revision);
+        let state = t.action(a).unwrap();
+        assert_eq!(
+            (
+                result,
+                state.resolution.unwrap().revision,
+                state.needs_lookup()
+            ),
+            (Err(Fault::Stale), 10, true)
+        );
+        t.refused(OWNER, a, terms.instrument, 11).unwrap();
+        assert!(!t.action(a).unwrap().needs_lookup());
+    }
+}
+
+#[test]
+fn audit_conflicting_lookup_preserves_binding_and_disputes_placement() {
+    let (mut t, a) = start(Limits::default());
+    t.resolve(source(1), a, true).unwrap();
+    assert!(!t.action(a).unwrap().needs_lookup());
+    let mut other = source(2).order;
+    other.order_id = "456";
+    assert_eq!(t.associate(OWNER, a, other), Err(Fault::Conflict));
+    assert_eq!(t.order_id(), Some("123"));
+    assert!(t.action(a).unwrap().needs_lookup());
+}
+
+#[test]
+fn audit_unrepresentable_residual_has_an_explicit_fault() {
+    let mut terms = spot(BybitDemo);
+    terms.lot = Decimal::new(100000000001, 11);
+    let mut t = Scope::default()
+        .tracker(terms, OWNER, Limits::default())
+        .unwrap();
+    let place = Intent::Place {
+        client_id: None,
+        side: Side::Buy,
+        total: quantity("1000000000010000000", Base),
+        price: Some("10"),
+    };
+    let a = t.reserve(0, place).unwrap();
+    t.transmit(a, SendState::Written).unwrap();
+    t.associate(OWNER, a, source(1).order).unwrap();
+    t.resolve(source(1), a, true).unwrap();
+    t.fill(source(2), fill("A", "1.00000000001"), "USDT")
+        .unwrap();
+    let result = t.report(source(3), report(PartiallyFilled, "1.00000000001"));
+    let v = t.view();
+    assert!(
+        result == Err(Fault::Overflow)
+            || v.order_gap == Some(Fault::Overflow)
+            || v.execution_gap == Some(Fault::Overflow),
+        "report={result:?}, view={v:?}"
+    );
+    assert_eq!(v.executable, None);
+}
+
+#[test]
+fn refreshed_proof_fences_replay_without_reapplying_terms() {
+    let (mut t, a) = start(Limits::default());
+    t.resolve(source(1), a, true).unwrap();
+    let amend = t
+        .reserve(
+            0,
+            Intent::Amend {
+                amend_id: None,
+                total: Some(quantity("8", Base)),
+                price: None,
+                cancel_on_fail: false,
+            },
+        )
+        .unwrap();
+    t.transmit(amend, SendState::Written).unwrap();
+    t.resolve(source(2), amend, true).unwrap();
+    t.resolve(source(10), a, true).unwrap();
+    let other = Order {
+        order_id: "789",
+        ..source(1).order
+    };
+    assert_eq!(t.associate(OWNER, a, other), Err(Fault::Conflict));
+    assert_eq!(t.resolve(source(9), a, true), Err(Fault::Stale));
+    assert_eq!(t.resolve(source(10), a, true), Err(Fault::Stale));
+    t.resolve(source(11), a, true).unwrap();
+    assert_eq!(t.view().total.unwrap().value, Decimal::from(8));
+}
+
+#[test]
+fn snapshot_only_membership_retains_last_exclusion() {
+    let (mut t, _) = start(Limits::default());
+    let a = fill("A", "3");
+    for revision in [2, 5] {
+        let scan = t.begin(source(revision)).unwrap();
+        t.page(scan, 0, &[], true).unwrap();
+    }
+    for revision in [8, 10] {
+        let scan = t.begin(source(revision)).unwrap();
+        t.page(scan, 0, &[(a, "USDT")], true).unwrap();
+    }
+    t.fill(source(6), a, "USDT").unwrap();
+    assert_eq!(t.fill(source(5), a, "USDT"), Err(Fault::Conflict));
+    assert_eq!(t.execution("A").unwrap().known_by, 6);
+    assert_eq!(t.begin(source(10)), Err(Fault::Stale));
+    check(&t, None, 1, 3, -1);
+}

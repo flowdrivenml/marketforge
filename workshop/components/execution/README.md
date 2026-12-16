@@ -108,6 +108,22 @@ request only the missing proofs outside this component. Never infer fees
 or incremental sizes by subtracting reports. Quote-sized spot requests
 can fill in base units. No residual is implied across incompatible units.
 
+An older report is stale only when it could precede the accepted state.
+An earlier terminal state followed by an active state, or an earlier
+larger cumulative quantity, disputes that progression. Keep the accepted
+report and require a compatible snapshot beyond both revisions.
+Disputes about placement or the proof of the current total fence derived
+residuals. A newer confirmation can restore authority without applying
+the original terms again. An inexact residual exposes an overflow gap.
+Terminal orders still have zero executable quantity.
+
+A complete history boundary proves absence for executions omitted at
+that revision. Each retained fill tracks the last such exclusion as well
+as its earliest proven presence. A later inclusive scan cannot erase
+that lower bound. Check it before adding a fee or accepting a duplicate.
+Contradictory client metadata on the bound order invalidates the affected
+fact and interrupts execution recovery when it concerns the ledger.
+
 ### Capacity and lifetime
 
 Choose limits before use. One tracker admits one placement. The default

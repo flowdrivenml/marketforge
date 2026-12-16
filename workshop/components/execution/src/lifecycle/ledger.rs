@@ -19,6 +19,8 @@ pub struct Execution {
     pub fee_stamp: Option<Stamp>,
     /// Earliest proven membership, including a history overlap received later.
     pub known_by: u64,
+    /// Last complete boundary that excluded this execution.
+    pub absent_through: Option<u64>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrderState {
@@ -101,6 +103,7 @@ impl Ledger {
             if old.fee.is_some() {
                 return Err(Fault::Conflict);
             }
+            row.absent_through = old.absent_through;
             row.stamp = old.stamp;
             row.known_by = old.known_by.min(row.known_by);
         } else {
@@ -161,16 +164,31 @@ impl Tracker<'_> {
         {
             execution_gap = Some(Fault::Incomplete)
         }
-        let order_gap = self.order_gap.or_else(|| match self.report {
+        let mut order_gap = self.order_gap.or_else(|| match self.report {
             None => Some(Fault::Missing),
             Some(r) if r.cumulative.value < self.ledger.sum => Some(Fault::Incomplete),
             _ => None,
         });
+        // Only the placement and the proof supplying the current total
+        // authorize a residual. Superseded amendments cannot revoke it.
+        let disputed = self.actions.first().is_some_and(|a| a.dispute.is_some())
+            || self
+                .total_action
+                .is_some_and(|i| self.actions[i].dispute.is_some());
         let unfilled = match (self.total, cumulative) {
             (Some(t), Some(q))
-                if order_gap.is_none() && execution_gap.is_none() && t.unit == q.unit =>
+                if !disputed
+                    && order_gap.is_none()
+                    && execution_gap.is_none()
+                    && t.unit == q.unit =>
             {
-                plus(t.value, -q.value).ok()
+                match plus(t.value, -q.value) {
+                    Ok(value) => Some(value),
+                    Err(fault) => {
+                        order_gap = Some(fault);
+                        None
+                    }
+                }
             }
             _ => None,
         };
@@ -211,14 +229,12 @@ impl Tracker<'_> {
         self.observe(s, r, true)
     }
     fn observe(&mut self, s: Source<'_>, r: Report<'_, &str>, snapshot: bool) -> Result<()> {
-        let client = self.validate(s)?;
+        let client = self.validate(s).inspect_err(|&fault| {
+            if matches!(fault, Fault::Conflict | Fault::Capacity) {
+                self.order_loss(fault, s.revision)
+            }
+        })?;
         let stamp = self.stamp(s, snapshot)?;
-        if self
-            .report
-            .is_some_and(|old| s.revision < old.stamp.revision)
-        {
-            return Err(Fault::Stale);
-        }
         let result = (|| {
             if r.order != s.order {
                 return Err(Fault::Unbound);
@@ -232,6 +248,16 @@ impl Tracker<'_> {
                 reason: r.reason.map(text).transpose()?,
             };
             if let Some(old) = self.report {
+                if s.revision < old.stamp.revision {
+                    // Reverse the progression check for delayed observations.
+                    if r.cumulative.value > old.cumulative.value
+                        || terminal(r.status)
+                            && (r.status != old.status || r.cumulative != old.cumulative)
+                    {
+                        return Err(Fault::Conflict);
+                    }
+                    return Err(Fault::Stale);
+                }
                 if old.stamp.revision == s.revision && (OrderState { stamp, ..old }) != next {
                     return Err(Fault::Conflict);
                 }
@@ -276,12 +302,18 @@ impl Tracker<'_> {
         if let Err(f) = result
             && f != Fault::Stale
         {
-            if self.order_gap != Some(Fault::Conflict) {
-                self.order_gap = Some(f);
-            }
-            self.order_floor = self.order_floor.max(s.revision);
+            self.order_loss(f, s.revision);
         }
         result
+    }
+    fn order_loss(&mut self, f: Fault, revision: u64) {
+        if self.order_gap != Some(Fault::Conflict) {
+            self.order_gap = Some(f);
+        }
+        self.order_floor = self
+            .order_floor
+            .max(revision)
+            .max(self.report.map_or(0, |r| r.stamp.revision));
     }
     fn decode(&self, r: Row<'_>, asset: &str, stamp: Stamp) -> Result<(Text, Execution)> {
         if self.order_id() != Some(r.order.order_id)
@@ -306,6 +338,9 @@ impl Tracker<'_> {
                 stamp,
                 fee_stamp: fee.map(|_| stamp),
                 known_by: stamp.revision,
+                // Default for a new ID. Existing members retain their own
+                // exclusion boundary on direct admission or snapshot join.
+                absent_through: self.ledger.coverage.map(|c| c.revision),
                 fee,
                 side: f.side,
                 time_ms: f.time_ms,
@@ -326,44 +361,51 @@ impl Tracker<'_> {
         }
         Ok(())
     }
+    fn execution_client(&mut self, s: Source<'_>) -> Result<Option<Text>> {
+        self.validate(s).inspect_err(|&fault| {
+            if matches!(fault, Fault::Conflict | Fault::Capacity) {
+                self.loss(fault, s.revision)
+            }
+        })
+    }
     fn loss(&mut self, f: Fault, revision: u64) {
         self.scan = None;
         if f == Fault::Conflict {
-            self.execution_dispute = Some(self.execution_dispute.unwrap_or_default().max(revision))
+            self.execution_dispute = Some(
+                self.execution_dispute
+                    .unwrap_or_default()
+                    .max(revision)
+                    .max(self.ledger.coverage.map_or(0, |c| c.revision)),
+            )
         }
         self.execution_gap = Some(f);
         self.execution_floor = self.execution_floor.max(revision);
     }
     pub fn fill(&mut self, s: Source<'_>, row: Row<'_>, asset: &str) -> Result<()> {
-        let client = self.validate(s)?;
+        let client = self.execution_client(s)?;
         let stamp = self.stamp(s, false)?;
         let result = (|| {
             if row.order != s.order {
                 return Err(Fault::Unbound);
             }
-            let (key, value) = self.decode(row, asset, stamp)?;
-            if !self.ledger.rows.contains_key(&key) {
+            let (key, mut value) = self.decode(row, asset, stamp)?;
+            let previous = self.ledger.rows.get(&key);
+            if let Some(old) = previous {
+                value.absent_through = old.absent_through;
+            } else {
                 self.check_sum(plus(self.ledger.sum, value.incremental.value)?)?;
             }
-            if self.ledger.coverage.is_some_and(|c| {
-                s.revision <= c.revision
-                    && self
-                        .ledger
-                        .rows
-                        .get(&key)
-                        .is_none_or(|old| old.known_by > c.revision)
-            }) {
+            if value
+                .absent_through
+                .is_some_and(|floor| s.revision <= floor)
+            {
                 return Err(Fault::Conflict);
             }
             if self
                 .scan
                 .as_ref()
                 .is_some_and(|scan| scan.overlap >= self.limits.overlap)
-                && self
-                    .ledger
-                    .rows
-                    .get(&key)
-                    .is_none_or(|old| old.fee.is_none() && value.fee.is_some())
+                && previous.is_none_or(|old| old.fee.is_none() && value.fee.is_some())
             {
                 return Err(Fault::Capacity);
             }
@@ -385,7 +427,7 @@ impl Tracker<'_> {
     /// Full execution snapshot from origin through the supplied revision.
     /// The token scopes a receipt ordinal to a submission. Restart invalidates old pages.
     pub fn begin(&mut self, s: Source<'_>) -> Result<ScanToken> {
-        let client = self.validate(s)?;
+        let client = self.execution_client(s)?;
         if s.revision < self.execution_floor
             || self
                 .ledger
@@ -486,9 +528,15 @@ impl Tracker<'_> {
                 if row.known_by <= revision && !scan.staged.rows.contains_key(&key) {
                     return Err(Fault::Incomplete);
                 }
+                let absent = !scan.staged.rows.contains_key(&key);
                 scan.staged.insert(key, row, self.limits.fills)?;
                 let merged = scan.staged.rows.get_mut(&key).expect("joined");
                 merged.known_by = merged.known_by.min(row.known_by);
+                merged.absent_through = if absent {
+                    Some(revision)
+                } else {
+                    row.absent_through
+                };
                 merged.stamp = row.stamp;
                 if row.fee.is_some() {
                     merged.fee_stamp = row.fee_stamp
