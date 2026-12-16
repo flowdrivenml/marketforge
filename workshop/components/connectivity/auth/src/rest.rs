@@ -1,4 +1,4 @@
-//! Signed read-only probes. The caller owns response interpretation.
+//! Signed scoped operations. The caller owns response interpretation.
 use std::{fmt, time::Duration};
 
 use chrono::{DateTime, SecondsFormat};
@@ -10,8 +10,10 @@ use tokio::time::Instant;
 use super::{Budget, Clock, Credentials, Environment, Error, Failure, Scope, reserve};
 
 /// Queries are already encoded and have no leading '?'. JSON is validated
-/// without re-serialization. No order or account-mutating endpoint is exposed.
+/// without re-serialization. Only sealed requests can select an order route.
 pub enum Probe<'a> {
+    #[cfg(feature = "orders")]
+    Order(&'a crate::orders::Prepared<'a>),
     Balance(&'a str),
     /// OKX read-only position simulation.
     PositionGraph(&'a [u8]),
@@ -119,6 +121,27 @@ impl<'a> Client<'a> {
     }
 
     /// A successful call only establishes receipt of an HTTP response.
+    /// Keep the exact transport facts and the per-action interpretation together.
+    #[cfg(feature = "orders")]
+    pub async fn order(
+        &mut self,
+        budget: &mut Budget,
+        credentials: &Credentials<'_>,
+        clock: &Clock,
+        p: &crate::orders::Prepared<'_>,
+    ) -> Result<(Reply<'a>, crate::orders::Report), Failure> {
+        let reply = self
+            .execute(budget, credentials, clock, Probe::Order(p))
+            .await?;
+        let mut report = p.classify(&reply.body, None);
+        if !(200..300).contains(&reply.status) {
+            for item in &mut report.items {
+                item.outcome = crate::orders::Outcome::Unresolved;
+            }
+        }
+        Ok((reply, report))
+    }
+
     pub async fn execute(
         &mut self,
         budget: &mut Budget,
@@ -130,6 +153,13 @@ impl<'a> Client<'a> {
         credentials.check(self.scope)?;
         let env = self.scope.environment;
         let (method, path, query, body) = match probe {
+            #[cfg(feature = "orders")]
+            Probe::Order(p) => {
+                if p.scope() != self.scope || p.is_socket() {
+                    return Err(Error::InvalidRequest.into());
+                }
+                ("POST", p.endpoint(), "", p.bytes())
+            }
             Probe::Balance(query) => {
                 let path = if env == Environment::OkxDemo {
                     "/api/v5/account/balance"
@@ -173,10 +203,16 @@ impl<'a> Client<'a> {
             return Err(Error::InvalidRequest.into());
         }
         let ms = clock.timestamp(env)?;
+        let mut next = budget.rest;
         reserve(
-            &mut budget.rest,
+            &mut next,
             Duration::from_secs(if method == "GET" { 1 } else { 5 }),
         )?;
+        #[cfg(feature = "orders")]
+        if let Probe::Order(p) = probe {
+            budget.reserve_order(p)?;
+        }
+        budget.rest = next;
         let headers = request.headers_mut();
         if env == Environment::OkxDemo {
             let time = DateTime::from_timestamp_millis(ms as i64)

@@ -1,5 +1,5 @@
 //! Simulated execution connectivity. Endpoints are closed over the supported
-//! global environments. No redirect, endpoint override, order or retry API.
+//! global environments. No redirect, endpoint override or retry API.
 use std::time::Duration;
 
 use marketforge_sdk::Transmission;
@@ -18,7 +18,7 @@ pub mod ws;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Service {
     Private,
-    /// Authentication and heartbeat only.
+    /// Bybit Testnet Trade.
     Trade,
 }
 
@@ -151,9 +151,11 @@ impl Clock {
 
 /// One budget per egress IP and venue, shared across accounts. Conservative
 /// spacing avoids bursts and keeps per-UID requests below endpoint ceilings.
-#[cfg(any(feature = "http", feature = "websocket"))]
+#[cfg(any(feature = "http", feature = "websocket", feature = "orders"))]
 #[derive(Default)]
 pub struct Budget {
+    #[cfg(feature = "orders")]
+    orders: Vec<orders::Charge>,
     #[cfg(feature = "http")]
     rest: Option<Instant>,
     #[cfg(feature = "websocket")]
@@ -246,5 +248,7 @@ mod tests {
     }
 }
 
+#[cfg(feature = "orders")]
+pub mod orders;
 #[cfg(all(test, any(feature = "http", feature = "websocket")))]
 mod sample;

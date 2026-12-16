@@ -2,8 +2,8 @@
 
 `marketforge-auth` provides independent `http` and `websocket` selections above
 the [HTTP](../http/README.md) and [WebSocket](../websocket/README.md) transports.
-The default build contains endpoint and clock policies only. No selection
-requires a market-data pipeline, order model or trading application.
+The default build contains endpoint and clock policies only. Enable `orders` for the optional [order adapters](#simulated-orders).
+No selection requires a market-data pipeline or trading application.
 
 ## Endpoint and credential boundaries
 
@@ -20,7 +20,7 @@ redirect, proxy or production fallback.
 [Bybit Demo](https://bybit-exchange.github.io/docs/v5/demo) has its own UID
 and excludes WS Trade. Only Bybit Testnet admits the separate
 [Trade socket](https://bybit-exchange.github.io/docs/v5/websocket/trade/guideline)
-at `wss://stream-testnet.bybit.com/v5/trade`, for login and heartbeat only.
+at `wss://stream-testnet.bybit.com/v5/trade`, for login, heartbeat and optional orders.
 [OKX Demo](https://www.okx.com/docs-v5/en/#overview-demo-trading-services)
 requires `x-simulated-trading: 1` on its shared REST host, including our time
 probe. The current guide specifies `openapi.okx.com`. This component admits
@@ -94,9 +94,7 @@ budgets are outside its scope.
 leading question mark, or an opaque OKX position graph JSON body. The client
 checks POST size, UTF-8 and JSON syntax before reserving quota, signing or
 sending. The signature and wire body use the original bytes, including
-whitespace, escapes and numerical spelling. Bybit
-POST signing is exercised only on a test-only loopback path. No mutating
-or order endpoints are exposed. A reply preserves the local per-client
+whitespace, escapes and numerical spelling. Only the `orders` selection exposes signed order routes. A reply preserves the local per-client
 request number, HTTP status, remaining Bybit quota if present and raw body.
 Interpret exchange envelope codes separately. There is no automatic replay.
 A 403 or 429 starts the local cooldown at receipt of the response headers.
@@ -157,3 +155,57 @@ signatures against expected preimages. These checks do not establish venue
 acceptance, regional eligibility, account permissions, available instruments,
 Demo-specific time and simulation endpoints, or actual rate limits. No
 authenticated exchange checks or real credentials are involved.
+
+## Simulated orders
+
+The [orders module](src/orders.rs) accepts one [financial binding](../../execution/README.md)
+per request. Enable `orders` alone for preparation and classification. Add
+`http` for `rest::Client::order` or `websocket` for `ws::Client::order`.
+All three operations support both singles and explicit homogeneous batches.
+The table reflects the global V5 guides checked 2026-12-16. No native
+acceptance, listing, permission or rate was verified.
+
+| Profile | Transports for create, amend and cancel | Batch maximum per request |
+|---|---|---|
+| [Bybit Demo](https://bybit-exchange.github.io/docs/v5/demo), Unified one-way | REST singles across spot, linear, inverse, options | Linear 20, options 5. Other batches excluded |
+| [Bybit Testnet](https://bybit-exchange.github.io/docs/v5/websocket/trade/guideline), Unified one-way | REST and Trade WS | Spot 10, linear and inverse 20, options 5 |
+| [OKX Demo](https://www.okx.com/docs-v5/en/#overview-demo-trading-services), Spot, Futures, multi-currency and portfolio modes | REST with simulation header and private WS, subject to G02 product constraints | 20 for each supported category |
+
+Use trusted current terms. [Bybit](https://bybit-exchange.github.io/docs/v5/order/create-order)
+and [OKX](https://www.okx.com/docs-v5/en/#order-book-trading-trade-post-place-order)
+submissions require a client ID here for per-item correlation. Choose one
+target type per request. Supply the venue ID when both identifiers are
+available. The adapter excludes dual selectors and raw JSON. Amendments
+apply to resting limits and specify a new total quantity, price or both.
+Zero is invalid. OKX amendment IDs are separate from transport IDs.
+OKX REST uses the instrument string. [WS](https://www.okx.com/docs-v5/en/#order-book-trading-trade-ws-place-order)
+requires one positive integer code bound to the exact instrument and
+revision. Refresh the binding and discard prepared orders on metadata changes.
+
+Share one Budget across REST and WS owners. In addition to G01's conservative
+five-second REST POST spacing, rolling windows apply per account and operation.
+
+- [Bybit](https://bybit-exchange.github.io/docs/v5/rate-limit) uses separate
+  single and batch pools per category. Allow ten units/s or twenty for spot
+  except single amend. Charge per item except [options](https://bybit-exchange.github.io/docs/v5/order/batch-place)
+  per request. A batch larger than the local window cannot be admitted.
+  The WS IP guard conservatively includes all Bybit attempts.
+- [OKX](https://www.okx.com/docs-v5/en/#overview-rate-limits) uses 60 single
+  requests or 300 batch items per two seconds per instrument or option family.
+  One-item batches share the single pool. A 1,000-item subaccount window
+  covers placements and amendments together. The adapter assumes ordinary
+  accounts without copy trading or enhanced limits.
+- A budget holds at most 4,096 active reservations. Its scope excludes
+  unrelated processes, independently created budgets and venue risk controls.
+
+Retain `Prepared::unresolved()` with the original actions before sending.
+Drive receive after sending. Each physical WS owner admits one outstanding
+operation with a four-second deadline, monotonic prefixed request IDs and
+a separate subscription ID space. Expiry retires the socket. On interruption
+or lost response treat every unconfirmed action as unresolved. Never replay
+automatically. [Reports](src/orders/reply.rs) retain input positions and
+available native codes and clocks. Missing or ambiguous matches yield
+unresolved items. An acknowledgment establishes no execution. For ambiguous
+[51412](https://www.okx.com/docs-v5/en/#error-code-rest-api), only the explicit
+already-triggered cancellation message with a compatible envelope establishes
+a refusal. No order lifecycle or reconciliation is implemented.

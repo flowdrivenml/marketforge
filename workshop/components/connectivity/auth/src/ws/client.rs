@@ -14,6 +14,12 @@ struct Active {
 }
 
 pub struct Client<'a> {
+    #[cfg(feature = "orders")]
+    order: Option<(u64, Instant, crate::orders::Prepared<'a>)>,
+    #[cfg(feature = "orders")]
+    report: Option<crate::orders::Report>,
+    #[cfg(feature = "orders")]
+    serial: u64,
     state: Session<'a>,
     active: Option<Active>,
     failed: Option<Transmission>,
@@ -26,6 +32,8 @@ pub struct Client<'a> {
     observed_close: bool,
     #[cfg(test)]
     hold_ping: bool,
+    #[cfg(all(test, feature = "orders"))]
+    hold_order: bool,
 }
 
 fn transport(e: TransportError) -> Error {
@@ -44,6 +52,12 @@ impl<'a> Client<'a> {
         state.service = service;
         Ok(Self {
             state,
+            #[cfg(feature = "orders")]
+            order: None,
+            #[cfg(feature = "orders")]
+            report: None,
+            #[cfg(feature = "orders")]
+            serial: 0,
             active: None,
             failed: None,
             received: Message::text(""),
@@ -55,10 +69,17 @@ impl<'a> Client<'a> {
             observed_close: false,
             #[cfg(test)]
             hold_ping: false,
+            #[cfg(all(test, feature = "orders"))]
+            hold_order: false,
         })
     }
 
     pub fn disconnect(&mut self) {
+        #[cfg(feature = "orders")]
+        {
+            self.order = None;
+            self.report = None;
+        }
         self.active = None;
         self.state.disconnect();
         self.received = Message::text("");
@@ -129,6 +150,51 @@ impl<'a> Client<'a> {
         Ok(login)
     }
 
+    /// One outstanding operation per physical owner. Timeout retires this socket.
+    #[cfg(feature = "orders")]
+    pub async fn order(
+        &mut self,
+        generation: u64,
+        budget: &mut Budget,
+        clock: &Clock,
+        p: crate::orders::Prepared<'a>,
+    ) -> Result<u64, Failure> {
+        self.failed = Some(Transmission::NotSent);
+        self.check(generation)?;
+        if !p.is_socket()
+            || p.scope() != self.state.scope
+            || self.state.phase != super::Phase::Authenticated
+            || (!self.state.okx() && self.state.service != Service::Trade)
+        {
+            return Err(Error::Unsupported.into());
+        }
+        if self.order.is_some() {
+            return Err(Error::Pending.into());
+        }
+        let n = self.serial.checked_add(1).ok_or(Error::Correlation)?;
+        let id = format!("o{n}");
+        let args: serde_json::Value =
+            serde_json::from_slice(p.bytes()).map_err(|_| Error::InvalidRequest)?;
+        let env = p.scope().environment;
+        clock.timestamp(env)?;
+        if let Some(ping) = self.heartbeat(generation)? {
+            self.write(Message::text(ping)).await.map_err(|e| e.cause)?;
+        }
+        let timestamp = clock.timestamp(env)?;
+        let frame = if self.state.okx() {
+            json!({"id":id,"op":p.endpoint(),"args":args})
+        } else {
+            json!({"reqId":id,"op":p.endpoint(),"header":{"X-BAPI-TIMESTAMP":timestamp.to_string(),"X-BAPI-RECV-WINDOW":"5000"},"args":[args]})
+        };
+        let message = Message::text(frame.to_string());
+        clock.validate_rest(env, timestamp, 4000)?;
+        budget.reserve_order(&p)?;
+        self.serial = n;
+        self.order = Some((n, Instant::now() + Duration::from_secs(4), p));
+        self.send(message).await?;
+        Ok(n)
+    }
+
     pub async fn subscribe(&mut self, generation: u64, channel: Channel) -> Result<u64, Failure> {
         self.failed = Some(Transmission::NotSent);
         if let Some(ping) = self.heartbeat(generation)? {
@@ -182,11 +248,18 @@ impl<'a> Client<'a> {
         // queued bytes can never be flushed by a subsequent operation.
         let mut active = self.active.take().ok_or(Error::Disconnected)?;
         let deadline = self.state.deadline().ok_or(Error::Disconnected)?;
+        #[cfg(feature = "orders")]
+        let deadline = self
+            .order
+            .as_ref()
+            .map_or(deadline, |(_, until, _)| deadline.min(*until));
         if Instant::now() >= deadline {
             return Err(Error::Timeout.into());
         }
         #[cfg(test)]
         let hold = self.hold_ping && message.to_text().ok() == Some("ping");
+        #[cfg(all(test, feature = "orders"))]
+        let hold = hold || self.hold_order && self.order.is_some();
         match timeout_at(deadline, active.socket.send(message)).await {
             Ok(Ok(())) if Instant::now() < deadline => {
                 // Model cancellation after peer visibility, before local completion.
@@ -212,10 +285,25 @@ impl<'a> Client<'a> {
     /// and frame progress. Cancellation during heartbeat send retires the socket.
     pub async fn receive(&mut self, generation: u64) -> Result<Event<'_>, Error> {
         loop {
+            #[cfg(feature = "orders")]
+            if generation == self.state.generation
+                && self
+                    .order
+                    .as_ref()
+                    .is_some_and(|(_, until, _)| Instant::now() >= *until)
+            {
+                self.disconnect();
+                return Err(Error::Timeout);
+            }
             if let Some(ping) = self.heartbeat(generation)? {
                 self.send(Message::text(ping)).await.map_err(|e| e.cause)?;
             }
             let deadline = self.state.deadline().ok_or(Error::Disconnected)?;
+            #[cfg(feature = "orders")]
+            let deadline = self
+                .order
+                .as_ref()
+                .map_or(deadline, |(_, until, _)| deadline.min(*until));
             let active = self.active.as_mut().ok_or(Error::Disconnected)?;
             let read = active.socket.receive_observed(|control| {
                 if control.is_close() {
@@ -242,6 +330,23 @@ impl<'a> Client<'a> {
                 Message::Text(_) => {
                     self.received = message;
                     let raw = self.received.to_text().map_err(|_| Error::Protocol)?;
+                    #[cfg(feature = "orders")]
+                    if let Some((n, until, p)) = &self.order {
+                        if Instant::now() >= *until {
+                            self.active = None;
+                            self.state.disconnect();
+                            return Err(Error::Timeout);
+                        }
+                        let report = p.classify(raw.as_bytes(), Some(&format!("o{n}")));
+                        if report.code.is_some() {
+                            let request = *n;
+                            self.order = None;
+                            return Ok(Event::Order {
+                                request,
+                                report: self.report.insert(report),
+                            });
+                        }
+                    }
                     let event = self.state.accept(generation, raw);
                     if event.is_err() {
                         self.active = None;

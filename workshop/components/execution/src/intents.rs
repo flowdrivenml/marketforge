@@ -137,3 +137,25 @@ impl<'a, P: DecodeNumber<Error = Numeric>, Q: DecodeNumber<Error = Numeric>>
         })
     }
 }
+
+impl<P: DecodeNumber<Error = Numeric>, Q: DecodeNumber<Error = Numeric>> Binding<'_, P, Q> {
+    /// Amend a resting limit. Size means new total, never an incremental fill.
+    pub fn validate_amendment(
+        &self,
+        instrument: Instrument<'_>,
+        price: Option<&str>,
+        size: Option<Quantity<&str>>,
+    ) -> Result<()> {
+        self.check(instrument)?;
+        if price.is_none() && size.is_none() {
+            return Err(Error::Unsupported);
+        }
+        if let Some(value) = price {
+            self.price(value)?;
+        }
+        if let Some(value) = size {
+            self.quantity(value, true, false)?;
+        }
+        Ok(())
+    }
+}

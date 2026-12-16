@@ -77,12 +77,27 @@ fn metadata_and_target_checks_precede_reservation() {
     for actions in [
         vec![cancel(stale, "client1")],
         vec![a, a],
+        vec![
+            a,
+            Action::Cancel {
+                instrument: i,
+                target: Target::Venue("42"),
+            },
+        ],
+        vec![Action::Cancel {
+            instrument: i,
+            target: Target::Venue("client1"),
+        }],
         vec![cancel(i, "")],
         vec![cancel(i, "x\",\"sz\":1")],
     ] {
         assert!(Prepared::new(&b, Route::Rest, true, &actions).is_err());
     }
     let ws = Prepared::new(&b, Route::WebSocket(&[(i, 123)]), false, &[a]).unwrap();
+    let initial = ws.unresolved();
+    assert_eq!(initial.items.len(), 1);
+    assert_eq!(initial.items[0].outcome, Outcome::Unresolved);
+    assert!(initial.code.is_none() && initial.items[0].code.is_none());
     assert_eq!(ws.bytes(), br#"[{"clOrdId":"client1","instIdCode":123}]"#);
     let rest = Prepared::new(&b, Route::Rest, false, &[a]).unwrap();
     assert_eq!(
@@ -236,4 +251,69 @@ async fn option_strikes_share_family_and_bybit_spot_uses_one_second() {
     );
     advance(Duration::from_secs(1)).await;
     budget.reserve_order(&request).unwrap();
+}
+
+#[test]
+fn explicit_spot_market_units_are_carried_to_native_fields() {
+    for env in [BybitDemo, BybitTestnet, OkxDemo] {
+        let t = terms(
+            env,
+            if env == OkxDemo {
+                "BTC-USDT"
+            } else {
+                "BTCUSDT"
+            },
+        );
+        let b = binding(t);
+        for unit in [Base, Quote, Contracts] {
+            let quantity = Quantity { value: "10", unit };
+            let action = if env == OkxDemo {
+                Action::Okx(OkxIntent {
+                    instrument: t.instrument,
+                    trade_mode: TradeMode::Cash,
+                    side: Side::Buy,
+                    pricing: Pricing::Market,
+                    quantity,
+                    client_order_id: Some("c1"),
+                    reduce_only: false,
+                    ban_amend: true,
+                })
+            } else {
+                Action::Bybit(BybitIntent {
+                    instrument: t.instrument,
+                    order_link_id: Some("c1"),
+                    side: Side::Buy,
+                    pricing: Pricing::Market,
+                    quantity,
+                    reduce_only: false,
+                })
+            };
+            let p = Prepared::new(&b, Route::Rest, false, &[action]);
+            if unit == Contracts {
+                assert!(p.is_err());
+                continue;
+            }
+            let row: serde_json::Value = serde_json::from_slice(p.unwrap().bytes()).unwrap();
+            if env == OkxDemo {
+                assert_eq!(
+                    row["tgtCcy"],
+                    if unit == Base {
+                        "base_ccy"
+                    } else {
+                        "quote_ccy"
+                    }
+                );
+                assert_eq!(row["banAmend"], true);
+            } else {
+                assert_eq!(
+                    row["marketUnit"],
+                    if unit == Base {
+                        "baseCoin"
+                    } else {
+                        "quoteCoin"
+                    }
+                );
+            }
+        }
+    }
 }

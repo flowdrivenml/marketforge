@@ -22,13 +22,7 @@ pub fn check_reply(expected: Request<'_>, reply: &Reply<'_>) -> Result<()> {
         (true, ReplyTime::Okx { .. }) | (false, ReplyTime::Bybit { .. }) => {}
         _ => return Err(Error::Identity),
     }
-    let timeout = |code: &str| {
-        if okx {
-            matches!(code, "50004" | "51054" | "51149")
-        } else {
-            matches!(code, "10000" | "170007" | "170146" | "170147" | "170310")
-        }
-    };
+    let timeout = |code: &str| is_timeout(expected.account.environment, code);
     let envelope_timeout = timeout(reply.code);
     let mut acknowledgments = 0;
     let mut rejections = 0;
@@ -170,5 +164,14 @@ impl<P, Q: DecodeNumber<Error = Numeric>> Binding<'_, P, Q> {
             side: input.side,
             size,
         })
+    }
+}
+
+/// Native order timeouts that provide no definitive operation outcome.
+pub fn is_timeout(environment: Environment, code: &str) -> bool {
+    if environment == Environment::OkxDemo {
+        matches!(code, "50004" | "51054" | "51149")
+    } else {
+        matches!(code, "10000" | "170007" | "170146" | "170147" | "170310")
     }
 }
