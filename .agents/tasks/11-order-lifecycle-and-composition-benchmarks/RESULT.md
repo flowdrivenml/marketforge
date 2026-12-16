@@ -1,5 +1,93 @@
 # Batch 11 execution result
 
+## Corrective revision 11.2
+
+Local main baseline `5a89fd533757ad026a065fc0d01adde8e91c306d`.
+E08 `b28db39ec7afd9c41cc3bd75272114cb596e22c6`.
+G04 and settled implementation `376fadf44cf8730fccda2cf5cad1033322363160`.
+
+Verified the supplied patch with `git apply --check` before applying.
+SHA-256 `3888300ff8db58be5103e410aecadb65afe4503c3b5e2bdc536c9024d21207c1`.
+Before corrections, all six `revision_` Rust tests failed (42 filtered)
+and pytest `-k revision_partial` failed (23 deselected). A separate
+guarded archive test failed before the E08 change. The supplied test
+bodies remain unchanged. See [review](REVIEW.md#corrective-revision-112).
+
+### Verification
+
+| Locked selection | Debug passed | Release passed |
+| --- | ---: | ---: |
+| Default workspace | 591 | 591 |
+| All features excluding historical Engine | 500 | 500 |
+| G04 supplied cases in isolation | 6 | 6 |
+| Auth orders alone | 10 | 10 |
+| Auth orders with HTTP | 32 | 32 |
+| Auth orders with WebSocket | 61 | 61 |
+
+Counts overlap. Each all-feature run ignored the existing generated trade
+differential driver requiring a C06 artifact. Historical Engine warnings
+remain. No new generated differential campaign. Rustfmt, scoped all-target
+Clippy for execution, auth and benchmarking with warnings denied,
+execution Rustdoc, changed Python Ruff format and lint, strict Pyright,
+Zensical build, local links across 158 pages and whitespace checks passed.
+
+- PostgreSQL 18, socket only, verified `marketforge_test` testing identity.
+  Combined Registry, Builder, conformance and benchmarking database tests
+  passed 16 (98 deselected), Registry concurrency 3 (7 deselected).
+  Final benchmarking suite passed 33 including four guarded tests.
+  Archive probes used rollback. Server stopped before measurement.
+- Re-audit of the original 96 trials against `d376f1c4` reproduced 32
+  summaries and 20 comparisons exactly. All 14 retained executables passed
+  synthetic preflight in scratch storage. No new timed E08 campaign.
+  Digest `df8965c4dab5099fdf4f7152b39a560bccc7e6a4617f9ef03855e76ee63c1f19`.
+  Old samples remain readable. E08 repeat comparisons require per-trial
+  proof. Reformatting a subset of a legacy campaign may defeat archival
+  detection when only aggregate and original byte hashes survive.
+- Disabled auth dependency graph excluded execution. Release classify
+  lacked lifecycle references in symbols and disassembly, with positive
+  controls in the tracking binary. No new worker, exchange request,
+  external publication or production verification.
+
+### G04 resource measurements
+
+Same release protocol as 11.1 on CPU 10, three processes per binary,
+512 warmups then 8192 measured operations per case. Occupancy 8 and
+120 of 128, scans use pages of eight. Each warmed case retained zero
+additional bytes. Owner size 1744 bytes (+112), initial requested heap
+147224 unchanged. First-time contradictions can allocate bounded index
+storage outside warmed repeats. The rejected-fact limit is attempts plus
+fills plus one. Disputed fees use at most one key per configured fill.
+No hot-path history traversal. Full recovery still visits all members.
+
+| Case | Used | ops/s median (range) | p50 ns | p99 ns range | max ns | allocations / bytes per op | peak extra bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| standalone | 0 | 1444118 (1429890–1456807) | 660 | 710–721 | 5150 | 20 / 2022 | 1427 |
+| clock | 0 | 25649455 (25412346–25751046) | 20 | 20–20 | 4120 | 0 / 0 | 0 |
+| classify | 0 | 1435264 (1425943–1444255) | 670 | 711–720 | 12911 | 20 / 2022 | 1427 |
+| track | 0 | 318953 (315955–320115) | 2950 | 5190–5900 | 66363 | 25 / 149246 | 148651 |
+| report | 8 | 6090054 (5991567–6102076) | 140 | 160–160 | 3280 | 0 / 0 | 0 |
+| duplicate | 8 | 3419307 (3367399–3487449) | 260 | 280–290 | 109194 | 0 / 0 | 0 |
+| scan | 8 | 268438 (265361–271315) | 3680 | 3780–4120 | 68473 | 3 / 143008 | 143008 |
+| conflict | 8 | 2442453 (2421601–2447400) | 380 | 410–411 | 3630 | 0 / 0 | 0 |
+| report | 120 | 6050963 (5914776–6054716) | 140 | 160–160 | 3261 | 0 / 0 | 0 |
+| duplicate | 120 | 3509608 (3505476–3522117) | 260 | 280–290 | 3140 | 0 / 0 | 0 |
+| scan | 120 | 19031 (18608–19165) | 52372 | 55362–56583 | 110164 | 3 / 143008 | 143008 |
+| conflict | 120 | 2408393 (2396683–2409634) | 390 | 420–430 | 3051 | 0 / 0 | 0 |
+| refuse | 4 | 26429899 (26417881–26580833) | 20 | 20–20 | 2510 | 0 / 0 | 0 |
+
+Compared with 11.1 at 8 and 120 fills, median recovery throughput fell
+5.1% and 3.7%. An intermediate version was down about 17% before removing
+redundant staged lookups. Exact replay checks add work on conflicts,
+down 31.0% and 31.4%. Median duplicate latency stayed at 260 ns.
+Recovery p50 per page was 3680 ns and about 3491 ns amortized, including
+the final join. These separate runs establish local costs only.
+
+Local evidence retained under `~/.cache/marketforge/11.2-376fadf4/`.
+Both local patches were applied and reversed in a temporary Git index.
+
+- `.agents/tasks/11-order-lifecycle-and-composition-benchmarks/REVISION.diff` SHA-256 `7e82d9fc2870e33acc55aface2304fc2149bce8b7299adf4d3c647f5acc6dbb7`
+- `.agents/tasks/11-order-lifecycle-and-composition-benchmarks/CHANGES.diff` SHA-256 `9624b62d955bcf792c34f87013dd3674bb0cea342427eb6492bb633dcb0f3101`
+
 ## Corrective revision 11.1
 
 Baseline `0b8ee215b9a9dd6c736144b8d1ae9cbc4b25106f` on local main.

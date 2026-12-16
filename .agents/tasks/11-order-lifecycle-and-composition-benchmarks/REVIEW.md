@@ -1,5 +1,29 @@
 # Batch 11 implementation review
 
+## Corrective revision 11.2
+
+Working-source review against `5a89fd53`. All seven supplied regressions
+failed before correction. No supplied assertion changed. Review included
+equivalent paths beyond the examples and a separate database reproduction.
+This revision used local self-review.
+
+| Evidence | Root cause and disposition |
+| --- | --- |
+| Equal effective sizes in both orders | Only the losing attempt was disputed. Mark both owners of inconsistent equal-revision terms. Fence residuals by placement and current price and size proofs. An equal-value third proof cannot replace the disputed owner. Added price control. |
+| Omitted disputed fee | Joining committed rows could silently supply the evidence required to adjudicate them. Track affected execution IDs across interrupted scans. Require explicit staged fees before joining. Validate live, staged, cross-page and concurrent conflicts. Compatible enrichment and precise signed totals remain keyed. |
+| Association after refusal | A negative outcome returned before recording contrary evidence. Retain refusal, leave venue ID absent and require a subsequent authoritative decision. A late acknowledgment also disputes refusal even without a venue ID. |
+| Oversized association | Conversion could fail before the dispute handler. Check scope first, then fence placement on a failed bound lookup without overwriting the accepted identity. |
+| Replayed order and effect contradictions | A conflict raised the floor again after successful adjudication. Remember rejected facts within the tracker. Match revision and financial payload independently of transient receipt ordinals. Keep error returns on replay without renewing loss. Include scoped client mismatches, receipts, association, refusal and live fills. Changed reasons, execution IDs or revisions can still dispute authority. |
+| Partial E08 reuse | Run IDs and aggregate digests could differ despite a shared trial. Compare canonical trial sets across the full campaigns under the archive lock and again on repeat reads. Guarded tests changed UUID and reserialized every trace, reused one of 24 observations and compared a different cell. A disjoint control succeeded. |
+
+Replay storage is finite. At saturation existing proofs stay indexed and
+unknown contradictions continue to fence, even on repeated delivery.
+Oversized evidence cannot acquire a truncated identity. A failed scan
+cannot certify coverage. Unavailable native ordering or conflicting
+authoritative fee amounts still require independent resolution.
+Read historical measurements without manufacturing missing identities.
+No supplied regression remains open. See [measurements and limitations](RESULT.md#corrective-revision-112).
+
 ## Corrective revision 11.1
 
 Coordinator review of baseline `0b8ee215` and settled source `2e4f18a6`.
