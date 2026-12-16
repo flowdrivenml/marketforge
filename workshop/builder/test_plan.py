@@ -12,6 +12,7 @@ from forge.shared.database.testing import testing_connection as guarded_connecti
 from forge.shared.database.testing import testing_dsn as guarded_dsn
 from workshop.builder.artifact import build
 from workshop.builder.depth import Depth
+from workshop.builder.inputs import file_digest
 from workshop.builder.plan import Subscription, Trades, resolve
 from workshop.builder.test_depth import BASE as DEPTH
 from workshop.conformance.catalog import CatalogVerification
@@ -178,6 +179,7 @@ async def test_registry_required_cases_and_vetoes(
     store = tmp_path / "builds"
     experimental = await build(await resolve(selection), store=store)
     original = experimental.assessment.read_bytes()
+    receipts = set(store.glob("assessment-*.json"))
 
     # Positive rows are backed by both actual independent catalog tests.
     suite = await asyncio.to_thread(CatalogVerification)
@@ -224,6 +226,8 @@ async def test_registry_required_cases_and_vetoes(
                             with pytest.raises(ValueError, match="Requirements unsatisfied"):
                                 await build(blocked, db=db, catalog=suite, store=destination)
                 assert experimental.assessment.read_bytes() == original
+                assert set(store.glob("assessment-*.json")) == receipts
+                assert file_digest(experimental.executable) == experimental.sha256
                 assert not (tmp_path / "fresh").exists() or not list((tmp_path / "fresh").iterdir())
         async with db.transaction(force_rollback=True):
             for case in cases:
