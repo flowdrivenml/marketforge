@@ -1901,6 +1901,7 @@ dependencies = [
  "log",
  "marketforge-execution",
  "marketforge-http",
+ "marketforge-numerical",
  "marketforge-sdk",
  "marketforge-websocket",
  "ring",
