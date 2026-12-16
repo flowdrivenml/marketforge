@@ -436,7 +436,7 @@ mod tests {
         task::coop::{consume_budget, has_budget_remaining},
     };
 
-    struct Constrained<'a>(DuplexStream, &'a Cell<usize>);
+    struct Constrained<'a>(DuplexStream, &'a Cell<usize>, &'a Cell<bool>);
     impl AsyncRead for Constrained<'_> {
         fn poll_read(
             mut self: Pin<&mut Self>,
@@ -469,17 +469,22 @@ mod tests {
             mut self: Pin<&mut Self>,
             cx: &mut Context<'_>,
         ) -> Poll<std::io::Result<()>> {
-            Pin::new(&mut self.0).poll_shutdown(cx)
+            let result = Pin::new(&mut self.0).poll_shutdown(cx);
+            self.2.set(result.is_ready());
+            result
         }
     }
     #[tokio::test]
     async fn observe_refusal_before_yield_with_exhausted_budget() {
         for status in [429, 403] {
-            for close in [false, true] {
+            for length in [4, 0] {
                 let (stream, mut peer) = tokio::io::duplex(2048);
                 let consumed = Cell::new(0);
                 let observed = Cell::new(None);
-                let mut session = Session::open(Constrained(stream, &consumed)).await.unwrap();
+                let shutdown = Cell::new(false);
+                let mut session = Session::open(Constrained(stream, &consumed, &shutdown))
+                    .await
+                    .unwrap();
                 let request = Request::new(Full::new(Bytes::new()));
                 let mut operation = std::pin::pin!(session.send(
                     request,
@@ -494,12 +499,10 @@ mod tests {
                     n=peer.read(&mut buf)=>assert!(buf[..n.unwrap()].ends_with(b"\r\n\r\n")),
                 }
                 let head = format!(
-                    "HTTP/1.1 {status} refused\r\nContent-Length: 4\r\nConnection: close\r\n\r\n"
+                    "HTTP/1.1 {status} refused\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
                 );
                 peer.write_all(head.as_bytes()).await.unwrap();
-                if close {
-                    peer.shutdown().await.unwrap();
-                }
+
                 poll_fn(|cx| {
                     let outcome = operation.as_mut().poll(cx);
                     if consumed.get() == 0 {
@@ -507,7 +510,11 @@ mod tests {
                         return Poll::Pending;
                     }
                     assert_eq!(consumed.get(), head.len());
-                    assert!(close || outcome.is_pending());
+                    if length == 0 {
+                        assert!(shutdown.get());
+                    } else {
+                        assert!(outcome.is_pending());
+                    }
                     Poll::Ready(())
                 })
                 .await;
