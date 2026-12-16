@@ -1,5 +1,31 @@
 # Batch 10 independent review
 
+## Revision 10.2
+
+[Approved scope](PLAN-10.2.md) at `24e0409320b7b75ec406b1ff6d273ff37bcb91fa`.
+Reviewed local main working changes against that baseline. Two independent
+read-only reviewers inspected source and tests after implementation, then
+rechecked the follow-ups. They ran no builds. The coordinator ran combined
+verification on the settled inputs in [RESULT.md](RESULT.md).
+Tested source `fdde1315c4e34ded56e85dc6ac18629d3012d883`.
+
+### Findings and disposition
+
+| Area | Evidence and resolution |
+|---|---|
+| A · Request correlation | Independent login/subscription, operation and probe snapshots on the active socket survive intervening writes. The original diagnostic mark is no longer needed for correctness. Unmarked cases cover stale login, replies and anonymous pongs, a fresh buffered subscription followed by a stale pong, and both order/subscription send orders. |
+| A · Public consumers | Baseline Bybit 11-binding C04 accepted request 2 then 1 from the upgrade and completed on Close. D10 published one observation. The separate B01 upgrade diagnostic confirmed a complete buffered response. The production paths now return Correlation and publish nothing. Duplex read-ahead and a separate two-send integration case check that receipt can be fresh for one request only. This evidence justified extending the correction to both consumers. |
+| B · Frame separation | Null data previously bypassed OKX presence checks. A Bybit action could contain a private selector. The new guards separate actions, selectors and statuses while preserving valid push metadata, operation rows and genuine refusals. |
+| B · Review follow-up | Two matching error acknowledgments carrying success were initially delivered as Rejected, and a valid Trade pong was over-rejected. All three failed focused tests before correction. Error plus OKX code zero or Bybit success true now retires the owner. Bybit Trade pong permits the [documented timestamp array](https://bybit-exchange.github.io/docs/v5/websocket/trade/guideline#ping) and preserves omission. Trade auth rejects data. Session and loopback Client tests cover both directions. |
+| C · Close | Observation before the scheduled probe expires prevents a later Missed from interrupting the reply. Existing ACK and sent-probe obligations survive. No SDK change. Follow-up review confirmed the new stalled automatic reply timeout test and generated upgrade acknowledgment checks. |
+
+No unresolved review finding or disputed supplied assertion. The delayed
+Close case uses a handwritten profile and a forced cooperative yield.
+The generated comparisons use production policy intervals, real local
+processes and observable peer traffic. TCP segmentation can differ between
+runs. Scripted duplex controls establish buffering independently. No claim
+about kernel arrival time, venue acceptance or untested service variants.
+
 ## Revision 10.1
 
 Tested implementation `57ba6dd9cb0c7f7b16479540e3913936952ded9b`

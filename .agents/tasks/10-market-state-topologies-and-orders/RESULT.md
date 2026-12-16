@@ -1,5 +1,281 @@
 # Batch 10 local integration
 
+## Revision 10.2
+
+[Approved plan](PLAN-10.2.md) · [independent review](REVIEW.md).
+Original Batch 10 implementation baseline
+`d8f5b34fd8c4702e2f7a150ca95db6d6ab9455ce`. Previous implementation
+`57ba6dd9cb0c7f7b16479540e3913936952ded9b`. Approved revision input
+`24e0409320b7b75ec406b1ff6d273ff37bcb91fa` includes the six supplied
+regressions. Tested implementation on local main `fdde1315c4e34ded56e85dc6ac18629d3012d883`.
+The coordinator serialized shared files and shared-target checks. Focused
+worker builds used separate target directories. No new branches, worktrees,
+remote actions, credentials, exchange calls, new acquisition or Batch 11 work.
+
+### Corrections and regression evidence
+
+| Commit | Scope |
+|---|---|
+| `48e701e5a96aea3c8b0fa48f814e4a9b5eb684d8` | B01 receipt evidence |
+| `b76c3aaac38ce396865fcfa22c26009f1d7e9d99` | G01/G03 owner correlation and frame separation |
+| `fdde1315c4e34ded56e85dc6ac18629d3012d883` | Public subscriptions, heartbeat, Close and executable comparisons |
+
+All six [audit cases](PLAN-10.2.md#reproduction-record) reproduced on
+the approved input in debug and release (four Cargo exits 101). After
+correction each profile passed all five auth tests and one Live test
+(four exits 0). Both original appended test blocks remain byte-for-byte
+intact. SHA-256 for Live is
+`1212d7eedaba17c77c4cb36526e82072b4b999dc488c0434f1509dd84d97b9f7`
+and auth is
+`de8c1fe8e7d4711b85026184fb2b0e05a388fe4c6cddbbc339ec2bd44313e689`.
+
+- B01 retains the successful read count with each queued frame. The
+  connection owner captures independent pre-dispatch snapshots. Stored
+  counters saturate and fail closed. Receipt is determined when enough
+  input has been read below TLS and codec to complete the frame. Duplex
+  tests cover split frames, multiple old pongs, blocked flush and a later
+  request's reply queued during the first write.
+- G01/G03 check receipt before resolving the corresponding obligation.
+  Stale success or refusal retires the owner without completing orders,
+  granting readiness or extending liveness. Control field presence and
+  status checks cover both Session and Client. Follow-up corrections and
+  initial red results are recorded in the review.
+- C04 and D10 accepted buffered upgrade replies in the additional
+  reproduction. Live now checks the matched request through Plan::ack_if
+  before confirmation. Request grouping, early-data policy and transport
+  controls remain independent of heartbeat marks.
+- C04 cancels only the unsent probe window still open at Close observation.
+  ACK expiry, sent-probe expiry, retirement, pending confirmation and the
+  transport read bound retain precedence. The 2050 ms case observes zero
+  attempted probes and a successful peer handshake. D10 retains immediate
+  invalidation and auth retains disconnect on observed Close.
+
+### Settled verification
+
+Linux x86_64, offline locked Cargo. The following overlapping selections
+exited 0 in both debug and release. Counts exclude ignored cases.
+
+| cargo test --locked selection | Debug | Release |
+|---|---:|---:|
+| --workspace --exclude marketforge-engine --all-features | 456 | 456 |
+| -p marketforge-auth, neither / HTTP / WS / both | 3 / 16 / 37 / 49 | 3 / 16 / 37 / 49 |
+| Same with orders | 10 / 30 / 58 / 73 | 10 / 30 / 58 / 73 |
+| -p marketforge-trades, native / normalize | 12 / 22 | 12 / 22 |
+| -p marketforge-live, live-trades / live-depth-ws / live-depth | 35 / 13 / 36 | 35 / 13 / 36 |
+| Live live-trades,live-depth,observability,ordering | 67 | 67 |
+| Live --test live_trades --example trade_topology with live-trades | 22 + 1 | 22 + 1 |
+
+Workspace conformance includes three SDK compile successes and four
+expected compile failures per profile. Trade-enabled runs ignore the
+Builder-only generated differential driver, exercised separately below.
+Release auth with websocket,log/release_max_level_trace deliberately
+failed E0080 (101). Checked 35 distinct normal/build graphs and all 448
+external pins. Default Live and SDK stay dependency-free, public data
+excludes auth and execution, WS-only depth excludes HTTP and recovery.
+Release replay and depth oracle verified 770 trades and 1434 depth frames
+with 191152 levels across 182 variants. The previous eight Bitget and
+twelve Gate RPI fixture gaps remain. No synthetic evidence promotion.
+
+Workspace Rustfmt, scoped all-target Clippy and Rustdoc (warnings denied,
+no dependencies), individual Live Clippy, startup, Ruff check and format,
+strict Pyright on four Builder files, strict Zensical, 158-page local link
+check and Git whitespace checks exited 0. The historical Engine dependency
+still emits its unused associated items warning.
+
+### Executable checks and guarded persistence
+
+The first non-database run exited 1 (75 passed, 1 failed, 12 deselected).
+The new D13 stale-upgrade check expected empty output. Delivery::drop
+revokes authority even on setup failure. Confirmed the actual diagnostic
+against the existing drop contract. The corrected test requires exactly
+one invalidation for subscription 0 generation 1, Correlation and no
+publication. Handwritten output and generated trade output must be empty.
+The independent reviewer checked this follow-up. Only the Python peer
+test changed after the final Rust matrix. Repeated static checks, refreshed
+the suite hash and reran the Python selection.
+
+Forge `python -m pytest -c forge/pyproject.toml workshop/{registry,builder,conformance,benchmarking} -q`
+with `-m 'not database'` passed 76 (12 deselected). With `-m database`
+it passed 12 (76 deselected). Registry `-k 'contention or concurrent'`
+passed 3 (7 deselected). All exited 0. Used guarded local PostgreSQL 18.7
+`marketforge_test` with testing marker, 27 migrations, private Unix socket
+and no TCP listener. Stopped the disposable cluster before timing.
+
+Compared the pre-run artifact inventory to all 22 new build directories,
+then required reuse and rehashed each binary. All eight C06 cases
+(JSON/SBE, one/two bindings, fixed/decimal) passed the explicitly invoked
+generated differential driver. Verified their case receipts against
+driver `ddc482a0335453bb37cb74129a5acabe7576a164d58b2c5e20463292a68634a6`,
+suite, fixture, Bitget helper and assessment. Fourteen depth selections
+covered observation, storage, changes, analytics and recovery. Handwritten
+and generated Bitget trade and Bybit depth peers rejected upgrade ACKs,
+expired unanswered probes and rearmed after timely pongs with two transport
+Pings. Trade peers also distinguished confirmed Close from Incomplete.
+
+### Optimized code and memory
+
+Release E07 allocation probe
+`d7121e86249bd2a79ff05f4daf50e111007ada7d7d78de23c5995d587167a267`.
+Client-side traffic including warmup (5120 frames), thread-local bytes,
+excluding process RSS.
+
+| Format | Allocations | Requested | Released | Peak extra |
+|---|---:|---:|---:|---:|
+| JSON | 10540 | 7837124 | 7844812 | 183625 |
+| SBE | 5418 | 5215440 | 5223504 | 183158 |
+
+Both allocation counts match 10.1. **Requested and released increased
+128 bytes each, peak extra increased 96 bytes.** Release objdump on
+the archived and current allocation probes shows the Runtime::block_on
+allocation growing from 27504 to 27600 bytes (0x6b70 to 0x6bd0), on top
+of 10.1's 160-byte increase. The other 32 bytes are consistent with
+four existing queue slots gaining an eight-byte read counter. Measured
+Message and stamped tuple sizes on this host are 56 and 64 bytes.
+The queue cap stays at four by default with the adjusted representability
+guard. No new queue or per-frame allocation. C04 reserves one counter
+per static binding, D10 one dispatch during confirmation, and auth two
+independent counters plus one when orders are enabled. These fixed costs
+avoid copying frames or draining the socket to establish receipt order.
+
+D13 jemalloc cumulative interval-one totals matched 10.1 exactly
+(allocations / bytes). Observation 522 / 501512, BTree 526 / 502120,
+changes 528 / 509544, prefix 528 / 502504. Release `nm -C` and
+`objdump -Cd` on five executables retained Observer without Stream,
+book, prefix or recovery on Bybit one-level. BTree and changes retained
+storage. Only indexed selections showed prefix calls. No WS-only mpsc.
+Binance retained recovery and mpsc with zero application heartbeat calls.
+Inlining limits symbol evidence. Whole-process allocation traces include
+startup and formatting.
+
+### E07 operating decision
+
+Unchanged [workload](E07.md) with one current-thread client and one
+synthetic peer, pinned CPUs 10 and 11. PostgreSQL stopped and compilation
+idle. Bitget spot BTCUSDT, two rows per frame, fixed scales, direct
+i128 turnover and one commit per frame. Absolute bursts of 16, warmup
+1024, then 32768 per cell. Release timer
+`30c7b638797b8e723ed6851da8b180bb4e922915766027c0b03da69af3c6d689`.
+
+Eight build jobs, settings
+`1cd9d04fd0fe894925873347320c545e75ead66889381c6e4df6b2a602715227`.
+All three isolated runs passed (exit 0). All 589824 frames committed.
+At 10k and 50k throughput met the 95% threshold in every cell, with
+slight overshoot from the final burst. Worst completion p99 was 167594 ns
+against the 5 ms ceiling. Timing columns give nearest-rank p50/p99/p99.9/max.
+
+| Offered/s | JSON worst p99 ns, 10.1 → 10.2 | SBE worst p99 ns, 10.1 → 10.2 |
+|---|---:|---:|
+| 10000 | 168295 → 167594 | 156357 → 162029 |
+| 50000 | 102858 → 116771 | 133916 → 122510 |
+| 500000 stress | 2605715 → 2589864 | 2013564 → 323892 |
+
+At 50k JSON all three p99 observations exceeded the prior maximum.
+The worst run also had higher source p99 (85832 vs prior maximum 79225 ns)
+and unchanged callback p99 (50 ns). At 10k SBE the worst source p99
+rose from 130206 to 132618 ns, with peak callback p99 unchanged at 110 ns.
+Stress JSON remained variable (198622–2589864 ns) with run 3 source
+lateness p99 of 1436370 ns. Three runs do not establish attribution.
+No operating miss or consumer bottleneck justifies workers. Deferral stands.
+
+- Run 1 `619a7ada-e11e-461c-8483-029027286bfc` JSONL SHA-256 `6f7e5e93221723313b8cc9e49a9b57212ea8246229198addfe26c4d45d58a8c5`
+- Run 2 `05fb4bbe-9fc4-47ce-9db2-4debc31055ed` JSONL SHA-256 `99cf633caefbf40884fa55c09c0c4253cae05b30a78823deeae299dc022a0dcf`
+- Run 3 `af680266-f323-476f-bb60-6032751523a9` JSONL SHA-256 `24e1d51524aa4e4d202b8dca53168b38c5fb2ce96c7bf1b0ee3e0b1d508d439c`
+
+Each row records 32,768 committed attempts, zero refusals and zero
+unfinished. Times are ns. Throughput is rounded to whole frames/s.
+
+| Run | Format | Offered/s | Achieved/s | Source lateness | Scheduled completion | Consumer |
+|---|---|---:|---:|---|---|---|
+| 1 | JSON | 10000 | 10005 | 69494/121136/582228/703914 | 87242/157280/615389/746685 | 30/110/140/320 |
+| 1 | SBE | 10000 | 10005 | 72978/132618/543530/991312 | 85164/162029/548990/996902 | 30/110/140/410 |
+| 1 | JSON | 50000 | 50018 | 64681/81994/574072/867801 | 77001/107965/648655/948854 | 30/50/80/1790 |
+| 1 | SBE | 50000 | 50018 | 67041/99241/424682/717731 | 73093/113439/429212/723481 | 20/50/70/1281 |
+| 1 | JSON | 500000 | 499552 | 41633/343550/435946/461906 | 56405/361458/458796/479696 | 30/40/40/200 |
+| 1 | SBE | 500000 | 499655 | 41280/276966/360269/379287 | 47449/323892/398751/433089 | 20/40/40/110 |
+| 2 | JSON | 10000 | 10004 | 71098/126354/1373005/2949204 | 90200/167594/1406426/2983015 | 40/110/160/2660 |
+| 2 | SBE | 10000 | 10004 | 73492/129816/1797619/3368838 | 84417/152713/1853302/3443801 | 30/110/150/210 |
+| 2 | JSON | 50000 | 50018 | 64478/79062/293346/877493 | 77344/104423/330527/907505 | 30/50/90/3140 |
+| 2 | SBE | 50000 | 50018 | 66296/98371/507101/796380 | 72185/111496/513871/806020 | 20/50/90/5180 |
+| 2 | JSON | 500000 | 498322 | 40248/76931/130128/154276 | 56396/198622/333937/365525 | 30/40/40/2370 |
+| 2 | SBE | 500000 | 499658 | 40597/181131/265824/282815 | 46531/208886/282516/306861 | 20/40/40/170 |
+| 3 | JSON | 10000 | 10004 | 70816/123946/1261765/2834734 | 88480/157016/1284356/2857785 | 30/90/130/190 |
+| 3 | SBE | 10000 | 10005 | 75669/127591/208724/2671344 | 87038/152512/237856/2686665 | 30/90/130/210 |
+| 3 | JSON | 50000 | 50018 | 64750/85832/678041/978200 | 78955/116771/754354/1052443 | 30/50/80/2510 |
+| 3 | SBE | 50000 | 50018 | 66836/107469/742116/1053096 | 73053/122510/762257/1146980 | 20/50/80/2060 |
+| 3 | JSON | 500000 | 499629 | 48966/1436370/1643491/1666898 | 125214/2589864/2671318/2702436 | 30/40/41/162897 |
+| 3 | SBE | 500000 | 499794 | 40908/144933/210154/230191 | 47281/277492/451776/496426 | 20/40/40/1880 |
+
+### Inputs and identities
+
+Live rows list feature, analytics, source, feature digest and settings.
+Suite covers Rust Live tests, Python Builder and Registry tests, and auth
+integration tests by path. Source and receipt identities are local to
+this verification. Historical rows below retain their original scope.
+
+~~~text
+live-trades False e3004cd72fca1a86320ea4b8b3b244809e0fe64c0e4acafc324a2480f2d1a6b2 da05f988dc029b9c4d14ac530d6bf3039d75471f2e839afd737662f3f214b476 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+live-depth-ws False 2de10fd648d89c93011fbf1aaa477e79e414b234b6d50a09944796235eb4437d 7ed5c2d5b224b8538c18d80bc88945c796a441dd0fe9abe5f4ad28cb39d2d5da 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+live-depth-ws True 28577a660d2ebf27d2e72f0b1314bc821f3e0a7a9f6001c0088feb8d1646d272 7ed5c2d5b224b8538c18d80bc88945c796a441dd0fe9abe5f4ad28cb39d2d5da 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+live-depth True 60ef747357b276f62102e2196ba6dae1eba04e7139c64dc85e341d9711612f43 fcb8cb3972f2f42445bfdcdfd83a01cb0ac4e5741543a99db2dfe63e3c7f75a5 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+Cargo.lock 8ff12e69f3896605abc38736761761d5837dfa5b0714bab837fe2ca091cc8a11
+engine/src/live/tests/support/bitget.rs 57b68559ed00174a72b58a6a03e48fcf17441b3dbc2b0175509953f996891931
+engine/src/live/tests/live_trades.rs b0054483849736a523e80e4903b68b992f0bff39d84d87789eef163e16bc2104
+engine/src/live/tests/combined/generated.rs bce78dbf63748b2406f84a69dd00ae2004e916a212603d9e73035a80aabdec70
+workshop/builder/depth_peers.py 17b93e58819b5bf9019d4e559fb63653547e2095f8d2da0493ad85027668034d
+workshop/builder/test_session_timing.py fbb3250046eb26f655422dec56a9f149181a4cae5d0c37278d32139b2a6bc2c4
+workshop/builder/test_depth.py 14ecaf553ed7e7e48864c4e83a873a42dddae061522c5f6b19921fab815dd44f
+engine/src/live/examples/trade_topology.rs e13031f682670dad8485aaf11eb4e828141376ab8d4293b31281d64a7dd102a5
+workshop/builder/test_artifact.py 7e776f16e7836d07f197dc40c556f46a66346f63fbebb2dfa334b2ee99740a2c
+Rust rustc 1.94.1 (e408947bf 2026-03-25) cargo 1.94.1 (29ea6fb6a 2026-03-24)
+suite 2fb604ff4c31f62dc95a63daac5bea225bcf72aee9d338f589edf280fc215411
+~~~
+
+The ordered full plan, build, executable and assessment mapping has
+Registry digest `3d90c488dbbfa2f98cb5ee2d6dba6484eb9c6376009c270292cffb3d50d3cc1b`. Identity prefixes follow.
+
+| Case | Plan | Build | Executable | Assessment |
+|---|---|---|---|---|
+| bybit | `26cb03a2eb18dd47` | `579317fa67626cdc` | `0261defe9b9f41c5` | `1b5b889cf0cf6ef1` |
+| bybit-one | `86549c0079c83674` | `0546565ff73c2dd7` | `383eb42a968fd98a` | `86a58c4859488ff3` |
+| gate | `96df1aea37b57cc0` | `508c953e679e5ddd` | `344ff62955ce9e2c` | `84aca1219d2605f2` |
+| gate-sbe | `a00a78f5c0a40529` | `c490bc8e63db0368` | `8bdca4d702fa3b96` | `45dc5f7d13413e62` |
+| gate-observation | `d0a7b743145bc09a` | `566524363b84d8ad` | `4725b51e97b14aca` | `6d9b67b3fc7b864b` |
+| bitget | `203560ea79148df4` | `ad00d4b6f9534cb7` | `7ce7d2e4a12a380d` | `22f9567eab83a6fe` |
+| bitget-sbe | `37c53d7dc3415da6` | `30f93705ad2f4b67` | `7b89a1def6246341` | `7942e1936ccac314` |
+| okx | `089b46a1b06a35bb` | `ac16c3f9e35da9ab` | `6681eaf2c692d48d` | `c439db6345372ba8` |
+| binance | `552bf14a4adf8151` | `2525380962096470` | `ad612ee356a10012` | `07e8b8f916698691` |
+| binance-direct | `ff09415425a1d34f` | `44dbe69831153ca1` | `07942f8c7a5d11a3` | `6239af67bf7b4fc7` |
+| okx-prefix | `36eecf29e1df0b05` | `91cd2f0b93dd3d0e` | `0e9394577668e682` | `654fcfbb84a38b1b` |
+| bybit-prefix | `d9806452cb39b728` | `cc955b6363da2b0b` | `a1e773ee6ddd1027` | `032450675e223515` |
+| bybit-changes | `e197a70bb3b5a6eb` | `d5379d310f17c713` | `60295aa582ef6cc9` | `418d7b7fb571cca3` |
+| okx-linear | `ea4aee0e65ea4f34` | `1d2dd6203866a4ea` | `4113dbbf8108c10e` | `9d8862db32257bc7` |
+| trade-json-1-decimal | `1b2ed8b2c7c04fc4` | `2df1c5b198754255` | `d5174929bd550aa6` | `469406b3fa0870c7` |
+| trade-json-1-fixed | `71559b3331f01435` | `9f44d125b547afb4` | `3794f93930c60c2c` | `45c8c399ec7eda25` |
+| trade-json-2-decimal | `5de9e2bc54763016` | `6e215e2b6e04be5f` | `1377ad746eb467da` | `4791547d9d8c8cc4` |
+| trade-json-2-fixed | `c372e4f37fe9b109` | `271e5ff07ad5cd57` | `bd7c7a8c62eaf44c` | `95bec4f84005ddc9` |
+| trade-sbe-1-decimal | `448b603cf8ef8fc6` | `d5bf7f79319544b2` | `fe359468792852be` | `c094b2e0bd1b5f1b` |
+| trade-sbe-1-fixed | `92d9cb6e2253a0d1` | `1caa140d0f2dcc57` | `f2a74043799f229e` | `1bea268a999aae5f` |
+| trade-sbe-2-decimal | `a55fd0473d4e8e2d` | `ffc7f67e332f6be9` | `8c043ec748b2778b` | `ca3b073f94f48179` |
+| trade-sbe-2-fixed | `21efe42b1cc7354c` | `b98d3e9d866faebd` | `698e172d9e13c633` | `4ca5f14ea1aff566` |
+
+### Attachments
+
+Ignored local `REVISION.diff` (2339 lines, 21 files)
+`bc38927bac486321188fbb5ec3e4b95ade452f1a272379aa863b9175505f5e16`
+covers the previous implementation `57ba6dd9` through `fdde1315`,
+including the supplied tests in `24e04093` and excluding task reports.
+Use `git diff 24e04093 fdde1315` for only the new implementation edits.
+`CHANGES.diff` (9328 lines)
+`8801fa3cec25f5cc7af626b3a77af404d81bc0303730f5bc8cfe2110b84aa8bf`
+retains the first 5617 lines of the historical projection described below.
+Apply Batch 09's 09.4 REVISION.diff between that section and the combined
+`b91c4afc..fdde1315` implementation delta. Temporary-index forward and
+reverse checks matched the selected Engine, Workshop, Cargo and
+development documentation paths. All 21 working file hashes matched
+the tested inputs after commit. Local logs and raw measurements are in
+`$HOME/.cache/marketforge/10.2-fdde1315`. No unexpected verification
+failure remains.
+
 ## Revision 10.1
 
 Tested implementation `57ba6dd9cb0c7f7b16479540e3913936952ded9b`
