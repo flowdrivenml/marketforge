@@ -1,0 +1,430 @@
+use super::*;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Attempt {
+    origin: Owner,
+    submission: u64,
+    index: usize,
+    pub slot: usize,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Intent<'a> {
+    Place {
+        client_id: Option<&'a str>,
+        side: Side,
+        total: Quantity<&'a str>,
+        price: Option<&'a str>,
+    },
+    Amend {
+        amend_id: Option<&'a str>,
+        total: Option<Quantity<&'a str>>,
+        price: Option<&'a str>,
+        cancel_on_fail: bool,
+    },
+    Cancel,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Place(Side),
+    Amend {
+        amend_id: Option<Text>,
+        cancel_on_fail: bool,
+    },
+    Cancel,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SendState {
+    Written,
+    Uncertain,
+    NotSent,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Decision {
+    Acknowledged,
+    Rejected,
+    Unresolved,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Receipt<'a> {
+    pub timing: ReplyTime,
+    pub code: Option<&'a str>,
+    pub time_ms: Option<u64>,
+    pub item_code: Option<&'a str>,
+    pub order_id: Option<&'a str>,
+    pub decision: Decision,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Resolution {
+    pub applied: bool,
+    pub owner: Owner,
+    pub revision: u64,
+    pub ordinal: u64,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActionState {
+    pub attempt: Attempt,
+    pub owner: Owner,
+    pub kind: Kind,
+    pub total: Option<Quantity<Decimal>>,
+    pub price: Option<Decimal>,
+    pub reserved: u64,
+    pub request: Option<Text>,
+    pub bound: Option<u64>,
+    pub send: Option<SendState>,
+    pub sent: Option<u64>,
+    pub reply: Option<Decision>,
+    pub received: Option<u64>,
+    pub timing: Option<ReplyTime>,
+    pub code: Option<Text>,
+    pub time_ms: Option<u64>,
+    pub item_code: Option<Text>,
+    pub order_id: Option<Text>,
+    pub resolution: Option<Resolution>,
+    pub dispute: Option<Fault>,
+    pub conflict_revision: Option<u64>,
+}
+impl ActionState {
+    pub fn needs_lookup(&self) -> bool {
+        self.dispute.is_some()
+            || (self.resolution.is_none()
+                && self.send != Some(SendState::NotSent)
+                && self.reply != Some(Decision::Rejected))
+    }
+}
+impl Tracker<'_> {
+    pub fn action(&self, a: Attempt) -> Option<&ActionState> {
+        self.actions.get(a.index).filter(|x| x.attempt == a)
+    }
+    pub fn actions(&self) -> &[ActionState] {
+        &self.actions
+    }
+    fn active(&self, a: Attempt) -> Result<&ActionState> {
+        let action = self.action(a).ok_or(Fault::Unbound)?;
+        self.check_owner(action.owner)?;
+        Ok(action)
+    }
+    /// The adapter has already validated the G03 action and matched its target
+    /// to this tracker. Only one placement is ever accepted, even after refusal.
+    pub fn reserve(&mut self, slot: usize, intent: Intent<'_>) -> Result<Attempt> {
+        if !self.online {
+            return Err(Fault::Disconnected);
+        }
+        let index = self.actions.len();
+        if index >= self.limits.attempts {
+            return Err(Fault::Capacity);
+        }
+        let mut client = self.client;
+        let (kind, total, price) = match intent {
+            Intent::Place {
+                client_id,
+                side,
+                total,
+                price,
+            } if index == 0 => {
+                intents::check_client(self.instrument().account.environment, client_id)?;
+                client = client_id.map(id).transpose()?;
+                (
+                    Kind::Place(side),
+                    Some(self.binding.quantity(total, true, price.is_none())?),
+                    price,
+                )
+            }
+            Intent::Amend {
+                amend_id,
+                total,
+                price,
+                cancel_on_fail,
+            } if self.order.is_some() && (total.is_some() || price.is_some()) => (
+                Kind::Amend {
+                    amend_id: amend_id.map(id).transpose()?,
+                    cancel_on_fail,
+                },
+                total
+                    .map(|q| self.binding.quantity(q, true, false))
+                    .transpose()?,
+                price,
+            ),
+            Intent::Cancel if self.order.is_some() => (Kind::Cancel, None, None),
+            _ => return Err(Fault::Unbound),
+        };
+        let price = price.map(|p| self.binding.price(p)).transpose()?;
+        let attempt = Attempt {
+            origin: self.origin,
+            submission: self.serial,
+            index,
+            slot,
+        };
+        let reserved = self.tick()?;
+        self.client = client;
+        self.actions.push(ActionState {
+            attempt,
+            owner: self.owner,
+            kind,
+            total,
+            price,
+            reserved,
+            request: None,
+            bound: None,
+            send: None,
+            sent: None,
+            reply: None,
+            received: None,
+            timing: None,
+            code: None,
+            time_ms: None,
+            item_code: None,
+            order_id: None,
+            resolution: None,
+            dispute: None,
+            conflict_revision: None,
+        });
+        self.high.attempts = self.actions.len();
+        Ok(attempt)
+    }
+    pub fn bind(&mut self, a: Attempt, r: Request<'_>) -> Result<()> {
+        let state = self.active(a)?;
+        let key = id(r.id)?;
+        if r.account != self.instrument().account
+            || r.generation != self.owner.generation
+            || state.request.is_some()
+            || state.send == Some(SendState::NotSent)
+            || state.reply.is_some()
+            || self.requests.contains_key(&(self.owner, key))
+        {
+            return Err(Fault::Conflict);
+        }
+        let at = self.tick()?;
+        self.requests.insert((self.owner, key), a.index);
+        self.actions[a.index].request = Some(key);
+        self.actions[a.index].bound = Some(at);
+        Ok(())
+    }
+    pub fn transmit(&mut self, a: Attempt, send: SendState) -> Result<()> {
+        let state = self.active(a)?;
+        if state.send.is_some()
+            || state.reply.is_some()
+            || (send == SendState::NotSent
+                && (state.resolution.is_some() || (a.index == 0 && self.order.is_some())))
+        {
+            return Err(Fault::Conflict);
+        }
+        let at = self.tick()?;
+        self.actions[a.index].send = Some(send);
+        self.actions[a.index].sent = Some(at);
+        Ok(())
+    }
+    /// Correlation is by exact reserved attempt, slot, physical namespace,
+    /// and any actual returned transport request ID. Missing wire IDs are
+    /// allowed only for a directly awaited operation with no bound request.
+    pub fn record(
+        &mut self,
+        a: Attempt,
+        owner: Owner,
+        r: Option<Request<'_>>,
+        slot: usize,
+        input: Receipt<'_>,
+    ) -> Result<()> {
+        self.check_owner(owner)?;
+        let state = *self.active(a)?;
+        if slot != a.slot
+            || r.map(|v| v.id) != state.request.as_deref()
+            || r.is_some_and(|v| {
+                v.generation != owner.generation || v.account != self.instrument().account
+            })
+            || !matches!(state.send, Some(SendState::Written | SendState::Uncertain))
+        {
+            return Err(Fault::Unbound);
+        }
+        let at = self.tick()?;
+        let result = (|| {
+            let mut candidate = state;
+            candidate.reply = Some(input.decision);
+            candidate.code = input.code.map(text).transpose()?;
+            candidate.item_code = input.item_code.map(text).transpose()?;
+            candidate.time_ms = input.time_ms;
+            candidate.timing = Some(input.timing);
+            candidate.order_id = input.order_id.map(id).transpose()?;
+            if (a.index == 0
+                && state.resolution.is_some_and(|p| !p.applied)
+                && input.decision == Decision::Acknowledged
+                && candidate.order_id.is_some())
+                || matches!(input.timing, ReplyTime::Okx { .. }) != self.binding.terms.okx()
+                || (candidate.order_id.is_some()
+                    && self.order.is_some()
+                    && candidate.order_id != self.order)
+                || (a.index == 0 && self.order.is_some() && input.decision == Decision::Rejected)
+                || state
+                    .resolution
+                    .is_some_and(|p| p.applied && input.decision == Decision::Rejected)
+            {
+                return Err(Fault::Conflict);
+            }
+            if state.reply.is_some() {
+                return if candidate == state {
+                    Ok(())
+                } else {
+                    Err(Fault::Conflict)
+                };
+            }
+            if self.order.is_none()
+                && input.decision == Decision::Acknowledged
+                && candidate.order_id.is_some()
+            {
+                self.order = candidate.order_id;
+                self.association = Some(at)
+            }
+            candidate.received = Some(at);
+            self.actions[a.index] = candidate;
+            Ok(())
+        })();
+        if let Err(f) = result {
+            self.actions[a.index].dispute = Some(f)
+        }
+        result
+    }
+    /// A point lookup independently proving this exact submission and venue ID.
+    /// Client-ID equality by itself is insufficient evidence for this call.
+    pub fn associate(&mut self, owner: Owner, a: Attempt, order: Order<'_>) -> Result<()> {
+        self.check_owner(owner)?;
+        let action = self.action(a).ok_or(Fault::Unbound)?;
+        if a.index != 0
+            || !matches!(action.send, Some(SendState::Written | SendState::Uncertain))
+            || action.reply == Some(Decision::Rejected)
+            || action.resolution.is_some_and(|p| !p.applied)
+        {
+            return Err(Fault::Unbound);
+        }
+        self.binding.order(order)?;
+        let key = id(order.order_id)?;
+        if self.order.is_some_and(|k| k != key) {
+            return Err(Fault::Conflict);
+        }
+        let client = self.client_for(order)?;
+        let at = self.tick()?;
+        self.order = Some(key);
+        self.client = client;
+        self.association.get_or_insert(at);
+        Ok(())
+    }
+    /// Authoritative negative decision on this exact submission, before
+    /// any venue ID is known. An empty open-orders page is insufficient.
+    pub fn refused(
+        &mut self,
+        owner: Owner,
+        a: Attempt,
+        instrument: Instrument<'_>,
+        revision: u64,
+    ) -> Result<()> {
+        self.check_owner(owner)?;
+        self.binding.check(instrument)?;
+        let state = *self.action(a).ok_or(Fault::Unbound)?;
+        if a.index != 0 || !matches!(state.send, Some(SendState::Written | SendState::Uncertain)) {
+            return Err(Fault::Unbound);
+        }
+        if self.order.is_some() || state.resolution.is_some_and(|p| p.applied) {
+            self.actions[a.index].dispute = Some(Fault::Conflict);
+            self.actions[a.index].conflict_revision =
+                Some(state.conflict_revision.unwrap_or_default().max(revision));
+            return Err(Fault::Conflict);
+        }
+        if state.conflict_revision.is_some_and(|r| revision <= r) {
+            return Err(Fault::Stale);
+        }
+        if state.resolution.is_none() || state.dispute.is_some() {
+            let ordinal = self.tick()?;
+            self.actions[a.index].resolution = Some(Resolution {
+                owner,
+                revision,
+                ordinal,
+                applied: false,
+            });
+            self.actions[a.index].dispute = None;
+        }
+        Ok(())
+    }
+    /// Explicit proof of the effect of this exact action, including all
+    /// supplied amended fields. Amend quantities are always total, never leaves.
+    pub fn resolve(&mut self, s: Source<'_>, a: Attempt, applied: bool) -> Result<()> {
+        let client = self.validate(s)?;
+        let action = *self.action(a).ok_or(Fault::Unbound)?;
+        if !matches!(action.send, Some(SendState::Written | SendState::Uncertain)) {
+            return Err(Fault::Unbound);
+        }
+        if (a.index == 0 && !applied)
+            || action.resolution.is_some_and(|old| old.applied != applied)
+            || (applied && action.reply == Some(Decision::Rejected))
+        {
+            self.actions[a.index].dispute = Some(Fault::Conflict);
+            self.actions[a.index].conflict_revision =
+                Some(action.conflict_revision.unwrap_or_default().max(s.revision));
+            return Err(Fault::Conflict);
+        }
+        if action
+            .conflict_revision
+            .is_some_and(|floor| s.revision <= floor)
+        {
+            return Err(Fault::Stale);
+        }
+        if let Some(old) = action.resolution {
+            if action.dispute.is_some() {
+                if s.revision <= old.revision {
+                    return Err(Fault::Stale);
+                }
+                let ordinal = self.tick()?;
+                self.actions[a.index].dispute = None;
+                self.actions[a.index].resolution = Some(Resolution {
+                    owner: s.owner,
+                    revision: s.revision,
+                    ordinal,
+                    applied,
+                });
+            }
+            return Ok(());
+        }
+        let changes_total = applied
+            && action.total.is_some()
+            && self.total_revision.is_none_or(|v| s.revision >= v);
+        let changes_price = applied
+            && action.price.is_some()
+            && self.price_revision.is_none_or(|v| s.revision >= v);
+        let conflict = (changes_total
+            && self.total_revision == Some(s.revision)
+            && self.total != action.total)
+            || (changes_price
+                && self.price_revision == Some(s.revision)
+                && self.price != action.price)
+            || (changes_total
+                && action.total.is_some_and(|q| {
+                    self.total.is_some_and(|p| p.unit != q.unit)
+                        || (q.unit == self.binding.unit
+                            && (q.value < self.ledger.sum
+                                || self.report.is_some_and(|p| {
+                                    q.value < p.cumulative.value
+                                        || (p.status == Status::Filled && q != p.cumulative)
+                                })))
+                }));
+        if conflict {
+            self.actions[a.index].dispute = Some(Fault::Conflict);
+            self.actions[a.index].conflict_revision = Some(s.revision);
+            return Err(Fault::Conflict);
+        }
+        let ordinal = self.tick()?;
+        if changes_total {
+            self.total = action.total;
+            self.total_revision = Some(s.revision);
+        }
+        if changes_price {
+            self.price = action.price;
+            self.price_revision = Some(s.revision);
+        }
+        self.client = client;
+        self.actions[a.index].dispute = None;
+        self.actions[a.index].resolution = Some(Resolution {
+            applied,
+            revision: s.revision,
+            owner: s.owner,
+            ordinal,
+        });
+        Ok(())
+    }
+}

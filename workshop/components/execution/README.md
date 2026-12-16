@@ -47,3 +47,100 @@ cargo test --locked -p marketforge-execution -p marketforge-sdk
 cargo run --locked -p marketforge-execution --example account
 cargo tree --locked -p marketforge-execution -e normal,build
 ~~~
+
+## Local order lifecycle
+
+[Lifecycle](src/lifecycle/mod.rs) is a synchronous, in-memory G04 owner.
+Use one long-lived `Scope` for the whole physical connection lineage,
+including replacements. Prepare validated actions with G03. Allocate a
+tracker for each placement slot, reserve **every** item and keep its
+`Attempt` before dispatch. Abort the batch if any reservation fails.
+Later changes use that same order owner and the slot in the **new** batch.
+Keep the selected target and action together. Route by the retained
+capability, never by a client ID alone. The local
+[adapter](../connectivity/auth/src/tracked.rs) demonstrates this boundary.
+
+The caller assigns unique physical owners and namespaces. Do not reuse
+them across independent scopes. Advance the generation on reconnect or
+allocate a greater physical ID on replacement. Bind only the request ID
+actually returned, including its original namespace and generation.
+A cancelled write can consume a serial without returning it. Record
+transmission uncertainty with the reserved attempt and leave the ID absent.
+An ID-free reply requires independent, direct correlation by the calling
+adapter. Never pass an uncorrelated socket reply.
+
+### Transition and reconciliation table
+
+| Input | Change | Evidence still needed |
+| --- | --- | --- |
+| Reservation, then NotSent | Close this attempt without placing an order | A new action would require separate authorization |
+| Written or uncertain, no reply | Retain intent, transmission and unresolved slot | Look up this exact action, including after a lost response |
+| G03 classified item | Preserve envelope, item code, timing and decision. A uniquely acknowledged order ID can bind the placement | No status, changed terms or executions follow from an ACK |
+| Independent placement association | Attach the venue ID to the proven submission. Enrich compatible client metadata | Preserve original reply and separate subsequent effect proof |
+| Effective placement or amendment | Apply proven price and total fields at their respective revisions | Preserve partial progress. A remaining-size observation alone cannot supply total |
+| Refused or ambiguous action | Retain earlier financial facts and terms | Resolve ambiguous effects independently, including ambiguous OKX 51412 |
+| First absolute report | Accept an intermediate or terminal state without invented earlier events | Unidentified cumulative volume requires fill history |
+| Active report | Advance compatible Live or PartiallyFilled state with nondecreasing cumulative size | No ordering from local or exchange wall time |
+| Filled, Cancelled, PartiallyFilledCancelled or Rejected | Keep the exact terminal state and cumulative size. No reopening | A cancellation can leave unfilled quantity and zero executable quantity |
+| Identified fill | Add a new compatible ID once, even before acknowledgment or after terminal status | An absent fee stays unknown until compatible evidence supplies the asset and signed amount |
+| Duplicate, stale or contradictory observation | Keep the consistent view. Quarantine contradictions, ignore superseded state | Resolve disputes through a demonstrable authoritative cutover |
+| Disconnect or gap | Fence callbacks and scans, retain orders, actions and executions | Reconnect alone resolves nothing. Inspect each action's lookup requirement and the separate order and execution gaps |
+
+### Source agreement
+
+Use a trusted adapter with independently known environment, account,
+instrument, specification revision and venue order. `Source` names this
+binding, the current physical owner and an externally proven revision.
+Normalize to one ordered revision domain per fact. Reject incomparable
+sources at the adapter and call `source_gap` when continuity is lost.
+A source label, native timestamp, raw push, wallet update or omission
+from open orders supplies no such proof. Local ordinals describe receipt
+order. A lookup issued by the replacement owner can include older fills.
+
+Use `report` for absolute order observations and `snapshot` for a complete
+point record. Use `fill` for identified deltas. A history scan starts at
+origin through an inclusive boundary, with contiguous zero-based pages
+and an explicit complete last page. Keep its token through completion.
+Restart supersedes the old scan. Staging remains isolated until the
+last page agrees with the existing ledger and concurrent updates join
+by execution ID. Interrupt abandoned scans. On failure inspect gaps and
+request only the missing proofs outside this component. Never infer fees
+or incremental sizes by subtracting reports. Quote-sized spot requests
+can fill in base units. No residual is implied across incompatible units.
+
+### Capacity and lifetime
+
+Choose limits before use. One tracker admits one placement. The default
+reserves 32 action slots and indexes up to 32 request IDs, 128 execution
+IDs and at most one fee asset per fill. A scan adds a second ledger of
+the configured fill capacity. Staging admits up to 128 distinct fills
+by default and at most 16 concurrent changes during the scan. Metadata
+copied into `Text` occupies 96 payload bytes and one length byte per
+field. Numerical values are fixed-size exact decimals. Binding strings
+remain borrowed. Map backing includes implementation-specific spare
+buckets and control bytes. Each ledger also reserves one inline key per
+fill for deterministic recovery traversal. Inspect high-water counts and the measured
+backing for the selected toolchain. Bound the number of simultaneous
+owners in the caller.
+
+Retain the entire tracker, including terminal records and deduplication
+keys, until shutdown. There is no automatic eviction, retry, journal,
+history client or restart authority. After losing proof, fence the former
+namespace and require fresh authoritative association and coverage.
+Native order history and venue acceptance remain unverified.
+
+### Measuring the owner
+
+Run the two [auth examples](../connectivity/auth/examples/) separately
+with `cargo run --locked --release -p marketforge-auth --features orders
+--example classify` and `--example lifecycle`. Pin one CPU and repeat
+three times without competing workloads. Each case warms 512 iterations
+then measures 8192 operations with a monotonic clock and thread-local
+allocation meter. The control classifies the same prepared Bybit Testnet
+spot reply with 12-byte client and venue IDs. Tracking includes owner
+construction, reservation, transmission, classification, reply and drop.
+Steady-state cases exclude setup, use 12-byte execution IDs and seed
+8 or 120 of 128 fills. A scan includes allocation, pages of eight and
+final join. Refusal uses four occupied attempt slots. Latencies are ns.
+Throughput includes clock and sample recording. Heap traffic counts
+requested bytes, excluding allocator metadata, stack and resident pages.

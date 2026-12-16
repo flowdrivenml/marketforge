@@ -1,5 +1,5 @@
 //! Offline financial projections for simulated accounts. No wire protocol,
-//! reference lookup, submission, retry or lifecycle inference.
+//! reference lookup, submission, retry or implicit lifecycle inference.
 
 use marketforge_conversion::Contract;
 use marketforge_numerical::{Decimal, Domain, Error as Numeric, IntegerTickDecoder};
@@ -8,6 +8,7 @@ use marketforge_sdk::numerical::{DecodeNumber, Denomination};
 
 mod account;
 mod intents;
+pub mod lifecycle;
 
 pub use account::{balance, check_reply, is_timeout, margin};
 pub use intents::{BybitIntent, OkxIntent, TradeMode};

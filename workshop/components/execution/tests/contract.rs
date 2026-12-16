@@ -1057,3 +1057,6 @@ fn bybit_explicit_flat_requires_net() {
         }
     }
 }
+
+#[path = "lifecycle/mod.rs"]
+mod lifecycle;
