@@ -356,6 +356,7 @@ impl<'a> Session<'a> {
         let frame: Envelope<'_> = serde_json::from_str(payload).map_err(|_| Error::Protocol)?;
         let action = if okx { frame.event } else { frame.op };
         if (okx && frame.op.is_some())
+            || (okx && action.is_some() && (frame.data.is_some() || frame.topic.is_some()))
             || (!okx && frame.event.is_some())
             || frame.trade_id.is_some()
             || (okx

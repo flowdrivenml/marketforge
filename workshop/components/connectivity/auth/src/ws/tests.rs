@@ -1084,3 +1084,39 @@ async fn anonymous_probes_require_consistent_service_specific_pongs() {
         assert_eq!(client.state.deadline().is_some(), valid);
     }
 }
+
+#[tokio::test]
+async fn okx_push_cannot_double_as_control() {
+    for (subscribe, bad) in [
+        (
+            false,
+            r#"{"event":"login","code":"0","arg":{"channel":"orders"},"data":[{}]}"#,
+        ),
+        (
+            true,
+            r#"{"event":"subscribe","id":"1","arg":{"channel":"orders","instType":"ANY"},"data":[{}]}"#,
+        ),
+    ] {
+        let mut state = Session::new(scope(OkxDemo));
+        let generation = state.begin_login().unwrap();
+        let mut client = Client::new(scope(OkxDemo), Service::Private).unwrap();
+        let (g, mut peer, _) =
+            connect(&mut client, &mut Budget::default(), OkxDemo, &hmac(OkxDemo)).await;
+        if subscribe {
+            state.accept(generation, LOGIN).unwrap();
+            state
+                .begin_subscription(generation, Channel::Orders)
+                .unwrap();
+            respond(&mut client, g, &mut peer, LOGIN).await.unwrap();
+            client.subscribe(g, Channel::Orders).await.unwrap();
+            assert_eq!(read(&mut peer).await["id"], "1");
+        }
+        assert_eq!(state.accept(generation, bad), Err(Error::Protocol));
+        assert_eq!(
+            respond(&mut client, g, &mut peer, bad).await,
+            Err(Error::Protocol)
+        );
+        assert!(!state.ready(Channel::Orders));
+        assert!(!client.state.ready(Channel::Orders));
+    }
+}
