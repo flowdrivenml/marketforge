@@ -317,3 +317,106 @@ fn explicit_spot_market_units_are_carried_to_native_fields() {
         }
     }
 }
+
+#[test]
+fn inverse_limit_rejects_base_and_preserves_contract_or_quote_size() {
+    for env in [BybitDemo, BybitTestnet, OkxDemo] {
+        let okx = env == OkxDemo;
+        let mut t = terms(env, if okx { "BTC-USD-SWAP" } else { "BTCUSD" });
+        t.instrument.category = Category::Inverse;
+        t.quote = "USD";
+        t.lot = Decimal::ONE;
+        t.product = Product::Perpetual(Settlement {
+            asset: "BTC",
+            multiplier: Contract {
+                amount: Decimal::from(if okx { 100 } else { 1 }),
+                unit: Quote,
+            },
+        });
+        let b = binding(t);
+        for unit in [Quote, Base, Contracts] {
+            let quantity = Quantity { unit, value: "2" };
+            let pricing = Pricing::Limit {
+                price: "100.10",
+                policy: LimitPolicy::PostOnly,
+            };
+            let action = if okx {
+                Action::Okx(OkxIntent {
+                    instrument: t.instrument,
+                    client_order_id: Some("D1"),
+                    side: Side::Sell,
+                    trade_mode: TradeMode::Cross,
+                    pricing,
+                    quantity,
+                    reduce_only: true,
+                    ban_amend: false,
+                })
+            } else {
+                Action::Bybit(BybitIntent {
+                    instrument: t.instrument,
+                    order_link_id: Some("D1"),
+                    side: Side::Sell,
+                    pricing,
+                    quantity,
+                    reduce_only: true,
+                })
+            };
+            let request = Prepared::new(&b, Route::Rest, false, &[action]);
+            if unit != if okx { Contracts } else { Quote } {
+                assert!(matches!(request, Err(Error::InvalidRequest)));
+                continue;
+            }
+            let request = request.unwrap();
+            let order: serde_json::Value = serde_json::from_slice(request.bytes()).unwrap();
+            assert_eq!(order["reduceOnly"], true);
+            if okx {
+                assert_eq!(order["ordType"], "post_only");
+                assert_eq!(order["tdMode"], "cross");
+                assert_eq!(order["sz"], "2");
+            } else {
+                assert_eq!(order["category"], "inverse");
+                assert_eq!(order["timeInForce"], "PostOnly");
+                assert_eq!(order["qty"], "2");
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn bybit_batch_costs_distinguish_option_requests_and_spot_items() {
+    let mut budget = Budget::default();
+    let mut options = terms(BybitTestnet, "BTC-30DEC30-50000-C");
+    options.instrument.category = Category::Option;
+    options.quote = "USD";
+    options.product = Product::Option {
+        settlement: Settlement {
+            asset: "USDT",
+            multiplier: Contract {
+                amount: Decimal::ONE,
+                unit: Base,
+            },
+        },
+        expiry_ms: 1_900_000_000_000,
+        strike: Decimal::from(50000),
+        right: Right::Call,
+    };
+    let actions = ["A", "B", "C", "D", "E", "F"].map(|id| cancel(options.instrument, id));
+    let b = binding(options);
+    assert!(Prepared::new(&b, Route::Rest, true, &actions).is_err());
+    let five = Prepared::new(&b, Route::Rest, true, &actions[..5]).unwrap();
+    let spot = terms(BybitTestnet, "BTCUSDT");
+    let pair = cancellations(spot, true, false, true);
+    for _ in 0..10 {
+        budget.reserve_order(&five).unwrap();
+        budget.reserve_order(&pair).unwrap();
+    }
+    for t in [spot, options] {
+        assert_eq!(
+            budget.reserve_order(&cancellations(t, true, true, true)),
+            Err(Error::Quota)
+        );
+        budget
+            .reserve_order(&cancellations(t, false, true, false))
+            .unwrap();
+    }
+}
