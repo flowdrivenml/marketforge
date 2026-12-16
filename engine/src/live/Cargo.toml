@@ -159,3 +159,7 @@ tokio = { workspace = true, features = ["test-util"] }
 [[test]]
 name = "live_depth"
 required-features = ["live-depth"]
+
+[[example]]
+name = "trade_topology"
+required-features = ["live-trades"]
