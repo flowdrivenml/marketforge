@@ -1,5 +1,25 @@
 # Batch 12 result — G05 §A only
 
+## Ownership review alongside 11.4
+
+Reviewed the [source ownership amendment](SOURCE-OWNERSHIP.md) on local
+main against `dfdc2cb6` and settled G04 `7fe9f141`. Supplied patch SHA-256
+`a09905f1324cd56980d47f6e7dd23b3d3d361a3d8b08cf4e48b521870c7d97b9`.
+The architect performed independent read-only review before and after
+integration. The coordinator applied the checked documentation patch,
+refined its contracts and verified local references. The other three
+parallel reviewers examined G04 correctness and conformance. See
+[Batch 11.4](../11-order-lifecycle-and-composition-benchmarks/RESULT.md#corrective-revision-114)
+for the shared verification matrix and single-owner measurements.
+
+The [register](CAPABILITIES.md) now records spot and option Trade WS
+cancellation preparation separately from wire evidence. Verified
+the helper and budget test in [orders.rs](../../../workshop/components/connectivity/auth/tests/orders.rs).
+Rechecked the existing synthetic manifest and its 89-byte payload.
+No source table, lease, multi-lane harness, capture or new dependency was
+implemented. No ownership cost or native capability has been measured.
+The amendment remains a proposal and §B remains gated.
+
 Offline review completed 2026-12-16 on local main. Input
 `265f93664fa796dd40b30de32dd262556ced393b`. Reviewed the supplied
 contract after git apply --check and application. Patch SHA-256

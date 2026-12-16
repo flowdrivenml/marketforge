@@ -1,5 +1,28 @@
 # G05 §A review
 
+## Independent ownership review alongside 11.4
+
+**Disposition — retain for architectural approval only.** The architect
+and coordinator reviewed the [draft](SOURCE-OWNERSHIP.md) against the
+[offline contract](G05-A.md), the SDK request and the implemented
+single-owner tracker. The fresh review confirmed the opt-in boundary and
+identified two final clarifications on reply lookup and buffered frames.
+Both are incorporated in the proposal.
+
+| Issue | Proposed rule |
+| --- | --- |
+| Identity and provenance | A unique writer scope and table, complete lease including slot epoch, immutable source stamps and separate comparator epoch. Preserve original attempts, earliest effect, latest confirmation, fee and coverage provenance |
+| Batch ownership | One retained operation with multiple local slots. Match the wire reply to its exact lease and request first, then validate item membership. Keep missing IDs absent |
+| Retirement race | Invalidate callbacks and finalize retained dispatch evidence exactly once under the writer. Revocation must work at exhaustion. Distinguish cancellation before dispatch, unknown delivery and a proven peer receipt |
+| Selective authority | Validate dependencies on authoritative reads and before publication. Preserve disjoint lanes. Retire topic continuity independently and fence buffered frames at receipt across resubscription |
+| Lost placement | Require scoped association or refusal independent of the retired sender. Preserve original placement traces alongside the new amendment and recovery cases |
+| Native evidence | Extend future manifests with causal schedules, aliases, dependencies, epochs and revocations. Independent session ordinals do not establish financial order |
+
+Still open are implementation approval, issuer construction, bounds and
+measured overhead, evidence schema version, native comparability and a
+possible separate row revision interface. Existing environment gates
+stand. No new venue or durable recovery decision follows from this review.
+
 Local contract review against the supplied draft, actual G01–G04
 interfaces, [capability register](CAPABILITIES.md) and
 [assignment](01-bybit-testnet.md). Independent architectural approval

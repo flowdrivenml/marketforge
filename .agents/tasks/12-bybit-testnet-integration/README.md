@@ -34,7 +34,9 @@ required proof, document that gap and propose a separate amendment.
 ## Work order
 
 See the [offline evidence contract](G05-A.md) for the fixture inventory,
-source authority table and reconnect cases.
+source authority table and reconnect cases. The [source ownership
+draft](SOURCE-OWNERSHIP.md) proposes an opt-in G04 interface and
+acceptance traces for review. Approval and §B prerequisites remain open.
 
 One [G05 assignment](01-bybit-testnet.md) owns acceptance. Agree on
 the evidence schema and authority table first. Scoped query and native

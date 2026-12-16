@@ -36,15 +36,18 @@ P = preparation or budget only, — = no corresponding wire or preparation
 claim. F1 covers typed products independently. F3/F4 use BTCUSDT revision
 1, GTC limit placement in base units, one item or two homogeneous slots.
 F2 preparation uses separate revision 7 terms and must stay distinct.
+For both spot and options the cancellations helper constructs Trade WS
+single and batch requests before budget admission. The batch reservation
+returns a quota error. Preparation alone says nothing about transmission.
 
 | Product | REST single | REST batch | Trade single | Trade batch | Evidence and remaining checks |
 | --- | --- | --- | --- | --- | --- |
-| Spot | W/W/W | —/—/P | W/W/W | —/—/— | F2–F4. REST market unit encoding separately prepared. Confirm base versus quote, IOC outcomes and fee asset |
+| Spot | W/W/W | —/—/P | W/W/W | —/—/P | F2–F4. REST market unit encoding separately prepared. Confirm base versus quote, IOC outcomes and fee asset |
 | Linear perpetual | —/—/— | W/W/W | —/—/— | W/W/W | F3–F4. Validate settlement, leverage mode, reduce-only and limits |
 | Linear expiry | —/—/— | —/—/— | —/—/— | —/—/— | F1. Require listing, delivery boundary and multiplier |
 | Inverse perpetual | P/—/— | —/—/— | —/—/— | —/—/— | F2 BTCUSD quote-sized post-only reduce-only. Verify coin settlement |
 | Inverse expiry | —/—/— | —/—/— | —/—/— | —/—/— | F1. Verify contract unit, expiry and settlement |
-| Options | —/—/— | —/—/P | —/—/— | —/—/— | F2 cancellation budget. Verify right, strike, expiry, link ID, size, fee currency and permissions |
+| Options | —/—/— | —/—/P | —/—/P | —/—/P | F2 cancellation budget. Verify right, strike, expiry, link ID, size, fee currency and permissions |
 
 For every row separately assess limit GTC, IOC, FOK, post-only, market,
 amend total, price or both, and cancellations. Preserve existing exclusions
