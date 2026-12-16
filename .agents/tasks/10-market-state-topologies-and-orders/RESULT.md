@@ -1,5 +1,156 @@
 # Batch 10 local integration
 
+## Current implementation after 09.4
+
+The original baseline is `d8f5b34fd8c4702e2f7a150ca95db6d6ab9455ce`.
+Previous tested implementation `8e5608db2748ac00e110409c10a403a8dd348e34`
+and reviewed branch tip `a4a8aafdd5a7038dc786c81faab88b2569530e3c` have
+identical code. The revised implementation and tested integration commit
+is `3daa4b18d19ed525e1e43d7ba367e6692f6c368a`. See [review](REVIEW.md)
+and [combined verification](../09-generation-analytics-and-execution/REMEDIATION-09.4.md).
+The original record below retains the earlier measurements and identities.
+
+D13 now rejects unrepresentable price, size and contract products before
+compilation. The selection adapter uses the same valuation constructor as
+the generated runtime. Depth evidence, Close invalidation and public probe
+timing, trade identity and G03 control and response handling inherit 09.4.
+Existing G03 scope and the E07 worker decision criteria are unchanged.
+`d8d39623` records L04, T03 and RB01–05 planning only. `687ac05a` makes
+local main the default for future authorized implementation with explicit
+remote publication permission still required.
+
+### Local attachments
+
+CHANGES.diff and REVISION.diff compare the original and previous Batch 10
+implementations respectively to a task-only projection. A temporary index
+starting at `8e5608db` applied the exact patches from `f6f616eb`,
+`a2d9466b` and `3b61152a`, yielding tree
+`f474fcbccb68eedcc26866360e26b36f6942b4b8`.
+Apply Batch 09 REVISION.diff on top to reach the tested source. The split
+preserves ownership of shared Builder files. Forward and reverse index
+checks and source comparisons passed. Workflow, roadmap, report and
+generated attachments are separate from implementation patches.
+
+### Refreshed identities
+
+Builder hashes the selected Rust inputs and normal/build graph, toolchain
+and settings. The lock digest is shared. The strings below include source
+then feature identity for each path, followed by fixture and harness hashes.
+The suite digest covers Live test Rust files, Builder and Registry test
+modules and auth integration tests by relative path. Case receipts retain
+the exact differential driver, fixtures, assessment and executable.
+
+```text
+live-trades False 6cded0d45d2d5fb02bbdec0cf0db37faf495f3bb10f86c65111cb0ee227e6c83 da05f988dc029b9c4d14ac530d6bf3039d75471f2e839afd737662f3f214b476
+live-depth-ws False 7aedd4cd0b81aac2e03a1bf7730da718d61cfbbd6b1dccefc4b867c7289dc099 7ed5c2d5b224b8538c18d80bc88945c796a441dd0fe9abe5f4ad28cb39d2d5da
+live-depth-ws True 07a7605727a0b2dcb7223b59b280054063c874ac5d9fb14771790c3b52b15e69 7ed5c2d5b224b8538c18d80bc88945c796a441dd0fe9abe5f4ad28cb39d2d5da
+live-depth True 775e0d746f474d4b7d0e608c19e017c194a9b100fdaadc53ab7bff394664331a fcb8cb3972f2f42445bfdcdfd83a01cb0ac4e5741543a99db2dfe63e3c7f75a5
+Cargo.lock 8ff12e69f3896605abc38736761761d5837dfa5b0714bab837fe2ca091cc8a11
+engine/src/live/tests/support/bitget.rs 57b68559ed00174a72b58a6a03e48fcf17441b3dbc2b0175509953f996891931
+engine/src/live/tests/live_trades.rs c9ce735ba457c1c4678d555d456739efcd24e23d4cb9acb6b0f46c63497ffd0e
+engine/src/live/tests/combined/generated.rs bce78dbf63748b2406f84a69dd00ae2004e916a212603d9e73035a80aabdec70
+workshop/builder/depth_peers.py 28500afc0d344fc7e2a9a430e844d1dc2ab8257fd2e04e78ba010c98ebcb12ec
+workshop/builder/test_session_timing.py d5434fa66f37313c6d62902afaffbf03d71c103cffb8c77b0c030402e78c8ace
+workshop/builder/test_depth.py 48b26c6c5cf28e9c87ac4044c2e2b3608d46a4b18a4de713dd82e6e89ca34f60
+engine/src/live/examples/trade_topology.rs e13031f682670dad8485aaf11eb4e828141376ab8d4293b31281d64a7dd102a5
+workshop/builder/test_artifact.py 7e776f16e7836d07f197dc40c556f46a66346f63fbebb2dfa334b2ee99740a2c
+Rust rustc 1.94.1 (e408947bf 2026-03-25) cargo 1.94.1 (29ea6fb6a 2026-03-24)
+suite 5675fd014a30908038419ff05e143db05d50eda9a7f7682800220d629bcc5d5c
+```
+
+All 22 selections were resolved again and reused with matching executable
+bytes. Digest of the mapping from case name to full plan, build, binary
+and assessment hashes in that order is
+`53a6270b59dc891798d3aa9db196589fbfc6c8542234559c2773c87e6a923214`.
+Prefixes below are for lookup. No historical receipt was promoted.
+
+| Case | Plan | Build | Executable | Assessment |
+|---|---|---|---|---|
+| bybit | `2ed53433a6b200fa` | `a5c01e09862234b1` | `3a32c59561672936` | `d64683e89d14d9d8` |
+| bybit-one | `d303dce7e09681d5` | `61080d9f6f9cb475` | `2ba3a7df774d94a2` | `2eb80e2f12d23a28` |
+| gate | `6b7fc10904fb5b1b` | `8c32614663056e12` | `9dee253da898ca8b` | `49fe1c0ebb922968` |
+| gate-sbe | `18465bb920bf21ab` | `76ef4119415dbe9e` | `7686d3a5c3397130` | `5559f3fe8ffdb09c` |
+| gate-observation | `3fe04ed432c18a6a` | `646dd424065dda66` | `43500caa5196ce1f` | `43e18c870769812b` |
+| bitget | `b80bd6faf9ae04a5` | `1b799b61f4bcf3a0` | `d4c2b4e66b686126` | `c100da36082bc9d3` |
+| bitget-sbe | `6626062572254f88` | `c4d5a9c73aced4b3` | `67a43d212dd7ff2b` | `2a7dcdb7e2dec8fb` |
+| okx | `5a99415685f42af3` | `5564b2cee4114b80` | `5b2b1fdef3dc8999` | `b2f8e9873fccd8f9` |
+| binance | `87d0656f8b7eb97f` | `02ec124b7063324c` | `2513abe4fa2c34ef` | `000272bb0377be0a` |
+| binance-direct | `556e25c9a8bd06fe` | `9be4ae96c06a16f8` | `008ce89ce02e3cb1` | `7bbde509f9dfb50a` |
+| okx-prefix | `6e41725cce3629c5` | `7d03f80d62522b0c` | `e7bb7da5f12bdb1e` | `0cc8733a11ba92d1` |
+| bybit-prefix | `3eb9a60f869cb80f` | `db1343b37384f9f5` | `fd19496a96913ef7` | `70778615bcb172b2` |
+| bybit-changes | `7d673d411b03cd38` | `6f313e275e8ff382` | `bd08f6dcaaff2a53` | `e93ae527a423cdf6` |
+| okx-linear | `21efad4669b69b2f` | `26ef22599feb1139` | `294978e8f68b6487` | `ce467a968cb2eacc` |
+| trade-json-1-decimal | `06010f187ac6edca` | `b82d6b37a0990940` | `539d90ae5840b035` | `2b170d9617a64fcf` |
+| trade-json-1-fixed | `63df66241f012626` | `d5ad3285f00d8dc9` | `9a538058d3840dc5` | `b549518651393e5b` |
+| trade-json-2-decimal | `81c77b6c25a40e12` | `fc984243d8b66427` | `b23914da8656776a` | `7ab894814d7ca3fc` |
+| trade-json-2-fixed | `9473397951734f00` | `d28a5fabdb0ac107` | `f9ebf1e6b3763b7f` | `e260826d8880eb12` |
+| trade-sbe-1-decimal | `f0b95d1d14608dd0` | `0a15280c9e891725` | `cc5d213f817d91a6` | `b5c7378a6fe4df04` |
+| trade-sbe-1-fixed | `13edf18eb65ad6a1` | `e605046dc9589e8c` | `8188a75b3c4ade8b` | `55c5cff0e16a73b8` |
+| trade-sbe-2-decimal | `1e935f6aeb7e0013` | `e93738d08bb0bf24` | `e433c9f07f7d3acf` | `2594d99a9a7ede3b` |
+| trade-sbe-2-fixed | `1b081fb382549fd4` | `b964f30bdae7caed` | `d7f4044c4b3327aa` | `7cfcfccc95fa81d8` |
+
+### Static and allocation controls
+
+Repeated the [D13](D13.md) release jemalloc cumulative profile with
+sampling interval one. Bybit observation, BTree, changes enabled and
+prefix enabled used respectively 522 / 501,512, 526 / 502,120,
+528 / 509,544 and 528 / 502,504 allocations / requested bytes across
+the process. Tree writes, added mutation staging and prefix publication
+appeared in their corresponding stacks. These are local controls only.
+
+`nm -C` and `objdump -Cd` showed Observer and heartbeat calls in observation
+with no Stream, book, prefix or recovery symbols. BTree retained mutation
+and storage. Prefix calls appeared in the indexed case. Tokio mpsc was
+absent from those WS-only binaries and present with Binance recovery.
+Symbols alone cannot exclude inlined work. Graph and behavioral checks
+also exercised changes, query equivalence, reset, invalidation and recovery.
+
+### E07 pre-integration runs
+
+Used the [original decision contract](E07.md) with the same warm-up,
+placement on CPUs 10 and 11, workload, clock boundaries and burst sizes.
+Cargo was idle and the database stopped. The release executable SHA-256
+is `5af6abfe6bf98fe0354fa2b82eafe5b1bf08d42094caf35c941f25e0c0e9fe03`
+with the original B10 settings hash and eight build jobs. Allocation
+counts, requested bytes and peak increments reproduced the original E07
+JSON and SBE values. The client keeps just the local turnover cell between
+callbacks. Across three processes all 589,824 measured attempts committed.
+Operating p99 ranged from 99,089 to 178,539 ns and throughput exceeded
+95% of offered. Stress JSON p99 varied from 87,981 to 3,898,521 ns.
+Three runs show spread only. No sustained consumer bottleneck or worker
+justification. Worker implementation and worker-only checks remain deferred.
+Distributions below give p50/p99/p99.9/max.
+
+- Run 1 `00227128-1524-4f00-84e3-d68cbf73b5c8` JSONL SHA-256 `5d8eafd282f6b832211c17032456e96ddd30cb048392ff8733a6d81957082d52`
+- Run 2 `9ca76978-895a-4104-a969-f8fbac857682` JSONL SHA-256 `69d82e5b51b44f318679917b9fbc3563322252d31c46ed676431ff9433d189cb`
+- Run 3 `4a24439b-b692-4a33-bd2f-d437fd7952cb` JSONL SHA-256 `9ce7c4fccfacc82f2abde5e53dbad0ddab77bd6f7460c4fcff97e0902d8be43c`
+
+Each row records 32,768 committed attempts, zero refusals and zero
+unfinished. Times are ns. Throughput is rounded to whole frames/s.
+
+| Run | Format | Offered/s | Achieved/s | Source lateness | Scheduled completion | Consumer |
+|---|---|---:|---:|---|---|---|
+| 1 | JSON | 10000 | 10005 | 68599/105593/149653/206299 | 84377/136480/172301/241780 | 30/80/130/190 |
+| 1 | SBE | 10000 | 10005 | 71522/126264/204671/2276463 | 81193/151113/582114/2289103 | 20/80/120/8981 |
+| 1 | JSON | 50000 | 50016 | 64715/80087/145089/729536 | 75216/99089/163939/751137 | 20/40/70/610 |
+| 1 | SBE | 50000 | 50018 | 65143/100784/1864980/2451138 | 70971/113806/1869840/2463858 | 20/40/70/90 |
+| 1 | JSON | 500000 | 499595 | 39949/76550/106833/128690 | 55539/88314/134141/159420 | 20/40/40/1570 |
+| 1 | SBE | 500000 | 499742 | 40710/206215/299534/318845 | 46496/247441/360960/406059 | 20/30/40/2031 |
+| 2 | JSON | 10000 | 10004 | 72959/125947/2013676/3016447 | 92077/159569/2059498/3068409 | 30/110/130/290 |
+| 2 | SBE | 10000 | 10005 | 73926/129229/1322095/2894443 | 82997/149128/1535124/3078072 | 20/80/120/180 |
+| 2 | JSON | 50000 | 50018 | 64959/84409/434122/1017680 | 79141/114690/451933/1037951 | 20/40/80/500 |
+| 2 | SBE | 50000 | 50016 | 65367/92603/108585/134974 | 71218/106399/126836/149685 | 20/40/70/2400 |
+| 2 | JSON | 500000 | 499706 | 50214/1823281/1946311/1968671 | 65536/3898521/4116947/4151006 | 20/40/40/2000 |
+| 2 | SBE | 500000 | 499777 | 39957/75585/78256/80983 | 45623/81171/84806/87443 | 20/30/40/530 |
+| 3 | JSON | 10000 | 10005 | 72222/125441/1329813/2913512 | 95205/172767/1367825/2944774 | 30/120/130/380 |
+| 3 | SBE | 10000 | 10005 | 74684/142738/759063/3334394 | 85146/178539/780644/3340084 | 20/80/110/3360 |
+| 3 | JSON | 50000 | 50017 | 65079/82046/93887/179238 | 76882/105120/119913/216089 | 20/40/70/1951 |
+| 3 | SBE | 50000 | 50018 | 65209/92340/105833/115072 | 70880/105740/119716/124121 | 20/40/50/110 |
+| 3 | JSON | 500000 | 499892 | 40075/75960/79004/87969 | 56953/87981/91402/98550 | 20/40/40/2650 |
+| 3 | SBE | 500000 | 499973 | 41076/237455/308560/319787 | 46842/464131/874655/919934 | 20/30/40/140 |
+
+## Historical record
+
 Tested implementation `8e5608db2748ac00e110409c10a403a8dd348e34` on
 `batch10/integration`. Starting HEAD and unchanged local main
 `d8f5b34fd8c4702e2f7a150ca95db6d6ab9455ce`. Local integration only.

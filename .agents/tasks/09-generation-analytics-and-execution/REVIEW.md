@@ -44,3 +44,27 @@ The reviewers accepted G01 patch `8c83e3a4` and G02 patch `78c7023e` (SHA-256 pr
 ## Outcome
 
 **ACCEPTABLE** within the [task constraints](README.md#integration-boundaries). No unresolved blocking or required corrections. Evidence covers synthetic inputs, deterministic peers, existing fixtures, local builds and guarded storage. No native execution acceptance was tested. Final verification and measurement scope appear in [RESULT.md](RESULT.md).
+
+## 09.4 independent review
+
+Three read-only reviewers inspected the [approved corrections](PLAN-09.4.md)
+and their Batch 10 consumers. All follow-ups were reviewed again before
+local integration. The integrator owns execution of the [verification matrix](REMEDIATION-09.4.md).
+
+- **01, 02, 07 and D13**. No remaining source defect identified. Requested
+  stronger cached artifact checks and a positive fractional contract
+  control after valuation preflight. Addressed in `e12def72`, `a2d9466b`
+  and exact scale assertions in `3b61152a`.
+- **03, 04, 08 and E07**. The first Close barrier was after the automatic
+  flush. A queued pong case was missing. The reviewer rechecked
+  `d2b59c4f` at `3daa4b18` for pre-flush invalidation, idempotent
+  cancellation, pending snapshot retirement and two stale replies followed
+  by a timely response. Queue accounting is tested separately from B01
+  transport buffering.
+- **05, 06 and G03**. Mixed OKX push and control frames could advance
+  authentication or readiness. The withheld-body case alone could not
+  establish driver termination. The reviewer accepted `4cd42d95` and
+  `d5d33882` after inspecting Session, Client and shutdown assertions.
+
+No remaining required correction identified. Review does not establish
+exchange acceptance or authorize experimental artifact promotion.

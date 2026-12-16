@@ -1,5 +1,17 @@
 # Batch 09 execution result
 
+## Batch 09.4
+
+Previous implementation `dfcd9f5eb1fc40b9ebe56a9aa1ed38652ac74ae8`.
+Execution base `a4a8aafdd5a7038dc786c81faab88b2569530e3c` includes Batch 10.
+Revised and tested implementation `3daa4b18d19ed525e1e43d7ba367e6692f6c368a`.
+All eight defects reproduced and corrected. See [remediation and matrix](REMEDIATION-09.4.md),
+[independent review](REVIEW.md#094-independent-review) and
+[refreshed evidence](../10-market-state-topologies-and-orders/RESULT.md).
+The original baseline and prior results follow unchanged.
+
+## Historical record
+
 - Original baseline `dd2acc8c04ef7ea41e374a170c72768eb80e6a3c`.
 - Initial implementation, tested and locally integrated revision `a27895633626ccfdb30bf2176bf01150a69e85cd`. Four isolated implementation branches integrated on `batch09/stage`. Local `main` fast-forwarded. Reports committed separately. No push, publication or deployment.
 - [Cargo.lock](../../../Cargo.lock) SHA-256 `c30a7fde093d71ca751e75d9b45296463e718fbd9483352b8227e8bebcbf90bf`. All 448 external package versions and checksums preserved.
