@@ -1,5 +1,232 @@
 # Batch 10 local integration
 
+## Revision 10.3
+
+Tested local main implementation `4610e0015ff00a9d95fd580841a0b0981254da48`. Original baseline
+`d8f5b34fd8c4702e2f7a150ca95db6d6ab9455ce`, previous implementation
+`fdde1315c4e34ded56e85dc6ac18629d3012d883`, revision input
+`81a3d508a19e9e7d8cca0e7add2c22e1ea5c87d0`.
+[Independent review](REVIEW.md) closed the candidate follow-up.
+No change to the SDK, request owners, dependency graph or lock.
+Only synthetic peers and read-only local replay. No exchange requests,
+real credentials, production actions, branch creation, worktrees or push.
+
+### Evidence and correction
+
+Inspected `marketforge-10.2-tls-receipt.patch` before applying it.
+SHA-256 `57868e467475d6b2173d952a0019e305a3701d4f8144873a6dedc68ba904c85c`.
+The original production sources with just the adapted test failed
+`cargo test --locked --offline -p marketforge-websocket --lib tls_buffered_frame`
+in debug and release (101 each). The fixture verified pending plaintext
+after the 4096-byte upgrade read. At dispatch 4, both old and new messages
+received identity 5. The supplied patch passed that case. Its initial
+use of poll_fill_buf could bypass an earlier TLS error. Reproduced this
+second failure before correcting it. A temporary test import error during
+fixture extraction was fixed before acceptance.
+
+The final adapter preserves tokio-rustls poll_read for fresh input and
+limits its destination to a pending plaintext chunk when necessary.
+Ordinary plaintext and writes delegate directly. Retained all earlier
+regressions. A second duplex scenario cancels a partial continuation,
+blocks a 128 KiB write on a 64 KiB pipe, reads two frames during flush,
+checks independent dispatch boundaries, accepts fresh input and verifies
+retirement on send cancellation. The separate error test combines a good
+record and a malformed record after partial progress.
+
+### WSS measurements
+
+[Release example](../../../workshop/components/connectivity/websocket/examples/wss.rs)
+built against baseline and revised B01 with identical dependencies.
+Ran on CPU 10, one current-thread loopback runtime, ephemeral certificates.
+Five repetitions per shape, alternating shape order. Each excluded handshake
+and 64 warmup bursts, then checked 4096 bursts of 16 ordered binary frames
+with 96-byte payloads. Each 98-byte or 1568-byte TLS write was flushed
+separately. Latency spans burst start to receipt, including peer writes.
+Thread-local allocation traffic covers client receive intervals including
+runtime work. Allocation totals are per 65536 frames and identical in every
+repetition of each shape.
+
+| Frames per write | Median frames/s, baseline → revised | Median p50 ns | Median p99 ns | Allocation calls | Bytes requested |
+|---|---:|---:|---:|---:|---:|
+| 1 | 459348 → 462274 | 33567 → 33311 | 37183 → 37215 | 65536 | 6422528 |
+| 16 | 2318364 → 2318486 | 5711 → 5711 | 7711 → 7703 | 4096 | 6422528 |
+
+Small-record median p99 increased 32 ns and coalesced median throughput
+fell 122 frames/s. The ranges overlap. The largest small-record p99
+rose from 37567 to 37823 ns. The example does not force the buffered
+branch on each read. These closed-loop measurements cannot isolate that
+branch or demonstrate a speedup. See duplex fixtures for causal assertions.
+
+Baseline executable `c7159b2bd989c9f4158067b5fc46bd6b719f3c0a51e5253dd99b8fe5b6880e4b`
+used the frozen baseline release library and the same harness. Final
+executable `a91abb16ceff8291da8ebf587694e74bba2f12b3e558fb8fa93b7b0132483406`.
+
+A supplementary forced-buffer run used a single TLS write containing
+upgrade, padding frame to byte 4096 and 16 further 98-byte frames.
+Each client consumed the padding and took a boundary before timing the
+remaining frames. All receipts checked as already read. Five repetitions
+each timed 128 connections after eight warmups (2048 frames per sample),
+excluding setup and peer writes. Median frames/s rose 4245836 → 4365258,
+p50 fell 2581 → 2501 ns and p99 rose 3761 → 3891 ns. Individual p99
+ranges overlapped (3731–9111 and 3631–8815 ns). Receive allocations fell
+from 128 calls requesting 524288 bytes to zero in this interval only.
+The diagnostic harness and raw results are retained in the local cache.
+
+### Combined acceptance
+
+Same Linux x86_64 offline locked commands and feature combinations as
+[10.2](#settled-verification). All positive Rust selections exited 0.
+Debug and release each passed 459 workspace tests excluding the historical
+Engine package, including three positive and four negative SDK probes.
+The six supplied 10.2 regressions passed unchanged in each profile.
+Auth with neither, HTTP, WS and both passed 3/16/37/49, or 10/30/58/73
+with orders. Trades native/normalize passed 12/22 and Live trade,
+WS-only depth, recovery depth and combined passed 35/13/36/67.
+The separate trade and topology selection passed 22 + 1 in each
+profile. The one ignored generated driver was exercised via Builder.
+Release trace logging on private WS failed as required (E0080, exit 101).
+Checked 35 distinct normal/build graphs and 448 unchanged external pins.
+
+Replay covered 770 trades and 1434 depth frames with 191152 levels across
+182 variants. No new acquisition. Eight Bitget and twelve Gate RPI cases
+remain without authentic fixtures. Rustfmt, scoped Clippy and Rustdoc
+with denied warnings, standalone Live feature lint, offline startup, Ruff,
+strict Pyright, Zensical, 158-page local links and Git whitespace passed.
+The inherited Engine dependency still emits its unused-item warning.
+
+Forge pytest across Registry, Builder, conformance and benchmarking
+passed 76 non-database tests (12 deselected), 12 database tests (76
+deselected) and separately three Registry races (seven deselected).
+Guarded PostgreSQL 18 used the local testing marker and private socket,
+then stopped before isolated measurements. All 22 executable identities
+were absent from the pre-run cache inventory, then reused with verified
+hashes. Checked eight C06 differential receipts against the driver
+`7699cffe30c321590ca07b3defab37c8c707bda6a385b80c32054ddc458f1aa2`.
+Repeated 10.2 handwritten/generated control, timing, publication and
+invalidation comparisons. TLS ordering itself is verified at the shared
+transport boundary. Generated peers remain plaintext loopback.
+
+### Plaintext and generated performance controls
+
+The 5120-frame release client probe matched the 10.2 table in all four
+traffic metrics for both formats (10540 JSON and 5418 SBE allocations).
+Timer `073cf79797689d3190aacac248c5e810936094dbbbba924ce5e3f3f04dc20751`
+and allocation probe `9046b36a0c7a69216af32b3d0728bc10a8ff20659b141e41020a0a5c73220a40`.
+
+D13 jemalloc cumulative totals matched 10.2 in all four cases. Demangled
+symbol and call inspection of five binaries retained observation without
+book storage, prefix only on indexed selections, no WS-only recovery or
+mpsc, and zero application heartbeat calls in the Binance control.
+Inlining limits symbol evidence.
+
+Three [E07](E07.md) runs using the unchanged workload on CPUs 10 and 11
+with no concurrent build committed all 589824 frames. Through 50k/s every
+cell met 95% throughput and the 5 ms ceiling. The worst 50k SBE p99 rose
+from 122510 to 804097 ns with source p99 700962 ns. JSON fell from
+116771 to 112675 ns. At 500k, worst JSON/SBE p99 rose from
+2589864/323892 to 5640584/7210456 ns. Minimum stress throughput fell
+to 460106/450130 frames/s. The worst runs had source lateness p99
+5630851/7205646 ns and callback p99 30/30 ns.
+
+A follow-up ran the preserved 10.2 and revised binaries sequentially
+in baseline/revised/revised/baseline order on the same cores. All frames
+committed and operating targets passed. The two revised 50k SBE p99
+values were 107418 and 111346 ns versus 1444925 and 114618 ns on
+baseline. Revised 500k SBE reached 1199362 ns versus baseline 2573309 ns
+at worst. Variation did not consistently follow the change. These samples
+cannot establish cause or sustained saturation. E07 workers remain deferred.
+The original runs below use nearest-rank p50/p99/p99.9/max.
+
+
+
+- Run 1 `c50eba5c-73f3-4f24-9bc5-41166f38fa56` JSONL SHA-256 `1a92301da4232467b165d9e49144424308334401a7b7c3218c22d64c78a17eff`
+- Run 2 `97f4758a-fe40-4eac-8dbb-0033fe78c115` JSONL SHA-256 `c10c89b2c93eab0da645eb71d4be3fb78f47bd180aaffb79ab2b3a0592a9356d`
+- Run 3 `7b8e52ed-3c18-47c8-9844-6bcd65ac1912` JSONL SHA-256 `f276e246be2bae47d7430029301f60db379f0b1e1c382d7c6877f4d940b635ef`
+
+Each row records 32,768 committed attempts, zero refusals and zero
+unfinished. Times are ns. Throughput is rounded to whole frames/s.
+
+| Run | Format | Offered/s | Achieved/s | Source lateness | Scheduled completion | Consumer |
+|---|---|---:|---:|---|---|---|
+| 1 | JSON | 10000 | 10004 | 69569/123825/559762/1067678 | 85300/150724/1065689/2655538 | 20/80/120/470 |
+| 1 | SBE | 10000 | 10005 | 70290/125309/529590/772665 | 78487/145176/723513/2103216 | 20/80/110/2900 |
+| 1 | JSON | 50000 | 50021 | 64315/80058/117228/584482 | 75594/105617/346925/643084 | 20/40/80/2641 |
+| 1 | SBE | 50000 | 50017 | 66442/265827/1737862/2321899 | 72578/311607/1916379/2537288 | 20/50/90/540 |
+| 1 | JSON | 500000 | 460106 | 2820190/5630851/5686982/5704227 | 2831244/5640584/5698404/5714377 | 20/30/40/90 |
+| 1 | SBE | 500000 | 450130 | 3747409/7205646/7268920/7287432 | 3752191/7210456/7274046/7292802 | 20/30/40/530 |
+| 2 | JSON | 10000 | 10005 | 73758/126070/890046/1274585 | 95648/164706/921337/1313677 | 20/110/140/320 |
+| 2 | SBE | 10000 | 10005 | 74702/129890/1904513/3476622 | 84170/156758/1912763/3489412 | 20/81/111/190 |
+| 2 | JSON | 50000 | 50018 | 64675/83341/170522/586513 | 79514/108846/188785/652155 | 20/40/80/600 |
+| 2 | SBE | 50000 | 50019 | 66314/700962/2479616/3068814 | 72421/804097/2734936/3357226 | 20/50/70/140 |
+| 2 | JSON | 500000 | 499663 | 40427/77299/126844/150971 | 56945/89274/148233/172600 | 20/30/40/130 |
+| 2 | SBE | 500000 | 499877 | 53435/1860188/1980285/2005568 | 62180/5120562/5529425/5578475 | 20/30/40/590 |
+| 3 | JSON | 10000 | 10005 | 70546/124896/182682/321121 | 84634/141738/260036/377430 | 20/80/130/680 |
+| 3 | SBE | 10000 | 10004 | 71241/126139/573453/2094138 | 79614/150895/595814/2101709 | 20/80/130/230 |
+| 3 | JSON | 50000 | 50017 | 64742/83181/152617/471297 | 78443/112675/188258/538780 | 20/60/90/3560 |
+| 3 | SBE | 50000 | 50018 | 67264/125144/1302776/1887234 | 73657/135435/1308027/1893674 | 20/60/100/770 |
+| 3 | JSON | 500000 | 499871 | 40241/80245/179088/198367 | 57190/102029/203057/224546 | 20/30/40/2220 |
+| 3 | SBE | 500000 | 499603 | 40855/121112/168281/184800 | 46749/136502/185090/231849 | 20/30/40/120 |
+
+
+### Evidence refresh
+
+Live rows give feature, analytics, source, feature digest and settings.
+Suite scope matches 10.2. Ordered case identity digest `7ab3dea5977b74fab9ca71b05794a6488e4b810db9ef2006c2764bd5e0dcd043`.
+Detailed hashes, logs, receipts, timed samples and `buffered.rs` are in
+`$HOME/.cache/marketforge/10.3-4610e001` on this machine.
+
+```text
+live-trades False cee5401da7f66c467c334526b9991be41f762167b6e2ebc449712296a71ea3d8 da05f988dc029b9c4d14ac530d6bf3039d75471f2e839afd737662f3f214b476 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+live-depth-ws False b0a6ee2dd9dba25fbab7f4ba38df19708898de0b0538ff838fc7180d88c5e909 7ed5c2d5b224b8538c18d80bc88945c796a441dd0fe9abe5f4ad28cb39d2d5da 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+live-depth-ws True 262ca9acf3bbf577d8d6369e608fb9fdeeba758443bf56cbee7b5610b4bc3bc8 7ed5c2d5b224b8538c18d80bc88945c796a441dd0fe9abe5f4ad28cb39d2d5da 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+live-depth True 74c64a66ed40e92b8c239b321f3765cfc755b8a56751612eb2da079b3d5edf79 fcb8cb3972f2f42445bfdcdfd83a01cb0ac4e5741543a99db2dfe63e3c7f75a5 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a
+Cargo.lock 8ff12e69f3896605abc38736761761d5837dfa5b0714bab837fe2ca091cc8a11
+engine/src/live/tests/support/bitget.rs 57b68559ed00174a72b58a6a03e48fcf17441b3dbc2b0175509953f996891931
+engine/src/live/tests/live_trades.rs b0054483849736a523e80e4903b68b992f0bff39d84d87789eef163e16bc2104
+engine/src/live/tests/combined/generated.rs bce78dbf63748b2406f84a69dd00ae2004e916a212603d9e73035a80aabdec70
+workshop/builder/depth_peers.py 17b93e58819b5bf9019d4e559fb63653547e2095f8d2da0493ad85027668034d
+workshop/builder/test_session_timing.py fbb3250046eb26f655422dec56a9f149181a4cae5d0c37278d32139b2a6bc2c4
+workshop/builder/test_depth.py 14ecaf553ed7e7e48864c4e83a873a42dddae061522c5f6b19921fab815dd44f
+engine/src/live/examples/trade_topology.rs e13031f682670dad8485aaf11eb4e828141376ab8d4293b31281d64a7dd102a5
+workshop/builder/test_artifact.py 7e776f16e7836d07f197dc40c556f46a66346f63fbebb2dfa334b2ee99740a2c
+Rust rustc 1.94.1 (e408947bf 2026-03-25) cargo 1.94.1 (29ea6fb6a 2026-03-24)
+suite 2fb604ff4c31f62dc95a63daac5bea225bcf72aee9d338f589edf280fc215411
+```
+
+| Case | Plan | Build | Executable | Assessment |
+|---|---|---|---|---|
+| bybit | `d86bdcf0059efe21` | `14c8f0758e5b0bc3` | `0f4bd0f4818e478c` | `29ab61cfeadabe4c` |
+| bybit-one | `90dafbba632cc124` | `77a45a81a1f4e2d1` | `012db7eec577fcc4` | `45774605e276e075` |
+| gate | `6e0d2c5c1505f280` | `e6df538c3bd50c7a` | `6d5b0585c899187c` | `2c7370f3396eff79` |
+| gate-sbe | `5ee84f8719c28f18` | `37176f7b2242efee` | `6e96a006144c0591` | `7f91f7c983cfb255` |
+| gate-observation | `1a33eaecdcfc70cd` | `599ddae0aaf42334` | `3cfd895ca4155384` | `88d07fcc5229fe47` |
+| bitget | `1527638b9a185455` | `f90eb785971f2fa9` | `731f2b605a85fae4` | `42b6607fa5ffccc8` |
+| bitget-sbe | `59141005c15d0ca7` | `54a90a2ce1dd91c7` | `9d1ed8dea5d6eaa6` | `45f9641f54087543` |
+| okx | `78ac6289bd3be3e1` | `6934306e53835c04` | `9715850370a4d104` | `21a72694ecf7f3e9` |
+| binance | `1764c542a02ffa83` | `42d61b31f4e09bac` | `f6e0a4664d376eb5` | `aeff3d1b0dd9966e` |
+| binance-direct | `b1ae1dbf392fd118` | `c85392e34baf9048` | `49ea594593918bc0` | `ff5edb70aa932d73` |
+| okx-prefix | `adf19d5ae5d77319` | `ad1644236b8e2a74` | `26e44b71e63bfab6` | `685709d85c33eef1` |
+| bybit-prefix | `0085837624560ce8` | `771f2b8e2e3be5c8` | `45d7283574004d8b` | `ba20de6de6640abe` |
+| bybit-changes | `4c3c356bc7d6a89c` | `8cda918e65c13dd0` | `d742ea7b2ae93951` | `855223e4bf1a3d56` |
+| okx-linear | `d673011860736fa5` | `7882bb0cf7bffaaf` | `f44dc4ceec32d61e` | `6c51dbef364f5524` |
+| trade-json-1-decimal | `c4e510e378d86f12` | `b1d81dc866b07f5a` | `ad11ed93785a4eaa` | `9ca9deb525f685fc` |
+| trade-json-1-fixed | `80fa9d5a4002e446` | `18cc5b5de72aed88` | `287b5f293f9f2359` | `8b35c6b5b17dc8b0` |
+| trade-json-2-decimal | `68e3bf1387d6d194` | `2d057e66ac8c7255` | `f02e27a134748644` | `a0be3fe59dd92ad7` |
+| trade-json-2-fixed | `e65a9cdff0175b0c` | `da31c016e08044cd` | `52bb019a2458164b` | `624d2c206779ab85` |
+| trade-sbe-1-decimal | `ad9c1d81e3ee240d` | `433fa4679bbf14ae` | `a55bea02ebe09d9b` | `2657d78744d2f9ec` |
+| trade-sbe-1-fixed | `bc3a47acdd476f56` | `c6ffc023c4df030f` | `28dc71288d27d0a7` | `4a87b3576f58c93e` |
+| trade-sbe-2-decimal | `95321dbf048f0b45` | `57dad73a6c835dd5` | `f25fa50d702aa0d5` | `54dace15a695144f` |
+| trade-sbe-2-fixed | `b4a221a3e788b933` | `07f857a661a35efc` | `bc3d11aedfb5054a` | `331a59d19d3a7bdf` |
+
+Ignored `REVISION.diff` replays `81a3d508..4610e001` (three files, SHA-256
+`0c9b987248c341c4f9e2c11dc2d427d2e7126d3664e23fbf5bd38ce06fa8f365`).
+`CHANGES.diff` SHA-256
+`845408a1493faeb6c8bb8bc9634f6a2c399a364a8d0df1e693ffc3a0a2ebe0a8`
+retains the first 5617 lines of the historical projection. Apply the 09.4
+prerequisite between that section and the combined implementation delta
+from `b91c4afc`. Forward and reverse temporary-index checks passed.
+No open review finding or unexpected final failure.
+
 ## Revision 10.2
 
 [Approved plan](PLAN-10.2.md) · [independent review](REVIEW.md).

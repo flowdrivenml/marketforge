@@ -1,5 +1,24 @@
 # Batch 10 independent review
 
+## Revision 10.3
+
+Independent review of the [B01 implementation](../../../workshop/components/connectivity/websocket/src/lib.rs)
+against `81a3d508`, the supplied patch, locked TLS sources and the preserved
+10.2 receipt contract. Tested main source `4610e0015ff00a9d95fd580841a0b0981254da48`. The read-only reviewer
+inspected implementation and test changes, including the follow-up and
+WSS example. The coordinator ran the verification in [RESULT.md](RESULT.md).
+
+| Finding | Evidence and disposition |
+|---|---|
+| Buffered complete frame receives a later read identity | Reproduced on baseline in both profiles. tokio-rustls 0.26.6 client.rs poll_read loops over poll_fill_buf while space remains. The read count under TLS can advance after copying old plaintext. The corrected adapter caps a read at the existing plaintext chunk before the WebSocket protocol consumes it. |
+| Candidate bypasses a deferred error | The candidate used poll_fill_buf for pending plaintext. The reviewer identified that the ordinary read first checks a saved error. A controlled test observed Ok(5) from the candidate when the expected next result was InvalidData. The final adapter uses bounded poll_read and the regression passes. Follow-up review found no outstanding blocker. |
+| Ownership and dispatch | InputBoundary remains specific to one physical connection. No new marker, payload copy queue, shared state or protocol routing. Plaintext delegates to the original stream. Overlapping snapshots survive write-side reads and cancelled fragmented receive. Cancelling an in-progress send drops the owner. |
+| Performance scope | The example measures real loopback WSS with deliberately flushed record shapes. It measures steady-state delivery. The deterministic duplex cases separately establish pending plaintext, deferred errors and write backpressure. No packet capture, venue behavior or general performance improvement inferred. |
+
+The tests rely on the current upgrade reader size and TLS 1.3 record
+overhead. They check those prerequisites directly. Reassess the read
+adapter and fixtures when the pinned TLS stack or WebSocket codec changes.
+
 ## Revision 10.2
 
 [Approved scope](PLAN-10.2.md) at `24e0409320b7b75ec406b1ff6d273ff37bcb91fa`.
