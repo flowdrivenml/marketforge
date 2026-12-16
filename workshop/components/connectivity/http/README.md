@@ -27,6 +27,9 @@ field order are outside the contract.
 
 For acquisition tools, `execute_observed_status` reports the status from
 the response head even when the body is subsequently rejected or interrupted.
+Once the driver makes a parsed head available, the observer runs in
+the same poll, including when the driver terminates or exhausts its
+cooperative budget. Socket I/O and bounded body reads remain cooperative.
 The observation establishes neither body completeness nor application success.
 
 ## Bounds and cancellation

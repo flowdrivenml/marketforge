@@ -539,3 +539,49 @@ async fn g03_exhausted_operation_budget_leaves_rest_slot_untouched() {
     assert!(budget.rest.is_none());
     assert_eq!(client.request_id(), 0);
 }
+
+#[tokio::test]
+async fn cancelled_refusal_reserves_shared_cooldown_through_exact_expiry() {
+    for (status, seconds) in [(403, 600), (429, 60)] {
+        let (mut client, listener) = setup(BybitDemo).await;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        client.observed = Some(tx);
+        let mut budget = Budget::default();
+        let credentials = hmac(BybitDemo);
+        let time = clock(BybitDemo);
+        let observed = tokio::select! {
+            result=client.execute(&mut budget,&credentials,&time,Probe::Balance(""))=>panic!("{result:?}"),
+            time=async {
+                let (mut socket,_)=listener.accept().await.unwrap();
+                read_request(&mut socket,0).await;
+                socket.write_all(format!("HTTP/1.1 {status} refused\r\nContent-Length: 1\r\n\r\n").as_bytes()).await.unwrap();
+                rx.await.unwrap()
+            }=>time,
+        };
+        assert_eq!(client.failed_transmission(), Some(Transmission::Uncertain));
+        assert_eq!(client.request_id(), 1);
+        let until = observed + Duration::from_secs(seconds);
+        assert_eq!(budget.rest, Some(until));
+        tokio::time::pause();
+        let step = Duration::from_millis(1);
+        tokio::time::advance(until - Instant::now() - step).await;
+        let mut another = Client::new(scope(BybitDemo)).unwrap();
+        another.peer = client.peer;
+        let fresh = clock(BybitDemo);
+        let failure = another
+            .execute(&mut budget, &credentials, &fresh, Probe::Balance(""))
+            .await
+            .unwrap_err();
+        assert_eq!(failure, Error::Quota.into());
+        assert_eq!(another.request_id(), 0);
+        tokio::time::advance(step).await;
+        assert_eq!(Instant::now(), until);
+        let (result, _) = tokio::join! {
+            biased;
+            another.execute(&mut budget,&credentials,&fresh,Probe::Balance("")),
+            async {tokio::time::resume();peer(&listener,0,200,"ok").await}
+        };
+        assert_eq!(result.unwrap().status, 200);
+        assert_eq!(another.request_id(), 1);
+    }
+}
