@@ -19,7 +19,7 @@ The [historical pipeline guide](https://flowdrivenml.github.io/marketforge/workf
 ## Current development priorities
 
 1. **Live stream integration and reliability.** Develop reusable Workshop components for ingestion, streaming normalization, order-book integrity and recovery. Compose them in the new Live executable independently of the archived prototype. Verify lifecycle controls, monitoring, reconnects, and failure recovery.
-2. **Historical-to-live bootstrap.** Complete the handoff from historical initialization to live observations. Verify compatible state, event ordering, gap handling, and recovery at that boundary.
+2. **Historical-to-live bootstrap.** Bridge historical data and buffered live observations with an independent rolling Parquet collector. Verify continuity, reconstruction, computational state initialization and seamless transition into live operation.
 3. **Historical coverage and usability.** Expand source and profile coverage, improve external data registration, and refine workflow diagnostics and run recovery.
 
 ## Planned development
@@ -28,7 +28,11 @@ The [historical pipeline guide](https://flowdrivenml.github.io/marketforge/workf
 | --- | --- |
 | Spectra financial feature engineering | Reusable historical and live computations for order flow, liquidity, volume structure, cross-market relationships, and event-driven sampling |
 | Spectra optimization | Reproducible parameter search, experiment tracking, and out-of-sample evaluation |
-| Research and ML laboratory | Feature and model evaluation, experiment workflows, and backtesting |
-| Trading robot engineering and deployment | Robot assembly, simulation, monitoring, and paper trading, followed by order execution and risk controls for deployment |
+| Research and ML laboratory | Local Jupyter projects, reusable templates, backtesting, model evaluation and explicit experiment registration |
+| Computational integration | Efficient Python and Rust interoperability, reusable computational workloads and optional native bindings |
+| Robot optimization | Reproducible Optuna studies, component selection, execution topology optimization and hardware-specific performance evaluation |
+| Interactive Forge workspace | Integrated management of research, components, robot configurations, builds, execution history, monitoring and diagnostics |
+| Trading robot engineering | Static robot composition, simulation, paper trading, order execution, lifecycle management and risk controls |
+| Remote deployment | Workstation builds, Linux target compatibility, verified release transfer, systemd supervision, health monitoring and rollback |
 
 Open technical feedback and feature proposals in [GitHub Issues](https://github.com/flowdrivenml/marketforge/issues).

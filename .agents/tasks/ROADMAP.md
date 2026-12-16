@@ -1,8 +1,8 @@
-# MarketForge — Workshop and Live Implementation Roadmap
+# MarketForge — Implementation Roadmap
 
 ## 1. Objective
 
-Develop Workshop and the new Live concurrently through representative end-to-end integrations.
+Develop Workshop and the new Live concurrently through representative end-to-end integrations. Develop Forge, Lab and Linux deployment in parallel as their own prerequisites become available.
 
 Live acts as the first practical consumer and validation environment for Workshop contracts, component implementations, compatibility resolution, static composition and performance.
 
@@ -33,7 +33,7 @@ Represent implementation dependencies as a directed acyclic graph (DAG).
 - Do not impose synchronization barriers between entire development stages.
 - Coordinate shared interfaces, manifests, schemas and integration boundaries.
 - Use isolated worktrees for concurrent modifications.
-- Integrate and verify through representative Live compositions.
+- Verify each track through its intended consumer. Exercise Workshop through representative Live compositions.
 - Select specialized agents and verification mechanisms according to task requirements.
 
 Task identifiers establish dependency relationships, not mandatory execution order.
@@ -143,7 +143,7 @@ Live validation:
 | E01 | Multi-stream merge and ordering components | C04 |
 | E02 | Financial conversion components and causal reference selection | C03 |
 | E03 | Book traversal, auxiliary indexing and analytical components | D01, D03 |
-| E04 | Trade Recorder and Parquet persistence integration | C04 |
+| E04 | Independent [trade collector](../design/live/infrastructure/collector-implementation.md), atomic rolling Parquet, pinned replay and retention | C04, C07 |
 | E05 | Depth Recorder and reconstruction metadata | D10, E04 |
 | E06 | Optional operational measurement and observability components | B10, C04 |
 | E07 | Alternative execution topologies and communication mechanisms | C06, C04 |
@@ -159,13 +159,15 @@ Avoid introducing mandatory communication, synchronization or instrumentation ov
 
 | ID | Task | Dependencies |
 |---|---|---|
-| F01 | Historical archive and Recorder segment acquisition | E04 |
+| F01 | Select historical coverage and consume committed segments through the E04 reader | E04 |
 | F02 | Historical-to-Recorder reconciliation | F01 |
 | F03 | Recorder-to-live reconciliation and buffered catch-up | F02, C08 |
 | F04 | Depth bootstrap and reconstruction handover | F03, E05, D09 |
 | F05 | Bootstrap-to-steady-state ownership transition | F03, C06 |
 | F06 | Dependent analytical state initialization | F05, applicable analytics components |
 | F07 | Complete lifecycle and recovery composition verification | F04–F06 |
+
+Follow the [bootstrap lifecycle](../design/live/infrastructure/bootstrap-lifecycle.md). Prove both joins from feed evidence, bound catch-up and gate activation on valid state. Compare the applied trace with uninterrupted execution.
 
 Develop initialization and steady-state execution as distinct specialized compositions.
 
@@ -208,6 +210,68 @@ Introduce advanced mechanisms only where representative compositions establish t
 
 Automated optimization remains optional. Builder must construct valid instances independently of optimization infrastructure.
 
+### Workspace and Lab
+
+Follow [Workspace](../design/workspace/README.md), [templates](../design/workspace/TEMPLATES.md) and [Lab R01–R05](../design/lab/IMPLEMENTATION.md). Keep research projects separate from generated experiments.
+
+| ID | Task | Dependencies |
+|---|---|---|
+| R01 | Local project UUIDs, discovery, validation, notebook creation and JupyterLab launch | Existing Forge paths and CLI |
+| W01 | Built-in, user and project templates with preview and collision checks | R01 for notebook generation |
+| R02 | Notebook API and exact dataset selection through MarketData | R01 |
+| R03 | Explicit immutable result registration, provenance, artifacts and safe retries | R02 |
+| R04 | Notebook-defined Optuna objectives, persistent studies and compatible resume | R02 and O01. Only trial registration requires R03. |
+| R05 | Compare results, input compatibility and reproducibility | R03 |
+
+Keep local projects and studies usable without PostgreSQL. Consume external research libraries through their public APIs and record their versions.
+
+### Optimization and Python–Rust integration
+
+Use the [optimization plan](../design/optimization/README.md) and [Python–Rust integration](../design/integration/python-rust.md). R04 and O01 share one Optuna implementation.
+
+| ID | Task | Dependencies |
+|---|---|---|
+| O01 | Shared study storage, compatibility and continuation | None |
+| O02 | Python objectives and isolated Rust workloads with structured reports | O01, representative workload |
+| O03 | Controlled static Live trials with correctness checks and artifact reuse | O02, B10, C06 |
+| O04 | Runtime and transport search | O03 |
+| O05 | Component and compiler search | O03, applicable Builder capabilities |
+| O06 | Linux host tuning | O03, controlled host |
+| O07 | Remote benchmark trials | O03, verified remote runner |
+| O08 | Advanced networking experiments | O03, supported host and network |
+| O09 | Generate execution profiles and validate independently before explicit promotion | Applicable validated trials |
+
+Add optional native bindings only where measurements justify them. Keep ordinary Live builds independent of Python, Optuna and the TUI.
+
+### Linux deployment
+
+Follow the [deployment plan](../design/deployment/remote-deployment-implementation.md). Use a deterministic fixture on a real Linux VM before deploying generated instances. Containers are optional for builds and tests.
+
+| ID | Task | Dependencies |
+|---|---|---|
+| L01 | Target profiles, read-only SSH probe and `mf deploy <target> <instance> --plan` | Forge CLI |
+| L02 | Repeatable enrollment, workstation packaging, verified SSH staging and immutable releases | L01 |
+| L03 | Real systemd readiness, idempotent activation, interruption recovery and rollback on one VM | L02 |
+| L04 | Deploy generated instances and verify independent Live and collector lifecycles | L03, C06, E04 for collector, F05 for bootstrap-enabled Live |
+
+### Interactive Forge workspace
+
+Extend the existing [Textual workspace](../design/workspace/TUI.md) through shared services. Deliver each view when its owning capability is available.
+
+| ID | Task | Dependencies |
+|---|---|---|
+| T01 | Isolate navigation and view registration while preserving existing interactions | Existing TUI |
+| T02 | Local projects, notebooks and JupyterLab launch | T01, R01 |
+| T03 | Data → Use in Research with exact registry, stream and interval scope | T02, R02 |
+| T04 | Inspect results, persistent studies and comparisons incrementally | T02 plus the corresponding R03, R04 or R05 service |
+| T05 | Workshop component inventory, validation and benchmark evidence | T01, B08–B10 as applicable |
+| T06 | Inspect instance composition, compatibility, builds and lifecycle | T01, C05, C06 |
+| T07 | Preview releases, deploy, inspect remote services and roll back | T01, L01–L03 as applicable |
+
+Apply TUI sections 6–15 throughout T01–T07. Test keyboard and mouse navigation, state restoration, comparisons, stale queries and responsive monitoring.
+
+Extend Runs alongside each producer. Preserve Owned, Retained and Indexed views. Link attempts, logs, artifacts and recovery actions by identity. Distinguish recorded status, liveness, readiness and ownership. Remote inspection is explicit. Emergency stop remains session-scoped.
+
 ## 5. Continuous Workstreams
 
 | Subsystem | Development policy |
@@ -236,6 +300,11 @@ Conformance and benchmarking begin with the first components; their dedicated in
 | M08 | Historical-to-live bootstrap and specialized lifecycle transitions. |
 | M09 | Verified Demo/Testnet execution. |
 | M10 | Complete evidence-backed static composition and optimization capabilities. |
+| M11 | Open a local project and reproduce a reviewed Data selection in JupyterLab. |
+| M12 | Resume a study offline and explicitly register and compare selected results when connected. |
+| M13 | Reproduce a static Live benchmark and independently validate a selected configuration. |
+| M14 | Deploy a VM fixture, reject an incompatible release and recover from failed activation. |
+| M15 | Inspect a build, deploy it and trace the release and its outcome through Runs. |
 
 ## 7. Development Cycle
 
@@ -243,11 +312,11 @@ For each capability:
 
 1. Resolve applicable architectural requirements.
 2. Study existing implementations and authoritative specifications.
-3. Establish or extend SDK contracts.
+3. Establish or extend SDK contracts where applicable.
 4. Acquire applicable fixtures and independently established expected results.
 5. Implement representative components.
 6. Verify contractual correctness.
-7. Integrate with Live.
+7. Integrate with the intended consumer.
 8. Measure applicable performance characteristics.
 9. Introduce alternatives where justified.
 10. Extend Registry and Builder integration as required.
