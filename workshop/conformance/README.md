@@ -51,6 +51,19 @@ authentic captures. These cases cannot establish native support.
 Run `cargo test --locked -p marketforge-conformance --features http --test execution`.
 The [development cases](tests/execution.rs) exercise G01 session fencing and G02.3 account isolation with a scripted [wallet delta](https://bybit-exchange.github.io/docs/v5/websocket/private/wallet). A loopback GET demonstrates uncertain transmission. A separate scripted acknowledgment and [execution](https://bybit-exchange.github.io/docs/v5/websocket/private/execution) establish distinct request and fill facts. No credential lookup, order operation or native verification occurs.
 
+## Synthetic perpetual admission
+
+Run `cargo test --locked -p marketforge-conformance --test g08_admission`
+and repeat with `--release`. The [test](tests/g08_admission.rs) reads the
+[pinned SYN fixture](../../.agents/tasks/13-hyperliquid-testnet-integration/fixture.json).
+It exercises the existing decimal and fixed-tick decoders. The test-local
+rules require the complete synthetic scope, distinguish integer prices
+from precision-limited fractional prices and check minimum notional
+separately. An unrepresentable coefficient or product fails admission.
+The [independent replay](../../.agents/tasks/13-hyperliquid-testnet-integration/check_fixture.py)
+checks the source digest and lifecycle transitions. No venue variant,
+adapter, exchange listing or native execution support follows from this test.
+
 ## Evidence
 
 [Scope](evidence.py) identifies one case, requirement, fixture, candidate

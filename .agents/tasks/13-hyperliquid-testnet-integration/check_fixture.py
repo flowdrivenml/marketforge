@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from copy import deepcopy
 from decimal import Decimal as D
 from decimal import Inexact, localcontext
 from pathlib import Path
@@ -24,44 +25,45 @@ def grid(price: str, size: str) -> bool:
 
 
 def matches(scope: Row) -> bool:
-    return all(
-        scope[k] == v
-        for k, v in {
-            "environment": "HyperliquidTestnet",
-            "account": "acct-A",
-            "signer": "signer-B",
-            "delegated_authority": "grant-C",
-            "subaccount": None,
-            "market": "standard",
-            "product": "perpetual",
-            "asset_index": 37,
-            "symbol": "SYN",
-            "instrument_revision": 7,
-            "szDecimals": 3,
-            "quantity_unit": "base",
-            "multiplier": "1",
-            "settlement": "USDC",
-            "min_notional": "10",
-            "attempt": "P1",
-            "slot": 0,
-            "order_id": "901",
-        }.items()
-    )
+    expected: Row = {
+        "environment": "HyperliquidTestnet",
+        "account": "acct-A",
+        "signer": "signer-B",
+        "delegated_authority": "grant-C",
+        "subaccount": None,
+        "market": "standard",
+        "product": "perpetual",
+        "asset_index": 37,
+        "symbol": "SYN",
+        "instrument_revision": 7,
+        "szDecimals": 3,
+        "quantity_unit": "base",
+        "multiplier": "1",
+        "settlement": "USDC",
+        "min_notional": "10",
+        "attempt": "P1",
+        "slot": 0,
+        "order_id": "901",
+    }
+    return scope == expected and all(type(scope[k]) is type(v) for k, v in expected.items())
 
 
-def admit(book: dict[int, Row], row: Row) -> bool:
+def admit(book: dict[int, Row], row: Row, buy_limit: D) -> bool:
     key = row["tid"]
     if key in book:
         return book[key] == row
     if (row["oid"], row["coin"], row["side"], row["feeToken"]) != (901, "SYN", "buy", "USDC"):
         return False
-    if not grid(row["px"], row["sz"]):
+    if not grid(row["px"], row["sz"]) or D(row["px"]) > buy_limit:
         return False
     book[key] = row
     return True
 
 
 def check(data: Row) -> None:
+    assert data["schema"] == "marketforge.g08.synthetic.v1"
+    assert data["origin"] == "synthetic" and data["native_capture"] is False
+    assert data["repository_revision"] == "2c312da91dea577591698d022c4a0c8720512701"
     scope = data["scope"]
     assert matches(scope)
     for k, v in (
@@ -69,6 +71,7 @@ def check(data: Row) -> None:
         ("environment", "OkxDemo"),
         ("account", "signer-B"),
         ("instrument_revision", 6),
+        ("slot", False),
     ):
         assert not matches({**scope, k: v})
     for p, q, valid in data["grid_cases"]:
@@ -81,15 +84,16 @@ def check(data: Row) -> None:
         ("-1", False),
     ):
         assert grid(p, "1") == valid
+    assert grid("1.2345e3", "1.0010")
     minimum = D(scope["min_notional"])
-    for p, q, valid in data["notional_cases"]:
+    for p, q, valid in [*data["notional_cases"], ("12.5", "0.8", True), ("12.5", "0.799", False)]:
         assert (D(p) * D(q) * D(scope["multiplier"]) >= minimum) == valid
     book: dict[int, Row] = {}
     outbound = 0
     bound = effect = terminal = False
     cumulative = None
     gap = "Incomplete"
-    total = D(0)
+    total = buy_limit = D(0)
     revision = 0
     assert (
         data["columns"]
@@ -105,17 +109,21 @@ def check(data: Row) -> None:
                 )
                 assert grid(event["price"], event["size"])
                 total = D(event["size"])
-                assert total * D(event["price"]) >= minimum
+                buy_limit = D(event["price"])
+                assert total * buy_limit * D(scope["multiplier"]) >= minimum
                 outbound += 1
             case "associate":
                 assert event["proof"] == "independent placement lookup"
                 bound = str(event["oid"]) == scope["order_id"]
             case "fill":
-                assert bound and admit(book, data["fills"][event["row"]])
+                assert bound and admit(book, data["fills"][event["row"]], buy_limit)
             case "report":
                 assert bound and event["order_revision"] > revision
+                assert not terminal and event["status"] in ("PartiallyFilled", "Filled"), "status"
                 revision = event["order_revision"]
-                cumulative = D(event["cumulative"])
+                reported = D(event["cumulative"])
+                assert 0 < reported <= total and (cumulative is None or reported >= cumulative)
+                cumulative = reported
                 terminal = event["status"] == "Filled"
                 assert (cumulative == total) == terminal
                 if gap != "Interrupted":
@@ -128,10 +136,11 @@ def check(data: Row) -> None:
             case "history":
                 staged: dict[int, Row] = {}
                 for name in event["rows"]:
-                    assert admit(staged, data["fills"][name])
-                assert book.items() <= staged.items()
+                    assert admit(staged, data["fills"][name], buy_limit), "history fill"
                 gap = "Incomplete"
+                assert type(event["complete"]) is bool
                 if event["complete"]:
+                    assert book.items() <= staged.items()
                     assert (event["origin"], event["through"], event["proof"]) == (
                         0,
                         2,
@@ -164,7 +173,7 @@ def check(data: Row) -> None:
         ], actual
     assert outbound == 1 and len(book) == 2 and book[51]["time"] == book[52]["time"]
     for field, value in (
-        ("px", "1234.6"),
+        ("px", "1234.4"),
         ("sz", "0.5"),
         ("fee", "0"),
         ("feeToken", "USD"),
@@ -174,7 +183,31 @@ def check(data: Row) -> None:
         ("oid", 902),
     ):
         prior = book.copy()
-        assert not admit(book, {**book[51], field: value}) and book == prior
+        assert not admit(book, {**book[51], field: value}, buy_limit) and book == prior
+
+
+def controls(data: Row) -> None:
+    # Each variation preserves all ten expected rows. A partial page can
+    # omit fill 51 and must not publish fill 52. Order and history clocks differ.
+    partial = deepcopy(data)
+    partial["events"][8]["rows"] = ["b"]
+    check(partial)
+    independent = deepcopy(data)
+    independent["events"][7]["order_revision"] = 11
+    check(independent)
+
+    cancelled = deepcopy(data)
+    cancelled["events"][4]["status"] = "Cancelled"
+    overpriced = deepcopy(data)
+    overpriced["fills"]["b"]["px"] = "1234.6"
+    for label, invalid in (("status", cancelled), ("history fill", overpriced)):
+        try:
+            check(invalid)
+        except AssertionError as error:
+            if error.args != (label,):
+                raise
+            continue
+        raise AssertionError(f"accepted {label}")
 
 
 if __name__ == "__main__":
@@ -185,5 +218,7 @@ if __name__ == "__main__":
     assert digest == "d0e534cfa90e2f853651e26dfdebf6e112f934b02b6d54922e713ddcf6c27a34"
     with localcontext() as ctx:
         ctx.traps[Inexact] = True
-        check(json.loads(raw))
-    print(digest, "10 prefixes, 13 grid, 2 minimum, 4 scope and 8 fill controls passed")
+        data: Row = json.loads(raw)
+        check(data)
+        controls(data)
+    print(digest, "10 prefixes, 14 grid, 4 minimum, 5 scope, 8 fill and 4 replay controls passed")
