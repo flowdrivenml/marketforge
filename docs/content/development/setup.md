@@ -163,6 +163,7 @@ The TLS builds use rustls with AWS-LC and need a native C toolchain.
 | `admission` | `marketforge-admission` | Trade and liquidation identity and ordering checks |
 | `causal` | `marketforge-conversion` with `causal` | Execution price and reference selection at a decision boundary |
 | `recovery` | `marketforge-recovery` | REST snapshot reconciliation with buffered depth updates |
+| `live-depth-ws` | WebSocket, subscription, heartbeat, depth decoding, integrity and books | Typed WebSocket sessions without HTTP recovery. The depth CLI requires `live-depth`. |
 | `live-depth` | WebSocket, subscription, heartbeat, depth decoding, integrity, recovery and books | Complete publications and loss of authority |
 | `ordering` | `marketforge-ordering` | Delivery of whole messages across sources |
 | `diagnostics` | `marketforge-observability` | Local counters, gauges and health |

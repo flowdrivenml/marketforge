@@ -325,6 +325,23 @@ cargo test --locked --release -p marketforge-benchmarking --test observability -
 cargo bench --locked -p marketforge-benchmarking --bench observability
 ```
 
+### Direct trade consumption
+
+Run the two-row JSON and SBE workload against a local peer. The test
+checks complete batch delivery and turnover with a thread-local consumer.
+The release example measures completion from scheduled arrival. Run it
+separately from compilation and other workloads.
+
+```bash
+cargo test --locked --release -p marketforge-live --features live-trades --example trade_topology -- --nocapture
+cargo build --locked --release -p marketforge-live --features live-trades --example trade_topology
+target/release/examples/trade_topology
+```
+
+See the [workload definition](https://github.com/flowdrivenml/marketforge/blob/main/workshop/benchmarking/README.md)
+for offered rates, warm-up and interpretation. The synthetic venue runs
+on its own thread. The consumer executes inline.
+
 ### Trade plan compatibility
 
 The [Builder example](https://github.com/flowdrivenml/marketforge/blob/main/workshop/builder/README.md)
@@ -340,6 +357,20 @@ Allow time for a release build on the first run. The database test reuses
 a compiled executable while changing the evidence for its selection.
 It checks that a missing suite or a conflicting result prevents admission
 under a mandatory proof requirement.
+
+### Generated depth sessions
+
+Run `python -m pytest -c forge/pyproject.toml workshop/builder/test_depth.py`
+for loopback depth generation. The handwritten CLI uses fixed-point
+BTree storage. Generated sessions can also select dense and sorted-vector
+books, independent tick fields and direct or indexed queries. Observation
+feeds deliver validated rows without reconstructing a book. A recovery
+test holds the HTTP snapshot open until the WebSocket peer receives a Pong.
+
+With the [Registry setup](#workshop-registry), run
+`python -m pytest -c forge/pyproject.toml workshop/builder -m database`
+to check trade and depth evidence on fresh and cached builds. An exact
+current failure vetoes the selection even before registration.
 
 ### Book analytics
 
@@ -365,6 +396,7 @@ before checking their composition.
 cargo test --locked -p marketforge-auth --features http
 cargo test --locked -p marketforge-auth --features websocket
 cargo test --locked -p marketforge-execution
+cargo test --locked -p marketforge-auth --features orders,http,websocket
 cargo test --locked -p marketforge-conformance --features http --test execution
 ```
 
@@ -372,7 +404,11 @@ The combined test uses a scripted [Bybit wallet update](https://bybit-exchange.g
 It checks the account, simulated environment and connection generation.
 A separate local peer drops an HTTP response after reading the request.
 The resulting uncertainty supplies no evidence of acceptance or rejection.
-No orders are sent. Exchange authentication, listing availability and
+The `orders` tests use local peers to inspect simulated submissions,
+amendments and cancellations. They check shared quota windows and
+per-item replies. An unresolved response requires independent review
+before any further action. No requests go to exchanges.
+Exchange authentication, listing availability and
 account permissions remain unverified.
 
 ## Workshop Registry
