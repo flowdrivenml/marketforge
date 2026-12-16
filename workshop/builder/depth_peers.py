@@ -232,3 +232,62 @@ def run_peer(binary: Path, case: str) -> list[str]:
                 assert "recovered=true" in visible[0] and "changes=None" in visible[0]
                 assert ("recovered=true" in visible[1]) == (case == "binance-gap")
             return lines
+
+
+def probe_timeout(binary: Path, *, depth: bool, generated: bool) -> None:
+    """Compare one unanswered application probe across C04/C06 and D10/D13."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(8)
+        peer = f"127.0.0.1:{listener.getsockname()[1]}"
+        if depth:
+            args = [
+                "depth",
+                peer,
+                "bybit",
+                "spot",
+                "orderbook",
+                "50",
+                "20",
+                "json",
+                "X@7",
+                "2",
+                "2",
+                "50",
+                "2",
+            ]
+            ack, image = _image("bybit")
+            frames = _frame(ack) + _frame(image)
+            expected = b'{"op":"ping"}'
+        else:
+            args = ["trades", peer, "bitget", "spot", "json", "2", "BTCUSDT@7"]
+            frames = _frame(
+                '{"event":"subscribe","arg":{"instType":"spot","topic":"publicTrade","symbol":"BTCUSDT"}}'
+            )
+            expected = b"ping"
+        if generated:
+            args = [peer, "3000", "2"]
+        with subprocess.Popen(
+            [binary, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        ) as proc:
+            try:
+                with listener.accept()[0] as ws, ws.makefile("rb") as stream:
+                    ws.settimeout(40)
+                    _subscribe(ws, stream)
+                    ws.sendall(frames)
+                    assert _receive(stream, 1) == expected
+                    # Silence after the first probe must terminate this generation.
+                    output, err = proc.communicate(timeout=10)
+                    assert not stream.read(1), "unexpected second probe"
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            assert proc.returncode != 0
+            assert (
+                b"Heartbeat(Timeout)" if generated else b"heartbeat response deadline elapsed"
+            ) in err, err
+            if generated and depth:
+                assert output.count(b"published ") == 1 and output.count(b"invalidated ") == 1, (
+                    output
+                )
+            else:
+                assert not output, output

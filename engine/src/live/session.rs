@@ -6,7 +6,7 @@ use marketforge_sdk::{
     Transmission,
     heartbeat::Heartbeat,
     subscription::Acknowledgments,
-    websocket::{SendError, WebSocket},
+    websocket::SendError,
 };
 use marketforge_subscription::{self as sub, Plan, State, Venue};
 use marketforge_websocket::{self as ws, Connection, Message};
@@ -138,6 +138,8 @@ pub(crate) fn delivery(result: &Result<()>) -> std::result::Result<(), Transmiss
 }
 
 pub(crate) struct Protocol<V: Profile, const N: usize> {
+    // Already read by B01 when the latest probe was dispatched.
+    pub(crate) earlier: usize,
     pub(crate) plan: Plan<V, N>,
     pub(crate) heart: V::Heart,
     pub(crate) origin: Instant,
@@ -152,10 +154,33 @@ impl<V: Profile, const N: usize> Protocol<V, N> {
         }
     }
 
+    pub(crate) fn receipt(&mut self) -> bool {
+        let earlier = self.earlier != 0;
+        self.earlier = self.earlier.saturating_sub(1);
+        earlier
+    }
+
+    // Consume a valid but pre-dispatch response without touching liveness.
+    pub(crate) fn control(&mut self, now: Duration, input: Input<'_>, earlier: bool) -> Result<bool> {
+        use hb::Policy;
+        use marketforge_exchanges::Exchange;
+        if earlier {
+            return Ok(match V::EXCHANGE {
+                Exchange::Okx => hb::Okx::matches(input),
+                Exchange::Bitget => hb::Bitget::matches(input),
+                Exchange::Bybit => hb::Bybit::matches(input),
+                _ => false,
+            });
+        }
+        Ok(self.heart.observe(now, input)?)
+    }
+
     pub(crate) async fn due(
         &mut self,
         socket: &mut Connection,
         active: &mut ActiveGeneration,
+        earlier: &mut bool,
+        mut closed: impl FnMut(),
     ) -> Result<Duration> {
         loop {
             let now = self.origin.elapsed();
@@ -170,9 +195,11 @@ impl<V: Profile, const N: usize> Protocol<V, N> {
             let Some(probe) = self.heart.poll(now, 0)? else {
                 return Ok(now);
             };
+            *earlier = true;
+            self.earlier = socket.buffered_messages();
             let sent = self
                 .timers()
-                .send(active, socket.send(Message::text(probe.into_owned())))
+                .send(active, socket.send_observed(Message::text(probe.into_owned()), &mut closed))
                 .await;
             let completion = self.heart.sent(self.origin.elapsed(), delivery(&sent));
             sent?;

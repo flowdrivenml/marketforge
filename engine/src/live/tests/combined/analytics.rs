@@ -138,14 +138,20 @@ async fn bybit_unverified_edit_revokes_before_reset_image() {
 #[tokio::test]
 async fn okx_gap_reconnect_and_rejected_replacement() {
     timeout(LIMIT, async {
-        for rejected in [false, true] {
+        for (rejected, close) in [(false, false), (true, false), (false, true), (true, true)] {
             let (peer, mut config) = listener(2).await;
             config.reconnects = 1;
             config.backoff = Duration::from_millis(1);
             let server = async {
                 let mut ws = accept(&peer, OK_ACK).await;
                 ws.send(Message::text(OK_IMG)).await.unwrap();
-                ws.send(Message::text(OK_GAP)).await.unwrap();
+                ws.send(if close {
+                    Message::Close(None)
+                } else {
+                    Message::text(OK_GAP)
+                })
+                .await
+                .unwrap();
                 ws.next().await;
                 let mut ws = accept(&peer, OK_ACK).await;
                 let mut image = OK_IMG
@@ -173,6 +179,92 @@ async fn okx_gap_reconnect_and_rejected_replacement() {
                 consumer.finish(&[(1, 200, 2000), (2, 600, 6000)]);
             }
         }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn close_revokes_before_completion_even_when_cancelled() {
+    timeout(LIMIT, async {
+        let (peer, config) = listener(2).await;
+        let c = resolved(okx(false));
+        let consumer = std::rc::Rc::new(std::cell::RefCell::new(Consumer::new(c)));
+        let mut budget = Units(0);
+        let (tx, rx) = oneshot::channel();
+        let before = consumer.clone();
+        live_depth::BEFORE_FLUSH.set(Some(Box::new(move || {
+            before.borrow().finish(&[(1, 200, 2000)]);
+            assert_eq!(before.borrow().revocations, 1);
+        })));
+        live_depth::HOLD_CLOSE.set(Some(tx));
+        let client = run::<Okx, _, _, _, true>(config, tree(c), None, &mut budget, |event| {
+            consumer.borrow_mut().consume(event)
+        });
+        let server = async {
+            let mut ws = accept(&peer, OK_ACK).await;
+            ws.send(Message::text(OK_IMG)).await.unwrap();
+            drained(&mut ws).await;
+            assert!(consumer.borrow().prefix.last_publication().is_some());
+            ws.send(Message::Close(None)).await.unwrap();
+            rx.await.unwrap();
+            assert!(live_depth::BEFORE_FLUSH.take().is_none());
+            // The session has observed Close but cannot complete its read.
+            consumer.borrow().finish(&[(1, 200, 2000)]);
+        };
+        tokio::select! {
+            result=client=>panic!("premature completion: {result:?}"),
+            ()=server=>{}
+        }
+        consumer.borrow().finish(&[(1, 200, 2000)]);
+        assert_eq!(consumer.borrow().revocations, 1);
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn closing_while_recovering_fences_snapshot_completion() {
+    timeout(LIMIT, async {
+        let (peer, config) = listener(1).await;
+        let (http, mut recovery) = snapshot(50).await;
+        let mut budget = Units(5);
+        let c = resolved(spot());
+        let consumer = std::rc::Rc::new(std::cell::RefCell::new(Consumer::new(c)));
+        let (tx, rx) = oneshot::channel();
+        let before = consumer.clone();
+        live_depth::BEFORE_FLUSH.set(Some(Box::new(move || {
+            before.borrow().finish(&[]);
+            assert_eq!(before.borrow().revocations, 1);
+        })));
+        live_depth::HOLD_CLOSE.set(Some(tx));
+        let client = run::<Binance, _, _, _, true>(
+            config,
+            tree(c),
+            Some(&mut recovery),
+            &mut budget,
+            |event| consumer.borrow_mut().consume(event),
+        );
+        let server = async {
+            let mut ws = accept(&peer, ACK).await;
+            let socket = request(&http, PATH).await;
+            ws.send(Message::text(FIRST)).await.unwrap();
+            drained(&mut ws).await;
+            ws.send(Message::Close(None)).await.unwrap();
+            rx.await.unwrap();
+            assert!(live_depth::BEFORE_FLUSH.take().is_none());
+            reply(socket, IMAGE).await;
+        };
+        let (result, ()) = tokio::join!(client, server);
+        assert!(
+            matches!(
+                result,
+                Err(Error::Transport(marketforge_websocket::Error::Closed))
+            ),
+            "{result:?}"
+        );
+        consumer.borrow().finish(&[]);
+        assert_eq!(consumer.borrow().revocations, 1);
     })
     .await
     .unwrap()

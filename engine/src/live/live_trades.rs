@@ -276,6 +276,12 @@ impl Error {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub static RECEIPT_DELAY: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+    pub static DECODE_DELAY: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
 async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
     mut config: Config,
     settings: [Settings<'_, P, Q>; N],
@@ -302,10 +308,11 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
         plan,
         heart,
         origin,
+        earlier: 0,
     };
     for request in 0..protocol.plan.request_count() {
         current(active, generation)?;
-        let now = protocol.due(&mut socket, active).await?;
+        let now = protocol.due(&mut socket, active, &mut false, || {}).await?;
         let wire = protocol
             .plan
             .begin(request, now, wall()?.as_secs())?
@@ -322,17 +329,24 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
     let mut remaining = config.frame_limit;
     loop {
         current(active, generation)?;
-        protocol.due(&mut socket, active).await?;
+        protocol.due(&mut socket, active, &mut false, || {}).await?;
         let message = tokio::select! {
             biased;
             _=retired(active)=>return Err(Error::Retired),
             _=protocol.timers().wake()=>continue,
             result=socket.receive()=>result?,
         };
+        let mut earlier = protocol.receipt();
         let received_ns = wall()?.as_nanos() as i128;
+        #[cfg(test)]
+        {
+            protocol.origin -= RECEIPT_DELAY.take();
+        }
         let receipt = metrics.received();
         metrics.signal(Signal::Activity);
-        let now = protocol.due(&mut socket, active).await?;
+        let now = protocol
+            .due(&mut socket, active, &mut earlier, || {})
+            .await?;
         let start = metrics.begin();
         let packet = match &message {
             Message::Close(_) => {
@@ -342,7 +356,9 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
                 return Ok(());
             }
             Message::Ping(_) | Message::Pong(_) => continue,
-            Message::Text(t) if *t == "pong" && protocol.heart.observe(now, Input::Text(t))? => {
+            Message::Text(t)
+                if *t == "pong" && protocol.control(now, Input::Text(t), earlier)? =>
+            {
                 continue;
             }
             Message::Text(t) => {
@@ -354,12 +370,18 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
             _ => return Err(Error::Configuration),
         };
         // Include normalization in measured processing, exclude any peer I/O.
+        #[cfg(test)]
+        {
+            protocol.origin -= DECODE_DELAY.take();
+        }
         let decode = metrics.decoded(start);
-        let now = protocol.due(&mut socket, active).await?;
+        let now = protocol
+            .due(&mut socket, active, &mut earlier, || {})
+            .await?;
         current(active, generation)?;
         match packet {
             Packet::Control(v) => {
-                if protocol.heart.observe(now, Input::Json(&v))? {
+                if protocol.control(now, Input::Json(&v), earlier)? {
                     continue;
                 }
                 protocol.plan.ack(protocol.plan.generation(), now, &v)?;

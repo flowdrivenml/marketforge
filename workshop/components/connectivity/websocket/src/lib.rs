@@ -154,6 +154,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         config: &Config,
         message: Message,
     ) -> Result<(), SendError<Error>> {
+        Self::send_observed(slot, config, message, || {}).await
+    }
+
+    async fn send_observed(
+        slot: &mut Option<Self>,
+        config: &Config,
+        message: Message,
+        closed: impl FnMut(),
+    ) -> Result<(), SendError<Error>> {
         let rejected = |source| SendError {
             outcome: Transmission::NotSent,
             source,
@@ -177,7 +186,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         let mut session = slot.take().ok_or_else(|| rejected(Error::Closed))?;
         timeout(
             config.write_timeout,
-            session.transmit(message, config.max_read_ahead),
+            session.transmit(message, config.max_read_ahead, closed),
         )
         .await
         .unwrap_or(Err(Error::Timeout("write")))
@@ -191,7 +200,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
 
     // Drive both directions when the socket stops accepting writes. A peer can
     // be waiting for our read before it starts draining its own receive buffer.
-    async fn transmit(&mut self, message: Message, limit: usize) -> Result<(), Error> {
+    async fn transmit(
+        &mut self,
+        message: Message,
+        limit: usize,
+        mut closed: impl FnMut(),
+    ) -> Result<(), Error> {
         self.wire.feed(message).await?;
         let mut peer_closed = false;
         poll_fn(|cx| {
@@ -211,7 +225,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                     Poll::Pending => return Poll::Pending,
                     Poll::Ready(None) => return Poll::Ready(Err(Error::Closed)),
                     // Flush the automatic Close reply under the same deadline.
-                    Poll::Ready(Some(Ok(Message::Close(_)))) => peer_closed = true,
+                    Poll::Ready(Some(Ok(Message::Close(_)))) => {
+                        closed();
+                        peer_closed = true;
+                    }
                     Poll::Ready(Some(Err(e))) => return Poll::Ready(Err(e.into())),
                     Poll::Ready(Some(Ok(message))) => {
                         if self.pending.len() == limit {
@@ -252,6 +269,22 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
 }
 
 impl Connection {
+    /// Complete messages already received before the next write is dispatched.
+    pub fn buffered_messages(&self) -> usize {
+        self.session
+            .as_ref()
+            .map_or(0, |session| session.pending.len())
+    }
+
+    /// Notify the owner before flushing a Close encountered during write-side reads.
+    pub async fn send_observed(
+        &mut self,
+        message: Message,
+        closed: impl FnMut(),
+    ) -> Result<(), SendError<Error>> {
+        Session::send_observed(&mut self.session, &self.config, message, closed).await
+    }
+
     /// Observe a queued Ping or Close before its automatic reply may block.
     /// A cancelled read can report the same queued control again.
     pub async fn receive_observed(
@@ -517,15 +550,19 @@ mod tests {
     async fn close_during_stalled_write_flushes_reply_before_invalidation() {
         let (mut slot, mut peer) = pipe().await;
         peer.write_all(b"\x88\x00").await.unwrap();
+        let observed = std::cell::Cell::new(false);
         let server = async {
+            assert!(observed.get());
             let mut reader = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
             assert_eq!(reader.next().await.unwrap().unwrap(), outgoing());
             assert!(reader.next().await.unwrap().unwrap().is_close());
         };
         let client = async {
-            let err = Session::send(&mut slot, &Config::default(), outgoing())
-                .await
-                .unwrap_err();
+            let err = Session::send_observed(&mut slot, &Config::default(), outgoing(), || {
+                observed.set(true)
+            })
+            .await
+            .unwrap_err();
             assert_eq!(err.outcome, Transmission::Uncertain);
             assert!(matches!(err.source, Error::Closed));
             assert!(slot.is_none());
