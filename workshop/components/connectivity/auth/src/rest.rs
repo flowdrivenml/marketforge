@@ -83,8 +83,11 @@ impl<'a> Client<'a> {
         let mut builder = Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.origin()));
-        if self.scope.environment == Environment::OkxDemo {
-            builder = builder.header("x-simulated-trading", "1");
+        match self.scope.environment {
+            Environment::OkxDemo => {
+                builder = builder.header("x-simulated-trading", "1");
+            }
+            Environment::BybitDemo | Environment::BybitTestnet => {}
         }
         builder
     }
@@ -92,10 +95,9 @@ impl<'a> Client<'a> {
     /// One public time probe, no automatic retries or retained fallback clock.
     pub async fn synchronize(&mut self, budget: &mut Budget) -> Result<Clock, Error> {
         let env = self.scope.environment;
-        let path = if env == Environment::OkxDemo {
-            "/api/v5/public/time"
-        } else {
-            "/v5/market/time"
+        let path = match env {
+            Environment::OkxDemo => "/api/v5/public/time",
+            Environment::BybitDemo | Environment::BybitTestnet => "/v5/market/time",
         };
         let request = self
             .request(path, "GET")
@@ -112,13 +114,26 @@ impl<'a> Client<'a> {
         let raw: serde_json::Value =
             serde_json::from_slice(&reply.body).map_err(|_| Error::Clock)?;
         let ms = match env {
-            Environment::OkxDemo if raw["code"] == "0" => {
+            Environment::OkxDemo => {
+                if raw["code"] != "0"
+                    || ["retCode", "retExtInfo", "time", "header", "result"]
+                        .iter()
+                        .any(|k| raw.get(k).is_some())
+                {
+                    return Err(Error::Clock);
+                }
                 raw["data"][0]["ts"].as_str().and_then(|s| s.parse().ok())
             }
-            Environment::BybitDemo | Environment::BybitTestnet if raw["retCode"] == 0 => {
+            Environment::BybitDemo | Environment::BybitTestnet => {
+                if raw["retCode"] != 0
+                    || ["code", "data", "inTime", "outTime"]
+                        .iter()
+                        .any(|k| raw.get(k).is_some())
+                {
+                    return Err(Error::Clock);
+                }
                 raw["time"].as_u64()
             }
-            _ => None,
         }
         .ok_or(Error::Clock)?;
         Clock::from_sample(env, sent, received, ms)
@@ -165,20 +180,25 @@ impl<'a> Client<'a> {
                 ("POST", p.endpoint(), "", p.bytes())
             }
             Probe::Balance(query) => {
-                let path = if env == Environment::OkxDemo {
-                    "/api/v5/account/balance"
-                } else {
-                    "/v5/account/wallet-balance"
+                let path = match env {
+                    Environment::OkxDemo => "/api/v5/account/balance",
+                    Environment::BybitDemo | Environment::BybitTestnet => {
+                        "/v5/account/wallet-balance"
+                    }
                 };
                 if query.len() > 4096 || query.starts_with('?') || query.contains('#') {
                     return Err(Error::InvalidRequest.into());
                 }
                 ("GET", path, query, &[][..])
             }
-            Probe::PositionGraph(body) if env == Environment::OkxDemo => {
-                ("POST", "/api/v5/account/position-builder-graph", "", body)
-            }
-            Probe::PositionGraph(_) => return Err(Error::Unsupported.into()),
+            Probe::PositionGraph(body) => match env {
+                Environment::OkxDemo => {
+                    ("POST", "/api/v5/account/position-builder-graph", "", body)
+                }
+                Environment::BybitDemo | Environment::BybitTestnet => {
+                    return Err(Error::Unsupported.into());
+                }
+            },
             #[cfg(test)]
             Probe::LocalPost(body) if self.peer.is_some() => ("POST", "/local/probe", "", body),
             #[cfg(test)]
@@ -218,29 +238,32 @@ impl<'a> Client<'a> {
         }
         budget.rest = next;
         let headers = request.headers_mut();
-        if env == Environment::OkxDemo {
-            let time = DateTime::from_timestamp_millis(ms as i64)
-                .ok_or(Error::Clock)?
-                .to_rfc3339_opts(SecondsFormat::Millis, true);
-            let mut input = format!("{time}{method}{target}").into_bytes();
-            input.extend_from_slice(body);
-            headers.insert("ok-access-key", sensitive(credentials.key_id)?);
-            headers.insert(
-                "ok-access-passphrase",
-                sensitive(credentials.passphrase.ok_or(Error::Credential)?)?,
-            );
-            headers.insert("ok-access-timestamp", sensitive(&time)?);
-            headers.insert("ok-access-sign", sensitive(&credentials.sign(&input)?)?);
-        } else {
-            // Fixed default window. The 4s request deadline leaves > 251ms
-            // for clock uncertainty before the lower bound is crossed.
-            let mut input = format!("{ms}{}5000{query}", credentials.key_id).into_bytes();
-            input.extend_from_slice(body);
-            headers.insert("x-bapi-api-key", sensitive(credentials.key_id)?);
-            headers.insert("x-bapi-timestamp", sensitive(&ms.to_string())?);
-            headers.insert("x-bapi-sign-type", HeaderValue::from_static("2"));
-            headers.insert("x-bapi-recv-window", HeaderValue::from_static("5000"));
-            headers.insert("x-bapi-sign", sensitive(&credentials.sign(&input)?)?);
+        match env {
+            Environment::OkxDemo => {
+                let time = DateTime::from_timestamp_millis(ms as i64)
+                    .ok_or(Error::Clock)?
+                    .to_rfc3339_opts(SecondsFormat::Millis, true);
+                let mut input = format!("{time}{method}{target}").into_bytes();
+                input.extend_from_slice(body);
+                headers.insert("ok-access-key", sensitive(credentials.key_id)?);
+                headers.insert(
+                    "ok-access-passphrase",
+                    sensitive(credentials.passphrase.ok_or(Error::Credential)?)?,
+                );
+                headers.insert("ok-access-timestamp", sensitive(&time)?);
+                headers.insert("ok-access-sign", sensitive(&credentials.sign(&input)?)?);
+            }
+            Environment::BybitDemo | Environment::BybitTestnet => {
+                // Fixed default window. The 4s request deadline leaves > 251ms
+                // for clock uncertainty before the lower bound is crossed.
+                let mut input = format!("{ms}{}5000{query}", credentials.key_id).into_bytes();
+                input.extend_from_slice(body);
+                headers.insert("x-bapi-api-key", sensitive(credentials.key_id)?);
+                headers.insert("x-bapi-timestamp", sensitive(&ms.to_string())?);
+                headers.insert("x-bapi-sign-type", HeaderValue::from_static("2"));
+                headers.insert("x-bapi-recv-window", HeaderValue::from_static("5000"));
+                headers.insert("x-bapi-sign", sensitive(&credentials.sign(&input)?)?);
+            }
         }
         clock.validate_rest(env, ms, 4000)?;
         self.exchange(budget, request).await

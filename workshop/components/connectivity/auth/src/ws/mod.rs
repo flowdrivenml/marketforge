@@ -264,7 +264,10 @@ impl<'a> Session<'a> {
         self.generation
     }
     fn okx(&self) -> bool {
-        self.scope.environment == Environment::OkxDemo
+        match self.scope.environment {
+            Environment::BybitDemo | Environment::BybitTestnet => false,
+            Environment::OkxDemo => true,
+        }
     }
 
     pub fn disconnect(&mut self) {

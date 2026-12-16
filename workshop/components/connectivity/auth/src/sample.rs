@@ -20,7 +20,10 @@ pub fn hmac(env: Environment) -> Credentials<'static> {
         scope(env),
         "marker-key",
         b"marker-secret",
-        (env == Environment::OkxDemo).then_some("marker-pass"),
+        match env {
+            Environment::BybitDemo | Environment::BybitTestnet => None,
+            Environment::OkxDemo => Some("marker-pass"),
+        },
     )
     .unwrap()
 }
@@ -74,7 +77,10 @@ fn fixture(
     use marketforge_execution::*;
     use marketforge_numerical::{Decimal, DecimalDecoder, Domain::*};
     use marketforge_sdk::{execution::*, numerical::Denomination};
-    let okx = env == Environment::OkxDemo;
+    let okx = match env {
+        Environment::BybitDemo | Environment::BybitTestnet => false,
+        Environment::OkxDemo => true,
+    };
     let instrument = Instrument {
         account: scope(env),
         category: if batch && !okx {
@@ -178,7 +184,10 @@ pub fn expected(
     index: usize,
 ) -> (String, serde_json::Value) {
     use serde_json::json;
-    let okx = env == Environment::OkxDemo;
+    let okx = match env {
+        Environment::BybitDemo | Environment::BybitTestnet => false,
+        Environment::OkxDemo => true,
+    };
     let mut rows = ["L1", "L2"].map(|id| {
         if okx {
             let mut row = match index {

@@ -1,11 +1,11 @@
 # G08 venue admission decision for review
 
-**Proposed, offline only.** The [consumer inventory](G08-A.md#consumer-inventory-at-the-reviewed-revision)
+**Offline only. Existing venue routing implemented in 13.2. Further changes proposed.** The [consumer inventory](G08-A.md#consumer-inventory-at-the-reviewed-revision)
 and [numerical probe](G08-A.md#offline-conformance-extension) support
 a separation between routing, financial validation and source authority.
 The SYN example supplies no evidence of an actual listing.
 
-## First implementation candidate
+## Existing simulated venue policies
 
 Remove implicit venue fallbacks with the current SDK. Match all three
 `Environment` variants explicitly without a wildcard at each policy
@@ -27,6 +27,27 @@ automatic replay. Require existing Bybit and OKX positive traces, crossed
 environment, mode, service, ID and clock negatives with no partial effects,
 SDK client build checks, feature isolation and optimized disabled-path
 checks. A new SDK enum variant should force reconsideration at compile time.
+
+### Implementation scope
+
+The [execution component](../../../workshop/components/execution/README.md)
+now matches the current environments explicitly in G02 and shares clock
+validation with G04. Receipt validation preserves same-family unresolved
+diagnostics and rejects a definitive decision on an explicit timeout.
+[Simulated connectivity](../../../workshop/components/connectivity/auth/README.md#simulated-orders)
+selects G01 origins, credential forms, time probes and services and G03
+preparation, quota and response policies exhaustively. Bybit Demo has
+no Trade socket. Testnet uses Trade and OKX Demo uses Private for socket
+orders. The local REST and socket paths reject mismatched bindings before
+order reservation against quota. Validate the response against the
+prepared operation and physical request where present. An unexpected
+nonempty amendment correlation cannot complete a cancellation. A mixed
+clock probe cannot establish time. G03 classifies ambiguous responses
+as unresolved. The tracker checks explicit item and envelope decisions
+before consuming a receipt ordinal.
+
+This step adds no environment, native adapter or independent source
+authority. The remaining sections are design requirements for review.
 
 ## Precision belongs to G02
 

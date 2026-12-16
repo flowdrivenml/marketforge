@@ -29,7 +29,7 @@ pub fn websocket_url(env: Environment, service: Service) -> Result<&'static str,
         (BybitTestnet, Service::Private) => Ok("wss://stream-testnet.bybit.com/v5/private"),
         (BybitTestnet, Service::Trade) => Ok("wss://stream-testnet.bybit.com/v5/trade"),
         (OkxDemo, Service::Private) => Ok("wss://wspap.okx.com/ws/v5/private"),
-        _ => Err(Error::Unsupported),
+        (BybitDemo | OkxDemo, Service::Trade) => Err(Error::Unsupported),
     }
 }
 
@@ -130,10 +130,13 @@ impl Clock {
             .checked_add(self.uncertainty_ms)
             .and_then(|v| v.checked_add(delivery_ms))
             .ok_or(Error::Clock)?;
-        let accepted = if environment == Environment::OkxDemo {
-            stamp >= latest.saturating_sub(30_000) && stamp <= earliest + 30_000
-        } else {
-            stamp >= latest.saturating_sub(5000) && stamp < earliest + 1000
+        let accepted = match environment {
+            Environment::OkxDemo => {
+                stamp >= latest.saturating_sub(30_000) && stamp <= earliest + 30_000
+            }
+            Environment::BybitDemo | Environment::BybitTestnet => {
+                stamp >= latest.saturating_sub(5000) && stamp < earliest + 1000
+            }
         };
         if accepted { Ok(()) } else { Err(Error::Clock) }
     }

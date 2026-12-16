@@ -715,3 +715,65 @@ async fn g04_rest_lost_reply_without_bound_request() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn mixed_time_envelopes_never_authorize_a_clock() {
+    for env in [BybitDemo, BybitTestnet, OkxDemo] {
+        let (mut client, listener) = setup(env).await;
+        let mut budget = Budget::default();
+        let body =
+            r#"{"code":"0","data":[{"ts":"1700000000123"}],"retCode":0,"time":1700000000123}"#;
+        let (result, _) = tokio::join!(
+            client.synchronize(&mut budget),
+            peer(&listener, 0, 200, body)
+        );
+        assert_eq!(result.unwrap_err(), Error::Clock);
+    }
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn crossed_order_preflight_preserves_both_budgets() {
+    let (mut client, _listener) = setup(BybitTestnet).await;
+    let mut budget = Budget::default();
+    for (env, ws, time, error) in [
+        (BybitDemo, false, BybitTestnet, Error::InvalidRequest),
+        (OkxDemo, false, BybitTestnet, Error::InvalidRequest),
+        (BybitTestnet, true, BybitTestnet, Error::InvalidRequest),
+        (BybitTestnet, false, BybitDemo, Error::Clock),
+    ] {
+        let p = operation(env, ws, false, 2);
+        let result = client
+            .order(&mut budget, &hmac(BybitTestnet), &clock(time), &p)
+            .await;
+        assert_eq!(result.err(), Some(error.into()));
+        assert!(budget.orders.is_empty() && budget.rest.is_none());
+        assert_eq!(client.request_id(), 0);
+    }
+}
+
+#[tokio::test]
+async fn foreign_time_fields_do_not_establish_a_clock() {
+    for (env, body) in [
+        (
+            OkxDemo,
+            r#"{"code":"0","data":[{"ts":"1700000000123"}],"result":{}}"#,
+        ),
+        (
+            BybitDemo,
+            r#"{"retCode":0,"time":1700000000123,"inTime":"1"}"#,
+        ),
+        (
+            BybitTestnet,
+            r#"{"retCode":0,"time":1700000000123,"outTime":"2"}"#,
+        ),
+    ] {
+        let (mut client, listener) = setup(env).await;
+        let mut budget = Budget::default();
+        let (result, _) = tokio::join!(
+            client.synchronize(&mut budget),
+            peer(&listener, 0, 200, body)
+        );
+        assert_eq!(result.unwrap_err(), Error::Clock);
+    }
+}

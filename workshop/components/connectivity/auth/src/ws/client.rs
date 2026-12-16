@@ -199,7 +199,11 @@ impl<'a> Client<'a> {
         if !p.is_socket()
             || p.scope() != self.state.scope
             || self.state.phase != super::Phase::Authenticated
-            || (!self.state.okx() && self.state.service != Service::Trade)
+            || match p.scope().environment {
+                crate::Environment::BybitDemo => true,
+                crate::Environment::BybitTestnet => self.state.service != Service::Trade,
+                crate::Environment::OkxDemo => self.state.service != Service::Private,
+            }
         {
             return Err(Error::Unsupported.into());
         }

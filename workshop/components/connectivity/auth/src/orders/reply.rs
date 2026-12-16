@@ -84,7 +84,10 @@ fn code(v: &Value, okx: bool) -> Option<String> {
 impl Prepared<'_> {
     /// Retain before sending. Use this baseline after transport failure or cancellation.
     pub fn unresolved(&self) -> Report {
-        let okx = self.scope().environment == Environment::OkxDemo;
+        let okx = match self.scope().environment {
+            Environment::BybitDemo | Environment::BybitTestnet => false,
+            Environment::OkxDemo => true,
+        };
         let missing = ResultItem {
             outcome: Outcome::Unresolved,
             code: None,
@@ -106,7 +109,10 @@ impl Prepared<'_> {
     }
     /// Offline classification. For sockets require the outer request identifier.
     pub fn classify(&self, bytes: &[u8], request: Option<&str>) -> Report {
-        let okx = self.scope().environment == Environment::OkxDemo;
+        let okx = match self.scope().environment {
+            Environment::BybitDemo | Environment::BybitTestnet => false,
+            Environment::OkxDemo => true,
+        };
         let mut report = self.unresolved();
         if serde_json::from_slice::<Unique>(bytes).is_err() {
             return report;
@@ -117,7 +123,21 @@ impl Prepared<'_> {
         if !v.is_object()
             || self.ws != request.is_some()
             || v.get(if okx { "reqId" } else { "id" }).is_some()
-            || v.get(if okx { "retCode" } else { "code" }).is_some()
+            || if okx {
+                ["retCode", "retExtInfo", "time", "header", "result"]
+                    .iter()
+                    .any(|k| v.get(k).is_some())
+            } else {
+                [
+                    "code",
+                    "inTime",
+                    "outTime",
+                    if self.ws { "result" } else { "data" },
+                    if self.ws { "time" } else { "header" },
+                ]
+                .iter()
+                .any(|k| v.get(k).is_some())
+            }
             || !self.ws && ["id", "op", "reqId"].iter().any(|k| v.get(k).is_some())
             || self.ws && v.get("channel").is_some()
             || ["event", "topic", "arg", "req_id", "success"]
@@ -190,6 +210,15 @@ impl Prepared<'_> {
                 continue;
             };
             if matches.next().is_some()
+                || if okx {
+                    ["orderId", "orderLinkId", "category", "symbol"]
+                        .iter()
+                        .any(|k| row.get(k).is_some())
+                } else {
+                    ["ordId", "clOrdId", "instId", "instIdCode", "sCode", "sMsg"]
+                        .iter()
+                        .any(|k| row.get(k).is_some())
+                }
                 || row
                     .get("instId")
                     .is_some_and(|s| s != self.instrument.symbol)
@@ -204,7 +233,10 @@ impl Prepared<'_> {
                         Category::Inverse => "inverse",
                     }
                 })
-                || self.amendments[index].is_some_and(|id| row["reqId"] != id)
+                || match self.amendments[index] {
+                    Some(id) => row["reqId"] != id,
+                    None => row.get("reqId").is_some_and(|id| id != ""),
+                }
                 || row
                     .get("symbol")
                     .is_some_and(|s| s != self.instrument.symbol)
@@ -413,5 +445,66 @@ mod tests {
                     .all(|i| i.outcome == Unresolved)
             );
         }
+    }
+
+    #[test]
+    fn mixed_venue_clocks_and_item_families_never_acknowledge() {
+        for env in [BybitDemo, BybitTestnet] {
+            let p = operation(env, false, false, 2);
+            let bybit = json!({"retCode":0,"result":{"orderLinkId":"L1","orderId":"42"}});
+            let outcome = |v: &Value| p.classify(v.to_string().as_bytes(), None).items[0].outcome;
+            assert_eq!(outcome(&bybit), Acknowledged);
+            for field in ["inTime", "outTime", "header", "data"] {
+                let mut v = bybit.clone();
+                v[field] = json!("1");
+                assert_eq!(outcome(&v), Unresolved);
+            }
+            let mut v = bybit;
+            v["result"]["sCode"] = json!("1");
+            assert_eq!(outcome(&v), Unresolved);
+        }
+        let p = operation(OkxDemo, true, false, 2);
+        let mut v = json!({"id":"o1","op":p.endpoint(),"code":"0","data":[{"ordId":"42","clOrdId":"L1","sCode":"0"}]});
+        let outcome = |v: &Value| p.classify(v.to_string().as_bytes(), Some("o1")).items[0].outcome;
+        assert_eq!(outcome(&v), Acknowledged);
+        for field in ["time", "header", "result", "retExtInfo"] {
+            let mut crossed = v.clone();
+            crossed[field] = json!("1");
+            assert_eq!(outcome(&crossed), Unresolved);
+        }
+        let mut amendment = v.clone();
+        amendment["data"][0]["reqId"] = json!("amend42");
+        assert_eq!(outcome(&amendment), Unresolved);
+        amendment["data"][0]["reqId"] = json!("");
+        assert_eq!(outcome(&amendment), Acknowledged);
+        let mut wrong_op = v.clone();
+        wrong_op["op"] = json!("order");
+        assert_eq!(outcome(&wrong_op), Unresolved);
+        v["data"][0]["orderId"] = json!("42");
+        assert_eq!(outcome(&v), Unresolved);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reservations_are_scoped_to_account_environment_and_operation() {
+        let mut budget = Budget::default();
+        let cancel = operation(BybitTestnet, true, false, 2);
+        for _ in 0..20 {
+            budget.reserve_order(&cancel).unwrap();
+        }
+        assert_eq!(budget.reserve_order(&cancel), Err(Error::Quota));
+        let mut other = operation(BybitTestnet, false, false, 2);
+        other.instrument.account.id = "bob";
+        budget.reserve_order(&other).unwrap();
+        budget
+            .reserve_order(&operation(BybitTestnet, false, false, 1))
+            .unwrap();
+        budget
+            .reserve_order(&operation(BybitDemo, false, false, 2))
+            .unwrap();
+        budget
+            .reserve_order(&operation(OkxDemo, true, false, 2))
+            .unwrap();
+        assert_eq!(budget.reserve_order(&cancel), Err(Error::Quota));
+        assert_eq!(budget.orders.len(), 24);
     }
 }

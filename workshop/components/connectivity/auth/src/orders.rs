@@ -85,7 +85,10 @@ impl<'a> Prepared<'a> {
         let terms = binding.terms();
         let instrument = terms.instrument;
         let env = instrument.account.environment;
-        let okx = env == Environment::OkxDemo;
+        let okx = match env {
+            Environment::BybitDemo | Environment::BybitTestnet => false,
+            Environment::OkxDemo => true,
+        };
         let spot = instrument.category == Category::Spot;
         let ws = matches!(route, Route::WebSocket(_));
         let invalid = Error::InvalidRequest;
@@ -111,10 +114,15 @@ impl<'a> Prepared<'a> {
         {
             return Err(invalid);
         }
-        if env == Environment::BybitDemo
-            && (ws || batch && !matches!(instrument.category, Category::Linear | Category::Option))
-        {
-            return Err(Error::Unsupported);
+        match env {
+            Environment::BybitDemo => {
+                if ws
+                    || batch && !matches!(instrument.category, Category::Linear | Category::Option)
+                {
+                    return Err(Error::Unsupported);
+                }
+            }
+            Environment::BybitTestnet | Environment::OkxDemo => {}
         }
         let category = match instrument.category {
             Category::Spot => "spot",
@@ -374,7 +382,10 @@ impl Budget {
     pub fn reserve_order(&mut self, p: &Prepared<'_>) -> Result<(), Error> {
         let now = Instant::now();
         let env = p.scope().environment;
-        let okx = env == Environment::OkxDemo;
+        let okx = match env {
+            Environment::BybitDemo | Environment::BybitTestnet => false,
+            Environment::OkxDemo => true,
+        };
         let count = p.targets.len();
         let batch = p.batch && (!okx || count > 1);
         let cost = if !okx && p.instrument.category == Category::Option {
@@ -390,17 +401,13 @@ impl Budget {
             10
         };
         self.orders.retain(|c| {
-            now.duration_since(c.when).as_secs() < if c.env == Environment::OkxDemo { 2 } else { 1 }
+            now.duration_since(c.when).as_secs()
+                < match c.env {
+                    Environment::BybitDemo | Environment::BybitTestnet => 1,
+                    Environment::OkxDemo => 2,
+                }
         });
-        if !okx
-            && p.ws
-            && self
-                .orders
-                .iter()
-                .filter(|c| c.env != Environment::OkxDemo)
-                .count()
-                >= 3000
-        {
+        if !okx && p.ws && self.orders.iter().filter(|c| c.env == env).count() >= 3000 {
             return Err(Error::Quota);
         }
         let mut used = 0;

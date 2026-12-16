@@ -179,6 +179,16 @@ authenticated exchange checks or real credentials are involved.
 
 ## Simulated orders
 
+Environment policies explicitly distinguish Demo and Testnet accounts,
+supported services, clock windows and response families. OKX uses its
+private connection for order operations. Bybit permits socket orders
+only on Testnet Trade. Mixed time-probe families cannot establish a
+clock. Foreign order envelope or item fields leave affected outcomes
+unresolved. Local preflight rejects a crossed account, transport or clock
+before charging order quota. Order buckets keep the environment,
+account, operation, instrument family and batch class separate. The
+Bybit Trade egress check counts Testnet reservations across accounts.
+
 The [orders module](src/orders.rs) accepts one [financial binding](../../execution/README.md)
 per request. Enable `orders` alone for preparation and classification. Add
 `http` for `rest::Client::order` or `websocket` for `ws::Client::order`.

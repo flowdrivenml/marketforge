@@ -1867,3 +1867,25 @@ async fn buffered_ack_remains_fresh_across_later_probe() {
 #[cfg(feature = "orders")]
 #[path = "lifecycle.rs"]
 mod lifecycle;
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn private_bybit_cannot_consume_trade_quota() {
+    let env = BybitTestnet;
+    let mut budget = Budget::default();
+    let mut client = Client::new(scope(env), Service::Private).unwrap();
+    let (g, mut peer, _) = connect(&mut client, &mut budget, env, &hmac(env)).await;
+    assert_eq!(
+        respond(&mut client, g, &mut peer, AUTH).await,
+        Ok(Event::Authenticated)
+    );
+    let before = client.serial;
+    assert_eq!(
+        client
+            .order(g, &mut budget, &clock(env), operation(env, true, false, 2))
+            .await,
+        Err(Error::Unsupported.into())
+    );
+    assert_eq!(client.serial, before);
+    assert!(budget.orders.is_empty());
+}

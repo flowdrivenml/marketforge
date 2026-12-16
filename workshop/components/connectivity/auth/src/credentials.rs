@@ -38,10 +38,14 @@ impl<'a> Credentials<'a> {
         secret: &[u8],
         passphrase: Option<&'a str>,
     ) -> Result<Self, Error> {
+        let requires_passphrase = match scope.environment {
+            Environment::BybitDemo | Environment::BybitTestnet => false,
+            Environment::OkxDemo => true,
+        };
         if !valid(key_id)
             || !valid(scope.id)
             || !(1..=1024).contains(&secret.len())
-            || (scope.environment == Environment::OkxDemo) != passphrase.is_some()
+            || requires_passphrase != passphrase.is_some()
             || passphrase.is_some_and(|p| !valid(p))
         {
             return Err(Error::Credential);
@@ -56,7 +60,11 @@ impl<'a> Credentials<'a> {
 
     /// Bybit self-generated keys, PKCS#8 DER.
     pub fn bybit_rsa(scope: Scope<'a>, key_id: &'a str, pkcs8: &[u8]) -> Result<Self, Error> {
-        if scope.environment == Environment::OkxDemo || !valid(scope.id) || !valid(key_id) {
+        let supports_rsa = match scope.environment {
+            Environment::BybitDemo | Environment::BybitTestnet => true,
+            Environment::OkxDemo => false,
+        };
+        if !supports_rsa || !valid(scope.id) || !valid(key_id) {
             return Err(Error::Credential);
         }
         let key = RsaKeyPair::from_pkcs8(pkcs8).map_err(|_| Error::Credential)?;
@@ -79,15 +87,16 @@ impl<'a> Credentials<'a> {
         match &self.key {
             Key::Hmac(key) => {
                 let tag = hmac::sign(key, preimage);
-                if self.scope.environment == Environment::OkxDemo {
-                    Ok(BASE64_STANDARD.encode(tag.as_ref()))
-                } else {
-                    use fmt::Write;
-                    let mut hex = String::with_capacity(64);
-                    for byte in tag.as_ref() {
-                        write!(hex, "{byte:02x}").map_err(|_| Error::Signature)?;
+                match self.scope.environment {
+                    Environment::OkxDemo => Ok(BASE64_STANDARD.encode(tag.as_ref())),
+                    Environment::BybitDemo | Environment::BybitTestnet => {
+                        use fmt::Write;
+                        let mut hex = String::with_capacity(64);
+                        for byte in tag.as_ref() {
+                            write!(hex, "{byte:02x}").map_err(|_| Error::Signature)?;
+                        }
+                        Ok(hex)
                     }
-                    Ok(hex)
                 }
             }
             Key::Rsa(key) => {
