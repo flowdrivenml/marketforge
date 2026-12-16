@@ -340,3 +340,73 @@ def test_cancel_and_interrupted_assessment(tmp_path: Path, monkeypatch: pytest.M
     refreshed = asyncio.run(build(plan, store=store))
     assert refreshed.reused
     inspect(refreshed)
+
+
+@pytest.mark.parametrize("shutdown", [False, True])
+def test_staging_owns_lock_until_worker_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shutdown: bool
+) -> None:
+    import fcntl
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from workshop.builder.plan import Plan
+
+    store = tmp_path / "private"
+    started = threading.Event()
+    release = threading.Event()
+    wrote = threading.Event()
+    inspect_lock = threading.Event()
+
+    def stage(_store: Path, staging: Path, _plan: Plan) -> tuple[Recipe, str, bool]:
+        staging.mkdir()
+        started.set()
+        assert release.wait(10)
+        (staging / "late").write_text("worker still owns staging")
+        wrote.set()
+        raise RuntimeError("late worker failure")
+
+    monkeypatch.setattr(artifact, "_stage", stage)
+
+    async def cancel() -> asyncio.Task[Artifact]:
+        task = asyncio.create_task(build(await resolve(BASE), store=store))
+        assert await asyncio.to_thread(started.wait, 15)
+        task.cancel()
+        await asyncio.sleep(0)  # Enter cancellation cleanup.
+        loop = asyncio.get_running_loop()
+
+        def probe(turns: int) -> None:
+            # Let cancellation propagate through the shield and cleanup awaits.
+            if turns:
+                loop.call_soon(probe, turns - 1)
+                return
+            inspect_lock.set()
+
+        loop.call_soon(probe, 8)
+        if not shutdown:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        return task  # asyncio.run cancels every remaining task on shutdown.
+
+    # The controller remains alive even when Runner shuts the loop down.
+    with ThreadPoolExecutor(max_workers=1) as controller:
+        result = controller.submit(lambda: asyncio.run(cancel()))
+        try:
+            assert inspect_lock.wait(30)
+            fd = os.open(store, os.O_DIRECTORY)
+            try:
+                with pytest.raises(BlockingIOError):
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+        finally:
+            release.set()
+        task = result.result(timeout=10)
+    assert wrote.is_set() and task.cancelled()
+    assert not list(store.iterdir())
+    fd = os.open(store, os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(fd)

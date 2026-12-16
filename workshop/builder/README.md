@@ -141,7 +141,10 @@ This local model trusts the installed toolchain, system libraries and Cargo
 registry cache. It does not promise byte-identical cross-host compilation.
 
 The default private store is `target/workshop/trades/`. One writer holds
-the store lock. A completed directory named by build and executable SHA-256
+the store lock. Cancelling a build during staging keeps this lock and
+its temporary directory until the executor finishes, including repeated
+cancellation and asyncio runner shutdown. Cancellation then propagates
+without publishing the staged output. A completed directory named by build and executable SHA-256
 contains the source workspace, manifest and executable. Its manifest records
 file hashes, unified normal and build features, locked dependencies, target,
 compiler and native tool identities. Intermediate Cargo files, temporary
