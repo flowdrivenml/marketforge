@@ -183,15 +183,22 @@ Verify that steady-state execution does not retain unnecessary bootstrap overhea
 | G02 | Order, execution and account event contracts | A02, A04 |
 | G03 | Order submission, modification and cancellation mechanisms | G01, G02 |
 | G04 | Order lifecycle tracking and uncertain-outcome reconciliation | G03 |
-| G05 | Bybit Demo/Testnet integration | G04 |
-| G06 | OKX Demo/Testnet integration | G04 |
-| G07 | Execution composition and end-to-end verification | G05, G06, C06 |
+| G05 | Bybit Testnet execution integration and acceptance | G04 |
+| G06 | OKX Demo execution integration and acceptance — deferred | G04 |
+| G07 | Generated execution composition and end-to-end verification per accepted venue | G04, C06, applicable venue integration |
+| G08 | Hyperliquid Testnet connectivity, wallet signing, execution integration and acceptance | G04, B01, B02 |
 
-Execution development may proceed independently of market-data analytics, Recorder and bootstrap development where contracts permit.
+Prioritize G05 and G08 independently.
 
-Restrict authenticated execution verification to Bybit and OKX Demo/Testnet environments.
+Preserve G06 implementations and verification evidence. Defer further authenticated OKX integration until account availability is established.
 
-Do not use real funds.
+G07 may proceed independently for each accepted venue. Unavailable credentials or Testnet funding for one venue must not block verification of another.
+
+Follow [Hyperliquid Execution Integration](../design/live/execution/hyperliquid.md).
+
+Restrict authenticated execution verification to explicitly authorized testing environments.
+
+Do not use production execution or real funds.
 
 ### Robot engineering (future)
 
