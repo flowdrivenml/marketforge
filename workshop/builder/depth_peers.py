@@ -43,7 +43,7 @@ def _headers(stream: BinaryIO) -> bytes:
     raise AssertionError("excessive headers")
 
 
-def _subscribe(ws: socket.socket, stream: BinaryIO, buffered: bytes = b"") -> None:
+def upgrade(ws: socket.socket, stream: BinaryIO, buffered: bytes = b"") -> None:
     headers = _headers(stream)
     (key,) = [
         line.split(b":", 1)[1].strip()
@@ -55,6 +55,10 @@ def _subscribe(ws: socket.socket, stream: BinaryIO, buffered: bytes = b"") -> No
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
         b"Sec-WebSocket-Accept: " + base64.b64encode(digest.digest()) + b"\r\n\r\n" + buffered
     )
+
+
+def _subscribe(ws: socket.socket, stream: BinaryIO, buffered: bytes = b"") -> None:
+    upgrade(ws, stream, buffered)
     assert isinstance(json.loads(_receive(stream, 1)), dict)
 
 
@@ -381,3 +385,9 @@ def trade_close(binary: Path, *, generated: bool, confirmed: bool) -> None:
             else:
                 assert proc.returncode != 0 and not output
                 assert (b"Incomplete" if generated else b"closed before confirmation") in err, err
+
+
+# Shared loopback primitives for composition benchmarking.
+frame = _frame
+image = _image
+receive = _receive

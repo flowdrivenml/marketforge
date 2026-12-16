@@ -298,3 +298,14 @@ Check all attempts against commits. Timing arrays contain nearest-rank
 p50, p99, p99.9 and maximum nanoseconds. Compare like encodings and
 rates only. The results are development evidence with no Registry
 promotion.
+
+## Matched public compositions
+
+Follow the [E08 comparison protocol](composition/README.md) to build
+independent handwritten and generated loopback consumers. Keep synthetic
+plaintext comparisons separate from transport-only WSS controls. Use the
+[matched audit](matched.py) for paired workloads. The existing
+`comparable()` check remains specific to identical repeats. Archive only
+verified results from a clean measured checkout with the testing database
+guard and an immutable UUID directory. Append `--publish` to the audit
+command for that local transaction. Duplicate campaigns are rejected.
