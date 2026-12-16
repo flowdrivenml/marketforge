@@ -1,0 +1,519 @@
+# MarketForge Workspace — TUI integration
+
+Proposed design for the existing Python Textual application, `mf tui`. See the [current TUI architecture](../../../docs/content/development/forge-tui.md) and [Lab implementation plan](../lab/IMPLEMENTATION.md).
+
+## 1. Scope
+
+Keep Overview, Workflows, Data, Markets, Catalogue, Runs and Configs intact. Introduce each new area when its first workflow works end to end. Preserve the command palette, keyboard navigation, contextual actions, inspectors and per-view selections.
+
+| Proposed area | Responsibilities |
+|---|---|
+| Lab | Manage projects and notebooks, inspect persistent studies, compare registered results |
+| Workshop | Inspect components, versions, contracts, validation evidence and benchmarks |
+| Instances | Review Live and collector compositions, feeds, topology, bootstrap requirements, model dependencies and builds |
+| Deployment | Inspect target compatibility, preview releases, deploy, check service health and roll back |
+
+Keep scientific work in JupyterLab and reuse the existing Neovim integration for supported configuration edits. Compiled instances must run independently of the TUI.
+
+## 2. First workflow
+
+1. Open **Lab → Projects**. Discover local projects by stable UUID. Preserve unmanaged notebooks and report invalid or duplicate descriptors without modifying them.
+2. Create a project or select an existing one. Scope **Notebooks**, **Studies** and **Results** to that project as each capability becomes available.
+3. In **Data**, mark rows with Space and choose **F2 → Use in Research**. Reuse the selection behavior of **Add to Recipe**.
+4. Choose the project and a [notebook template](TEMPLATES.md). Preview the destination and inputs. Create a new notebook only after confirmation. Never overwrite an existing notebook.
+5. Offer **Open in JupyterLab** separately. Leave cell execution, Optuna objectives and explicit result registration under notebook control.
+
+Local project management must work without PostgreSQL. Opening a notebook must leave the terminal responsive and release any workspace write lock after creation. If launch fails, preserve the notebook and offer a retry.
+
+## 3. Dataset identity
+
+Pass references through `forge.datasets.MarketData`. Preserve registry environment and identity, instrument, stream and requested interval where applicable.
+
+| Selection | Required handling |
+|---|---|
+| Normalized | Preserve publication ID and selected member scope. A publication may contain multiple instruments. |
+| Merged | Preserve publication ID and any narrower selection. |
+| Converted | Preserve the complete indexed output reference. |
+| Raw | Offer only when a compatible reader can reproduce the selected archive scope. |
+
+Reject environment mismatches, unavailable inputs and unsupported filters explicitly. Never silently broaden the selection or substitute newer data.
+
+## 4. Implementation sequence
+
+| Stage | Deliverable |
+|---|---|
+| T01 | Isolate navigation and view registration in `forge/tui/` while preserving existing behavior. |
+| T02 | Add local Projects and Notebooks using Lab R01. |
+| T03 | Add the reviewed Data handoff using R02 and existing dataset APIs. |
+| T04 | Add registered Results with R03, persistent Optuna study inspection with R04 and comparison with R05. |
+| T05 | Expose Workshop inventory, validation and benchmark evidence. |
+| T06 | Inspect resolved instances and build artifacts. Surface compatibility failures before compilation. |
+| T07 | Preview the exact target and release. Keep deployment and rollback explicit and retain operation evidence. |
+
+Keep `app.py` focused on the shell. Add domain modules as needed. Share typed services with the CLI. Widgets must never invoke CLI parsers or construct shell commands for execution. Reuse bounded queries, stale-response rejection and the existing operation controller.
+
+## 5. Acceptance
+
+Test existing navigation at 80×24 and wide layouts. Cover offline discovery, missing optional dependencies, template collisions, launch failure and registry switches. Verify that selecting one instrument from a multi-instrument publication loads only that instrument. Browsing must never execute notebooks, register results, start builds or contact deployment targets.
+
+
+## 6. Interactive Workspace Principles
+
+The TUI should support complete operational workflows through interactive navigation, selection, configuration, inspection and execution.
+
+Preserve equivalent CLI and Python API functionality.
+
+Support:
+
+- Searchable inventories.
+- Structured filtering and sorting.
+- Multi-selection and selection baskets.
+- Context-sensitive action menus.
+- Keyboard and mouse interaction.
+- Command palette discovery.
+- Interactive configuration forms.
+- Configuration previews and validation.
+- Side-by-side comparisons.
+- Contextual documentation and field descriptions.
+- Copyable identifiers, paths and equivalent CLI commands.
+- Navigation between related resources.
+- Preservation of navigation history, filters, selections and scroll positions.
+
+Extend existing interaction conventions.
+
+| Interaction | Responsibility |
+|---|---|
+| Enter | Open resource details |
+| F2 | Contextual actions |
+| F3 | Detailed evidence |
+| Space | Selection |
+| Escape | Return to previous context |
+| Ctrl+P | Command palette |
+| Ctrl+O | Active operation |
+| Ctrl+R | Refresh |
+| Ctrl+N | Toggle navigation |
+| Ctrl+E | Environment selection |
+
+Provide meaningful empty, loading, unavailable, stale, partial and error states.
+
+Avoid blocking the interface during expensive operations.
+
+## 7. Interactive Resource Inspection
+
+Provide consistent inspection capabilities across supported resource types.
+
+Applicable inspection sections include:
+
+- Summary.
+- Identity and version.
+- Configuration.
+- Dependencies.
+- Compatibility.
+- Input and output contracts.
+- Associated datasets.
+- Validation results.
+- Execution history.
+- Performance measurements.
+- Generated artifacts.
+- Provenance.
+- Diagnostics.
+- Raw evidence.
+
+Display only applicable sections.
+
+Support navigation between related resources without requiring manual identifier copying or repeated searches.
+
+Examples:
+
+- Dataset → Producing run → Configuration → Source datasets.
+- Research result → Study → Trial → Parameters → Artifacts.
+- Component → Implementations → Benchmarks → Compatible instances.
+- Instance → Build → Release → Deployment → Service status.
+- Collector → Recording coverage → Segments → Bootstrap consumers.
+
+## 8. Runs and Execution History
+
+Extend the existing Runs area into a unified execution inspection facility.
+
+Preserve existing Retained, Indexed and Owned views and their respective semantics.
+
+| View | Responsibility |
+|---|---|
+| Owned | Operations managed by the current Forge session |
+| Retained | Locally retained execution evidence |
+| Indexed | Registry-backed execution records |
+| Remote | Explicitly discovered remote execution and deployment records |
+
+Support applicable operation categories:
+
+- Historical acquisition.
+- Normalization.
+- Merge.
+- Conversion.
+- Pipeline execution.
+- Dataset verification.
+- Research experiments.
+- Backtests.
+- Optimization studies.
+- Model training.
+- Component validation.
+- Benchmarks.
+- Instance compilation.
+- Collector execution.
+- Bootstrap initialization.
+- Live execution.
+- Deployment and rollback.
+
+Introduce categories incrementally as authoritative execution evidence becomes available.
+
+Research registration remains explicit. Ordinary notebook activity must not automatically generate managed execution records.
+
+Preserve distinct identities for operations, runs, attempts, studies, trials, builds, releases and service instances.
+
+Correlate related identities through explicit provenance.
+
+Avoid duplicate execution records when owned, retained and indexed evidence describes the same execution.
+
+### 8.1 Run Inventory
+
+Support filtering by applicable attributes:
+
+- Run identity.
+- Operation category.
+- Project.
+- Instance.
+- Component.
+- Configuration.
+- Dataset.
+- Environment.
+- Execution target.
+- Recorded state.
+- Start and completion interval.
+- Duration.
+- Build or release identity.
+- Tags.
+- Failure category.
+
+Support chronological and hierarchical inspection.
+
+Expose parent-child relationships for:
+
+- Pipelines and stages.
+- Studies and trials.
+- Benchmarks and workloads.
+- Instance builds and compilation stages.
+- Deployments and activation stages.
+
+### 8.2 Run Inspector
+
+Provide applicable sections:
+
+| Section | Contents |
+|---|---|
+| Overview | Identity, status, duration, target and execution summary |
+| Timeline | Ordered phases, transitions and attempts |
+| Configuration | Submitted and effective configuration snapshots |
+| Inputs | Dataset identities, component versions and dependencies |
+| Progress | Available stage and workload measurements |
+| Resources | CPU, memory, storage and applicable hardware measurements |
+| Logs | Searchable retained and active logs |
+| Diagnostics | Errors, warnings, blockers and recovery information |
+| Outputs | Produced datasets, models, builds and artifacts |
+| Provenance | Source revision, environment and execution identity |
+| Related runs | Parent, child, previous and subsequent attempts |
+| Actions | Applicable inspection, recovery and execution operations |
+
+Preserve original execution evidence independently of subsequent configuration changes.
+
+### 8.3 Execution State
+
+Distinguish:
+
+- Recorded execution state.
+- Observed process liveness.
+- Operation ownership.
+- Evidence freshness.
+- Result registration state.
+- Output commitment state.
+- Service readiness.
+
+A retained running record does not establish current process liveness.
+
+A successful process exit does not independently establish valid output commitment, registration or service readiness.
+
+Represent unknown and unavailable states explicitly.
+
+Preserve domain-specific lifecycle semantics.
+
+### 8.4 Interactive Actions
+
+Expose applicable actions through the existing contextual action system.
+
+- Inspect.
+- Open report.
+- Open logs.
+- Follow logs.
+- Inspect errors.
+- Open configuration.
+- Inspect inputs.
+- Inspect outputs.
+- Open artifacts.
+- Copy diagnostic information.
+- Copy equivalent CLI command.
+- Compare runs.
+- Create a new request from retained configuration.
+- Retry.
+- Resume.
+- Recover registration.
+- Request cancellation.
+- Stop.
+- Roll back.
+
+Expose execution-changing actions only when supported by the owning service.
+
+Distinguish:
+
+| Action | Semantics |
+|---|---|
+| Retry | Create a new attempt |
+| Resume | Continue from supported retained execution state |
+| Rerun | Start a new execution using explicitly selected inputs |
+| Recover registration | Register an already produced compatible output |
+| Rollback | Restore an explicitly selected previous deployment |
+
+Never silently substitute current configurations for unavailable historical configurations.
+
+## 9. Interactive Monitoring
+
+Extend existing operation monitoring through domain-specific progress projections.
+
+Support applicable measurements:
+
+| Domain | Measurements |
+|---|---|
+| Historical | Files, bytes, partitions, rows, throughput and stage progress |
+| Research | Evaluation progress, processed observations and experiment metrics |
+| Optimization | Completed, running, failed and pruned trials, objective history |
+| Training | Epochs, losses, validation metrics and resource consumption |
+| Compilation | Compilation phases, elapsed time, cache reuse and artifact size |
+| Collector | Feed state, observations, committed segments and recording throughput |
+| Bootstrap | Historical coverage, replay throughput, buffer occupancy and remaining backlog |
+| Live | Connectivity, feed freshness, component readiness and available runtime metrics |
+| Deployment | Transfer progress, installation, activation and health verification |
+
+Display measurements only when supplied by authoritative producers.
+
+Do not fabricate progress percentages, throughput or completion estimates.
+
+Support bounded refresh intervals, optional automatic refresh, manual refresh and temporary display freezing.
+
+Monitoring must not impose mandatory synchronization, serialization or additional processing allocations on latency-sensitive Live execution.
+
+Live telemetry remains explicitly selected during instance composition.
+
+## 10. Comparison Workflows
+
+Support selecting compatible resources and opening structured comparisons.
+
+Candidate comparisons:
+
+- Research results.
+- Optuna trials.
+- Backtest configurations.
+- Model evaluations.
+- Component implementations.
+- Benchmark measurements.
+- Instance configurations.
+- Compiled artifacts.
+- Deployment releases.
+- Historical execution attempts.
+
+Provide applicable:
+
+- Absolute differences.
+- Relative differences.
+- Parameter differences.
+- Configuration differences.
+- Dependency differences.
+- Performance differences.
+- Resource consumption differences.
+- Dataset and evaluation interval differences.
+
+Expose incompatible measurement definitions, missing evidence and differing execution conditions.
+
+Avoid presenting incompatible results as equivalent measurements.
+
+## 11. Interactive Configuration and Composition
+
+Extend existing configuration editing patterns to future domains.
+
+Support:
+
+- Structured forms.
+- Searchable parameter groups.
+- Contextual parameter descriptions.
+- Defaults and effective values.
+- Dependency-aware selectors.
+- Compatibility-aware component selection.
+- Validation diagnostics.
+- Configuration differences.
+- External Neovim editing.
+- Draft preservation.
+- Explicit review and commitment.
+- Template-based creation.
+- Duplication of existing configurations.
+
+For instance composition, provide interactive inspection of:
+
+- Component dependencies.
+- Input and output contracts.
+- Available implementations.
+- Representation compatibility.
+- Execution topology.
+- Thread and runtime requirements.
+- Numerical representations.
+- Bootstrap requirements.
+- Recording requirements.
+- Model dependencies.
+- Compilation targets.
+- Deployment compatibility.
+
+Delegate compatibility resolution and validation to Builder and owning domain services.
+
+The TUI must not maintain an independent compatibility implementation.
+
+## 12. Overview and Notifications
+
+Extend Overview incrementally with applicable summaries.
+
+- Active operations.
+- Recent successful and failed runs.
+- Available research projects.
+- Recent registered research results.
+- Optimization activity.
+- Component validation failures.
+- Recent builds.
+- Deployment status.
+- Collector coverage.
+- Live instance readiness.
+- Storage consumption.
+- Available system resources.
+
+Provide navigation from summaries to their corresponding resources.
+
+Support non-blocking notifications for:
+
+- Operation completion.
+- Execution failure.
+- Validation failure.
+- Required intervention.
+- Storage capacity warnings.
+- Connectivity loss.
+- Stale monitoring information.
+- Deployment failure.
+
+Preserve the current user context when notifications arrive.
+
+Avoid mandatory remote polling and expensive startup queries.
+
+## 13. Operation Ownership and Safety
+
+Preserve existing workspace ownership, cancellation and emergency-stop guarantees.
+
+Distinguish:
+
+- Operations owned by the current TUI.
+- Independently launched local processes.
+- External Jupyter sessions.
+- Remote operations.
+- Persistent systemd services.
+
+Closing a monitoring view must not terminate the monitored workload.
+
+Preserve existing shutdown behavior for application-owned operations.
+
+Independent Live instances, collectors, remote services and Jupyter sessions must remain independent of TUI lifetime unless explicitly launched under a different ownership contract.
+
+Preserve current emergency-stop scope.
+
+Introduce remote service controls through separately defined deployment operations.
+
+Require explicit review of applicable targets, environments, configuration changes and destructive consequences.
+
+Never infer authorization to terminate an external process from its visibility in Runs.
+
+## 14. TUI Architecture and Extensibility
+
+Organize domain-specific presentation functionality incrementally under `forge/tui/`.
+
+Candidate organization:
+
+    forge/tui/
+        app.py
+        actions.py
+        controller.py
+        services.py
+        navigation/
+        shared/
+        lab/
+        workshop/
+        instances/
+        deployment/
+        runs/
+        monitoring/
+
+Preserve existing modules where appropriate.
+
+Extract shared functionality only after identifying concrete reuse.
+
+Keep the application shell responsible for:
+
+- Global navigation.
+- Workspace context.
+- Environment selection.
+- Global keyboard bindings.
+- Screen lifecycle.
+- Operation ownership.
+- Notification routing.
+
+Keep domain modules responsible for:
+
+- Resource inventories.
+- Presentation models.
+- Contextual actions.
+- Forms.
+- Inspectors.
+- Domain-specific monitoring projections.
+
+Keep business logic, persistence, execution and validation within owning domain services.
+
+Avoid mandatory plugin infrastructure, universal execution schemas and speculative abstractions.
+
+## 15. Extended Verification
+
+Verify:
+
+- Navigation between related resources.
+- Selection preservation across navigation.
+- Multi-selection across pages.
+- Contextual action availability.
+- Configuration draft preservation.
+- Stale query rejection.
+- Bounded resource loading.
+- Responsiveness during active execution.
+- Monitoring refresh and disconnection behavior.
+- Operation ownership and cancellation.
+- External process independence.
+- Historical evidence immutability.
+- Recovery action eligibility.
+- Environment isolation.
+- Comparison compatibility.
+- Missing optional dependencies.
+- Offline operation where supported.
+- Keyboard and mouse interaction.
+- Narrow and wide terminal layouts.
+- Existing CLI and TUI behavior.
+
+Measure startup latency, interactive response latency, refresh cost and memory consumption for large inventories and retained execution histories.
+
+Preserve existing Textual testing conventions and shared visual design.
