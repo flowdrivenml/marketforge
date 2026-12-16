@@ -1,5 +1,29 @@
 # G08-A independent review
 
+## Revision 13.1 — independent review
+
+Two of four concurrent read-only reviewers covered this assignment.
+The coordinator integrated their recommendations and serialized builds.
+
+- Numerical review confirmed that a positive normalized fractional
+  coefficient below 100000 implements at most five significant digits.
+  Apply the scale bound separately and preserve the integer exception.
+  A fixed tick alone accepts 1234.56. Added shared two-scale controls
+  at 12.5 × 0.8 and 12.5 × 0.799, plus exponent and trailing-zero
+  coverage. Rust rejects an underscore token. Python Decimal accepts
+  broader syntax. Checked i128 overflow is a conservative test boundary.
+  Agreement is limited to shared representable cases.
+- Source review distinguishes an incomplete page from completed membership
+  and order revision 11 from history through 2. Cancellation in place of
+  a partial report and a newly identified fill above the buy limit both
+  fail at the intended checks. These are synthetic assertions.
+- Architecture review recommends exhaustive dispatch for existing venues
+  first. The [decision](VENUE-ADMISSION.md) assigns precision to G02
+  and records SDK compatibility blockers, typed clock absence, owner
+  retirement and independent cutover tests. The single-owner tracker
+  cannot establish selective source continuity. Neither native metadata
+  nor wire semantics have been verified. No expansion is authorized.
+
 Two concurrent read-only reviewers covered this assignment alongside
 the two [lifecycle reviewers](../11-order-lifecycle-and-composition-benchmarks/REVIEW.md#corrective-revision-115).
 The coordinator integrated their conclusions.

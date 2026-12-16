@@ -1,5 +1,103 @@
 # Batch 11 execution result
 
+## Corrective revision 11.6
+
+Baseline `8093a354c077519d4899fb02ac6ed7912801383c` on local main.
+Lifecycle implementation `7abcf9d6359ab42293091c8923c0598c24c4f019`.
+Both patches passed `git apply --check`. Lifecycle input SHA-256
+`831289b514cda1630c148d86ce698d33f78f22dbe7727291dca51418f93d9a6f`.
+Applied execution tests only with `--include`. Before applying the rest
+with `--exclude`, all eight new tests failed in debug and release using
+`cargo test --locked -p marketforge-execution --test contract evidence::`
+(add `--release`). The extended release baseline also failed.
+The candidate passed the supplied tests but failed three additional
+controls. Follow-up review reproduced two more. See [disposition](REVIEW.md#corrective-revision-116).
+
+### Delivery-order measurements
+
+Run `MARKETFORGE_G04_EXTENDED=1 cargo test --locked --release -p marketforge-execution --test contract bounded_delivery_orders -- --nocapture`.
+Debug and release gave identical final counts. Each configuration covers
+2,431 sets of 3–6 distinct positive observations over three attempts
+and four revisions, with all 773,520 permutations. Available counts
+deliveries with executable quantity and price. Split counts sets that
+yielded more than one such pair.
+
+| Configuration | Baseline available | Final available | Split before | Split after |
+| --- | ---: | ---: | ---: | ---: |
+| Three totals | 365938 | 351900 | 276 | 0 |
+| Totals with one dual-field change | 361954 | 336828 | 706 | 0 |
+| Total, dual-field, price | 337788 | 313212 | 352 | 0 |
+| Total | 1065680 | 1001940 | 1334 | 0 |
+
+Zero contradictory actionable results across 2,320,560 deliveries.
+Availability fell from 45.92% to 43.18%, a net reduction of 63,740
+deliveries (2.75 percentage points, 5.98% relative). This is the cost
+of withholding uncertain terms on this finite workload. It does not
+estimate a production rate.
+
+### Verification on settled sources
+
+Each profile passed 113 execution contract tests, including 8 supplied
+and 5 additional isolated controls. Locked workspace defaults passed
+654. All features excluding historical Engine passed 563 with one
+existing ignored C06-dependent `generated::differential` per profile.
+Auth without defaults passed 10 / 32 / 61 for orders alone, with HTTP
+and with WebSocket. Without orders HTTP, WebSocket and both passed
+16 / 37 / 49. Counts overlap. Disabled graphs excluded execution.
+Release classify had zero lifecycle references in nm and objdump
+against positive lifecycle counts of 68 and 2144.
+
+Rustfmt, all-target all-feature Clippy with warnings denied and no
+dependencies for execution, auth, benchmarking and conformance,
+execution Rustdoc, Zensical, 158-page site validation and whitespace
+passed. Historical Engine dependency dead-code warning remains.
+Benchmarking pytest passed 33 including four guarded cases on local
+socket PostgreSQL 18 (marketforge_test, testing). No new generated
+campaign, full Registry or Builder run. No external operations.
+
+### Release measurements
+
+Stopped PostgreSQL and serialized three independent runs each of
+`target/release/examples/{classify,lifecycle}` pinned to CPU 10 after
+`cargo build --locked --release -p marketforge-auth --features orders --examples`.
+512 warmups, 8192 timed samples per case. Used denotes occupancy or
+attempt count. All retained-byte checks passed.
+
+| Case | Used | ops/s median (range) | p50 ns | p99 ns range | max ns | allocations / bytes per op | peak extra bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| standalone | 0 | 1435730 (1421835–1437971) | 670 | 720–740 | 5291 | 20 / 2022 | 1427 |
+| clock | 0 | 25786712 (25786712–25968262) | 20 | 20–20 | 30 | 0 / 0 | 0 |
+| classify | 0 | 1393139 (1385362–1393680) | 690 | 740–750 | 5761 | 20 / 2022 | 1427 |
+| track | 0 | 317795 (311972–318780) | 2950 | 5640–5920 | 49722 | 26 / 151614 | 151019 |
+| report | 8 | 6123518 (6103849–6246988) | 140 | 150–170 | 2890 | 0 / 0 | 0 |
+| duplicate | 8 | 3655185 (3586533–3663179) | 250 | 270–280 | 2340 | 0 / 0 | 0 |
+| scan | 8 | 272249 (270924–274886) | 3590 | 3710–5680 | 99804 | 3 / 145056 | 145056 |
+| conflict | 8 | 3228424 (3226085–3230219) | 290 | 300–310 | 2730 | 0 / 0 | 0 |
+| report | 120 | 6045832 (6016168–6172379) | 140 | 150–160 | 2930 | 0 / 0 | 0 |
+| duplicate | 120 | 3514819 (3372461–3630081) | 250 | 270–490 | 2880 | 0 / 0 | 0 |
+| scan | 120 | 19359 (18818–19452) | 51212 | 58693–80924 | 92384 | 3 / 145056 | 145056 |
+| conflict | 120 | 3162601 (3156397–3169735) | 290 | 310–320 | 2810 | 0 / 0 | 0 |
+| refuse | 4 | 26712579 (25930369–26728267) | 20 | 20–30 | 80 | 0 / 0 | 0 |
+| reconstruct | 4 | 7920478 (7129144–7927453) | 100 | 110–120 | 2060 | 0 / 0 | 0 |
+| reconstruct | 32 | 3109846 (3065230–3252626) | 290 | 300–460 | 3240 | 0 / 0 | 0 |
+
+Compared with recorded 11.5 results, removing two tie vectors reduced
+owner size from 1920 to 1872 bytes. Four-slot backing stayed 149592
+bytes at both occupancies. Scan throughput rose from 266369 / 18692
+to 272249 / 19359 ops/s with unchanged allocation counts. Reconstruction
+p50 moved from 110 to 100 ns for four attempts and regressed from 260
+to 290 ns for 32 (+11.5%). The latter throughput fell from 3436034 to
+3109846 ops/s. These are historical comparisons without paired attribution.
+First-time veto and interrupted scan costs were not isolated.
+
+Local logs and samples are in `~/.cache/marketforge/11.6-7abcf9d6`.
+Implementation attachments round-tripped against 8093a354 and 37f8da1c
+respectively through a temporary index before G08 integration. SHA-256
+identities follow.
+
+- `0dfe69d1e53f9f2482a72921524f52ee6dec4396596cdddfc82084e77df8a00e` .agents/tasks/11-order-lifecycle-and-composition-benchmarks/REVISION.diff
+- `e04c68c1c07558c29cf8402999a22418a676502fed227c1dea2391c81dfb95a2` .agents/tasks/11-order-lifecycle-and-composition-benchmarks/CHANGES.diff
+
 ## Corrective revision 11.5
 
 Main baseline `2c312da91dea577591698d022c4a0c8720512701`, implementation

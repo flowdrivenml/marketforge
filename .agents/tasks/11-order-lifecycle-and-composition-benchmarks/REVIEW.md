@@ -1,5 +1,64 @@
 # Batch 11 implementation review
 
+## Corrective revision 11.6
+
+Four concurrent read-only reviewers covered temporal authority, execution
+identity, numerical conformance and venue design. The coordinator owned all
+edits, Cargo runs and measurements. See also [G08 review](../13-hyperliquid-testnet-integration/REVIEW.md).
+
+### Settlement decision
+
+A positive observation can prove that a term was effective by a date.
+A later confirmation supplies no second application. For example, take
+A and B with different totals at 5, backdate A to 2, and confirm C
+(effective 3) at 6. With A at 2 known first, B at 5 can win. Clearing
+the dispute using C at 6 would instead publish C. Only a matching
+unambiguous witness effective at 5 with newer confirmation, or a later
+independent replacement, can authorize that field.
+
+- In `earlier_effect_cannot_erase_or_outrun_a_field_conflict` require
+  conflict after C's confirmation and a fresh total at 7.
+- In `review_nested_ties_survive_supersession`, moving C to 2 exposes the
+  remaining challenge at 5. A at 3 confirmed at 7 cannot settle it for
+  either price or size.
+- In `review_out_of_order_nested_conflicts`, moving E back as well leaves
+  the same problem. Both nested controls preserve the final positive
+  assertion after independent replacement at 8.
+
+Keep the greatest contested revision per field through reconstruction.
+A stale valid positive may widen uncertainty during a denial. It cannot
+adjudicate it. Atomic rejection protects every supplied field. An
+unrelated action cannot erase a competing revision by reconfirmation.
+
+### Additional defects reproduced and resolved
+
+Three controls failed against the supplied implementation. Two more
+failed after the initial fixes during fresh review. All five are in
+[evidence.rs](../../../workshop/components/execution/tests/lifecycle/evidence.rs).
+
+- With four filled, a proposed total of three vetoes its companion
+  price. A later total of seven arriving first can make that historical
+  size irrelevant. Fence the otherwise lost price until replacement.
+  Even price 10 equal to the current price must retain its revision.
+  Otherwise a delayed intermediate 12 can become actionable in just one
+  ordering. Retain authority only for the unchanged agreeing witness.
+  The existing cancellation and terminal residual test caught an overly
+  broad first attempt. Its assertions remain intact.
+- A client change cannot convert an economically rejected incoming row
+  to a bare-client enrichment. Cover staged disagreement, a bound
+  client's history and live refusal, and conflicting fees against
+  committed rows without staging. Conversely a known financial rejection
+  replayed under the old client must leave recovered coverage intact.
+  Pure client refusals remain scoped. Require explicit disputed fees.
+- On aggregate veto retain observed forms for newly contributed history
+  IDs only. Committed overlap retains its original identity. Bounded
+  rejection capacity still falls back to a revision floor. No evictions,
+  unbounded history, new dependencies or SDK changes.
+
+The enumeration checks actionable pairs for distinct positive facts.
+Explicit withholding is permitted. It does not prove equal availability
+under permutation, arbitrary denials, duplicate histories or native clocks.
+
 ## Corrective revision 11.5
 
 Four concurrent read-only reviewers worked against one coordinator's edits.

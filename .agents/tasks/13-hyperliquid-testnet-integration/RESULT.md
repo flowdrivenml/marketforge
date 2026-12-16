@@ -1,5 +1,30 @@
 # G08-A offline result
 
+## Revision 13.1 — offline conformance
+
+Baseline `8093a354`. Settled conformance and design
+`f0acba5fbbd7a92e7e73653fc35b6763feae632c`.
+Input patch SHA-256
+`8216ad8939e28cdec65533ce311a3ceb02f0fb73d572ad3d33f6f6277df2b1b1`
+passed applicability check. Fixture bytes and SHA-256 below are unchanged.
+
+- `cargo test --locked -p marketforge-conformance --test g08_admission`
+  passed three tests in each profile (add `--release`). Covered the
+  positive dispatch, ten scope negatives including missing revision,
+  fixture decimals, tick counterexample, extra precision, checked
+  overflow, exponent and invalid syntax cases.
+- `python3 check_fixture.py` from this directory passed 10 prefixes,
+  14 grid checks, 4 minimum decisions, 5 scope controls, 8 fill mutations
+  and 4 replay variations. Ruff lint and formatting with forge configuration,
+  Pyright, local links and whitespace passed.
+- [Workspace evidence](../11-order-lifecycle-and-composition-benchmarks/RESULT.md#corrective-revision-116)
+  includes existing simulated Bybit and OKX cases. Rust exercises test-local
+  admission. Python models synthetic financial transitions. No third venue
+  SDK, runtime adapter, native source or account was exercised.
+
+The [admission decision](VENUE-ADMISSION.md) remains proposed.
+G05-B entry conditions are unchanged.
+
 **Offline assessment complete. Native support unverified.** Exact
 synthetic accounting is feasible. Existing binary venue selection,
 fixed-grid admission and single-owner recovery prevent safe direct use.
