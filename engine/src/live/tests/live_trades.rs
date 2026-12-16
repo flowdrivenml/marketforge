@@ -866,3 +866,143 @@ fn gate_spot_live_execution_assets() {
         );
     }
 }
+
+#[tokio::test]
+async fn pong_before_dispatch_cannot_extend_liveness() {
+    timeout(LIMIT, async {
+        let (peer, config) = listener(Encoding::Json).await;
+        let server = async {
+            let mut ws = accept_async(peer.accept().await.unwrap().0).await.unwrap();
+            ws.next().await.unwrap().unwrap();
+            live_trades::RECEIPT_DELAY.set(Duration::from_secs(1));
+            ws.send(Message::text("pong")).await.unwrap();
+            assert_eq!(ws.next().await.unwrap().unwrap(), Message::text("ping"));
+            assert!(
+                !matches!(ws.next().await, Some(Ok(Message::Text(_)))),
+                "second probe after stale pong"
+            );
+        };
+        let market = Market::Spot;
+        let symbol = "BTC-USDT";
+        let field = FixedPointDecoder::new(1, Domain::NonNegative).unwrap();
+        let settings = Settings::new(
+            Route {
+                feed: Feed::OkxTrades,
+                symbol,
+                market,
+            },
+            Instrument {
+                exchange: Exchange::Okx,
+                market,
+                symbol,
+                revision: 7,
+                native: Base,
+                contract: None,
+            },
+            field,
+            Native(field),
+        )
+        .unwrap();
+
+        let client = run::<LocalOkx, _, _, 1>(config, [settings], |_, _, _| panic!());
+        let ((), result) = tokio::join!(server, client);
+        assert!(
+            matches!(
+                result,
+                Err(Error::Heartbeat(marketforge_heartbeat::Error::Timeout))
+            ),
+            "{result:?}"
+        );
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn json_pong_before_dispatch_during_normalization_cannot_extend_liveness() {
+    timeout(LIMIT, async {
+        let (peer, mut config) = listener(Encoding::Json).await;
+        config.ack_timeout = Duration::from_secs(40);
+        let server = async {
+            let mut ws = accept_async(peer.accept().await.unwrap().0).await.unwrap();
+            ws.next().await.unwrap().unwrap();
+            live_trades::DECODE_DELAY.set(Duration::from_secs(20));
+            ws.send(Message::text(
+                r#"{"op":"ping","success":true,"ret_msg":"pong"}"#,
+            ))
+            .await
+            .unwrap();
+            assert_eq!(
+                ws.next().await.unwrap().unwrap(),
+                Message::text(r#"{"op":"ping"}"#)
+            );
+            assert!(
+                !matches!(ws.next().await, Some(Ok(Message::Text(_)))),
+                "second probe after stale pong"
+            );
+        };
+        let market = Market::Spot;
+        let symbol = "BTCUSDT";
+        let field = FixedPointDecoder::new(1, Domain::NonNegative).unwrap();
+        let settings = Settings::new(
+            Route {
+                feed: Feed::BybitTrade,
+                symbol,
+                market,
+            },
+            Instrument {
+                exchange: Exchange::Bybit,
+                market,
+                symbol,
+                revision: 7,
+                native: Base,
+                contract: None,
+            },
+            field,
+            Native(field),
+        )
+        .unwrap();
+
+        let client =
+            run::<marketforge_subscription::Bybit, _, _, 1>(config, [settings], |_, _, _| panic!());
+        let ((), result) = tokio::join!(server, client);
+        assert!(
+            matches!(
+                result,
+                Err(Error::Heartbeat(marketforge_heartbeat::Error::Timeout))
+            ),
+            "{result:?}"
+        );
+    })
+    .await
+    .unwrap()
+}
+
+#[test]
+fn queued_pongs_cannot_complete_a_new_probe() {
+    use marketforge_heartbeat::Input;
+    use marketforge_sdk::heartbeat::Heartbeat;
+    let prepared =
+        live_trades::prepare::<Bitget, _, _, 1>(&Config::default(), &[setting(A, 2)]).unwrap();
+    let mut protocol = live_trades::Protocol::<Bitget, 1> {
+        plan: prepared.plan,
+        heart: prepared.heart,
+        origin: tokio::time::Instant::now(),
+        // Two complete frames were already buffered when this probe began.
+        earlier: 2,
+    };
+    let now = Duration::from_secs(30);
+    assert_eq!(
+        protocol.heart.poll(now, 0).unwrap().as_deref(),
+        Some("ping")
+    );
+    protocol.heart.sent(now, Ok(())).unwrap();
+    for deadline in [35, 35, 60] {
+        let earlier = protocol.receipt();
+        assert!(protocol.control(now, Input::Text("pong"), earlier).unwrap());
+        assert_eq!(
+            protocol.heart.deadline(),
+            Some(Duration::from_secs(deadline))
+        );
+    }
+}

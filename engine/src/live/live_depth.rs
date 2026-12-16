@@ -27,7 +27,11 @@ use marketforge_sdk::{
 use marketforge_subscription::{self as sub, Plan, State};
 use marketforge_websocket::{self as ws, Connection, Message};
 pub(crate) use session::*;
-use std::{cell::Cell, net::SocketAddr, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    net::SocketAddr,
+    time::Duration,
+};
 use tokio::time::Instant;
 
 pub struct Config {
@@ -157,12 +161,21 @@ where
 
 struct Delivery<'a, B, F: FnMut(Event<'_, B>) -> bool> {
     id: StreamId,
-    callback: &'a mut F,
+    callback: RefCell<&'a mut F>,
+    closed: Cell<bool>,
     marker: std::marker::PhantomData<B>,
 }
 impl<B, F: FnMut(Event<'_, B>) -> bool> Delivery<'_, B, F> {
-    fn send(&mut self, event: Event<'_, B>) -> Result<()> {
-        (self.callback)(event)
+    // Read and publication share a single pinned owner. Never retain a
+    // callback borrow across a suspension point.
+    fn close(&self) {
+        if !self.closed.replace(true) {
+            (self.callback.borrow_mut())(Event::Invalidated(self.id));
+        }
+    }
+
+    fn send(&self, event: Event<'_, B>) -> Result<()> {
+        (self.callback.borrow_mut())(event)
             .then_some(())
             .ok_or(Error::Backpressure)
     }
@@ -170,7 +183,7 @@ impl<B, F: FnMut(Event<'_, B>) -> bool> Delivery<'_, B, F> {
 impl<B, F: FnMut(Event<'_, B>) -> bool> Drop for Delivery<'_, B, F> {
     fn drop(&mut self) {
         // Mandatory, idempotent revocation also covers dropped futures.
-        (self.callback)(Event::Invalidated(self.id));
+        self.close();
     }
 }
 
@@ -180,6 +193,12 @@ enum Pending {
     Probe,
     AutomaticReply,
     Closing,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub static BEFORE_FLUSH: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    pub static HOLD_CLOSE: Cell<Option<tokio::sync::oneshot::Sender<()>>> = const { Cell::new(None) };
 }
 
 struct Socket<V: Profile> {
@@ -226,9 +245,12 @@ impl<V: Profile> Socket<V> {
             plan,
             heart,
             origin: Instant::now(),
+            earlier: 0,
         };
         current(&active, config.id.generation)?;
-        let now = protocol.due(&mut connection, &mut active).await?;
+        let now = protocol
+            .due(&mut connection, &mut active, &mut false, || {})
+            .await?;
         let wire = protocol.plan.begin(0, now, wall()?.as_secs())?.to_owned();
         let sent = protocol
             .timers()
@@ -247,7 +269,7 @@ impl<V: Profile> Socket<V> {
             early: None,
         };
         // Gate can send an image before its confirmation. Preserve one complete message.
-        socket.read(true, &Cell::new(Pending::Read)).await?;
+        socket.read(true, &Cell::new(Pending::Read), || {}).await?;
         Ok(socket)
     }
 
@@ -255,31 +277,59 @@ impl<V: Profile> Socket<V> {
         &mut self,
         confirming: bool,
         pending: &Cell<Pending>,
+        closed: impl Fn(),
     ) -> Result<Option<FrameInput>> {
         if !confirming && self.early.is_some() {
             return Ok(self.early.take());
         }
+        let close = || {
+            pending.set(Pending::Closing);
+            closed();
+            #[cfg(test)]
+            if let Some(check) = BEFORE_FLUSH.take() {
+                check();
+            }
+        };
         let p = &mut self.protocol;
         // Bound the work for one input poll even for a control-only flood.
         for _ in 0..64 {
             current(&self.active, self.id.generation)?;
             pending.set(Pending::Probe);
-            p.due(&mut self.connection, &mut self.active).await?;
+            p.due(&mut self.connection, &mut self.active, &mut false, close)
+                .await?;
             pending.set(Pending::Read);
             let message = tokio::select! {
                 biased;
                 _=retired(&mut self.active)=>return Err(Error::Retired),
-                _=p.timers().wake()=>continue,
-                result=self.connection.receive_observed(|m|pending.set(if m.is_close(){Pending::Closing}else{Pending::AutomaticReply}))=>result?,
+                _=async {
+                    p.timers().wake().await;
+                    // Keep the bounded automatic reply alive once Close is observed.
+                    if matches!(pending.get(), Pending::Closing) {
+                        std::future::pending::<()>().await;
+                    }
+                }=>continue,
+                result=self.connection.receive_observed(|m|if m.is_close(){close()}else{pending.set(Pending::AutomaticReply)})=>result?,
             };
+            #[cfg(test)]
+            if message.is_close()
+                && let Some(tx) = HOLD_CLOSE.take()
+            {
+                let _ = tx.send(());
+                std::future::pending::<()>().await;
+            }
+            if message.is_close() {
+                return Err(ws::Error::Closed.into());
+            }
+            let mut earlier = p.receipt();
             let received_ns = wall()?.as_nanos() as i128;
             pending.set(Pending::Probe);
-            let now = p.due(&mut self.connection, &mut self.active).await?;
+            let now = p
+                .due(&mut self.connection, &mut self.active, &mut earlier, close)
+                .await?;
             pending.set(Pending::Read);
             match &message {
-                Message::Close(_) => return Err(ws::Error::Closed.into()),
                 Message::Ping(_) | Message::Pong(_) => continue,
-                Message::Text(t) if *t == "pong" && p.heart.observe(now, Input::Text(t))? => {
+                Message::Text(t) if *t == "pong" && p.control(now, Input::Text(t), earlier)? => {
                     continue;
                 }
                 Message::Text(t)
@@ -307,7 +357,12 @@ impl<V: Profile> Socket<V> {
                     if value.get("data").is_some() || value.get("topic").is_some() {
                         return Err(Error::Unconfirmed);
                     }
-                    if p.heart.observe(now, Input::Json(&value))? {
+                    pending.set(Pending::Probe);
+                    let now = p
+                        .due(&mut self.connection, &mut self.active, &mut earlier, close)
+                        .await?;
+                    pending.set(Pending::Read);
+                    if p.control(now, Input::Json(&value), earlier)? {
                         continue;
                     }
                     p.plan.ack(p.plan.generation(), now, &value)?;
@@ -444,9 +499,10 @@ where
             },
         )?;
         let heart = V::heartbeat(rule)?;
-        let mut out = Delivery {
+        let out = Delivery {
             id,
-            callback: &mut consume,
+            callback: RefCell::new(&mut consume),
+            closed: Cell::new(false),
             marker: std::marker::PhantomData,
         };
         if attempt > 0 && !has_rest {
@@ -460,7 +516,7 @@ where
             // Keep one pinned B01 receive/write chain across D09 and normal reads.
             // No channel, detached task, cloned socket or uncharged queue.
             let input = stream::unfold(&mut socket, |socket| async {
-                match socket.read(false, &pending).await {
+                match socket.read(false, &pending, || out.close()).await {
                     Ok(Some(input)) => Some((input, socket)),
                     Ok(None) => None,
                     Err(error) => {
@@ -686,9 +742,10 @@ pub async fn observe<V: Profile, P: Field<Value = i64>, Q: Field<Value = i64>>(
             ..Default::default()
         },
     )?;
-    let mut out = Delivery {
+    let out = Delivery {
         id,
-        callback: &mut consume,
+        callback: RefCell::new(&mut consume),
+        closed: Cell::new(false),
         marker: std::marker::PhantomData,
     };
     current(&config.active, id.generation)?;
@@ -705,7 +762,7 @@ pub async fn observe<V: Profile, P: Field<Value = i64>, Q: Field<Value = i64>>(
     loop {
         let Some(FrameInput::Frame {
             bytes, received_ns, ..
-        }) = socket.read(false, &pending).await?
+        }) = socket.read(false, &pending, || out.close()).await?
         else {
             return Err(Error::Unconfirmed);
         };

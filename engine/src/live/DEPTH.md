@@ -66,6 +66,12 @@ work, each read allows 64 iterations including timer wakeups. Exhaustion
 ends the generation. A suspended heartbeat write or automatic control
 reply prevents recovery publication until the input can be drained. If
 reconciliation completes in that condition, retire the socket.
+Observing Close during a read or a probe write immediately invalidates
+the generation, including downstream query indexes. The automatic reply
+can still be pending. Cancellation and terminal cleanup do not repeat
+this Close invalidation. Transport Ping does not revoke a published book.
+Depth shares the [probe response ordering](README.md#delivery-and-failure)
+used for trades.
 
 B01 bounds framing, writes and read-ahead. Receipt time is sampled on
 delivery from B01 and may include read-ahead delay. Detached frames are
