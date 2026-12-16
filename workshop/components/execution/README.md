@@ -114,7 +114,10 @@ larger cumulative quantity, disputes that progression. Keep the accepted
 report and require a compatible snapshot beyond both revisions.
 Disputes about placement or either effective term fence derived
 residuals. At equal revisions, disagreeing totals or prices dispute both
-proofs. Repeating the same terms cannot transfer authority. A contrary
+proofs. Equal matching proofs share authority. A dispute on any active
+contributor fences residuals until independently resolved or superseded.
+A price change alone cannot supersede a size proof. A refresh keeps
+the original field membership. Repeating a value cannot bypass a dispute. A contrary
 association after refusal requires a fresh decision on the placement.
 A disputed fee requires explicit matching history for that execution.
 Omission cannot certify an earlier amount. A newer confirmation can
@@ -128,6 +131,16 @@ as its earliest proven presence. A later inclusive scan cannot erase
 that lower bound. Check it before adding a fee or accepting a duplicate.
 Contradictory client metadata on the bound order invalidates the affected
 fact and interrupts execution recovery when it concerns the ledger.
+
+Use a single comparable financial revision domain per fact. A report
+and snapshot can carry the same rejected observation. Likewise, a history
+row and a live fill share a rejection identity only at the same financial
+revision. For this interface the scan boundary supplies the row revision.
+Do not project a native event onto that boundary without proof. Validate
+scope and client compatibility before comparing financial payloads.
+Compatible client enrichment does not create a new execution. Overlap
+capacity applies to new fills and actual fee enrichment. An adjudicated
+conflict still returns an error without interrupting an unrelated scan.
 
 ### Capacity and lifetime
 
@@ -143,6 +156,13 @@ buckets and control bytes. Each ledger also reserves one inline key per
 fill for deterministic recovery traversal. Inspect high-water counts and the measured
 backing for the selected toolchain. Bound the number of simultaneous
 owners in the caller.
+
+Each attempt has a preallocated proof slot. The tracker indexes current
+price and total witnesses separately and counts their disputed members.
+Ordinary updates and residual checks use direct indexing. A contradictory
+equal-revision value visits just the tied contributors of the affected
+field, bounded by the attempt limit. Replacing a field drops its active
+index without walking past actions.
 
 A tracker remembers exact rejected facts in a keyed in-memory set.
 Replays still return errors but leave reconciled authority intact.

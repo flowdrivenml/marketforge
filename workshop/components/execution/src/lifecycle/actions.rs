@@ -92,6 +92,46 @@ impl ActionState {
     }
 }
 impl Tracker<'_> {
+    fn set_dispute(&mut self, index: usize, fault: Option<Fault>) {
+        let action = &mut self.actions[index];
+        let changed = action.dispute.is_some() != fault.is_some();
+        action.dispute = fault;
+        if !changed {
+            return;
+        }
+        let Some(revision) = self.proofs[index].revision else {
+            return;
+        };
+        let adjust = |count: &mut usize| {
+            if fault.is_some() {
+                *count += 1
+            } else {
+                *count -= 1
+            }
+        };
+        if action.total.is_some() && self.total_revision == Some(revision) {
+            adjust(&mut self.total_disputes)
+        }
+        if action.price.is_some() && self.price_revision == Some(revision) {
+            adjust(&mut self.price_disputes)
+        }
+    }
+    // A conflicting value implicates every witness of the contested
+    // field. Visit only that revision's co-signers on this cold path.
+    #[cold]
+    fn contest(
+        &mut self,
+        mut head: Option<usize>,
+        previous: fn(&Proof) -> Option<usize>,
+        revision: u64,
+    ) {
+        while let Some(index) = head {
+            self.set_dispute(index, Some(Fault::Conflict));
+            let floor = &mut self.actions[index].conflict_revision;
+            *floor = Some(floor.unwrap_or_default().max(revision));
+            head = previous(&self.proofs[index]);
+        }
+    }
     pub fn action(&self, a: Attempt) -> Option<&ActionState> {
         self.actions.get(a.index).filter(|x| x.attempt == a)
     }
@@ -156,6 +196,7 @@ impl Tracker<'_> {
         };
         let reserved = self.tick()?;
         self.client = client;
+        self.proofs.push(Proof::default());
         self.actions.push(ActionState {
             attempt,
             owner: self.owner,
@@ -296,7 +337,7 @@ impl Tracker<'_> {
                     return result;
                 }
             }
-            self.actions[a.index].dispute = Some(f)
+            self.set_dispute(a.index, Some(f))
         }
         result
     }
@@ -329,7 +370,7 @@ impl Tracker<'_> {
             {
                 return;
             }
-            self.actions[a.index].dispute = Some(fault);
+            self.set_dispute(a.index, Some(fault));
         })?;
         let at = self.tick()?;
         self.order = Some(key);
@@ -356,7 +397,7 @@ impl Tracker<'_> {
             if self.replay(Rejected::Refusal(revision)) {
                 return Err(Fault::Conflict);
             }
-            self.actions[a.index].dispute = Some(Fault::Conflict);
+            self.set_dispute(a.index, Some(Fault::Conflict));
             self.actions[a.index].conflict_revision =
                 Some(state.conflict_revision.unwrap_or_default().max(revision));
             return Err(Fault::Conflict);
@@ -375,7 +416,7 @@ impl Tracker<'_> {
                 ordinal,
                 applied: false,
             });
-            self.actions[a.index].dispute = None;
+            self.set_dispute(a.index, None);
         }
         Ok(())
     }
@@ -396,7 +437,7 @@ impl Tracker<'_> {
                 return;
             }
             if matches!(fault, Fault::Conflict | Fault::Capacity) {
-                self.actions[a.index].dispute = Some(fault);
+                self.set_dispute(a.index, Some(fault));
                 self.actions[a.index].conflict_revision =
                     Some(action.conflict_revision.unwrap_or_default().max(s.revision));
             }
@@ -411,7 +452,7 @@ impl Tracker<'_> {
             if self.replay(rejected()) {
                 return Err(Fault::Conflict);
             }
-            self.actions[a.index].dispute = Some(Fault::Conflict);
+            self.set_dispute(a.index, Some(Fault::Conflict));
             self.actions[a.index].conflict_revision =
                 Some(action.conflict_revision.unwrap_or_default().max(s.revision));
             return Err(Fault::Conflict);
@@ -429,7 +470,7 @@ impl Tracker<'_> {
             // Refresh proof authority without reapplying historical terms.
             if s.revision > old.revision {
                 let ordinal = self.tick()?;
-                self.actions[a.index].dispute = None;
+                self.set_dispute(a.index, None);
                 self.actions[a.index].resolution = Some(Resolution {
                     owner: s.owner,
                     revision: s.revision,
@@ -466,34 +507,43 @@ impl Tracker<'_> {
             if self.replay(rejected()) {
                 return Err(Fault::Conflict);
             }
-            for (contradiction, prior) in [
-                (size_conflict, self.total_action),
-                (price_conflict, self.price_action),
-            ] {
-                if contradiction && let Some(index) = prior {
-                    let active = &mut self.actions[index];
-                    active.dispute = Some(Fault::Conflict);
-                    active.conflict_revision =
-                        Some(active.conflict_revision.unwrap_or_default().max(s.revision));
-                }
+            if size_conflict {
+                self.contest(self.total_action, |p| p.previous_total, s.revision)
             }
-            self.actions[a.index].dispute = Some(Fault::Conflict);
+            if price_conflict {
+                self.contest(self.price_action, |p| p.previous_price, s.revision)
+            }
+            self.set_dispute(a.index, Some(Fault::Conflict));
             self.actions[a.index].conflict_revision = Some(s.revision);
             return Err(Fault::Conflict);
         }
         let ordinal = self.tick()?;
-        if changes_total && self.total_revision != Some(s.revision) {
+        self.set_dispute(a.index, None);
+        let proof = &mut self.proofs[a.index];
+        if changes_total || changes_price {
+            proof.revision = Some(s.revision)
+        }
+        if changes_total {
+            if self.total_revision == Some(s.revision) {
+                proof.previous_total = self.total_action;
+            } else {
+                self.total_disputes = 0;
+            }
             self.total_action = Some(a.index);
             self.total = action.total;
             self.total_revision = Some(s.revision);
         }
-        if changes_price && self.price_revision != Some(s.revision) {
+        if changes_price {
+            if self.price_revision == Some(s.revision) {
+                proof.previous_price = self.price_action;
+            } else {
+                self.price_disputes = 0;
+            }
             self.price_action = Some(a.index);
             self.price = action.price;
             self.price_revision = Some(s.revision);
         }
         self.client = client;
-        self.actions[a.index].dispute = None;
         self.actions[a.index].resolution = Some(Resolution {
             applied,
             revision: s.revision,

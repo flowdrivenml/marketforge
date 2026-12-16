@@ -107,6 +107,15 @@ pub struct Scope {
     next: u64,
 }
 
+// Only applied proofs enter the lists. A newer revision replaces a
+// whole field's list in constant time without touching historical actions.
+#[derive(Default)]
+struct Proof {
+    revision: Option<u64>,
+    previous_total: Option<usize>,
+    previous_price: Option<usize>,
+}
+
 pub struct Tracker<'a> {
     binding: Binding<'a, DecimalDecoder, DecimalDecoder>,
     origin: Owner,
@@ -121,6 +130,9 @@ pub struct Tracker<'a> {
     order: Option<Text>,
     client: Option<Text>,
     association: Option<u64>,
+    proofs: Vec<Proof>,
+    total_disputes: usize,
+    price_disputes: usize,
     total_revision: Option<u64>,
     price_action: Option<usize>,
     rejected: HashSet<Rejected>,
@@ -152,6 +164,10 @@ impl Scope {
         actions
             .try_reserve_exact(limits.attempts)
             .map_err(|_| Fault::Capacity)?;
+        let mut proofs = Vec::new();
+        proofs
+            .try_reserve_exact(limits.attempts)
+            .map_err(|_| Fault::Capacity)?;
         let mut requests = HashMap::new();
         requests
             .try_reserve(limits.attempts)
@@ -177,6 +193,9 @@ impl Scope {
             order: None,
             client: None,
             association: None,
+            proofs,
+            total_disputes: 0,
+            price_disputes: 0,
             total_revision: None,
             price_action: None,
             rejected: HashSet::new(),
@@ -270,7 +289,7 @@ impl Tracker<'_> {
 // scoped by the reserved action, which already fixes its physical owner.
 #[derive(Eq, PartialEq, Hash)]
 enum Rejected {
-    Report(u64, bool, u8, Decimal, u64, Option<Text>, Option<Text>),
+    Report(u64, u8, Decimal, u64, Option<Text>, Option<Text>),
     Effect(usize, u64, bool, Option<Text>),
     Refusal(u64),
     Scan(u64, Text),
