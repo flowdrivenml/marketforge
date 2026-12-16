@@ -1,6 +1,36 @@
 use super::*;
 use serde::Deserialize;
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde_json::{from_slice, from_str, value::RawValue};
+
+// Require named fields even where Serde's derived struct decoder would
+// accept positional sequences. Keep RawValue spans borrowed from the wire.
+struct Record<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Record<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Named<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
+            type Value = Record<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Record)
+            }
+        }
+        d.deserialize_map(Named(std::marker::PhantomData))
+    }
+}
+
+fn object<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    Record::deserialize(d).map(|row| Some(row.0))
+}
 
 type Raw<'a> = &'a RawValue;
 
@@ -49,7 +79,7 @@ struct Arg<'a> {
 
 #[derive(Deserialize)]
 struct Envelope<'a> {
-    #[serde(borrow)]
+    #[serde(borrow, default, deserialize_with = "object")]
     arg: Option<Arg<'a>>,
     op: Option<&'a str>,
     error: Option<serde::de::IgnoredAny>,
@@ -65,7 +95,7 @@ struct Envelope<'a> {
     ret_code: Option<i64>,
     #[serde(borrow)]
     data: Option<Raw<'a>>,
-    #[serde(borrow)]
+    #[serde(borrow, default, deserialize_with = "object")]
     result: Option<Body<'a>>,
     #[serde(borrow)]
     ts: Option<Raw<'a>>,
@@ -193,7 +223,7 @@ fn levels<'a>(
     use Size::*;
     match shape {
         Shape::Object(decimal_sizes) => {
-            for obj in from_str::<Vec<Obj>>(input.get())? {
+            for Record(obj) in from_str::<Vec<Record<Obj>>>(input.get())? {
                 check(!decimal_sizes || obj.s.get().starts_with('"'))?;
                 push(obj.p, Single(number(obj.s)?), None)?;
             }
@@ -249,7 +279,7 @@ impl<'a> Decoder<'a> {
         let (body, shape, long) = match r.exchange {
             Binance => self.binance(meta)?,
             GateIo if r.rest => {
-                let b: Body = from_slice(meta.bytes)?;
+                let b = from_slice::<Record<Body>>(meta.bytes)?.0;
                 check(
                     b.contract.is_none_or(|s| !spot && s == r.symbol)
                         && b.currency_pair.is_none_or(|s| spot && s == r.symbol)
@@ -279,7 +309,7 @@ impl<'a> Decoder<'a> {
                 )
             }
             _ => {
-                let e: Envelope = from_slice(meta.bytes)?;
+                let e = from_slice::<Record<Envelope>>(meta.bytes)?.0;
                 check(e.error.is_none() && e.op.is_none() && e.success.is_none())?;
                 check(e.data.is_some() != e.result.is_some())?;
                 if !r.rest {
@@ -299,7 +329,7 @@ impl<'a> Decoder<'a> {
                                 Some("delta") if r.depth != Some(1) => Kind::Absolute,
                                 _ => return Err(Error::Message),
                             };
-                            from_str(e.data.ok_or(Error::Message)?.get())?
+                            from_str::<Record<Body>>(e.data.ok_or(Error::Message)?.get())?.0
                         };
                         check(b.s == Some(r.symbol))?;
                         meta.engine = ms(if r.rest { b.cts } else { e.cts })?;
@@ -327,9 +357,9 @@ impl<'a> Decoder<'a> {
                         let okx = r.exchange == Okx;
                         let raw = e.data.ok_or(Error::Message)?.get();
                         let b: Body = if r.rest && !okx {
-                            from_str(raw)?
+                            from_str::<Record<Body>>(raw)?.0
                         } else {
-                            let [book] = from_str::<[Body; 1]>(raw)?;
+                            let [Record(book)] = from_str::<[Record<Body>; 1]>(raw)?;
                             book
                         };
                         if r.rest {
@@ -490,10 +520,10 @@ impl<'a> Decoder<'a> {
 
     fn binance(&self, meta: &mut Metadata<'a>) -> Result<(Body<'a>, Shape, bool)> {
         let r = self.route;
-        let mut b: Body = from_slice(meta.bytes)?;
+        let mut b = from_slice::<Record<Body>>(meta.bytes)?.0;
         if let Some(stream) = b.stream {
             check(!r.rest && stream == self.channel)?;
-            b = from_str(b.data.ok_or(Error::Message)?.get())?;
+            b = from_str::<Record<Body>>(b.data.ok_or(Error::Message)?.get())?.0;
         }
         check(b.stream.is_none() && b.data.is_none())?;
         let spot = r.market == Market::Spot;

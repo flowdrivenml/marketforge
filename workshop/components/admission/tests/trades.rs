@@ -51,6 +51,10 @@ fn aggregate_ranges_and_ids_are_separate_from_fills() {
     let changed=br#"{"e":"aggTrade","s":"BTCUSDT","E":41,"T":37,"m":true,"p":"1.25","q":"2","a":10,"f":40,"l":44}"#;
     let later=br#"{"e":"aggTrade","s":"BTCUSDT","E":50,"T":48,"m":true,"p":"1.25","q":"2","a":34,"f":49,"l":56}"#;
     let trade = br#"{"e":"trade","s":"BTCUSDT","E":51,"T":48,"m":true,"p":"1.25","q":"2","t":10}"#;
+    let conflicting = std::str::from_utf8(first)
+        .unwrap()
+        .replace('{', r#"{"symbol":"ETHUSDT","#);
+    assert!(agg.json(conflicting.as_bytes(), None).is_err());
     let batch = agg.json(first, None).unwrap();
     assert_eq!(gate.admit(2, &batch).unwrap()[0].action, Action::Accept);
     assert_eq!(

@@ -1086,3 +1086,32 @@ async fn gate_null_delta_revokes_without_publication() {
         }
     }
 }
+
+#[tokio::test]
+async fn positional_depth_argument_revokes_without_publication() {
+    timeout(LIMIT, async {
+        let (peer,config)=listener(2).await;
+        let mut budget=Units(0);
+        let mut events=vec![];
+        let client=run::<Okx,_,_,_,true>(config,tree(okx(false)),None,&mut budget,|event|{
+            match event{
+                Event::Published{book,changes,..}=>{
+                    assert!(changes.is_none());
+                    events.push(book.header().unwrap().sequence.last.unwrap());
+                }
+                Event::Invalidated(_)=>events.push(0),
+                _=>panic!(),
+            }
+            true
+        });
+        let server=async{
+            let mut socket=accept(&peer,OK_ACK).await;
+            socket.send(Message::text(OK_IMG)).await.unwrap();
+            socket.send(Message::text(r#"{"arg":[null,null,null,"books","X"],"action":"update","data":[{"asks":[],"bids":[["10","5","0","3"]],"ts":"11","seqId":11,"prevSeqId":10}]}"#)).await.unwrap();
+            socket.next().await;
+        };
+        let (result,_)=tokio::join!(client,server);
+        assert_eq!(events,[10,0]);
+        assert!(matches!(result,Err(Error::Integrity(Integrity::Decode))));
+    }).await.unwrap()
+}

@@ -430,4 +430,48 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn positional_depth_argument_cannot_mutate_committed_book() {
+        for name in ["books", "books-rpi"] {
+            let decoder = Decoder::websocket(
+                &Catalog::load().unwrap(),
+                Exchange::Okx,
+                Market::Spot,
+                Selection {
+                    depth: Some(400),
+                    interval_ms: Some(100),
+                    ..Selection::new(name, "X")
+                },
+            )
+            .unwrap();
+            let context = Context {
+                instrument: Instrument {
+                    route: decoder.route(),
+                    revision: 1,
+                    native: Base,
+                    contract: None,
+                },
+                price: Fixed::new(0).unwrap(),
+                quantity: Fixed::new(0).unwrap(),
+                denomination: Base,
+            };
+            let mut stream =
+                Stream::<_, _, _, Current>::new(BTreeBook::<_>::new(context), context, 1).unwrap();
+            let image=r#"{"arg":{"channel":"books","instId":"X"},"action":"snapshot","data":[{"asks":[],"bids":[["10","2","0","3"]],"ts":"10","seqId":10,"prevSeqId":-1}]}"#.replace("books",name);
+            let bad=r#"{"arg":[null,null,null,"books","X"],"action":"update","data":[{"asks":[],"bids":[["10","5","0","3"]],"ts":"11","seqId":11,"prevSeqId":10}]}"#.replace("books",name);
+            stream
+                .receive(1, decoder.decode(image.as_bytes()), 1)
+                .unwrap();
+            assert_eq!(
+                stream.receive(1, decoder.decode(bad.as_bytes()), 2),
+                Err(Error::Decode)
+            );
+            assert!(stream.authoritative().is_none());
+            assert_eq!(stream.baseline().unwrap().last, 10);
+            assert!(
+                matches!(stream.book.exact(Side::Bid,&10),Liquidity::Present(l) if l.quantity==2)
+            );
+        }
+    }
 }

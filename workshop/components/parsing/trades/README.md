@@ -18,6 +18,11 @@ Enable the optional `normalize` feature for [trade normalization](#normalization
 
 ## Bindings
 
+Binance trade messages and pages must agree with the selected instrument.
+Where present, `symbol`, `s`, `ps` and `st` must match the applicable symbol,
+pair and market. Omit optional fields instead of sending null. A single
+conflict rejects the whole message or page before publication.
+
 Cover the applicable spot, linear and inverse [B06 routes](../../../fixtures/ROUTES.md)
 with independent [C01 settings](../../numerical/README.md) for price and size.
 Use a signed size decoder for Gate futures. Bind each JSON call to one

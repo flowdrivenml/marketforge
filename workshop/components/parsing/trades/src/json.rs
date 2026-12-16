@@ -191,11 +191,34 @@ fn text_id(value: &str) -> Result<Id<'_>, Error> {
     Ok(Id::Text(value))
 }
 
+fn binance_identity(
+    route: Route<'_>,
+    symbol: Option<&str>,
+    pair: Option<&str>,
+    market_type: Option<u8>,
+) -> Result<(), Error> {
+    require(
+        symbol.is_none_or(|v| v == route.symbol)
+            && pair.is_none_or(|v| route.symbol.split('_').next() == Some(v))
+            && market_type.is_none_or(|v| {
+                matches!(
+                    (route.market, v),
+                    (Market::Linear, 1) | (Market::Inverse, 2)
+                )
+            }),
+    )
+}
+
 #[derive(Deserialize)]
 struct Binance<'a> {
+    #[serde(default, deserialize_with = "present")]
+    symbol: Option<&'a str>,
     e: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
     s: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
     st: Option<u8>,
+    #[serde(default, deserialize_with = "present")]
     ps: Option<&'a str>,
     #[serde(rename = "E")]
     sent: Option<u64>,
@@ -227,6 +250,14 @@ fn reject_control<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error
 
 #[derive(Deserialize)]
 struct Combined<'a> {
+    #[serde(default, deserialize_with = "present")]
+    s: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
+    ps: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
+    st: Option<u8>,
+    #[serde(default, deserialize_with = "present")]
+    symbol: Option<&'a str>,
     stream: &'a str,
     #[serde(borrow, deserialize_with = "named")]
     data: Binance<'a>,
@@ -243,9 +274,13 @@ struct Combined<'a> {
 
 #[derive(Deserialize)]
 struct BinanceRest<'a> {
+    #[serde(default, deserialize_with = "present")]
     symbol: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
     s: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
     ps: Option<&'a str>,
+    #[serde(default, deserialize_with = "present")]
     st: Option<u8>,
     #[serde(rename = "baseQty")]
     base: Option<&'a str>,
@@ -579,12 +614,7 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
         | BinanceCombinedAggregate
         | BinanceAggregates => {
             let mut add = |r: Binance<'a>| {
-                require(
-                    r.ps.is_none_or(|ps| symbol.split('_').next() == Some(ps))
-                        && r.st.is_none_or(|st| {
-                            matches!((market, st), (Market::Linear, 1) | (Market::Inverse, 2))
-                        }),
-                )?;
+                binance_identity(route, r.symbol, r.ps, r.st)?;
                 let (id, group) = match (feed, r.t, r.a, r.f, r.l) {
                     (BinanceTrade | BinanceCombinedTrade, Some(t), None, None, None)
                         if market == Market::Spot =>
@@ -625,7 +655,12 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
                 {
                     let c: Combined = envelope(bytes)?;
                     let (pair, channel) = c.stream.split_once('@').ok_or(Error::Identity)?;
-                    require(pair.eq_ignore_ascii_case(symbol) && channel == name)?;
+                    binance_identity(route, c.symbol, c.ps, c.st)?;
+                    require(
+                        c.s.is_none_or(|id| id == symbol)
+                            && pair.eq_ignore_ascii_case(symbol)
+                            && channel == name,
+                    )?;
                     c.data
                 } else if let Some(Wire::Binance(row)) = wire {
                     row
@@ -644,13 +679,9 @@ fn project_wire<'a, P: DecodeNumber, Q: DecodeNumber, T>(
         }
         BinanceRecent | BinanceHistorical => {
             for r in from_slice::<Rows<BinanceRest>>(bytes)?.0 {
+                binance_identity(route, r.symbol, r.ps, r.st)?;
                 require(
-                    r.symbol.is_none_or(|v| v == symbol)
-                        && r.s.is_none_or(|v| v == symbol)
-                        && r.ps.is_none_or(|v| symbol.split('_').next() == Some(v))
-                        && r.st.is_none_or(|v| {
-                            matches!((market, v), (Market::Linear, 1) | (Market::Inverse, 2))
-                        })
+                    r.s.is_none_or(|v| v == symbol)
                         && if market == Market::Inverse {
                             r.quote.is_none()
                         } else {
