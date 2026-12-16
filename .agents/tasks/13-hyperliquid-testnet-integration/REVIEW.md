@@ -1,5 +1,50 @@
 # G08-A independent review
 
+## Revision 13.3
+
+### Decision and item correlation
+
+Release reproduction found three auth failures plus service interruption
+cases in G02 and G04. Bybit 10016 and 10019 require lookup without
+changing the existing timeout definition. Share the indeterminate-code
+policy across classification and admission. Definitive codes use canonical
+integer spelling. Independent controls reproduced malformed numeric
+aliases bypassing the check. Preserve unresolved diagnostics. An OKX
+51412 envelope cannot supply a definitive outcome. Contextual item
+classification remains with G03. An all-failed summary cannot coexist
+with a mixed or successful envelope.
+
+The supplied correction still accepted misplaced decision fields and
+operation IDs. Test position-paired statuses with reversed target order.
+Corrupting one status or result leaves that item unresolved and preserves
+the independently valid sibling. Direct item fields on a list container
+invalidate the whole response. Follow-up reproduced acknowledgment under
+a conflicting container category or symbol. Check both containers against
+the bound instrument for HTTP and WebSocket. Matching metadata remains
+valid. The SDK and dispatch model are unchanged.
+
+### G08 numerical and recovery evidence
+
+Independent rational arithmetic gives 12.5 × 0.799 = 9.9875 and
+12.5 × 0.8 = 10. A total of 0.4 at 25 exactly meets the minimum
+with zero remaining after 51. A negative filled quantity incorrectly
+qualified in the candidate and is now rejected. Effective inherited
+fields require proof. A proposed lower limit has no immediate effect.
+
+After fill 51 the remaining amount is 0.6. A separate 0.001 execution
+at 1234.5 has notional 1.2345 and is valid despite the order minimum.
+It cannot exceed the effective buy limit or remaining quantity.
+The original complete walk identifies 51 and 52 once each, totaling
+one with USDC debit 0.12345 − 0.02345 = 0.10000. No inferred ACK or retry.
+
+The independent reviewer reproduced Python numeric equality accepting
+floating-point aliases for trade ID, order ID and timestamp. Check exact
+integer types before identity lookup. Also exercise association, report
+and effect revision aliases. Preserve the staged boundary, explicit
+membership and fee checks independently of aggregate size. Rust precision
+controls and Python history cases remain synthetic examples. No native
+comparability, metadata or acquisition was tested.
+
 ## Revision 13.2
 
 The G02/G04 reviewer inspected execution and implemented receipt controls.

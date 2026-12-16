@@ -1,5 +1,13 @@
 # Batch 12 result — G05 §A only
 
+## Source evidence proposal alongside 11.8
+
+[Independent-source manifest v2](SOURCE-MANIFEST.md) at `2f943b54`
+extends the [ownership draft](SOURCE-OWNERSHIP.md) with a versioned
+schedule, immutable session references, authority checks, synthetic
+trace expectations and resource budgets. Design only. No schema reader,
+multisource runtime or exchange access. G05-B remains gated.
+
 ## Ownership review alongside 11.4
 
 Reviewed the [source ownership amendment](SOURCE-OWNERSHIP.md) on local

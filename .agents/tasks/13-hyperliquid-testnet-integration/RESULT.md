@@ -1,5 +1,48 @@
 # G08-A offline result
 
+## Revision 13.3
+
+Offline conformance `f9e8ec6fe3cc5671e224346ae8e00e4e65b9942f`
+with simulated decision changes `abc54aff`. See [combined reproduction
+and measurements](../11-order-lifecycle-and-composition-benchmarks/RESULT.md#corrective-revision-118)
+and [review](REVIEW.md#revision-133).
+
+### Locked feature checks
+
+Both profiles used `cargo test --locked -p marketforge-auth --no-default-features`
+with the indicated selections or `--all-features`. Counts overlap the
+workspace and extended release runs.
+
+| Features | Debug passed | Release passed |
+| --- | ---: | ---: |
+| None | 3 | 3 |
+| HTTP | 18 | 18 |
+| WebSocket | 37 | 37 |
+| HTTP and WebSocket | 51 | 51 |
+| Orders | 10 | 10 |
+| Orders and HTTP | 42 | 42 |
+| Orders and WebSocket | 69 | 69 |
+| All | 89 | 89 |
+
+Both profiles passed SDK trybuild probes (interrupt, best-only and
+financial compiled, overlap, depth borrow, depth capability and outcome
+confusion failed as expected). Disabled graphs excluded execution.
+Release classify had zero lifecycle matches under nm and objdump with
+68 and 2130 respectively in the lifecycle positive control.
+
+Both all-feature conformance runs passed 18, including five isolated
+`cargo test --locked -p marketforge-conformance --test g08_admission`
+cases. Ruff formatting and lint with forge configuration, Pyright and
+`python3 check_fixture.py` passed. The pinned fixture digest below was
+unchanged. Matched ten prefixes, 14 grid checks, four minimum decisions,
+five scope controls, eight fill mutations and 19 replay variations
+(five accepted and fourteen rejected at their expected checks).
+
+The [source evidence proposal](../12-bybit-testnet-integration/SOURCE-MANIFEST.md)
+is separate design work. The test-local SYN policy establishes no
+native venue, live source authority or deployment readiness. No SDK,
+G05-B, G06 or G07 gate change.
+
 ## Revision 13.2
 
 Existing simulated venue selection is implemented through G01–G04.

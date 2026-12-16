@@ -1,5 +1,119 @@
 # Batch 11 execution result
 
+## Corrective revision 11.8
+
+Local main baseline `110cd49be713c5f53e9ff02059cd2321f88dff51`.
+Execution and connectivity `abc54affe32d40835f771006f5db0ff81bbf384d`.
+Checked each input separately immediately before applying it, tests
+first. SHA-256 identities in application order follow.
+
+- Tests `f252ad132429d53aa9decaf5bf092771d89070c2dd0e1496c2a4d3bf68601e5b`
+- Fixes `1051228d0445641f736edf37092a72460c0fe17c6c301861f351f33b90224e64`
+
+Before applying fixes and again on settled sources, ran
+
+~~~sh
+MARKETFORGE_G04_EXTENDED=1 cargo test --locked --release -p marketforge-execution -p marketforge-auth --all-features --lib --tests --no-fail-fast -- --nocapture
+~~~
+
+Baseline reproduced 12 failures (9 execution, 3 auth), including 18
+contradictory actionable sets in the added eighth configuration.
+The supplied candidate passed the original selection. Independent
+controls exposed additional failures detailed in [review](REVIEW.md#corrective-revision-118).
+Final release passed 144 execution and 89 auth tests. Counts below
+overlap. No changes to the SDK, dependencies or feature definitions.
+
+### Actionable results and availability
+
+Each row covers 2431 distinct sets and 773520 deliveries. Split means
+multiple actionable quantity and price pairs for the same observations.
+Available counts individual deliveries with an actionable pair. Final
+debug and release results agree. Reproduce the isolated sweep with
+`MARKETFORGE_G04_EXTENDED=1 cargo test --locked -p marketforge-execution --test contract bounded_delivery_orders -- --nocapture`
+and add `--release` for the optimized run.
+
+| Configuration | Available before | Available after | Split before | Split after |
+| --- | ---: | ---: | ---: | ---: |
+| Positive totals | 351900 | 351900 | 0 | 0 |
+| Positive with dual-field change | 336828 | 336828 | 0 | 0 |
+| Independent fields | 313212 | 313212 | 0 | 0 |
+| Denial at revision 3 | 283508 | 283508 | 0 | 0 |
+| Four filled, below-total price 11 | 98692 | 98692 | 0 | 0 |
+| Four filled, below-total price 10 | 108899 | 104317 | 0 | 0 |
+| Four filled, dual changes at 11 and 12 | 101630 | 101630 | 0 | 0 |
+| Four filled, dual changes at 11 and 10 | 114787 | 107255 | 18 | 0 |
+| Total | 1709456 | 1697342 | 18 | 0 |
+
+Zero contradictory actionable sets across 19448 sets and 6188160
+deliveries per profile. Availability declined from 27.625% to 27.429%
+(12114 fewer actionable deliveries, 0.196 percentage points).
+The two agreeing-price scenarios account for the full reduction.
+This is a finite synthetic result. The separate combined denial,
+partial fill and replay controls are outside the enumeration count.
+
+### Integrated verification
+
+Both locked profiles passed 687 default workspace tests and 607
+all-feature tests excluding historical Engine. One existing
+C06-dependent `generated::differential` was ignored in each all-feature
+run. No new generated campaign or full Registry and Builder rerun.
+[Feature and SDK results](../13-hyperliquid-testnet-integration/RESULT.md#revision-133)
+cover simulated policies and disabled graphs. Rustfmt, scoped warnings-denied
+all-feature all-target Clippy without dependencies for execution, auth,
+benchmarking and conformance, Rustdoc for execution and auth, Zensical,
+158-page site validation and whitespace checks passed. The historical
+Engine dependency dead-code warning remains. Benchmarking pytest passed
+33 including four guarded database cases on local socket PostgreSQL 18
+(marketforge_test, testing). The database stopped before measurements.
+
+### Release measurements
+
+Built `cargo build --locked --release -p marketforge-auth --features orders --examples`.
+Two series each ran three processes per example sequentially on CPU 10,
+512 warmups and 8192 timed samples per case. First series below.
+Used denotes occupancy or attempts. Retained-byte checks passed.
+
+| Case | Used | ops/s median (range) | p50 ns | p99 ns range | max ns | allocations / bytes per op | peak extra bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| standalone | 0 | 1239133 (1227445–1250549) | 770 | 860–1170 | 5560 | 20 / 2022 | 1427 |
+| clock | 0 | 25713864 (25400605–25807915) | 20 | 20–20 | 50 | 0 / 0 | 0 |
+| classify | 0 | 1232435 (1231022–1247565) | 770 | 1200–1400 | 4730 | 20 / 2022 | 1427 |
+| track | 0 | 302840 (301783–303778) | 3100 | 5610–6090 | 160126 | 26 / 151614 | 151019 |
+| report | 8 | 5993277 (5573968–6228886) | 130 | 150–160 | 71523 | 0 / 0 | 0 |
+| duplicate | 8 | 3636767 (3475702–3652007) | 250 | 270–350 | 53933 | 0 / 0 | 0 |
+| scan | 8 | 274634 (267357–277953) | 3570 | 3791–5070 | 72043 | 3 / 145056 | 145056 |
+| conflict | 8 | 3212838 (3170237–3223024) | 290 | 300–310 | 3550 | 0 / 0 | 0 |
+| report | 120 | 6089832 (5780547–6103030) | 140 | 160–230 | 2870 | 0 / 0 | 0 |
+| duplicate | 120 | 3624153 (3550390–3629372) | 250 | 270–290 | 2950 | 0 / 0 | 0 |
+| scan | 120 | 19229 (18804–19443) | 51122 | 58792–77834 | 93314 | 3 / 145056 | 145056 |
+| conflict | 120 | 3137082 (3107816–3159296) | 290 | 310–410 | 3400 | 0 / 0 | 0 |
+| refuse | 4 | 26661286 (26404342–26671702) | 20 | 20–20 | 200 | 0 / 0 | 0 |
+| reconstruct | 4 | 7611035 (7542702–7908473) | 110 | 120–150 | 4800 | 0 / 0 | 0 |
+| reconstruct | 32 | 3367844 (3267181–3374433) | 270 | 290–300 | 17011 | 0 / 0 | 0 |
+
+Compared with the first 11.7 series, owner and four-attempt backing
+remained 1872 and 149592 bytes. Ordinary report, duplicate, repeated
+conflict, refusal and reconstruction incurred zero allocations. Scan
+stayed at three allocations and 145056 bytes. Reconstruction medians at
+four and 32 attempts were 110 / 270 ns and 100 / 280 ns on repeat,
+versus 100 / 280 ns previously. First-series scan rates at 8 and 120
+were 274634 / 19229 versus 271840 / 19184 ops/s.
+
+Standalone classification fell to 1239133 and 1277783 versus 1325241
+ops/s. Classification inside lifecycle reached 1232435 and 1250118
+versus 1282042. Tracking reached 302840 and 309556 versus 307919.
+Classification still allocated 20 times and 2022 bytes. Historical
+comparisons cannot isolate the cause. First retirement under capacity
+pressure and the new bounded validation passes were not timed separately.
+
+Local scripts, logs and samples are in `~/.cache/marketforge/11.8-abc54aff`.
+Workshop and docs implementation attachments through abc54aff round-tripped
+against 110cd49b and 37f8da1c respectively, excluding the separate G08
+conformance commit. SHA-256 identities follow.
+
+- `9cb36aa177d1636c1c5e372407ffc79ad8b03c5f177feb299bf161dc79c4eb2b` .agents/tasks/11-order-lifecycle-and-composition-benchmarks/REVISION.diff
+- `69b31c9045b7cce619ed594ff464f503b878db1faac3f218cf88b8c0da31f572` .agents/tasks/11-order-lifecycle-and-composition-benchmarks/CHANGES.diff
+
 ## Corrective revision 11.7
 
 Clean local main baseline `f20e691bdb9a2961be1daf62feecef3611baca87`.

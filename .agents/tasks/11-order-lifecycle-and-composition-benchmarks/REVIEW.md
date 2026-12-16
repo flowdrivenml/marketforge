@@ -1,5 +1,54 @@
 # Batch 11 implementation review
 
+## Corrective revision 11.8
+
+Four concurrent reviewers examined G04 terms, G04 ledger retirement,
+decision consistency and G08 oracles. The coordinator integrated the
+corrections, serialized builds and measurements and drafted the
+[source proposal](../12-bybit-testnet-integration/SOURCE-MANIFEST.md)
+for independent review.
+
+### Amendment authority
+
+A quantity veto whose price agrees with the current witness can be
+later than both that witness and an intervening challenge. Testing
+against only the maximum contested revision allowed the challenge to
+disappear. Preserve the maximum, but revoke settlement for a challenge
+at or after the effective revision. Earlier agreement cannot erase an
+unresolved competing value.
+
+The added [combined control](../../../workshop/components/execution/tests/lifecycle/recovery.rs)
+starts with four filled, a denied dual-field amendment and a disputed
+positive. Deliver the agreeing veto either side of that positive and
+replace price and total in both orders. Replaying disputed, stale and
+accepted observations cannot authorize the first replacement alone.
+After both, price is 12 and unfilled and executable are three. All
+four cases passed. The eight sweeps establish consistency only for
+their enumerated histories. They do not prove general confluence.
+
+### Retirement and replay
+
+Review confirmed the need to check either conflicting quantity, count
+a committed ID only once and evaluate staged excess before retirement
+even on missing membership, later client binding or failed insertion.
+A stale restart must leave the existing walk available.
+
+The candidate missed a decoded A9 rejected for capacity after staging
+B2 under total ten. After raising the total and reconciling bare B,
+the previously rejected B fee could enrich the ledger. Cover both
+staging capacity one and live overlap zero. Keep Capacity as the visible
+refusal and retain the independent quantity veto. Follow-up reproduced
+a same-revision history restart despite that veto. Preserve a strict
+financial floor through the rejected revision. A8 plus B2 is compatible.
+Same-revision restart and later fee enrichment must remain available
+there. Assertions cover the original membership boundary, fee and gap.
+The calculation uses the existing checked arithmetic, bounded staging,
+keyed ledger and rejection budget. Undecoded rows supply no evidence.
+
+The [decision review](../13-hyperliquid-testnet-integration/REVIEW.md#revision-133)
+covers malformed codes, conflicting response structures and item
+correlation. No outstanding demonstrated regression in the tested scope.
+
 ## Corrective revision 11.7
 
 The coordinator isolated the supplied tests, integrated the reviewed

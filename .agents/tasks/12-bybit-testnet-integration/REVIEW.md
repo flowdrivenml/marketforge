@@ -1,5 +1,17 @@
 # G05 §A review
 
+## Manifest review alongside 11.8
+
+Independent review identified missing writer-loss semantics, incomplete
+v1 scope checks, possible request ID reuse and an edge budget smaller
+than the maximum walk. The [proposal](SOURCE-MANIFEST.md) now fences the
+whole writer, binds aliases and scopes, requires per-lease request
+uniqueness and quota proof, and uses a contiguous transitive page chain.
+Examples distinguish foreign payload identities from invalid references
+and specify the shared walk prefix. Bounds are proposed index costs,
+not measured runtime allocations. Independent schema approval, issuer
+construction review, a harness and measured storage remain outstanding.
+
 ## Independent ownership review alongside 11.4
 
 **Disposition — retain for architectural approval only.** The architect
