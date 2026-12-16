@@ -314,14 +314,17 @@ async def _findings(
         # Ambiguity prevents promotion. An exact failure still vetoes this build.
         unresolved = str(exc)
         result = await adverse(db, candidate, cases)
-    except ValueError as exc:
-        return all_requirements(Finding(status="unresolved", reason=str(exc)))
     findings: dict[str, Finding] = {}
     for key in d.requirements:
         required = tuple(c for c in cases if c.requirement == key)
         ids = {c.digest() for c in required}
         refs = {k: v for k, v in result.references.items() if v[0] in ids}
-        if key in result.verified:
+        if result.malformed:
+            status = "incompatible"
+            reason = "invalid Registry evidence scopes " + ", ".join(map(str, result.malformed))
+            if any(outcome == Outcome.FAILED for _, outcome in refs.values()):
+                reason += " (failed current case)"
+        elif key in result.verified:
             status, reason = "verified", "all required current cases passed"
         elif any(outcome == Outcome.FAILED for _, outcome in refs.values()):
             status, reason = "incompatible", "failed current case"

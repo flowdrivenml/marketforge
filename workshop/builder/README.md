@@ -73,7 +73,10 @@ environment and verification binary identities. Only the exact linked
 passes can establish catalog selection. An exact current failure vetoes
 generation and cache reuse even before binding registration. Inspect its
 UUID and case digest in the requirement evidence. Missing or stale bindings
-alone leave that requirement unresolved. The [rollback example](test_plan.py)
+alone leave that requirement unresolved. A malformed scope in the
+selected Registry history makes the selection incompatible, even for
+optional proof. The reason lists invalid result UUIDs while the evidence
+retains exact current failures. The [rollback example](test_plan.py)
 registers a binding, links the two results and demonstrates a contradictory
 unlinked failure. Other contracts have declarations and ordinary tests.
 Their configuration-specific scopes remain open. No benchmark or test
@@ -141,7 +144,10 @@ This local model trusts the installed toolchain, system libraries and Cargo
 registry cache. It does not promise byte-identical cross-host compilation.
 
 The default private store is `target/workshop/trades/`. One writer holds
-the store lock. A completed directory named by build and executable SHA-256
+the store lock. Cancelling a build during staging keeps this lock and
+its temporary directory until the executor finishes, including repeated
+cancellation and asyncio runner shutdown. Cancellation then propagates
+without publishing the staged output. A completed directory named by build and executable SHA-256
 contains the source workspace, manifest and executable. Its manifest records
 file hashes, unified normal and build features, locked dependencies, target,
 compiler and native tool identities. Intermediate Cargo files, temporary

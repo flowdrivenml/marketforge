@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -197,6 +197,34 @@ async def test_registry_required_cases_and_vetoes(
         assert initial.nodes["0.feed"].requirements["B03.1"].status == "unresolved"
         candidate = initial.nodes["0.feed"].candidate
         cases = await asyncio.to_thread(suite.required, candidate)
+        for order in ("failure-first", "malformed-first", "malformed-only"):
+            async with db.transaction(force_rollback=True):
+                malformed = uuid4()
+                failure = None
+                if order == "failure-first":
+                    failure = await record(db, cases[0], Outcome.FAILED, "current failure")
+                await db.execute(
+                    """INSERT INTO workshop_conformance.results(id, scope, outcome, detail)
+                       VALUES (%s, %s::jsonb - 'toolchain', 'passed', 'invalid history')""",
+                    (malformed, cases[0].canonical()),
+                )
+                if order == "malformed-first":
+                    failure = await record(db, cases[0], Outcome.FAILED, "current failure")
+                for registered in (False, True):
+                    if registered:
+                        await register(db, exports, candidate.provenance, candidate.binding)
+                    for choice in (selection, spec):
+                        blocked = await resolve(choice, db=db, catalog=suite)
+                        assert blocked.status == "incompatible"
+                        finding = blocked.nodes["0.feed"].requirements["B03.1"]
+                        assert str(malformed) in finding.reason
+                        if failure is not None:
+                            assert finding.evidence[failure] == (cases[0].digest(), Outcome.FAILED)
+                        for destination in (store, tmp_path / "fresh"):
+                            with pytest.raises(ValueError, match="Requirements unsatisfied"):
+                                await build(blocked, db=db, catalog=suite, store=destination)
+                assert experimental.assessment.read_bytes() == original
+                assert not (tmp_path / "fresh").exists() or not list((tmp_path / "fresh").iterdir())
         async with db.transaction(force_rollback=True):
             for case in cases:
                 await record(db, case, Outcome.PASSED, "unlinked")

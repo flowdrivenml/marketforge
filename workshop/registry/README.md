@@ -125,3 +125,8 @@ trade bindings through `Inventory(trades=...)`. Its read-only assessment
 uses `Assessment.references` to expose exact case digests, UUIDs and
 outcomes, including unlinked adverse results. The existing `results`
 field continues to include linked results only.
+
+When an assessment encounters a malformed historical scope in the selected
+implementation, contract, revision and requirement set, `Assessment.malformed`
+reports its result UUID. The candidate cannot qualify. Assessment still
+examines all rows in the statement snapshot for exact adverse evidence.

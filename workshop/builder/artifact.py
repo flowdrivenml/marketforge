@@ -201,12 +201,21 @@ async def build(
         validate(fresh)
         with tempfile.TemporaryDirectory(dir=store, prefix=".pending-") as directory:
             staging = Path(directory) / "artifact"
-            worker = asyncio.create_task(asyncio.to_thread(_stage, store, staging, fresh))
+            # Runner shutdown cancels every Task, including a shielded to_thread
+            # Task. Keep a private executor Future tied to actual completion.
+            worker = asyncio.get_running_loop().run_in_executor(None, _stage, store, staging, fresh)
             try:
                 recipe, sha, reused = await asyncio.shield(worker)
             except asyncio.CancelledError:
-                # The worker may still be writing. Never publish from the worker.
-                await asyncio.gather(worker, return_exceptions=True)
+                # Every wait must survive a fresh cancellation. Drain late
+                # failures without replacing the caller's cancellation.
+                while not worker.done():
+                    try:
+                        await asyncio.wait((worker,))
+                    except asyncio.CancelledError:
+                        continue
+                if not worker.cancelled():
+                    worker.exception()
                 raise
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 report = {
