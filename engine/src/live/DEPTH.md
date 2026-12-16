@@ -28,6 +28,11 @@ cargo run --locked -p marketforge-live --features live-depth -- \
   depth 127.0.0.1:8080 binance spot depth - 100 json X@7 2 2 50 2 127.0.0.1:8081 50 5
 ```
 
+A subscription reply must complete from input read after dispatch of
+its own request. Replies already buffered at upgrade or during an earlier
+write fail correlation. A reply received during the matching flush is
+eligible. This check is independent of application heartbeat timing.
+
 ## Binding and delivery
 
 The [typed path](live_depth.rs) owns one connection per subscription.

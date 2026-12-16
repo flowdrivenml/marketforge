@@ -62,3 +62,10 @@ The first suite checks catalog coverage, exact messages, boundary times,
 clock errors and cancelled writes. The second uses a local peer and
 synthetic streams. Both connections receive data bursts and WebSocket
 controls. Only the one receiving a matching application reply stays live.
+
+## Peer Close
+
+Use `CloseDeadline::scheduled_expiry` to distinguish a probe still scheduled
+at Close observation. Only a Close before that expiry cancels its send
+obligation. For outstanding writes, responses or an already expired probe,
+`check_close` checks the existing budget without counting activity.

@@ -67,6 +67,34 @@ impl Heartbeat for Disabled {
     }
 }
 
+/// Terminal checks for a peer Close. A scheduled probe becomes unnecessary
+/// when Close arrives before its send window ends. In-flight obligations
+/// remain in force until the automatic reply completes.
+pub trait CloseDeadline {
+    fn scheduled_expiry(&self) -> Option<Duration>;
+    fn check_close(&mut self, now: Duration) -> Result<(), Error>;
+}
+
+impl CloseDeadline for Disabled {
+    fn scheduled_expiry(&self) -> Option<Duration> {
+        None
+    }
+
+    fn check_close(&mut self, _: Duration) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+impl<P: Policy> CloseDeadline for Active<P> {
+    fn scheduled_expiry(&self) -> Option<Duration> {
+        matches!(self.phase, Phase::Scheduled).then_some(self.expires)
+    }
+
+    fn check_close(&mut self, now: Duration) -> Result<(), Error> {
+        self.advance(now)
+    }
+}
+
 pub trait Policy {
     const RULE: HeartbeatRule;
     const IDLE: bool = false;

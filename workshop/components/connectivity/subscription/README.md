@@ -1,5 +1,9 @@
 # Public WebSocket subscriptions
 
+Live uses `Plan::ack_if` to validate receipt order for the matched request
+before changing confirmation state. Callers using the raw SDK acknowledgment
+interface must establish dispatch order themselves.
+
 `Plan<V, N>` binds one experimental [catalog](../exchanges/README.md) venue, market, endpoint and data encoding to N ordered selections. Select the exact depth and cadence in each key. The caller supplies authoritative native symbols and verifies listing, product and regional eligibility. The implementation accepts alphanumeric symbols with underscores and hyphens, requires uppercase Binance symbols and defaults Bitget linear to USDT. Select `usdc-futures` explicitly when appropriate.
 
 Construction rejects duplicate and ambiguous identities, incompatible endpoints, unsupported schema versions and oversized requests before transport begins. Local defaults are 1,024 subscriptions, ten arguments per batch, 64 KiB per request and ten seconds for confirmation. Tighter catalog bounds win. Oversized requests fail instead of silently choosing another feed. Gate uses a single positional payload per request and reserves space for the maximum Unix timestamp. The caller must enforce connection and message rate budgets, accounting for transport control traffic.

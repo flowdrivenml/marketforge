@@ -188,3 +188,27 @@ fn clock_regression_and_reschedule_overflow_fail_closed() {
         Err(Error::Clock)
     );
 }
+
+#[test]
+fn close_checks_are_passive_and_keep_in_flight_deadlines() {
+    use marketforge_heartbeat::CloseDeadline;
+    let mut disabled = Disabled::new(Rule::BinanceSpot).unwrap();
+    assert_eq!(disabled.scheduled_expiry(), None);
+    disabled.check_close(D::MAX).unwrap();
+    let mut h = idle();
+    assert_eq!(h.scheduled_expiry(), Some(S(20)));
+    h.check_close(S(9)).unwrap();
+    assert_eq!(h.deadline(), Some(S(10)));
+    h.poll(S(10), 0).unwrap();
+    assert_eq!(h.scheduled_expiry(), None);
+    assert_eq!(
+        h.check_close(S(20)),
+        Err(Error::Send(Transmission::Uncertain))
+    );
+    let mut h = idle();
+    h.poll(S(10), 0).unwrap();
+    h.sent(S(11), Ok(())).unwrap();
+    assert_eq!(h.scheduled_expiry(), None);
+    h.check_close(S(20) - NS).unwrap();
+    assert_eq!(h.check_close(S(20)), Err(Error::Timeout));
+}

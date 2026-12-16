@@ -1151,7 +1151,7 @@ fn close_preserves_ack_and_response_expiry_at_equality() {
         let due = Duration::from_secs(1);
         assert!(protocol.heart.poll(due, 0).unwrap().is_some());
         protocol.heart.sent(due, Ok(())).unwrap();
-        let result = protocol.check_close(Duration::from_secs(2));
+        let result = protocol.check_close(Duration::from_secs(2), live_trades::CLOSING);
         if pending {
             assert!(matches!(result, Err(Error::Expired(0))), "{result:?}");
         } else {
@@ -1227,4 +1227,75 @@ async fn audit_delayed_close() {
     })
     .await
     .unwrap()
+}
+
+#[test]
+fn close_suppresses_only_unexpired_scheduled_probes() {
+    use marketforge_heartbeat::{CloseDeadline, Error as HeartError};
+    use marketforge_sdk::heartbeat::Heartbeat;
+    let ns = Duration::from_nanos(1);
+    let due = Duration::from_secs(1);
+    let end = due * 2;
+    for observed in [due - ns, due, due + ns, end - ns, end, end + ns] {
+        let prepared =
+            live_trades::prepare::<LocalOkx, _, _, 1>(&Config::default(), &[local_okx_settings()])
+                .unwrap();
+        let mut protocol = live_trades::Protocol::<LocalOkx, 1> {
+            plan: prepared.plan,
+            heart: prepared.heart,
+            origin: tokio::time::Instant::now(),
+        };
+        let state = live_trades::close_state(protocol.heart.scheduled_expiry(), observed);
+        let result = protocol.check_close(end + ns, state);
+        if observed < end {
+            result.unwrap();
+            assert_eq!(protocol.heart.deadline(), Some(due));
+        } else {
+            assert!(matches!(result, Err(Error::Heartbeat(HeartError::Missed))));
+        }
+    }
+}
+
+#[tokio::test]
+async fn blocked_close_can_be_cancelled_or_retired() {
+    use std::{future::poll_fn, task::Poll};
+    for retire in [false, true] {
+        timeout(LIMIT, async {
+            let (peer, mut config) = listener(Encoding::Json).await;
+            let (tx, rx) = watch::channel(config.generation);
+            config.active = Some(rx);
+            let server = async {
+                let mut ws = accept_async(peer.accept().await.unwrap().0).await.unwrap();
+                ws.next().await.unwrap().unwrap();
+                ws.send(Message::Close(None)).await.unwrap();
+                assert!(!matches!(ws.next().await, Some(Ok(_))));
+            };
+            let client = async {
+                live_trades::BLOCK_CLOSE.set(true);
+                live_trades::ATTEMPTS.set(0);
+                let mut run = std::pin::pin!(run::<LocalOkx, _, _, 1>(
+                    config,
+                    [local_okx_settings()],
+                    |_, _, _| panic!()
+                ));
+                poll_fn(|cx| {
+                    assert!(run.as_mut().poll(cx).is_pending());
+                    if live_trades::CLOSE_SEEN.take() {
+                        Poll::Ready(())
+                    } else {
+                        Poll::Pending
+                    }
+                })
+                .await;
+                if retire {
+                    tx.send(1).unwrap();
+                    assert!(matches!(run.await, Err(Error::Retired)));
+                }
+                assert_eq!(live_trades::ATTEMPTS.get(), 0);
+            };
+            tokio::join!(server, client);
+        })
+        .await
+        .unwrap();
+    }
 }

@@ -97,6 +97,20 @@ impl<V: Venue, const N: usize> Acknowledgments for Plan<V, N> {
         }
     }
     fn ack(&mut self, generation: u64, now: Duration, v: &Value) -> Result<(), Error> {
+        self.ack_if(generation, now, v, |_| true)
+    }
+}
+
+impl<V: Venue, const N: usize> Plan<V, N> {
+    /// Apply a reply only if the owner confirms receipt after dispatch of
+    /// the matched zero-based request. Expiry still precedes correlation.
+    pub fn ack_if(
+        &mut self,
+        generation: u64,
+        now: Duration,
+        v: &Value,
+        eligible: impl FnOnce(usize) -> bool,
+    ) -> Result<(), Error> {
         if generation != self.generation {
             return Err(Error::Correlation);
         }
@@ -176,6 +190,9 @@ impl<V: Venue, const N: usize> Acknowledgments for Plan<V, N> {
             }
         };
         let r = self.requests.get(request).ok_or(Error::Correlation)?;
+        if !eligible(request) {
+            return Err(Error::Correlation);
+        }
         let range = single.map_or_else(|| r.indices.clone(), |i| i..i + 1);
         let mut changed = false;
         for state in &mut self.states[range] {

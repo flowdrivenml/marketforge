@@ -21,7 +21,7 @@ use marketforge_sdk::{
     Transmission,
     depth::{Absolute, Apply, Side, Snapshot},
     heartbeat::Heartbeat,
-    subscription::{Acknowledgments, Requests},
+    subscription::Requests,
     websocket::{SendError, WebSocket},
 };
 use marketforge_subscription::{self as sub, Plan, State};
@@ -251,6 +251,7 @@ impl<V: Profile> Socket<V> {
             .due(&mut connection, &mut active, &mut false, || {})
             .await?;
         let wire = protocol.plan.begin(0, now, wall()?.as_secs())?.to_owned();
+        let dispatched = connection.input_boundary();
         let sent = protocol
             .timers()
             .send(&mut active, connection.send(Message::text(wire)))
@@ -268,16 +269,19 @@ impl<V: Profile> Socket<V> {
             early: None,
         };
         // Gate can send an image before its confirmation. Preserve one complete message.
-        socket.read(true, &Cell::new(Pending::Read), || {}).await?;
+        socket
+            .read(Some(dispatched), &Cell::new(Pending::Read), || {})
+            .await?;
         Ok(socket)
     }
 
     async fn read(
         &mut self,
-        confirming: bool,
+        dispatched: Option<ws::InputBoundary>,
         pending: &Cell<Pending>,
         closed: impl Fn(),
     ) -> Result<Option<FrameInput>> {
+        let confirming = dispatched.is_some();
         if !confirming && self.early.is_some() {
             return Ok(self.early.take());
         }
@@ -364,7 +368,9 @@ impl<V: Profile> Socket<V> {
                     if p.control(now, Input::Json(&value), earlier)? {
                         continue;
                     }
-                    p.plan.ack(p.plan.generation(), now, &value)?;
+                    p.plan.ack_if(p.plan.generation(), now, &value, |_| {
+                        dispatched.is_some_and(|mark| !self.connection.received_before(mark))
+                    })?;
                     if p.plan.state(0) != Some(State::Accepted) {
                         return Err(Error::Unconfirmed);
                     }
@@ -515,7 +521,7 @@ where
             // Keep one pinned B01 receive/write chain across D09 and normal reads.
             // No channel, detached task, cloned socket or uncharged queue.
             let input = stream::unfold(&mut socket, |socket| async {
-                match socket.read(false, &pending, || out.close()).await {
+                match socket.read(None, &pending, || out.close()).await {
                     Ok(Some(input)) => Some((input, socket)),
                     Ok(None) => None,
                     Err(error) => {
@@ -761,7 +767,7 @@ pub async fn observe<V: Profile, P: Field<Value = i64>, Q: Field<Value = i64>>(
     loop {
         let Some(FrameInput::Frame {
             bytes, received_ns, ..
-        }) = socket.read(false, &pending, || out.close()).await?
+        }) = socket.read(None, &pending, || out.close()).await?
         else {
             return Err(Error::Unconfirmed);
         };

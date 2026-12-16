@@ -7,12 +7,12 @@ mod session {
 pub(crate) use session::*;
 use std::{
     net::SocketAddr,
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    sync::atomic::{AtomicU8, Ordering::Relaxed},
     time::Duration,
 };
 
 use marketforge_exchanges::{Catalog, Encoding, Market};
-use marketforge_heartbeat::{self as hb, Input};
+use marketforge_heartbeat::{self as hb, CloseDeadline, Input};
 use marketforge_sdk::{
     Transmission,
     heartbeat::Heartbeat,
@@ -302,24 +302,38 @@ fn hold_close_write() {
     }
 }
 
+const OPEN: u8 = 0;
+pub(crate) const CLOSING: u8 = 1;
+const CANCEL_SCHEDULED: u8 = 2;
+
+pub(crate) fn close_state(expiry: Option<Duration>, observed: Duration) -> u8 {
+    if expiry.is_some_and(|end| observed < end) {
+        CANCEL_SCHEDULED
+    } else {
+        CLOSING
+    }
+}
+
 impl<V: Profile, const N: usize> Protocol<V, N> {
-    pub(crate) fn check_close(&mut self, now: Duration) -> Result<()> {
+    pub(crate) fn check_close(&mut self, now: Duration, state: u8) -> Result<()> {
         self.check_ack(now)?;
-        // Evaluate expiry without claiming a new probe on a closed wire.
-        self.heart.observe(now, Input::Activity)?;
+        if state != CANCEL_SCHEDULED {
+            self.heart.check_close(now)?;
+        }
         Ok(())
     }
 
-    async fn wake_read(&mut self, closing: &AtomicBool) -> Result<()> {
+    async fn wake_read(&mut self, closing: &AtomicU8) -> Result<()> {
         self.timers().wake().await;
-        if !closing.load(Relaxed) {
+        let state = closing.load(Relaxed);
+        if state == OPEN {
             return Ok(());
         }
         #[cfg(test)]
         CLOSE_DUE.set(true);
         // Keep the bounded automatic reply alive across a new probe deadline.
         // An existing response or ACK timeout still wins at equality.
-        self.check_close(self.origin.elapsed())?;
+        self.check_close(self.origin.elapsed(), state)?;
         let mut timers = self.timers();
         timers.heartbeat = None;
         timers.wake().await;
@@ -354,13 +368,21 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
         heart,
         origin,
     };
-    for request in 0..protocol.plan.request_count() {
+    // Every request covers at least one of the N bindings. A response
+    // queued by an earlier send cannot confirm a later group.
+    let mut dispatched = [socket.input_boundary(); N];
+    for (request, boundary) in dispatched
+        .iter_mut()
+        .enumerate()
+        .take(protocol.plan.request_count())
+    {
         current(active, generation)?;
         let now = protocol.due(&mut socket, active, &mut false, || {}).await?;
         let wire = protocol
             .plan
             .begin(request, now, wall()?.as_secs())?
             .to_owned();
+        *boundary = socket.input_boundary();
         let sent = protocol
             .timers()
             .send(active, socket.send(Message::text(wire)))
@@ -376,14 +398,16 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
         protocol.due(&mut socket, active, &mut false, || {}).await?;
         // The two select branches share a stack flag. Relaxed access keeps
         // the future Send without synchronizing with another task.
-        let closing = AtomicBool::new(false);
+        let closing = AtomicU8::new(OPEN);
+        let expiry = protocol.heart.scheduled_expiry();
+        let origin = protocol.origin;
         let message = tokio::select! {
             biased;
             _=retired(active)=>return Err(Error::Retired),
             wake=protocol.wake_read(&closing)=>{wake?;continue},
             result=socket.receive_observed(|m| {
                 if m.is_close() {
-                    closing.store(true,Relaxed);
+                    closing.store(close_state(expiry, origin.elapsed()),Relaxed);
                     #[cfg(test)]
                     hold_close_write();
                 }
@@ -397,7 +421,7 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
         }
         if message.is_close() {
             current(active, generation)?;
-            protocol.check_close(protocol.origin.elapsed())?;
+            protocol.check_close(protocol.origin.elapsed(), closing.load(Relaxed))?;
             return if protocol.plan.deadline().is_some() {
                 Err(Error::Incomplete)
             } else {
@@ -440,7 +464,11 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
                 if protocol.control(now, Input::Json(&v), earlier)? {
                     continue;
                 }
-                protocol.plan.ack(protocol.plan.generation(), now, &v)?;
+                protocol
+                    .plan
+                    .ack_if(protocol.plan.generation(), now, &v, |request| {
+                        !socket.received_before(dispatched[request])
+                    })?;
                 if let Some(i) = (0..N).find(|i| protocol.plan.state(*i) == Some(State::Rejected)) {
                     return Err(Error::Rejected(i));
                 }

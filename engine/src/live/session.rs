@@ -21,7 +21,8 @@ pub(crate) type ActiveGeneration = Option<watch::Receiver<u64>>;
 
 pub trait Profile: Venue {
     const TIMING: Option<(Duration, Duration)> = None;
-    type Heart: for<'a> Heartbeat<
+    type Heart: hb::CloseDeadline
+        + for<'a> Heartbeat<
             Time = Duration,
             Request = Cow<'static, str>,
             Input<'a> = Input<'a>,

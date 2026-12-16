@@ -44,11 +44,16 @@ async def test_probe_timeout() -> None:
     await asyncio.gather(
         *(
             asyncio.to_thread(
-                probe_timeout, binary, depth=is_depth, generated=binary != live, fresh=fresh
+                probe_timeout,
+                binary,
+                depth=is_depth,
+                generated=binary != live,
+                fresh=fresh,
+                early_ack=early_ack,
             )
             for is_depth, artifact in [(True, depth), (False, trades)]
             for binary in (live, artifact.executable)
-            for fresh in (False, True)
+            for fresh, early_ack in [(False, False), (True, False), (False, True)]
         )
     )
     for binary in (live, trades.executable):

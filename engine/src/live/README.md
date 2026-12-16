@@ -6,6 +6,11 @@ It needs neither an admission policy nor a reference-price service.
 Select [Live depth](DEPTH.md) independently with `live-depth` for current
 order books and bounded recovery.
 
+A subscription reply must complete from input read after dispatch of
+its own request. Replies already buffered at upgrade or during an earlier
+write fail correlation. A reply received during the matching flush is
+eligible. This check is independent of application heartbeat timing.
+
 ## Selecting a session
 
 Supply the following arguments to the feature-enabled `marketforge-live` binary.
@@ -63,7 +68,8 @@ Only a response received after dispatch can complete a probe. Live
 excludes complete messages already read by B01, including codec-buffered
 frames and the frame being processed at dispatch. A response read while
 the probe flush is blocked remains eligible through its original deadline.
-An observed Close prevents new probes while the automatic reply is pending.
+A Close observed before a scheduled probe expires cancels its dispatch and
+missed-send deadline through completion of the bounded automatic reply.
 Retirement and expired acknowledgment or response deadlines still apply.
 Close before confirmation fails the subscription.
 

@@ -231,6 +231,15 @@ fn independent_absolute_deadlines_and_replacement() {
     p.expire(Duration::from_secs(2));
     assert_eq!(p.deadline(), Some(Duration::from_secs(3)));
     let reply = json!({"op":"subscribe","success":true,"req_id":"2","ret_msg":""});
+    for success in [true, false] {
+        let mut stale = reply.clone();
+        stale["success"] = json!(success);
+        assert_eq!(
+            p.ack_if(0, Duration::from_secs(2), &stale, |request| request == 0),
+            Err(Error::Correlation)
+        );
+        assert_eq!(p.state(1), Some(State::Pending(Duration::from_secs(4))));
+    }
     p.ack(0, Duration::from_secs(3), &reply).unwrap();
     assert_eq!(p.state(0), Some(State::TimedOut));
     assert_eq!(p.state(1), Some(State::Accepted));

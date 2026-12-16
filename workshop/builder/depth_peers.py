@@ -43,7 +43,7 @@ def _headers(stream: BinaryIO) -> bytes:
     raise AssertionError("excessive headers")
 
 
-def _subscribe(ws: socket.socket, stream: BinaryIO) -> None:
+def _subscribe(ws: socket.socket, stream: BinaryIO, buffered: bytes = b"") -> None:
     headers = _headers(stream)
     (key,) = [
         line.split(b":", 1)[1].strip()
@@ -53,7 +53,7 @@ def _subscribe(ws: socket.socket, stream: BinaryIO) -> None:
     digest = hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11", usedforsecurity=False)
     ws.sendall(
         b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-        b"Sec-WebSocket-Accept: " + base64.b64encode(digest.digest()) + b"\r\n\r\n"
+        b"Sec-WebSocket-Accept: " + base64.b64encode(digest.digest()) + b"\r\n\r\n" + buffered
     )
     assert isinstance(json.loads(_receive(stream, 1)), dict)
 
@@ -271,7 +271,9 @@ def run_peer(binary: Path, case: str) -> list[str]:
             return lines
 
 
-def probe_timeout(binary: Path, *, depth: bool, generated: bool, fresh: bool) -> None:
+def probe_timeout(
+    binary: Path, *, depth: bool, generated: bool, fresh: bool, early_ack: bool = False
+) -> None:
     """Compare one unanswered application probe across C04/C06 and D10/D13."""
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(8)
@@ -309,7 +311,18 @@ def probe_timeout(binary: Path, *, depth: bool, generated: bool, fresh: bool) ->
             try:
                 with listener.accept()[0] as ws, ws.makefile("rb") as stream:
                     ws.settimeout(40)
-                    _subscribe(ws, stream)
+                    _subscribe(ws, stream, frames if early_ack else b"")
+                    if early_ack:
+                        output, err = proc.communicate(timeout=5)
+                        assert proc.returncode != 0
+                        assert (
+                            b"Correlation" if generated else b"unmatched or obsolete confirmation"
+                        ) in err, err
+                        # D13 exposes the mandatory terminal invalidation even
+                        # when connection setup fails before any publication.
+                        terminal = b"invalidated StreamId { subscription: 0, generation: 1 }\n"
+                        assert output == (terminal if generated and depth else b""), output
+                        return
                     ws.sendall(frames)
                     assert _receive(stream, 1) == expected
                     if fresh:
