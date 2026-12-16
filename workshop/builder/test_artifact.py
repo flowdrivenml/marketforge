@@ -77,7 +77,7 @@ def inspect(a: Artifact) -> None:
 
 
 def peer(a: Artifact, binding: str) -> None:
-    # Capture the actual independent test executable as well as both fixture sources.
+    # Capture the actual independent test executable as well as all fixture sources.
     metadata = subprocess.check_output(
         [
             "cargo",
@@ -106,6 +106,7 @@ def peer(a: Artifact, binding: str) -> None:
         "case": "generated::differential",
         "binding": binding,
         "fixture": file_digest("engine/src/live/tests/live_trades.rs"),
+        "bitget": file_digest("engine/src/live/tests/support/bitget.rs"),
         "suite": file_digest("engine/src/live/tests/combined/generated.rs"),
         "driver": file_digest(driver),
         "assessment": file_digest(a.assessment),
