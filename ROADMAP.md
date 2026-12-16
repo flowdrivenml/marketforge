@@ -1,6 +1,6 @@
 # MarketForge Roadmap
 
-MarketForge is building local, configuration-driven infrastructure for quantitative research and algorithmic systems. The roadmap tracks completed milestones, current work, and planned development.
+MarketForge is a local, configuration-driven workshop for trading robots. The goal is to assemble a robot from reusable components, test it on recorded market events, and deploy it without rewriting its decision logic.
 
 ## Completed historical milestones
 
@@ -29,6 +29,6 @@ The [historical pipeline guide](https://flowdrivenml.github.io/marketforge/workf
 | Spectra financial feature engineering | Reusable historical and live computations for order flow, liquidity, volume structure, cross-market relationships, and event-driven sampling |
 | Spectra optimization | Reproducible parameter search, experiment tracking, and out-of-sample evaluation |
 | Research and ML laboratory | Feature and model evaluation, experiment workflows, and backtesting |
-| Algorithmic strategy infrastructure | User-defined live strategies, monitoring, simulation, and paper trading, followed by execution and risk integration |
+| Trading robot engineering and deployment | Robot assembly, simulation, monitoring, and paper trading, followed by order execution and risk controls for deployment |
 
 Open technical feedback and feature proposals in [GitHub Issues](https://github.com/flowdrivenml/marketforge/issues).
