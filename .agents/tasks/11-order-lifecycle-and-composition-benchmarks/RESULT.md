@@ -1,0 +1,296 @@
+# Batch 11 execution result
+
+## Identity and scope
+
+Approved and original baseline `37f8da1c2cc85f1ca53501c0ae9baee580aabb9c`.
+Implemented directly on local main. Three commits comprise the tested tree.
+
+| Commit | Scope |
+| --- | --- |
+| `771d44c2c707297fc4b851a553e4485bf602cba7` | [G04](01-order-lifecycle.md) lifecycle owner and deterministic traces |
+| `aec46161dcdc52cc815d48afb791c009a7e5b55e` | G03 local adapters, integration tests, owner measurements and documentation |
+| `d376f1c4bf3f3559bf93cf124bd320534150c9c7` | [E08](02-composition-benchmarks.md) paired workloads and guarded evidence. Settled implementation and measurement revision |
+
+The two tracks ran concurrently with separate file ownership and scratch
+targets. One coordinator owned manifests, exports, shared verification
+and commits. The explicit local-main instruction overrides the skill's
+usual isolated branches. No branch, worktree, push, production operation,
+native acquisition or deployment. No SDK, external pin or public Live
+implementation change. E04, G05, G06 and worker implementation remain
+deferred. [Independent review and disposition](REVIEW.md).
+
+## G04 outcome
+
+The [transition and recovery contract](../../../workshop/components/execution/README.md#local-order-lifecycle)
+describes the selected single-order owner, trusted source agreement and
+resource bounds. A retained submission capability and item slot identify
+work before dispatch. Interrupted transmission can leave the request
+unbound. The owner never predicts a serial. Physical owner, generation
+and namespace fence callbacks. A separate venue ID survives replacement
+and compatible client-ID enrichment. Attempts preserve request, original
+decision, native clocks and later action proof independently.
+
+The local adapter exercised Bybit Demo/Testnet and OKX Demo REST and
+supported Trade/private WS paths. Bybit Demo WS ordering remains
+unsupported. Test-only loopback covers reordered mixed replies, 51412,
+timeouts, cancellation before and after peer visibility, lost replies,
+receive cancellation, exact four-second expiry, stale ACKs, pending send
+completion, generation replacement and explicit reconciliation. No
+automatic submission. G02 typed traces cover instrument and unit boundaries
+including quote-sized spot, linear, inverse and option cases. The category
+matrix uses offline inputs. No claim that every route or product was
+submitted through a socket.
+
+Identified executions and per-asset signed fees remain independent of
+report cumulative quantities. Compatible enrichment counts only missing
+fee evidence. Checked decimal operations, deterministic join order,
+retained conflict floors, scoped scan tokens and page completion protect
+against duplicate and reordered evidence. Hot updates index by attempt
+or key. Only the staged history join traverses the retained ledger.
+Resource exhaustion preserves prior facts and exposes a gap or refusal.
+The caller bounds concurrent trackers and owns one scope per lineage.
+There is no automatic eviction, cross-process deduplication, durable
+recovery, exchange authority or query transport.
+
+### G04 release measurements
+
+[Predeclared workload](../../../workshop/components/execution/README.md#measuring-the-owner).
+Linux x86_64 CPU 10, three isolated runs of 8192 after 512 warmups.
+Each row reports median run p50, observed run p99 range and largest
+individual latency. Used counts refer to fills, except the saturated
+four attempts for refusal. The standalone executable contains only the
+classification control. The second control runs in the tracking binary.
+Clock overhead stays in the measurements.
+
+| Case | Used | ops/s median (range) | p50 ns | p99 ns range | max ns | allocations / bytes per op | peak extra bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| standalone | 0 | 1455668 (705334–1479869) | 650 | 710–750 | 3014582 | 20 / 2022 | 1427 |
+| clock | 0 | 25634206 (25296989–25991250) | 20 | 20–20 | 190 | 0 / 0 | 0 |
+| classify | 0 | 1449488 (1448981–1461790) | 660 | 720–890 | 9701 | 20 / 2022 | 1427 |
+| track | 0 | 312476 (308862–315158) | 2970 | 6201–6360 | 107644 | 25 / 145150 | 144555 |
+| report | 8 | 6043549 (6010117–6265138) | 140 | 160–160 | 2720 | 0 / 0 | 0 |
+| duplicate | 8 | 3472031 (3466815–3599389) | 250 | 270–310 | 97544 | 0 / 0 | 0 |
+| scan | 8 | 300844 (298887–301074) | 3270 | 3860–4260 | 64062 | 3 / 138912 | 138912 |
+| conflict | 8 | 3538181 (3440693–3660688) | 251 | 270–370 | 9401 | 0 / 0 | 0 |
+| report | 120 | 5932509 (5902413–6138518) | 140 | 160–170 | 2880 | 0 / 0 | 0 |
+| duplicate | 120 | 3604695 (3566278–3634634) | 250 | 270–320 | 11110 | 0 / 0 | 0 |
+| scan | 120 | 21269 (21011–21376) | 46601 | 55282–57282 | 355264 | 3 / 138912 | 138912 |
+| conflict | 120 | 3549618 (3446873–3606869) | 250 | 290–350 | 9781 | 0 / 0 | 0 |
+| refuse | 4 | 26418733 (26294926–26662067) | 20 | 20–20 | 2680 | 0 / 0 | 0 |
+
+Every measured interval ended at zero net requested heap growth.
+Owner size 1616 bytes plus 143128 heap bytes at both occupancies. Full
+owner construction and teardown added five allocations and 143128 bytes
+over classification, reducing median throughput by 78.4% in the same
+binary. Use the steady-state rows for retained owners. One standalone
+outlier reached 3.015 ms. No latency SLA or advantage inferred.
+Recovery included staging, eight-row pages and the final join. Median
+whole-scan latency was 3270 ns for one page and 46601 ns for 15 pages
+(3107 ns/page amortized). Allocator bookkeeping and resident memory are
+outside these byte counts. Allocation traffic is identical in both
+classification controls. Release symbols and disassembly show no tracker
+in the standalone control. The tracker adds no runtime, task or lock.
+
+## Combined verification
+
+Locked offline Rust 1.94.1 and Cargo 1.94.1. All positive selections below
+exited zero. Repeated selections overlap. Counts are per profile.
+
+| Selection | Debug | Release |
+| --- | ---: | ---: |
+| Full workspace default features | 571 | 571 |
+| Workspace all features excluding historical Engine package | 480 | 480 |
+| Execution alone within SDK + execution | 33 | 33 |
+| SDK compile harnesses (three positive, four negative probes) | 3 | 3 |
+| Auth base / HTTP / WS / both | 3 / 16 / 37 / 49 | 3 / 16 / 37 / 49 |
+| Same with orders | 10 / 32 / 61 / 78 | 10 / 32 / 61 / 78 |
+| Trade native / normalize | 12 / 22 | 12 / 22 |
+| Live trades / WS depth / recovery depth / combined with observability and ordering | 35 / 13 / 36 / 67 | 35 / 13 / 36 / 67 |
+| Trade integration + topology example | 22 + 1 | 22 + 1 |
+
+The historical Engine dependency emitted the existing unused-item warning.
+The release private WS trace probe failed as intended with E0080.
+The generated trade driver is ignored in ordinary Rust selections. Builder
+explicitly ran it for all eight encoding, binding and representation cases.
+The 10.2/10.3 receipt, expiry, blocked flush, cancellation, Close and TLS
+cases passed. Real fixture replay used only existing pinned data, 770
+trades and 1434 depth frames with 191152 levels across 182 variants.
+Eight Bitget and twelve Gate RPI cases lack authentic data.
+
+Registry, Builder and conformance pytest passed 69 portable and 12 guarded
+cases in separate selections, with 12 and 69 deselected respectively.
+Registry races passed 3 with 7 deselected. Benchmarking passed 24 including
+guarded rollback, duplicate publication, failed evidence and retry. Startup
+passed one with a pytest-asyncio fixture-scope warning. PostgreSQL 18 used
+the private Unix socket, empty listen addresses and verified
+`marketforge_test` testing marker. Rustfmt, scoped Clippy with warnings
+denied, individual Live feature lints, Rustdoc with warnings denied,
+Ruff check and formatting, strict Pyright, Zensical strict build, local
+links across 158 pages and Git whitespace checks passed.
+
+Fresh empty artifact stores with reused compiler intermediates built and
+reopened 23 release selections, including Bybit direct. The regular store
+revalidated 22 cached selections. Aggregate plan/build/binary/assessment
+digest `7ab3dea5977b74fab9ca71b05794a6488e4b810db9ef2006c2764bd5e0dcd043`.
+The fresh run log includes explicit trade case receipts. Historical
+evidence remains intact. Normal/build graphs keep execution out of Live,
+auth out of execution, and HTTP and recovery out of WS-only depth.
+The lock hash remains `8ff12e69f3896605abc38736761761d5837dfa5b0714bab837fe2ca091cc8a11`
+with 448 unchanged external pins.
+
+Optimized `nm -C` and `objdump -Cd` checks showed no book or reconstruction
+calls in Bybit observation, no recovery or queue calls in WS-only paths,
+no prefix calls without prefix selection and no heartbeat call on Binance
+(one residual symbol). Jemalloc interval profiles showed the extra 256-byte
+change staging allocation only with changes and two prefix publish
+allocations totalling 192 bytes in the selected control. The ordinary
+generated programs have no benchmark dependency. No claim of zero
+allocation for the network stack.
+
+## E07 and transport controls
+
+The original E07 example ran unchanged on CPUs 10 and 11. All 18 cells
+committed 32768 frames without refusal or unfinished work. At 10k and
+50k the minimum achieved rates were 10004 and 50015 frames/s, and worst
+scheduled p99 was 170320 and 121747 ns. Both operating points passed the
+95% and 5 ms gates. At 500k, JSON completion p99 ranged 5.32–15.51 ms
+and throughput fell to 463152 frames/s. SBE p99 ranged 0.084–2.664 ms.
+On the slowest JSON run source lateness p99 reached 12.60 ms while consumer p99 was 30 ns. Absolute scheduling exposes both source stalls and backlog. Stress
+does not authorize a worker.
+
+The independent 10.3 WSS control used five alternating pairs of 65536
+frames. One frame per record achieved median 458856 frames/s with p50/p99
+33503/38591 ns. Sixteen achieved 2312207 frames/s with 5711/7723 ns.
+Calls were 65536 and 4096 with 6422528 bytes each. Relative to the
+[10.3 medians](../10-market-state-topologies-and-orders/RESULT.md#revision-103),
+throughput moved −0.74% and −0.27%, p99 +1376 and +20 ns. Transport code
+is unchanged. These unpaired runs cannot attribute a regression to the
+composition changes or estimate encrypted pipeline latency.
+
+## E08 paired results
+
+[Frozen comparison protocol](../../../workshop/benchmarking/composition/README.md).
+The two arms use separate identically placed release child processes.
+A loopback source on CPU 10 times absolute 16-frame bursts. Consumer CPU 11
+uses Linux CLOCK_MONOTONIC at receipt, entry and commit. Output is drained
+afterward. Both use identical exact work, with the same oracle and
+termination. Bench projections retain the selected generated bindings
+and storage. The standalone handwritten path sets those explicitly.
+The harness checks every output before reducing to a digest. Delayed
+consumer, malformed input, Close, pre-ACK cancellation and OKX backward
+sequence were separate preflights. Bybit measures two-level replacement
+images. OKX exercises linked updates. REST bridge recovery was checked
+in the separate differential suite.
+
+Three independent replicates per arm and rate, reversing comparison order
+in replicate two. The 96 measured runs span 32 cells. Completion p99 in
+µs appears in run order, paired changes in percent relative to handwritten.
+Throughput ranges are frames/s. A directional signal requires all three
+paired p99 changes beyond 10% in the same direction. Ranges include all
+outliers. Frames within bursts are correlated and supply no extra trials.
+
+| Case | Offered/s | Hand fps | Generated fps | Hand p99 | Generated p99 | Δ p99 % | Signal |
+| --- | ---: | ---: | ---: | --- | --- | --- | --- |
+| bitget-json | 10000 | 10005 | 10005 | 692.9/1564.6/940.0 | 885.3/1082.9/762.9 | +27.8/-30.8/-18.8 | inconclusive |
+| bitget-json | 50000 | 50017–50022 | 50022 | 771.9/780.9/1986.7 | 528.6/806.2/524.8 | -31.5/+3.2/-73.6 | inconclusive |
+| bitget-json | 500000 | 500048–500054 | 499996–500058 | 2806.3/831.0/93.6 | 26.0/31.9/28.6 | -99.1/-96.2/-69.4 | lower |
+| bitget-sbe | 10000 | 10005 | 10005 | 578.1/811.5/1463.6 | 1098.1/937.9/1071.1 | +89.9/+15.6/-26.8 | inconclusive |
+| bitget-sbe | 50000 | 50023 | 49817–50023 | 200.0/426.5/762.3 | 1121.8/733.9/1153.5 | +460.9/+72.1/+51.3 | higher |
+| bitget-sbe | 500000 | 500118–500137 | 500123–500138 | 15.5/16.5/605.9 | 15.3/1349.2/3217.6 | -1.1/+8062.9/+431.1 | inconclusive |
+| bybit-observe | 1000 | 1004 | 1004 | 895.4/552.3/767.2 | 931.9/969.6/2207.9 | +4.1/+75.6/+187.8 | inconclusive |
+| bybit-observe | 10000 | 10038 | 10038 | 966.4/340.2/1240.4 | 362.7/1769.6/1140.3 | -62.5/+420.2/-8.1 | inconclusive |
+| bybit-book | 1000 | 1004 | 1004 | 425.8/1340.3/1385.6 | 3248.2/626.6/1444.8 | +662.9/-53.3/+4.3 | inconclusive |
+| bybit-book | 10000 | 10038 | 10038 | 642.7/789.5/2008.0 | 1286.1/610.9/919.5 | +100.1/-22.6/-54.2 | inconclusive |
+| bybit-direct | 1000 | 1004 | 1004 | 1100.3/611.8/304.7 | 1233.1/2076.4/1230.0 | +12.1/+239.4/+303.7 | higher |
+| bybit-direct | 10000 | 10037–10038 | 10038 | 2041.9/996.0/1236.6 | 120.8/1863.5/1293.1 | -94.1/+87.1/+4.6 | inconclusive |
+| bybit-prefix | 1000 | 1004 | 1004 | 1959.3/1424.9/1109.7 | 1289.1/2350.8/2244.6 | -34.2/+65.0/+102.3 | inconclusive |
+| bybit-prefix | 10000 | 10038 | 10037–10038 | 65.1/2249.1/1322.5 | 649.6/1584.3/208.2 | +898.3/-29.6/-84.3 | inconclusive |
+| okx-reset | 1000 | 1004 | 1004 | 1616.4/672.4/1222.4 | 843.6/810.1/1199.7 | -47.8/+20.5/-1.9 | inconclusive |
+| okx-reset | 10000 | 10028–10039 | 10032–10038 | 2160.3/2467.7/869.0 | 1026.7/1549.1/1115.3 | -52.5/-37.2/+28.3 | inconclusive |
+
+Direct → prefix on the same Bybit traces, paired p99 changes in percent.
+
+- hand 1000 +78.1/+132.9/+264.2 higher
+- hand 10000 -96.8/+125.8/+6.9 inconclusive
+- generated 1000 +4.5/+13.2/+82.5 inconclusive
+- generated 10000 +437.9/-15.0/-83.9 inconclusive
+
+All 1425408 measured frames were admitted and committed. No refused or
+unfinished work or failed trials. Both matched trade arms passed the
+operating criteria. The maximum scheduled latency was 5.256 ms on
+generated Bybit book at 1k. The 5 ms criterion applies to trade p99.
+
+### Interpretation
+
+- Generated SBE at 50k had higher scheduled p99 in all pairs. Generated
+  source lateness p99 was 503/5/509 µs against roughly 0.1 µs handwritten.
+  Receipt after source p99 was 720/600/591 µs against 62/393/750 µs.
+  Processing after receipt was below 0.6 µs at p99 in both arms. Tail
+  differences cannot be attributed to decoder overhead alone.
+- Generated JSON at 500k had lower p99. Its source-to-receipt p99 was
+  25–30 µs against 93–2805 µs, while processing p99 was 1.05–1.50 µs
+  across both. This is a stress-only observation. The E07 control has
+  a different peer and process layout, so do not rank the two harnesses.
+- Bybit direct at 1k had higher generated p99. Generated source lateness
+  p99 reached 1051 µs compared with 550 µs handwritten. Handwritten prefix
+  had higher scheduled p99 than direct at 1k, with source lateness up to
+  1352 µs and consumer p99 of 430–580 ns versus 380–500 ns. The effect
+  did not persist at 10k. No general winner, worker or selection change.
+- Quantiles for separate stages need not add. The local sample includes
+  scheduler and TCP variation. The stored 95% Student intervals for
+  throughput assume approximately normal independent run means with only
+  two degrees of freedom. Treat them as exploratory. Paired p99 decisions
+  use the observed contrasts, without a frame-level confidence claim.
+
+### Cost and attribution
+
+Preparation and release compilation took 2.67–22.32 s per projection
+including shared dependency reuse. Incremental rebuild and hash checks
+took 47–79 ms. Across all trials median child launch to accept was 1292 µs,
+upgrade 46 µs, subscription request 44 µs. Warmup took 2.03–240.27 ms.
+A clock read cost a median 16 ns and three reads with trace append 58 ns
+(range 56–102 ns). Raw times include instrumentation. The probe does not
+isolate allocator accounting cost. Transfer and verification of output
+occur after financial commit.
+
+| Case across rates and arms | Allocation calls | Peak requested bytes | Retained bytes |
+| --- | ---: | ---: | ---: |
+| Bitget JSON | 65537–65538 | 1786645–1917801 | 1644604–1644688 |
+| Bitget SBE | 32769–32770 | 1786393–1917465 | 1644604–1644687 |
+| Bybit observation | 32768 | 466029–466115 | 274363–274449 |
+| Bybit book | 36864 | 466640–466723 | 274363–274446 |
+| Bybit direct | 36864 | 466640–466725 | 274363–274448 |
+| Bybit prefix | 36864 | 467024–467109 | 274747–274832 |
+| OKX linked | 24576 | 506172–506254 | 274363–274445 |
+
+The single-threaded meter counts allocations after warmup up to shutdown.
+Backing includes trace capacity. Retention is sampled before printing.
+Depth and trade sample counts differ. These figures exclude peer costs
+and allocator metadata. Each process budgets a fixed number of frames.
+The short cancellation control proves teardown only.
+
+## Evidence and attachments
+
+Raw timing samples, projected sources, recipes, executable hashes and
+correctness controls remain outside Git at
+`~/.cache/marketforge/eed02631-8be6-4115-ab23-5dad92ab3ebd/`.
+The audit verified current bindings and workloads, checked each binary
+and its correctness receipt, then archived 32 throughput measurements
+in one guarded local test transaction. The database was stopped afterward.
+`acceptance/archive` maps each cell to its sample UUID and contains all
+stage distributions, maxima, allocation counts and paired differences.
+Retain the directory with its manifest. For repeat audit use the exact
+clean tested revision. No Builder promotion or exchange evidence follows.
+
+| Local evidence | SHA-256 |
+| --- | --- |
+| manifest.json | `ce2cf18e09d0dda693bc43850c60b27f591d6da5667f323e722ae527239a474a` |
+| builds.json | `a301ee44306740d40d1644ef59aba690e8d4f1e3ac756be7cbd85fac541a273b` |
+| control-checksums (77 logs, controls and binaries) | `24bd1a9e5592da7cc756e8283b6e66103eaf9572a9470c39f6c2ea79aa91bce4` |
+| CHANGES.diff (187874 bytes) | `baa8c6e951bec43561b46a774e083790784125a31ca51d44c05e0a580608e59c` |
+
+The cumulative diff covers the approved baseline through the tested
+implementation, 30 files. Applied forward and in reverse in a temporary
+index with exact tree equality. Kept local via a task-specific Git exclude.
+Initial assignment, no incremental revision attachment. Reports follow
+in a separate local commit. No remote publication.
