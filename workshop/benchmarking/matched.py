@@ -334,6 +334,7 @@ def measurement(
     runs: list[Summary],
     manifest_hash: str,
     campaign_hash: str,
+    observations: tuple[str, ...],
 ) -> tuple[Scope, Measurement]:
     trial = trials[0]
     build = Build(
@@ -387,7 +388,12 @@ def measurement(
         scope_sha256=scope.digest(),
         benchmark_build=build.model_copy(update={"role": "benchmark"}),
         benchmark_settings_sha256=b.recipe,
-        artifacts=Artifacts(run=UUID(root.name), sha256=files, campaign_sha256=campaign_hash),
+        artifacts=Artifacts(
+            run=UUID(root.name),
+            sha256=files,
+            campaign_sha256=campaign_hash,
+            trial_sha256=observations,
+        ),
         workload=trial.workload,
         backend="e08.clock_monotonic.v1",
         boundary="first scheduled burst to final commit; mean elapsed warmup rounded to ms",
@@ -497,6 +503,7 @@ def audit(root: Path, expected_revision: str) -> tuple[Samples, dict[str, object
             runs[cell],
             hashlib.sha256(data).hexdigest(),
             campaign_hash,
+            tuple(observations),
         )
         report[f"{case}/{arm}/{rate}"] = [run.model_dump() for run in runs[cell]]
 
@@ -537,6 +544,7 @@ async def archive(
     manifest = Manifest.model_validate_json((root / "manifest.json").read_bytes())
     # Historical samples predate canonical campaign IDs. Preserve the raw
     # trace veto even if the manifest or its directory has been renamed.
+    observations = sorted(artifacts.observations())
     traces = [trial.sha256 for trial in manifest.trials]
     async with connection.transaction():
         await connection.execute("SELECT pg_advisory_xact_lock(11008)")
@@ -545,10 +553,11 @@ async def archive(
             "SELECT 1 FROM workshop_benchmarking.samples WHERE measurement #>> '{artifacts,run}'=%s "
             "OR measurement #>> '{artifacts,sha256,manifest.json}'=%s "
             "OR measurement #>> '{artifacts,campaign_sha256}'=%s "
+            "OR (measurement #> '{artifacts,trial_sha256}') ?| %s::text[] "
             "OR (measurement->>'backend'='e08.clock_monotonic.v1' AND EXISTS ("
             "SELECT 1 FROM jsonb_each_text(measurement #> '{artifacts,sha256}') "
             "WHERE value = ANY(%s))) LIMIT 1",
-            (str(run), checksum, artifacts.campaign_sha256, traces),
+            (str(run), checksum, artifacts.campaign_sha256, observations, traces),
         )
         if await cursor.fetchone():
             raise ValueError("Campaign already published")

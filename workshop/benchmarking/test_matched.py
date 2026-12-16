@@ -4,9 +4,11 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+from unittest.mock import create_autospec, patch
 from uuid import UUID, uuid4
 
 import pytest
+from psycopg import AsyncConnection
 
 from forge.shared.database.testing import testing_connection as guarded
 from forge.shared.database.testing import testing_dsn as guarded_dsn
@@ -14,7 +16,7 @@ from workshop.benchmarking import matched as m
 from workshop.benchmarking.composition import run as runner
 from workshop.benchmarking.composition.build import SPECS
 from workshop.benchmarking.composition.run import rates
-from workshop.benchmarking.evidence import comparable
+from workshop.benchmarking.evidence import attach, comparable
 from workshop.builder.compile import Compiler, Recipe
 from workshop.conformance.evidence import Outcome, record
 from workshop.registry.catalog import digest
@@ -400,3 +402,96 @@ async def test_failure_after_audit_blocks_publication(campaign: Path) -> None:
     async with guarded(guarded_dsn()) as connection, connection.transaction(force_rollback=True):
         with pytest.raises(ValueError, match="Failed"):
             await m.archive(connection, samples, campaign)
+
+
+@pytest.mark.asyncio
+async def test_revision_partial_reuse_is_not_an_independent_repeat(campaign: Path) -> None:
+    original, _ = m.audit(campaign, "local")
+    copy = await asyncio.to_thread(campaign.rename, campaign.parent / str(uuid4()))
+    path = copy / "manifest.json"
+    manifest = m.Manifest.model_validate_json(path.read_bytes())
+    # One new run, 23 reused runs, all raw trace hashes changed.
+    for i, t in enumerate(manifest.trials):
+        trace = m.Trace.model_validate_json((copy / t.file).read_bytes())
+        if i == len(manifest.trials) - 1:
+            shift = 10**10
+            trace.rows[:] = [
+                (d + shift, s + shift, r + shift, a + shift, c + shift)
+                for d, s, r, a, c in trace.rows
+            ]
+        payload = trace.model_dump_json(indent=2).encode()
+        checksum = hashlib.sha256(payload).hexdigest()
+        assert checksum != t.sha256
+        (copy / t.file).write_bytes(payload)
+        manifest.trials[i] = t.model_copy(update={"sha256": checksum})
+    path.write_text(manifest.model_dump_json())
+    repeated, _ = m.audit(copy, "local")
+
+    # The first cell reuses all three process traces. Only DB reads are mocked.
+    cell = manifest.trials[0].cell
+    assert cell != manifest.trials[-1].cell
+    rows = [original[cell], repeated[cell]]
+    with patch("workshop.benchmarking.evidence.read_sample", side_effect=rows):
+        connection = create_autospec(AsyncConnection, instance=True)
+        with pytest.raises(ValueError):
+            await comparable(connection, uuid4(), uuid4())
+
+
+def rewrite_campaign(root: Path, reused: int) -> Path:
+    copy = root.rename(root.parent / str(uuid4()))
+    path = copy / "manifest.json"
+    manifest = m.Manifest.model_validate_json(path.read_bytes())
+    for i, t in enumerate(manifest.trials):
+        trace = m.Trace.model_validate_json((copy / t.file).read_bytes())
+        if i >= reused:
+            trace.rows[:] = [
+                (d + 10**13, s + 10**13, r + 10**13, a + 10**13, c + 10**13)
+                for d, s, r, a, c in trace.rows
+            ]
+        payload = trace.model_dump_json(indent=2).encode()
+        checksum = hashlib.sha256(payload).hexdigest()
+        assert checksum != t.sha256
+        (copy / t.file).write_bytes(payload)
+        manifest.trials[i] = t.model_copy(update={"sha256": checksum})
+    path.write_text(manifest.model_dump_json())
+    return copy
+
+
+@pytest.mark.database
+@pytest.mark.asyncio
+async def test_guarded_partial_overlap_and_independent_campaign(campaign: Path) -> None:
+    original, _ = m.audit(campaign, "local")
+    async with guarded(guarded_dsn()) as connection, connection.transaction(force_rollback=True):
+        ids = await m.archive(connection, original, campaign)
+        copy = await asyncio.to_thread(rewrite_campaign, campaign, 1)
+        repeated, _ = m.audit(copy, "local")
+        with pytest.raises(ValueError, match="already"):
+            await m.archive(connection, repeated, copy)
+        # Simulate previously inserted rows through the lower-level evidence API.
+        # Compare a cell whose own three trials are fresh but whose campaign overlaps.
+        key = next(reversed(original))
+        scope, sample = repeated[key]
+        async with connection.transaction(force_rollback=True):
+            checked = await record(connection, scope, Outcome.PASSED, scope.provenance)
+            row = await attach(connection, checked, scope, sample)
+            with pytest.raises(ValueError, match="Overlapping"):
+                await comparable(connection, UUID(ids[str(key)]), row)
+        fresh = await asyncio.to_thread(rewrite_campaign, copy, 0)
+        independent, _ = m.audit(fresh, "local")
+        other = await m.archive(connection, independent, fresh)
+        cell = str(next(iter(original)))
+        await comparable(connection, UUID(ids[cell]), UUID(other[cell]))
+
+
+def test_historical_campaign_is_readable_without_claiming_independence(campaign: Path) -> None:
+    samples, _ = m.audit(campaign, "local")
+    _, sample = next(iter(samples.values()))
+    evidence = sample.artifacts
+    assert evidence is not None
+    old = m.Artifacts.model_validate_json(evidence.model_dump_json(exclude={"trial_sha256"}))
+    old.verify(campaign.parent)
+    assert old.campaign_sha256 == evidence.campaign_sha256
+    with pytest.raises(ValueError, match="independent trial"):
+        old.observations()
+    with pytest.raises(ValueError, match="independent trial"):
+        evidence.model_copy(update={"campaign_sha256": HASH}).observations()

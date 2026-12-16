@@ -78,3 +78,12 @@ hashes, run UUID and manifest digest remain separate integrity checks.
 Historical rows without this digest can still be matched by original
 identities or an unchanged trial hash. A fully reserialized historical
 copy cannot be identified from old byte hashes alone.
+
+Each new sample also carries the ordered SHA-256 identities of every
+trial's canonical timing rows across the entire campaign. Recompute the
+campaign digest from that list. Sharing even one trial disqualifies a
+repeat, including comparisons between cells with no local overlap.
+Archival checks the intersection inside the publication lock. Legacy
+samples remain readable and verifiable against their files. Without the
+trial list they cannot certify independent E08 repeats. A historical
+aggregate alone cannot detect partial reuse with changed serialization.

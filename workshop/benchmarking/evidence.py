@@ -16,7 +16,21 @@ class Artifacts(BaseModel, frozen=True):
 
     run: UUID
     campaign_sha256: Sha256 | None = None
+    # Ordered campaign-wide identities, including trials from other cells.
+    trial_sha256: tuple[Sha256, ...] | None = Field(default=None, min_length=1, max_length=96)
     sha256: dict[str, Sha256] = Field(min_length=1)
+
+    def observations(self) -> set[str]:
+        values = self.trial_sha256
+        if (
+            not values
+            or len(set(values)) != len(values)
+            or (
+                hashlib.sha256(canonical(list(values)).encode()).hexdigest() != self.campaign_sha256
+            )
+        ):
+            raise ValueError("Missing or invalid independent trial evidence")
+        return set(values)
 
     def verify(self, root: Path) -> None:
         directory = (root / str(self.run)).resolve()
@@ -122,4 +136,7 @@ async def comparable(
         or a.artifacts.run == b.artifacts.run
     ):
         raise ValueError("Repeats require independent benchmark runs")
+    if a.backend == "e08.clock_monotonic.v1":
+        if a.artifacts.observations() & b.artifacts.observations():
+            raise ValueError("Overlapping observations cannot establish independent repeats")
     return a, b
