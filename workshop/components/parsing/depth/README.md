@@ -9,6 +9,10 @@ must match the selected stream. Use a separate decoder for each selection.
 This component consumes complete data frames. Control handling, continuity,
 checksum verification and recovery stay upstream or downstream.
 
+JSON envelopes, arguments, book bodies and Gate futures object levels
+require named fields. Arrays remain valid for book collections and
+positional levels where the selected protocol defines them.
+
 ## Native and normalized outputs
 
 - `Decoder::decode` borrows the frame and exact JSON scalar text, retaining

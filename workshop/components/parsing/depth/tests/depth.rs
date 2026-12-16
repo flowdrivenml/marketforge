@@ -529,3 +529,69 @@ fn bitget_max_depth_and_sequence() {
         }
     }
 }
+
+#[test]
+fn positional_depth_objects_never_normalize() {
+    let gate = Decoder::rest(
+        &Catalog::load().unwrap(),
+        Exchange::GateIo,
+        Market::Linear,
+        "order_book",
+        "BTC",
+    )
+    .unwrap();
+    let cases = [
+        (
+            ws(Exchange::Okx, "books", 400, 100),
+            r#"{"arg":{"channel":"books","instId":"BTC"},"action":"snapshot","data":[{"asks":[],"bids":[["10","2","0","3"]],"ts":"10","seqId":10,"prevSeqId":-1}]}"#,
+            r#"{"channel":"books","instId":"BTC"}"#,
+            r#"[null,null,null,"books","BTC"]"#,
+            Base,
+        ),
+        (
+            ws(Exchange::Bitget, "books50", 50, 20),
+            r#"{"arg":{"topic":"books50","symbol":"BTC","instType":"spot"},"action":"snapshot","data":[{"a":[],"b":[["10","2"]],"ts":"8","pseq":0,"seq":12}]}"#,
+            r#"{"topic":"books50","symbol":"BTC","instType":"spot"}"#,
+            r#"["books50","BTC","spot",null,null]"#,
+            Base,
+        ),
+        (
+            gate,
+            r#"{"id":10,"current_us":7,"update_us":6,"bids":[{"p":"11","s":"1"},{"p":"10","s":"2.75"}],"asks":[]}"#,
+            r#"{"p":"10","s":"2.75"}"#,
+            r#"["10","2.75"]"#,
+            Contracts,
+        ),
+    ];
+    let mut accepted = Vec::new();
+    for (decoder, good, object, array, unit) in cases {
+        let settings = Settings::new(1, unit, Fixed::new(2).unwrap(), Fixed::new(2).unwrap());
+        decoder.normalize(good.as_bytes(), &settings).unwrap();
+        let bad = good.replace(object, array);
+        if decoder.decode(bad.as_bytes()).is_ok()
+            || decoder.normalize(bad.as_bytes(), &settings).is_ok()
+        {
+            accepted.push(array);
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+}
+
+#[test]
+fn arrays_of_books_still_require_named_envelopes_and_bodies() {
+    let d = ws(Exchange::Okx, "books", 400, 100);
+    let arg = r#"{"channel":"books","instId":"BTC"}"#;
+    let book = r#"{"asks":[],"bids":[["10","2","0","3"]],"ts":"10","seqId":10,"prevSeqId":-1}"#;
+    let envelope = format!(r#"{{"arg":{arg},"action":"snapshot","data":[{book}]}}"#);
+    d.normalize(envelope.as_bytes(), &fixed()).unwrap();
+    let positional = format!(
+        r#"[{arg},null,null,null,null,null,null,null,"snapshot",null,null,[{book}],null,null,null,null,null,null]"#
+    );
+    for bad in [
+        positional,
+        envelope.replace(book, r#"[[],[],[],[],0,0,0,0,0,10,-1,0,0,0,false,"10"]"#),
+    ] {
+        assert!(d.decode(bad.as_bytes()).is_err());
+        assert!(d.normalize(bad.as_bytes(), &fixed()).is_err());
+    }
+}

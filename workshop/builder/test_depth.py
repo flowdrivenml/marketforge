@@ -177,6 +177,7 @@ async def test_generated_depth(case: str) -> None:
         run_peer(a.executable, "binance-tail")
     if case == "okx":
         run_peer(a.executable, "okx-checksum")
+        run_peer(a.executable, "okx-positional")
 
 
 @pytest.mark.asyncio

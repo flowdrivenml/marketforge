@@ -74,6 +74,10 @@ def _image(case: str) -> tuple[str, str | bytes]:
         )
     if case.startswith("okx"):
         image = '{"arg":{"channel":"books","instId":"X"},"action":"snapshot","data":[{"asks":[["12","4","0","2"]],"bids":[["10","2","0","3"]],"ts":"10","seqId":10,"prevSeqId":-1}]}'
+        if case == "okx-positional":
+            image = image.replace(
+                '{"channel":"books","instId":"X"}', '[null,null,null,"books","X"]'
+            )
         if case == "okx-checksum":
             image = image.replace('"ts"', '"checksum":17,"ts"')
         return '{"id":"1","event":"subscribe","arg":{"channel":"books","instId":"X"}}', image
@@ -138,7 +142,7 @@ def _bridge(
 def run_peer(binary: Path, case: str) -> list[str]:
     """Drive one bounded generated executable and check its publication boundary."""
     bridge = case.startswith("binance")
-    fails = case in ("binance-tail", "gate-null", "okx-checksum", "bybit-inexact")
+    fails = case in ("binance-tail", "gate-null", "okx-positional", "okx-checksum", "bybit-inexact")
     count = (
         2 if bridge or case in ("gate-null", "okx-reset", "bybit-restart", "bybit-inexact") else 1
     )
