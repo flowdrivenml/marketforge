@@ -11,7 +11,9 @@ import pytest
 from forge.shared.database.testing import testing_connection as guarded_connection
 from forge.shared.database.testing import testing_dsn as guarded_dsn
 from workshop.builder.artifact import build
+from workshop.builder.depth import Depth
 from workshop.builder.plan import Subscription, Trades, resolve
+from workshop.builder.test_depth import BASE as DEPTH
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import Outcome, record
 from workshop.registry.catalog import Binding, Candidate, Inventory
@@ -166,20 +168,28 @@ async def test_reordered_discovery_and_fresh_import(monkeypatch: pytest.MonkeyPa
     )
 
 
+@pytest.mark.parametrize("selection", [SPEC, DEPTH], ids=["trades", "depth"])
 @pytest.mark.database
 @pytest.mark.asyncio
-async def test_registry_required_cases_and_vetoes(tmp_path: Path) -> None:
+async def test_registry_required_cases_and_vetoes(
+    tmp_path: Path, selection: Trades | Depth
+) -> None:
     # Compile before opening the transaction. This selection lacks catalog proof.
     store = tmp_path / "builds"
-    experimental = await build(await resolve(SPEC), store=store)
+    experimental = await build(await resolve(selection), store=store)
     original = experimental.assessment.read_bytes()
 
     # Positive rows are backed by both actual independent catalog tests.
     suite = await asyncio.to_thread(CatalogVerification)
-    spec = SPEC.model_copy(update={"require_verified": ("B03.1",)})
-    exports = await asyncio.to_thread(
-        Inventory, trades=spec.model_dump_json(exclude={"frame_bytes", "require_verified"})
-    )
+    spec = selection.model_copy(update={"require_verified": ("B03.1",)})
+    if isinstance(spec, Depth):
+        exports = await asyncio.to_thread(
+            Inventory, depth=spec.model_dump_json(exclude={"frame_limit", "require_verified"})
+        )
+    else:
+        exports = await asyncio.to_thread(
+            Inventory, trades=spec.model_dump_json(exclude={"frame_bytes", "require_verified"})
+        )
     async with guarded_connection(guarded_dsn()) as db, db.transaction(force_rollback=True):
         await db.execute("SET LOCAL lock_timeout='2s'")
         initial = await resolve(spec, db=db, catalog=suite)
@@ -193,7 +203,7 @@ async def test_registry_required_cases_and_vetoes(tmp_path: Path) -> None:
             await record(
                 db, cases[0].model_copy(update={"fixture": "other"}), Outcome.FAILED, "other"
             )
-            unlinked = await resolve(SPEC, db=db, catalog=suite)
+            unlinked = await resolve(selection, db=db, catalog=suite)
             assert unlinked.status == "experimental"
             assert unlinked.nodes["0.feed"].requirements["B03.1"].status == "unresolved"
             veto = await record(db, cases[0], Outcome.FAILED, "before registration")
@@ -202,7 +212,7 @@ async def test_registry_required_cases_and_vetoes(tmp_path: Path) -> None:
             for registered in (False, True):
                 if registered:
                     await register(db, exports, candidate.provenance, candidate.binding)
-                rejected = await resolve(SPEC, db=db, catalog=suite)
+                rejected = await resolve(selection, db=db, catalog=suite)
                 assert rejected.status == "incompatible"
                 assert rejected.nodes["0.feed"].requirements["B03.1"].evidence == {
                     veto: (cases[0].digest(), Outcome.FAILED)
@@ -244,7 +254,7 @@ async def test_registry_required_cases_and_vetoes(tmp_path: Path) -> None:
             await build(missing, db=db, store=store)
         # Deliberately unlinked contradiction for the exact current build.
         failed = await record(db, cases[1], Outcome.FAILED, "synthetic contradiction")
-        contrary = await resolve(SPEC, db=db, catalog=suite)
+        contrary = await resolve(selection, db=db, catalog=suite)
         assert contrary.status == "incompatible"
         assert contrary.nodes["0.feed"].requirements["B03.1"].evidence[failed] == (
             cases[1].digest(),

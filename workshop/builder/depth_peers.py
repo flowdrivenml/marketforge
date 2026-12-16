@@ -138,8 +138,10 @@ def _bridge(
 def run_peer(binary: Path, case: str) -> list[str]:
     """Drive one bounded generated executable and check its publication boundary."""
     bridge = case.startswith("binance")
-    fails = case in ("binance-tail", "gate-null", "okx-checksum")
-    count = 2 if bridge or case in ("gate-null", "okx-reset") else 1
+    fails = case in ("binance-tail", "gate-null", "okx-checksum", "bybit-inexact")
+    count = (
+        2 if bridge or case in ("gate-null", "okx-reset", "bybit-restart", "bybit-inexact") else 1
+    )
     with (
         socket.create_server(("127.0.0.1", 0)) as listener,
         socket.create_server(("127.0.0.1", 0)) as http,
@@ -189,6 +191,20 @@ def run_peer(binary: Path, case: str) -> list[str]:
                                     '{"arg":{"channel":"books","instId":"X"},"action":"update","data":[{"asks":[],"bids":[["10","5","0","3"]],"ts":"11","seqId":3,"prevSeqId":10}]}'
                                 )
                             )
+                        if case == "bybit-restart":
+                            for update in (
+                                '{"topic":"orderbook.50.X","type":"delta","ts":11,"data":{"s":"X","u":8,"seq":11,"b":[["10","7"]],"a":[]}}',
+                                '{"topic":"orderbook.50.X","type":"snapshot","ts":9,"data":{"s":"X","u":1,"seq":9,"b":[],"a":[]}}',
+                                '{"topic":"orderbook.50.X","type":"snapshot","ts":12,"data":{"s":"X","u":1,"seq":12,"b":[["9","6"]],"a":[]}}',
+                            ):
+                                ws.sendall(_frame(update))
+                        if case == "bybit-inexact":
+                            # Valid fixed fields. Their product cannot be represented in cents.
+                            ws.sendall(
+                                _frame(
+                                    '{"topic":"orderbook.50.X","type":"snapshot","ts":12,"data":{"s":"X","u":9,"seq":12,"b":[["9.01","1.01"]],"a":[]}}'
+                                )
+                            )
                         if case == "gate-null":
                             ws.sendall(
                                 _frame(
@@ -201,8 +217,12 @@ def run_peer(binary: Path, case: str) -> list[str]:
                     proc.kill()
             lines = (prefix + output).decode().splitlines()
             assert (proc.returncode != 0) == fails, (lines, err)
+            if case == "bybit-inexact":
+                assert b"Backpressure" in err, err
             visible = [s for s in lines if s.startswith(("published ", "observation "))]
-            assert len(visible) == (int(case == "gate-null") if fails else count), (lines, err)
+            assert len(visible) == (
+                int(case in ("gate-null", "bybit-inexact")) if fails else count
+            ), (lines, err)
             assert any(s.startswith("invalidated ") for s in lines), lines
             if bridge and not fails:
                 assert "recovered=true" in visible[0] and "changes=None" in visible[0]
