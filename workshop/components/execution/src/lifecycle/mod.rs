@@ -8,7 +8,7 @@
 use super::{Binding, Error, Terms, intents};
 use marketforge_numerical::{Decimal, DecimalDecoder, Domain};
 use marketforge_sdk::execution::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 mod actions;
 mod ledger;
 pub use actions::*;
@@ -122,6 +122,9 @@ pub struct Tracker<'a> {
     client: Option<Text>,
     association: Option<u64>,
     total_revision: Option<u64>,
+    price_action: Option<usize>,
+    rejected: HashSet<Rejected>,
+    disputed_fees: HashSet<Text>,
     total_action: Option<usize>,
     price_revision: Option<u64>,
     total: Option<Quantity<Decimal>>,
@@ -175,6 +178,9 @@ impl Scope {
             client: None,
             association: None,
             total_revision: None,
+            price_action: None,
+            rejected: HashSet::new(),
+            disputed_fees: HashSet::new(),
             total_action: None,
             price_revision: None,
             total: None,
@@ -257,5 +263,58 @@ impl Tracker<'_> {
             return Err(Fault::Conflict);
         }
         Ok(self.client.or(candidate))
+    }
+}
+
+// Financial revisions survive transport replacement. Receipt identities are
+// scoped by the reserved action, which already fixes its physical owner.
+#[derive(Eq, PartialEq, Hash)]
+enum Rejected {
+    Report(u64, bool, u8, Decimal, u64, Option<Text>, Option<Text>),
+    Effect(usize, u64, bool, Option<Text>),
+    Refusal(u64),
+    Scan(u64, Text),
+    Association(Text, Option<Text>),
+    Fill(
+        u64,
+        Text,
+        Decimal,
+        Decimal,
+        Option<(Text, Decimal)>,
+        u64,
+        Option<Text>,
+    ),
+    Reply(
+        usize,
+        u8,
+        Option<Text>,
+        Option<Text>,
+        Option<Text>,
+        Option<u64>,
+        bool,
+        Option<u64>,
+        Option<u64>,
+    ),
+}
+
+impl Tracker<'_> {
+    // Only rejected facts enter the journal. If full, never suppress an
+    // unrecorded conflict. Keep all existing identities until tracker drop.
+    #[cold]
+    fn replay(&mut self, fact: Rejected) -> bool {
+        if self.rejected.contains(&fact) {
+            return true;
+        }
+        if self.rejected.len()
+            < self
+                .limits
+                .attempts
+                .saturating_add(self.limits.fills)
+                .saturating_add(1)
+            && self.rejected.try_reserve(1).is_ok()
+        {
+            self.rejected.insert(fact);
+        }
+        false
     }
 }

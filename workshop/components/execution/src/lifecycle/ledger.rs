@@ -169,9 +169,12 @@ impl Tracker<'_> {
             Some(r) if r.cumulative.value < self.ledger.sum => Some(Fault::Incomplete),
             _ => None,
         });
-        // Only the placement and the proof supplying the current total
+        // Only placement and the proofs supplying current terms
         // authorize a residual. Superseded amendments cannot revoke it.
         let disputed = self.actions.first().is_some_and(|a| a.dispute.is_some())
+            || self
+                .price_action
+                .is_some_and(|i| self.actions[i].dispute.is_some())
             || self
                 .total_action
                 .is_some_and(|i| self.actions[i].dispute.is_some());
@@ -231,6 +234,9 @@ impl Tracker<'_> {
     fn observe(&mut self, s: Source<'_>, r: Report<'_, &str>, snapshot: bool) -> Result<()> {
         let client = self.validate(s).inspect_err(|&fault| {
             if matches!(fault, Fault::Conflict | Fault::Capacity) {
+                if fault == Fault::Conflict && self.repeated_report(s, r, snapshot) {
+                    return;
+                }
                 self.order_loss(fault, s.revision)
             }
         })?;
@@ -302,9 +308,35 @@ impl Tracker<'_> {
         if let Err(f) = result
             && f != Fault::Stale
         {
+            if f == Fault::Conflict && self.repeated_report(s, r, snapshot) {
+                return result;
+            }
             self.order_loss(f, s.revision);
         }
         result
+    }
+    fn repeated_report(&mut self, s: Source<'_>, r: Report<'_, &str>, snapshot: bool) -> bool {
+        if r.order != s.order {
+            return false;
+        }
+        let Ok(row) = self.binding.report(r) else {
+            return false;
+        };
+        let (Ok(reason), Ok(client)) = (
+            row.reason.map(text).transpose(),
+            s.order.client_id.map(id).transpose(),
+        ) else {
+            return false;
+        };
+        self.replay(Rejected::Report(
+            s.revision,
+            snapshot,
+            row.status as u8,
+            row.cumulative.value,
+            row.time_ms,
+            reason,
+            client,
+        ))
     }
     fn order_loss(&mut self, f: Fault, revision: u64) {
         if self.order_gap != Some(Fault::Conflict) {
@@ -361,12 +393,48 @@ impl Tracker<'_> {
         }
         Ok(())
     }
-    fn execution_client(&mut self, s: Source<'_>) -> Result<Option<Text>> {
+    fn execution_client(
+        &mut self,
+        s: Source<'_>,
+        input: Option<(Row<'_>, &str)>,
+    ) -> Result<Option<Text>> {
         self.validate(s).inspect_err(|&fault| {
+            if fault == Fault::Conflict
+                && let Some(client) = s.order.client_id.and_then(|k| id(k).ok())
+            {
+                match input {
+                    None if self.replay(Rejected::Scan(s.revision, client)) => return,
+                    Some((row, asset)) if row.order == s.order => {
+                        let stamp = Stamp {
+                            owner: s.owner,
+                            revision: s.revision,
+                            ordinal: self.ordinal,
+                            snapshot: false,
+                        };
+                        if let Ok((key, value)) = self.decode(row, asset, stamp)
+                            && self.repeated_fill(key, value, Some(client))
+                        {
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if matches!(fault, Fault::Conflict | Fault::Capacity) {
                 self.loss(fault, s.revision)
             }
         })
+    }
+    fn repeated_fill(&mut self, key: Text, value: Execution, client: Option<Text>) -> bool {
+        self.replay(Rejected::Fill(
+            value.stamp.revision,
+            key,
+            value.price,
+            value.incremental.value,
+            value.fee,
+            value.time_ms,
+            client,
+        ))
     }
     fn loss(&mut self, f: Fault, revision: u64) {
         self.scan = None;
@@ -382,13 +450,15 @@ impl Tracker<'_> {
         self.execution_floor = self.execution_floor.max(revision);
     }
     pub fn fill(&mut self, s: Source<'_>, row: Row<'_>, asset: &str) -> Result<()> {
-        let client = self.execution_client(s)?;
+        let client = self.execution_client(s, Some((row, asset)))?;
         let stamp = self.stamp(s, false)?;
+        let (key, mut value) = if row.order == s.order {
+            self.decode(row, asset, stamp)
+        } else {
+            Err(Fault::Unbound)
+        }
+        .inspect_err(|&f| self.loss(f, s.revision))?;
         let result = (|| {
-            if row.order != s.order {
-                return Err(Fault::Unbound);
-            }
-            let (key, mut value) = self.decode(row, asset, stamp)?;
             let previous = self.ledger.rows.get(&key);
             if let Some(old) = previous {
                 value.absent_through = old.absent_through;
@@ -420,14 +490,46 @@ impl Tracker<'_> {
             Ok(())
         })();
         if let Err(f) = result {
+            if f == Fault::Conflict {
+                if self.repeated_fill(key, value, s.order.client_id.map(id).transpose()?) {
+                    return result;
+                }
+                if let Some(old) = self.ledger.rows.get(&key) {
+                    let fee = old.fee;
+                    self.loss(f, s.revision);
+                    self.fee_check(key, fee, value.fee)?;
+                    return result;
+                }
+            }
             self.loss(f, s.revision)
         }
         result
     }
+    // Never use a carried fee as the proof resolving its own dispute.
+    fn fee_check(
+        &mut self,
+        key: Text,
+        first: Option<(Text, Decimal)>,
+        second: Option<(Text, Decimal)>,
+    ) -> Result<()> {
+        if first.is_some() && second.is_some() && first != second {
+            if !self.disputed_fees.contains(&key) {
+                if self.disputed_fees.len() >= self.limits.fills
+                    || self.disputed_fees.try_reserve(1).is_err()
+                {
+                    self.loss(Fault::Conflict, u64::MAX);
+                    return Err(Fault::Capacity);
+                }
+                self.disputed_fees.insert(key);
+            }
+            return Err(Fault::Conflict);
+        }
+        Ok(())
+    }
     /// Full execution snapshot from origin through the supplied revision.
     /// The token scopes a receipt ordinal to a submission. Restart invalidates old pages.
     pub fn begin(&mut self, s: Source<'_>) -> Result<ScanToken> {
-        let client = self.execution_client(s)?;
+        let client = self.execution_client(s, None)?;
         if s.revision < self.execution_floor
             || self
                 .ledger
@@ -503,17 +605,27 @@ impl Tracker<'_> {
                         ..scan.stamp
                     },
                 )?;
+                let live = self.ledger.rows.get(&key);
                 if self.ledger.coverage.is_some_and(|c| c.revision == revision)
-                    && self
-                        .ledger
-                        .rows
-                        .get(&key)
-                        .is_none_or(|v| v.known_by > revision)
+                    && live.is_none_or(|v| v.known_by > revision)
                 {
                     return Err(Fault::Conflict);
                 }
-                scan.staged
-                    .insert(key, row, self.limits.staging.min(self.limits.fills))?;
+                if let Some(old) = live {
+                    self.fee_check(key, old.fee, row.fee)?;
+                }
+                if let Err(fault) =
+                    scan.staged
+                        .insert(key, row, self.limits.staging.min(self.limits.fills))
+                {
+                    // A rejected insert preserves the previous staged row.
+                    if fault == Fault::Conflict
+                        && let Some(old) = scan.staged.rows.get(&key)
+                    {
+                        self.fee_check(key, old.fee, row.fee)?;
+                    }
+                    return Err(fault);
+                }
                 self.high.staging = self.high.staging.max(scan.staged.rows.len());
             }
             if !last {
@@ -523,12 +635,24 @@ impl Tracker<'_> {
             if self.client.is_some() && scan.client.is_some() && self.client != scan.client {
                 return Err(Fault::Conflict);
             }
-            for &key in &self.ledger.keys {
+            if self.disputed_fees.iter().any(|key| {
+                scan.staged
+                    .rows
+                    .get(key)
+                    .is_none_or(|row| row.fee.is_none())
+            }) {
+                return Err(Fault::Incomplete);
+            }
+            for i in 0..self.ledger.keys.len() {
+                let key = self.ledger.keys[i];
                 let row = self.ledger.rows[&key];
-                if row.known_by <= revision && !scan.staged.rows.contains_key(&key) {
+                let staged = scan.staged.rows.get(&key);
+                if let Some(other) = staged {
+                    self.fee_check(key, other.fee, row.fee)?;
+                } else if row.known_by <= revision {
                     return Err(Fault::Incomplete);
                 }
-                let absent = !scan.staged.rows.contains_key(&key);
+                let absent = staged.is_none();
                 scan.staged.insert(key, row, self.limits.fills)?;
                 let merged = scan.staged.rows.get_mut(&key).expect("joined");
                 merged.known_by = merged.known_by.min(row.known_by);
@@ -553,6 +677,7 @@ impl Tracker<'_> {
             self.ledger = scan.staged;
             self.high.fills = self.ledger.rows.len();
             self.execution_gap = None;
+            self.disputed_fees.clear();
             self.execution_dispute = None;
             Ok(())
         })();

@@ -246,8 +246,7 @@ impl Tracker<'_> {
             candidate.order_id = input.order_id.map(id).transpose()?;
             if (a.index == 0
                 && state.resolution.is_some_and(|p| !p.applied)
-                && input.decision == Decision::Acknowledged
-                && candidate.order_id.is_some())
+                && input.decision == Decision::Acknowledged)
                 || matches!(input.timing, ReplyTime::Okx { .. }) != self.binding.terms.okx()
                 || (candidate.order_id.is_some()
                     && self.order.is_some()
@@ -278,6 +277,25 @@ impl Tracker<'_> {
             Ok(())
         })();
         if let Err(f) = result {
+            if f == Fault::Conflict {
+                let (okx, start, end) = match input.timing {
+                    ReplyTime::Bybit { time_ms } => (false, time_ms, None),
+                    ReplyTime::Okx { in_us, out_us } => (true, in_us, out_us),
+                };
+                if self.replay(Rejected::Reply(
+                    a.index,
+                    input.decision as u8,
+                    input.code.map(text).transpose()?,
+                    input.item_code.map(text).transpose()?,
+                    input.order_id.map(id).transpose()?,
+                    input.time_ms,
+                    okx,
+                    start,
+                    end,
+                )) {
+                    return result;
+                }
+            }
             self.actions[a.index].dispute = Some(f)
         }
         result
@@ -287,21 +305,32 @@ impl Tracker<'_> {
     pub fn associate(&mut self, owner: Owner, a: Attempt, order: Order<'_>) -> Result<()> {
         self.check_owner(owner)?;
         let action = self.action(a).ok_or(Fault::Unbound)?;
-        if a.index != 0
-            || !matches!(action.send, Some(SendState::Written | SendState::Uncertain))
-            || action.reply == Some(Decision::Rejected)
-            || action.resolution.is_some_and(|p| !p.applied)
-        {
+        if a.index != 0 || !matches!(action.send, Some(SendState::Written | SendState::Uncertain)) {
             return Err(Fault::Unbound);
         }
-        self.binding.order(order)?;
-        let key = id(order.order_id)?;
-        let client = if self.order.is_some_and(|k| k != key) {
-            Err(Fault::Conflict)
-        } else {
-            self.client_for(order)
-        }
-        .inspect_err(|&fault| self.actions[a.index].dispute = Some(fault))?;
+        self.binding.check(order.instrument)?;
+        let result = (|| {
+            self.binding.order(order)?;
+            let key = id(order.order_id)?;
+            let client = self.client_for(order)?;
+            if action.reply == Some(Decision::Rejected)
+                || action.resolution.is_some_and(|p| !p.applied)
+                || self.order.is_some_and(|k| k != key)
+            {
+                return Err(Fault::Conflict);
+            }
+            Ok((key, client))
+        })();
+        let (key, client) = result.inspect_err(|&fault| {
+            if fault == Fault::Conflict
+                && let (Ok(key), Ok(client)) =
+                    (id(order.order_id), order.client_id.map(id).transpose())
+                && self.replay(Rejected::Association(key, client))
+            {
+                return;
+            }
+            self.actions[a.index].dispute = Some(fault);
+        })?;
         let at = self.tick()?;
         self.order = Some(key);
         self.client = client;
@@ -324,6 +353,9 @@ impl Tracker<'_> {
             return Err(Fault::Unbound);
         }
         if self.order.is_some() || state.resolution.is_some_and(|p| p.applied) {
+            if self.replay(Rejected::Refusal(revision)) {
+                return Err(Fault::Conflict);
+            }
             self.actions[a.index].dispute = Some(Fault::Conflict);
             self.actions[a.index].conflict_revision =
                 Some(state.conflict_revision.unwrap_or_default().max(revision));
@@ -351,7 +383,18 @@ impl Tracker<'_> {
     /// supplied amended fields. Amend quantities are always total, never leaves.
     pub fn resolve(&mut self, s: Source<'_>, a: Attempt, applied: bool) -> Result<()> {
         let action = *self.action(a).ok_or(Fault::Unbound)?;
+        let rejected = || {
+            Rejected::Effect(
+                a.index,
+                s.revision,
+                applied,
+                s.order.client_id.and_then(|k| id(k).ok()),
+            )
+        };
         let client = self.validate(s).inspect_err(|&fault| {
+            if fault == Fault::Conflict && self.replay(rejected()) {
+                return;
+            }
             if matches!(fault, Fault::Conflict | Fault::Capacity) {
                 self.actions[a.index].dispute = Some(fault);
                 self.actions[a.index].conflict_revision =
@@ -365,6 +408,9 @@ impl Tracker<'_> {
             || action.resolution.is_some_and(|old| old.applied != applied)
             || (applied && action.reply == Some(Decision::Rejected))
         {
+            if self.replay(rejected()) {
+                return Err(Fault::Conflict);
+            }
             self.actions[a.index].dispute = Some(Fault::Conflict);
             self.actions[a.index].conflict_revision =
                 Some(action.conflict_revision.unwrap_or_default().max(s.revision));
@@ -400,12 +446,12 @@ impl Tracker<'_> {
         let changes_price = applied
             && action.price.is_some()
             && self.price_revision.is_none_or(|v| s.revision >= v);
-        let conflict = (changes_total
-            && self.total_revision == Some(s.revision)
-            && self.total != action.total)
-            || (changes_price
-                && self.price_revision == Some(s.revision)
-                && self.price != action.price)
+        let size_conflict =
+            changes_total && self.total_revision == Some(s.revision) && self.total != action.total;
+        let price_conflict =
+            changes_price && self.price_revision == Some(s.revision) && self.price != action.price;
+        let conflict = size_conflict
+            || price_conflict
             || (changes_total
                 && action.total.is_some_and(|q| {
                     self.total.is_some_and(|p| p.unit != q.unit)
@@ -417,17 +463,32 @@ impl Tracker<'_> {
                                 })))
                 }));
         if conflict {
+            if self.replay(rejected()) {
+                return Err(Fault::Conflict);
+            }
+            for (contradiction, prior) in [
+                (size_conflict, self.total_action),
+                (price_conflict, self.price_action),
+            ] {
+                if contradiction && let Some(index) = prior {
+                    let active = &mut self.actions[index];
+                    active.dispute = Some(Fault::Conflict);
+                    active.conflict_revision =
+                        Some(active.conflict_revision.unwrap_or_default().max(s.revision));
+                }
+            }
             self.actions[a.index].dispute = Some(Fault::Conflict);
             self.actions[a.index].conflict_revision = Some(s.revision);
             return Err(Fault::Conflict);
         }
         let ordinal = self.tick()?;
-        if changes_total {
+        if changes_total && self.total_revision != Some(s.revision) {
             self.total_action = Some(a.index);
             self.total = action.total;
             self.total_revision = Some(s.revision);
         }
-        if changes_price {
+        if changes_price && self.price_revision != Some(s.revision) {
+            self.price_action = Some(a.index);
             self.price = action.price;
             self.price_revision = Some(s.revision);
         }

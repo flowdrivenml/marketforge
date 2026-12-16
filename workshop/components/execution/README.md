@@ -112,8 +112,13 @@ An older report is stale only when it could precede the accepted state.
 An earlier terminal state followed by an active state, or an earlier
 larger cumulative quantity, disputes that progression. Keep the accepted
 report and require a compatible snapshot beyond both revisions.
-Disputes about placement or the proof of the current total fence derived
-residuals. A newer confirmation can restore authority without applying
+Disputes about placement or either effective term fence derived
+residuals. At equal revisions, disagreeing totals or prices dispute both
+proofs. Repeating the same terms cannot transfer authority. A contrary
+association after refusal requires a fresh decision on the placement.
+A disputed fee requires explicit matching history for that execution.
+Omission cannot certify an earlier amount. A newer confirmation can
+restore authority without applying
 the original terms again. An inexact residual exposes an overflow gap.
 Terminal orders still have zero executable quantity.
 
@@ -139,8 +144,17 @@ fill for deterministic recovery traversal. Inspect high-water counts and the mea
 backing for the selected toolchain. Bound the number of simultaneous
 owners in the caller.
 
+A tracker remembers exact rejected facts in a keyed in-memory set.
+Replays still return errors but leave reconciled authority intact.
+Changed payloads and revisions are separate observations. Reserve entries
+on conflict up to attempts + fills + 1 and track disputed fees separately
+up to the fill limit. Never evict. Unrepresentable or excess observations
+continue to fence authority on every arrival. Failure to retain a required
+fee key blocks further coverage on this owner. Only a fresh owner with
+independent proof can then restore coverage.
+
 Retain the entire tracker, including terminal records and deduplication
-keys, until shutdown. There is no automatic eviction, retry, journal,
+keys, until shutdown. There is no automatic eviction, retry, durable journal,
 history client or restart authority. After losing proof, fence the former
 namespace and require fresh authoritative association and coverage.
 Native order history and venue acceptance remain unverified.

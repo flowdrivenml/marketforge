@@ -882,3 +882,296 @@ fn snapshot_only_membership_retains_last_exclusion() {
     assert_eq!(t.begin(source(10)), Err(Fault::Stale));
     check(&t, None, 1, 3, -1);
 }
+
+#[test]
+fn revision_equal_size_conflicts_fence_both_arrival_orders() {
+    let residuals = [false, true].map(|reverse| {
+        let (mut t, place) = start(Limits::default());
+        t.resolve(source(1), place, true).unwrap();
+        t.report(source(1), report(Live, "0")).unwrap();
+        let mut amendments = ["8", "9"].map(|size| {
+            let a = t
+                .reserve(
+                    0,
+                    Intent::Amend {
+                        amend_id: None,
+                        total: Some(quantity(size, Base)),
+                        price: None,
+                        cancel_on_fail: false,
+                    },
+                )
+                .unwrap();
+            t.transmit(a, SendState::Written).unwrap();
+            a
+        });
+        if reverse {
+            amendments.reverse();
+        }
+        let [first, second] = amendments;
+        t.resolve(source(2), first, true).unwrap();
+        let last = t.view().total;
+        assert_eq!(t.resolve(source(2), second, true), Err(Fault::Conflict));
+        let v = t.view();
+        assert_eq!(v.total, last);
+        (v.unfilled, v.executable)
+    });
+    assert_eq!(residuals, [(None, None); 2]);
+}
+
+#[test]
+fn revision_omitted_fee_cannot_adjudicate_conflicting_fees() {
+    let (mut t, a) = start(Limits::default());
+    t.resolve(source(1), a, true).unwrap();
+    let first = fill("A", "3");
+    t.fill(source(1), first, "USDT").unwrap();
+    t.report(source(1), report(PartiallyFilled, "3")).unwrap();
+    let mut other = first;
+    other.fee = Some(Fee {
+        asset: "USDT",
+        amount: "-0.2",
+    });
+    assert_eq!(t.fill(source(2), other, "USDT"), Err(Fault::Conflict));
+    assert_eq!(t.view().execution_gap, Some(Fault::Conflict));
+    let scan = t.begin(source(3)).unwrap();
+    let bare = Fill { fee: None, ..first };
+    let _ = t.page(scan, 0, &[(bare, "USDT")], true);
+    check(&t, Some((PartiallyFilled, 3)), 1, 3, -1);
+    let v = t.view();
+    assert!(v.execution_gap.is_some() && v.executable.is_none(), "{v:?}");
+    let scan = t.begin(source(4)).unwrap();
+    t.page(scan, 0, &[(first, "USDT")], true).unwrap();
+    assert_eq!(t.view().execution_gap, None);
+    assert_eq!(t.view().executable, Some(Decimal::from(7)));
+    check(&t, Some((PartiallyFilled, 3)), 1, 3, -1);
+}
+
+#[test]
+fn revision_exact_association_after_refusal_requires_lookup() {
+    let terms = spot(BybitDemo);
+    let mut t = Scope::default()
+        .tracker(terms, OWNER, Limits::default())
+        .unwrap();
+    let a = t.reserve(0, placement()).unwrap();
+    t.transmit(a, SendState::Uncertain).unwrap();
+    t.refused(OWNER, a, terms.instrument, 10).unwrap();
+    assert!(!t.action(a).unwrap().needs_lookup());
+    assert!(t.associate(OWNER, a, source(1).order).is_err());
+    assert_eq!(t.order_id(), None);
+    assert!(t.action(a).unwrap().needs_lookup());
+    assert_eq!(t.refused(OWNER, a, terms.instrument, 10), Err(Fault::Stale));
+    t.refused(OWNER, a, terms.instrument, 11).unwrap();
+    assert!(!t.action(a).unwrap().needs_lookup());
+}
+
+#[test]
+fn revision_oversize_conflicting_association_fences_placement() {
+    let (mut t, a) = start(Limits::default());
+    t.resolve(source(1), a, true).unwrap();
+    t.report(source(1), report(Live, "0")).unwrap();
+    let id = "X".repeat(WIDTH + 1);
+    let other = Order {
+        order_id: &id,
+        ..source(1).order
+    };
+    assert!(t.associate(OWNER, a, other).is_err());
+    assert_eq!(t.order_id(), Some("123"));
+    assert_eq!(
+        (t.action(a).unwrap().needs_lookup(), t.view().executable),
+        (true, None)
+    );
+    t.resolve(source(2), a, true).unwrap();
+    assert_eq!(t.view().executable, Some(Decimal::from(10)));
+}
+
+#[test]
+fn revision_order_reconciliation_converges_on_replay() {
+    let (mut t, a) = start(Limits::default());
+    t.resolve(source(1), a, true).unwrap();
+    t.report(source(5), report(Live, "0")).unwrap();
+    assert_eq!(
+        t.report(source(4), report(Cancelled, "0")),
+        Err(Fault::Conflict)
+    );
+    t.snapshot(source(6), report(Live, "0")).unwrap();
+    let reconciled = t.view();
+    assert_eq!(reconciled.executable, Some(Decimal::from(10)));
+    let _ = t.report(source(4), report(Cancelled, "0"));
+    let _ = t.snapshot(source(6), report(Live, "0"));
+    assert_eq!(t.view(), reconciled);
+    assert_eq!(t.report(source(7), report(Filled, "10")), Ok(()));
+}
+
+#[test]
+fn revision_action_reconciliation_converges_on_replay() {
+    let (mut t, a) = start(Limits::default());
+    t.resolve(source(1), a, true).unwrap();
+    t.report(source(1), report(Live, "0")).unwrap();
+    let m = t
+        .reserve(
+            0,
+            Intent::Amend {
+                amend_id: None,
+                total: Some(quantity("8", Base)),
+                price: None,
+                cancel_on_fail: false,
+            },
+        )
+        .unwrap();
+    t.transmit(m, SendState::Written).unwrap();
+    t.resolve(source(2), m, true).unwrap();
+    assert_eq!(t.resolve(source(3), m, false), Err(Fault::Conflict));
+    t.resolve(source(4), m, true).unwrap();
+    assert_eq!(t.view().executable, Some(Decimal::from(8)));
+    let _ = t.resolve(source(3), m, false);
+    let _ = t.resolve(source(4), m, true);
+    assert_eq!(
+        (t.action(m).unwrap().needs_lookup(), t.view().executable),
+        (false, Some(Decimal::from(8)))
+    );
+    assert_eq!(t.resolve(source(5), m, false), Err(Fault::Conflict));
+    assert!(t.action(m).unwrap().needs_lookup());
+}
+
+#[test]
+fn price_tie_cannot_be_laundered_by_equal_terms() {
+    let (mut t, a) = start(Limits::default());
+    t.resolve(source(1), a, true).unwrap();
+    t.report(source(1), report(Live, "0")).unwrap();
+    let [first, second, third] = ["11", "12", "11"].map(|price| {
+        let m = t
+            .reserve(
+                0,
+                Intent::Amend {
+                    amend_id: None,
+                    total: None,
+                    price: Some(price),
+                    cancel_on_fail: false,
+                },
+            )
+            .unwrap();
+        t.transmit(m, SendState::Written).unwrap();
+        m
+    });
+    t.resolve(source(2), first, true).unwrap();
+    assert_eq!(t.resolve(source(2), second, true), Err(Fault::Conflict));
+    t.resolve(source(2), third, true).unwrap();
+    assert_eq!(t.view().unfilled, None);
+    t.resolve(source(3), first, true).unwrap();
+    assert_eq!(t.view().executable, Some(Decimal::TEN));
+}
+
+#[test]
+fn adjudication_keys_distinguish_new_contradictions() {
+    let (mut t, a) = start(Limits::default());
+    t.resolve(source(1), a, true).unwrap();
+    t.report(source(5), report(Live, "0")).unwrap();
+    for reason in ["one", "two"] {
+        let r = Report {
+            reason: Some(reason),
+            ..report(Cancelled, "0")
+        };
+        assert_eq!(t.report(source(4), r), Err(Fault::Conflict));
+        assert_eq!(t.view().order_gap, Some(Fault::Conflict));
+        t.snapshot(
+            source(if reason == "one" { 6 } else { 7 }),
+            report(Live, "0"),
+        )
+        .unwrap();
+        assert_eq!(t.report(source(4), r), Err(Fault::Conflict));
+        assert_eq!(t.view().order_gap, None);
+    }
+    for key in ["456", "789"] {
+        let o = Order {
+            order_id: key,
+            ..source(1).order
+        };
+        assert_eq!(t.associate(OWNER, a, o), Err(Fault::Conflict));
+        assert!(t.action(a).unwrap().needs_lookup());
+        t.resolve(source(if key == "456" { 8 } else { 9 }), a, true)
+            .unwrap();
+        assert_eq!(t.associate(OWNER, a, o), Err(Fault::Conflict));
+        assert!(!t.action(a).unwrap().needs_lookup());
+    }
+}
+
+#[test]
+fn staged_and_live_disputed_fees_need_explicit_proof_per_id() {
+    let (mut t, _) = start(Limits::default());
+    let first = fill("A", "3");
+    let bare = Fill { fee: None, ..first };
+    let other = Fill {
+        fee: Some(Fee {
+            asset: "USDT",
+            amount: "-0.2",
+        }),
+        ..first
+    };
+    let scan = t.begin(source(1)).unwrap();
+    t.page(scan, 0, &[(first, "USDT")], false).unwrap();
+    assert_eq!(
+        t.page(scan, 1, &[(other, "USDT")], true),
+        Err(Fault::Conflict)
+    );
+    let scan = t.begin(source(2)).unwrap();
+    assert_eq!(
+        t.page(scan, 0, &[(bare, "USDT"), (fill("B", "2"), "USDT")], true),
+        Err(Fault::Incomplete)
+    );
+    let scan = t.begin(source(3)).unwrap();
+    t.page(scan, 0, &[(first, "USDT")], true).unwrap();
+    assert_eq!(t.fill(source(4), other, "USDT"), Err(Fault::Conflict));
+    let scan = t.begin(source(5)).unwrap();
+    t.page(scan, 0, &[(first, "USDT")], true).unwrap();
+    let scan = t.begin(source(6)).unwrap();
+    assert_eq!(t.fill(source(4), other, "USDT"), Err(Fault::Conflict));
+    t.page(scan, 0, &[(first, "USDT")], true).unwrap();
+    assert_eq!(t.view().execution_gap, None);
+    assert_eq!(t.fill(source(7), other, "USDT"), Err(Fault::Conflict));
+    assert_eq!(t.view().execution_gap, Some(Fault::Conflict));
+}
+
+#[test]
+fn conflicting_client_replay_does_not_interrupt_recovery() {
+    let (mut t, a) = start(Limits::default());
+    let mut s = source(1);
+    s.order.client_id = Some("A");
+    t.resolve(s, a, true).unwrap();
+    s.order.client_id = Some("B");
+    let row = Fill {
+        order: s.order,
+        ..fill("X", "1")
+    };
+    assert_eq!(t.fill(s, row, "USDT"), Err(Fault::Conflict));
+    let scan = t.begin(source(2)).unwrap();
+    assert_eq!(t.fill(s, row, "USDT"), Err(Fault::Conflict));
+    t.page(scan, 0, &[], true).unwrap();
+    assert_eq!(t.view().execution_gap, None);
+    let other = Fill {
+        execution_id: "Y",
+        ..row
+    };
+    assert_eq!(t.fill(s, other, "USDT"), Err(Fault::Conflict));
+    assert_eq!(t.view().execution_gap, Some(Fault::Conflict));
+}
+
+#[test]
+fn full_replay_index_never_evicts_or_guesses() {
+    let (mut t, a) = start(Limits {
+        attempts: 1,
+        fills: 0,
+        ..Limits::default()
+    });
+    t.resolve(source(1), a, true).unwrap();
+    t.report(source(1), report(Live, "0")).unwrap();
+    for revision in 2..=4 {
+        assert_eq!(t.resolve(source(revision), a, false), Err(Fault::Conflict));
+        assert!(t.action(a).unwrap().needs_lookup());
+    }
+    t.resolve(source(5), a, true).unwrap();
+    for revision in [2, 3] {
+        assert_eq!(t.resolve(source(revision), a, false), Err(Fault::Conflict));
+        assert!(!t.action(a).unwrap().needs_lookup());
+    }
+    assert_eq!(t.resolve(source(4), a, false), Err(Fault::Conflict));
+    assert_eq!(t.view().unfilled, None);
+}
