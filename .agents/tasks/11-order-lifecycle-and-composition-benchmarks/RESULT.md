@@ -1,5 +1,84 @@
 # Batch 11 execution result
 
+## Corrective revision 11.5
+
+Main baseline `2c312da91dea577591698d022c4a0c8720512701`, implementation
+`c38f2cc38d1fdd02c59645f37fb26a4eb0ee2db6`. Both inputs passed
+`git apply --check`. Lifecycle patch SHA-256
+`b1079f71c4b59ecd12c97085986c92f4d4ac46446d9e4cbaf7e447d71f4ccd52`.
+Applied only `workshop/components/execution/tests/lifecycle/mod.rs` with
+`--include`. In each profile `cargo test --locked -p marketforge-execution --test contract`
+(add `--release`) passed 85 and failed all eight additions. Applied the
+remainder with `--exclude`. Candidate debug passed 93. Six new controls
+failed on that candidate and a seventh failed after the first repairs.
+An independent index comparison confirmed append-only test additions.
+See [review](REVIEW.md#corrective-revision-115).
+
+### Final locked verification
+
+Counts overlap. Both debug and release passed the following selections.
+
+| Selection | Passed per profile |
+| --- | ---: |
+| Execution contract, supplied subset, extension subset | 100 / 8 / 7 |
+| Workspace defaults | 638 |
+| Workspace all features excluding historical Engine | 547 |
+| Auth no defaults with orders, orders+HTTP, orders+WS | 10 / 32 / 61 |
+| Auth HTTP, WS, both without orders | 16 / 37 / 49 |
+
+Each all-feature run ignored the existing C06-dependent
+`generated::differential`. No new generated campaign or full Registry
+or Builder rerun. No-orders graphs excluded execution. Optimized
+classify had zero lifecycle references in nm and objdump, versus 67
+and 2059 in lifecycle. Rustfmt, warnings-denied all-target all-feature
+Clippy for execution, auth and benchmarking without dependencies,
+execution Rustdoc, Zensical, 158-page link validation and whitespace
+checks passed. Benchmarking pytest passed 33 including four guarded
+cases on local socket PostgreSQL 18 (marketforge_test, testing).
+
+### Release workloads
+
+After database shutdown, ran three separate processes per orders example
+on CPU 10, 512 warmups and 8192 measured operations per case. Used denotes
+ledger occupancy or attempt count. Setup excluded for reconstruction.
+The final collision probe checks actual movement after the timed loop.
+
+| Case | Used | ops/s median (range) | p50 ns | p99 ns range | max ns | allocations / bytes per op | peak extra bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| standalone | 0 | 1429255 (1399599–1472004) | 670 | 700–750 | 17821 | 20 / 2022 | 1427 |
+| clock | 0 | 25686451 (25157928–25945973) | 20 | 20–20 | 5810 | 0 / 0 | 0 |
+| classify | 0 | 1415058 (1398426–1433964) | 680 | 720–750 | 7730 | 20 / 2022 | 1427 |
+| track | 0 | 318136 (310536–319389) | 2931 | 5860–5920 | 104225 | 26 / 151614 | 151019 |
+| report | 8 | 6106720 (6026831–6242323) | 140 | 150–190 | 2921 | 0 / 0 | 0 |
+| duplicate | 8 | 3481819 (3452674–3560714) | 260 | 270–280 | 49202 | 0 / 0 | 0 |
+| scan | 8 | 266369 (265638–272595) | 3700 | 3730–4190 | 103914 | 3 / 145056 | 145056 |
+| conflict | 8 | 3165534 (3099772–3174662) | 290 | 310–320 | 3270 | 0 / 0 | 0 |
+| report | 120 | 6055844 (5945430–6151429) | 140 | 160–190 | 2070 | 0 / 0 | 0 |
+| duplicate | 120 | 3509594 (3275478–3514201) | 260 | 280–300 | 3420 | 0 / 0 | 0 |
+| scan | 120 | 18692 (18637–19210) | 53282 | 56842–73953 | 88133 | 3 / 145056 | 145056 |
+| conflict | 120 | 3040214 (2988637–3095041) | 300 | 311–480 | 14841 | 0 / 0 | 0 |
+| refuse | 4 | 26429814 (26423931–26434163) | 20 | 20–20 | 530 | 0 / 0 | 0 |
+| reconstruct | 4 | 7750075 (7435349–7861035) | 110 | 120–130 | 2111 | 0 / 0 | 0 |
+| reconstruct | 32 | 3436034 (3400108–3541963) | 260 | 270–330 | 3750 | 0 / 0 | 0 |
+
+Against the recorded 11.4 run, owner grew 1856 → 1920 bytes and backing
+149528 → 149592 bytes at four slots for both occupancies. The interval
+metadata costs 16 bytes per proof slot here. Scan allocations stayed
+at three and 145056 bytes. Scan throughput changed from 265509 / 18541
+to 266369 / 18692 ops/s. Reconstruction p50 rose from 90 / 160 to
+110 / 260 ns at 4 / 32 actions. This measured regression accompanies
+the added precedence checks on the cold bounded pass. No timing claim
+for first conflict, historical collision search or aborted joins.
+Historical measurements are descriptive, without paired attribution.
+
+Local evidence under `~/.cache/marketforge/11.5-c38f2cc3` includes the
+verification scripts, logs and process samples. Local implementation
+attachments round-tripped through a temporary index against 2c312da9
+and 37f8da1c respectively (workshop and docs). SHA-256 follows.
+
+- `8744b1e70c8c0779f53bddd805dfebf1db83c3cd4c286a9dbab8eb1f10d1a4bb` .agents/tasks/11-order-lifecycle-and-composition-benchmarks/REVISION.diff
+- `507e842d94ab5745ed4cd928d964ed763475b8657700f86cbd77d494ffe3736d` .agents/tasks/11-order-lifecycle-and-composition-benchmarks/CHANGES.diff
+
 ## Corrective revision 11.4
 
 Local main baseline `dfdc2cb6ca57bd126ed70b575df9f26fb5d74979`.

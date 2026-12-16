@@ -1,5 +1,39 @@
 # Batch 11 implementation review
 
+## Corrective revision 11.5
+
+Four concurrent read-only reviewers worked against one coordinator's edits.
+The SDK and numerical reviewers report separately in [Batch 13](../13-hyperliquid-testnet-integration/REVIEW.md).
+
+- Amendment review covered superseded price and total ties, equal witnesses,
+  uncertain effective dates and repeated confirmations. Reconstruction
+  previously discarded the timing of a rejected backdate. A stale lower
+  collision could also evade the interval. Independent follow-up exposed
+  the historical variant after a newer winner. The three temporal
+  extension tests now cover these paths including receipt on either side
+  of reconfirmation. An earlier stale positive on an already contested
+  attempt checks accepted witnesses, bounded by the attempt limit. It
+  can widen uncertainty without moving the accepted action.
+- Ledger review covered multiple disputes, interruption, client rejection,
+  abandoned history, live refusal and exhausted capacity. Four extension
+  tests cover missing membership with unequal revisions, bare financial
+  claims alongside client conflicts, discarded quantity and staged
+  evidence on client rejection. Preserve both observation floors and
+  independent rejection identities before retirement. Explicit fees are
+  required per disputed key. Exhaustion stays fail-closed. Follow-up
+  found no further concrete ledger issue.
+- Ordinary reads and keyed duplicate handling retain bounded storage.
+  Failed joins may inspect the staged set. No SDK, transport, dependency
+  or worker changes. The coordinator repeated verification after the
+  historical collision correction.
+
+Residual limitation: earliest contested observations bound possible
+effect time. They cannot establish true chronology. A later confirmation
+alone cannot order competing actions. Some permutations conservatively
+withhold residuals where independent earlier proof in another ordering
+would suffice. Independent newer field replacement can restore authority.
+No universal permutation or native revision guarantee is claimed.
+
 ## Corrective revision 11.4
 
 Baseline `dfdc2cb6`. The coordinator was the sole writer on local main.
