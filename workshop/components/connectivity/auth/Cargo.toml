@@ -5,10 +5,13 @@ edition = "2024"
 publish = false
 
 [features]
+orders = ["dep:marketforge-numerical", "dep:marketforge-execution", "dep:serde_json", "dep:serde"]
 http = ["dep:aws-lc-rs", "dep:base64", "dep:serde", "dep:serde_json", "dep:marketforge-http", "dep:http", "dep:chrono"]
 websocket = ["dep:aws-lc-rs", "dep:base64", "dep:serde", "dep:serde_json", "dep:marketforge-websocket", "dep:log"]
 
 [dependencies]
+marketforge-numerical = { workspace = true, optional = true }
+marketforge-execution = { workspace = true, optional = true }
 marketforge-sdk.workspace = true
 marketforge-http = { workspace = true, optional = true }
 marketforge-websocket = { workspace = true, optional = true }
@@ -24,6 +27,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+marketforge-conversion.workspace = true
 futures-util.workspace = true
 ring = "0.17.14"
 tokio = { workspace = true, features = ["macros", "rt", "net", "io-util", "sync", "test-util"] }
