@@ -135,3 +135,116 @@ fn exact_minimum_is_inclusive_and_separate_from_grid() {
     assert!(minimum("1234.56", "1"));
     assert!(!minimum("100000000000000000000", "100000000000000000000"));
 }
+
+// Synthetic SYN only. Each pair is (limit, total). Current fields are
+// independently proven under this scope or absent. Admission supplies
+// no evidence that the order changed.
+fn amended(
+    scope: &Value,
+    current: (Option<&str>, Option<&str>),
+    change: (Option<&str>, Option<&str>),
+    filled: Decimal,
+) -> Option<(Decimal, Decimal)> {
+    if filled < Decimal::ZERO || !matches_scope(scope) || change == (None, None) {
+        return None;
+    }
+    let price = change.0.or(current.0)?;
+    let size = change.1.or(current.1)?;
+    if !grid(price, size) || !minimum(price, size) {
+        return None;
+    }
+    let total = positive(size)?;
+    (total >= filled).then_some((positive(price)?, total))
+}
+
+#[test]
+fn amendment_requires_complete_authoritative_resulting_terms() {
+    let data = fixture();
+    let scope = &data["scope"];
+    let dispatch = &data["events"][0];
+    let price = dispatch["price"].as_str();
+    let size = dispatch["size"].as_str();
+    let filled = positive(data["fills"]["a"]["sz"].as_str().unwrap()).unwrap();
+    let current = (price, size);
+    let boundary = (Some("25"), Some("0.4"));
+    assert_eq!(
+        amended(scope, current, boundary, filled),
+        Some((Decimal::from(25), filled))
+    );
+    assert_eq!(amended(scope, current, boundary, -filled), None);
+    let at_minimum = (Some("10"), None);
+    let lower_size = (None, Some("0.8"));
+    assert_eq!(
+        amended(scope, current, at_minimum, filled),
+        Some((Decimal::TEN, Decimal::ONE))
+    );
+    let repriced = (Some("12.5"), size);
+    assert_eq!(
+        amended(scope, repriced, lower_size, filled),
+        Some((Decimal::new(125, 1), Decimal::new(8, 1)))
+    );
+    // Both fields independently clear the minimum against the old terms.
+    // Only the combined candidate distinguishes 0.8 from 0.799.
+    let both = (Some("12.5"), Some("0.8"));
+    assert_eq!(
+        amended(scope, current, both, filled),
+        Some((Decimal::new(125, 1), Decimal::new(8, 1)))
+    );
+    for (prior, change) in [
+        (current, (Some("12.5"), Some("0.799"))),
+        (current, (None, None)),
+        ((price, None), at_minimum),
+        ((None, size), lower_size),
+        (current, (Some("9.999"), None)),
+        (repriced, (None, Some("0.799"))),
+        (current, (None, Some("0.399"))), // below identified size, above minimum
+        (current, (Some("1234.56"), None)),
+        (current, (None, Some("0.8001"))),
+        ((Some("1234.56"), size), lower_size),
+        ((price, Some("1.0001")), at_minimum),
+    ] {
+        assert_eq!(
+            amended(scope, prior, change, filled),
+            None,
+            "{prior:?} {change:?}"
+        );
+    }
+    let mut stale = scope.clone();
+    stale["instrument_revision"] = json!(6);
+    assert_eq!(amended(&stale, current, at_minimum, filled), None);
+}
+
+#[test]
+fn partial_fill_respects_effective_buy_limit_and_remaining_size_without_order_minimum() {
+    let data = fixture();
+    let order = &data["events"][0];
+    assert!(matches_scope(&data["scope"]));
+    assert_eq!(order["side"], "buy");
+    let limit = positive(order["price"].as_str().unwrap()).unwrap();
+    let total = positive(order["size"].as_str().unwrap()).unwrap();
+    let identified = positive(data["fills"]["a"]["sz"].as_str().unwrap()).unwrap();
+    let remaining = total - identified;
+    // Each case is an alternative new, independently scoped execution
+    // after fill 51. The fixture assumes the same grid for fills.
+    let accepts = |price: &str, size: &str, effective: Decimal| {
+        grid(price, size)
+            && positive(price).is_some_and(|p| p <= effective)
+            && positive(size).is_some_and(|q| q <= remaining)
+    };
+    let next = &data["fills"]["b"];
+    assert!(accepts(
+        next["px"].as_str().unwrap(),
+        next["sz"].as_str().unwrap(),
+        limit
+    ));
+    assert!(!minimum("1234.5", "0.001"));
+    assert!(accepts("1234.5", "0.001", limit));
+    assert!(!accepts("1234.6", "0.001", limit));
+    assert!(!accepts("1234.5", "0.601", limit));
+    assert!(!accepts("1234.5", "0.0001", limit));
+    assert!(!accepts("1234.45", "0.001", limit));
+    // Assume a separate proof has established a lower buy limit.
+    let lower = Decimal::new(12344, 1);
+    assert!(!accepts("1234.5", "0.001", lower));
+    assert!(accepts("1234.3", "0.001", lower));
+}

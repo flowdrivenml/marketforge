@@ -49,6 +49,9 @@ def matches(scope: Row) -> bool:
 
 
 def admit(book: dict[int, Row], row: Row, buy_limit: D) -> bool:
+    # Python equates integral floats and booleans with integer identities.
+    if any(type(row.get(field)) is not int for field in ("tid", "oid", "time")):
+        return False
     key = row["tid"]
     if key in book:
         return book[key] == row
@@ -114,10 +117,12 @@ def check(data: Row) -> None:
                 outbound += 1
             case "associate":
                 assert event["proof"] == "independent placement lookup"
+                assert type(event["oid"]) is int, "identity"
                 bound = str(event["oid"]) == scope["order_id"]
             case "fill":
                 assert bound and admit(book, data["fills"][event["row"]], buy_limit)
             case "report":
+                assert type(event["order_revision"]) is int, "identity"
                 assert bound and event["order_revision"] > revision
                 assert not terminal and event["status"] in ("PartiallyFilled", "Filled"), "status"
                 revision = event["order_revision"]
@@ -129,6 +134,7 @@ def check(data: Row) -> None:
                 if gap != "Interrupted":
                     gap = None
             case "prove_placement":
+                assert type(event["effect_revision"]) is int, "identity"
                 effect = bound and event["effect_revision"] == revision
             case "lose_continuity":
                 assert event["family"] == "fills"
@@ -140,12 +146,15 @@ def check(data: Row) -> None:
                 gap = "Incomplete"
                 assert type(event["complete"]) is bool
                 if event["complete"]:
-                    assert book.items() <= staged.items()
-                    assert (event["origin"], event["through"], event["proof"]) == (
-                        0,
-                        2,
-                        "synthetic complete membership",
-                    )
+                    # Identity, fees and coverage are independent of aggregate size.
+                    assert book.items() <= staged.items(), "membership"
+                    assert (
+                        type(event.get("origin")) is int
+                        and type(event.get("through")) is int
+                        and event["origin"] == 0
+                        and event["through"] == 2
+                        and event.get("proof") == "synthetic complete membership"
+                    ), "cutover"
                     assert sum(D(r["sz"]) for r in staged.values()) == cumulative
                     book = staged
                     gap = None
@@ -187,27 +196,60 @@ def check(data: Row) -> None:
 
 
 def controls(data: Row) -> None:
-    # Each variation preserves all ten expected rows. A partial page can
-    # omit fill 51 and must not publish fill 52. Order and history clocks differ.
-    partial = deepcopy(data)
-    partial["events"][8]["rows"] = ["b"]
-    check(partial)
-    independent = deepcopy(data)
-    independent["events"][7]["order_revision"] = 11
-    check(independent)
+    # Only a complete walk can publish. Sufficient size on an incomplete
+    # page is still insufficient evidence. A repeated fill counts once.
+    for rows, revision in ((["b"], 2), (["a"], 11), (["b"], 11), (["a", "b"], 11)):
+        replay = deepcopy(data)
+        replay["events"][7]["order_revision"] = revision
+        replay["events"][8]["rows"] = rows
+        check(replay)
+    duplicate = deepcopy(data)
+    duplicate["events"][9]["rows"].append("b")
+    check(duplicate)
 
-    cancelled = deepcopy(data)
-    cancelled["events"][4]["status"] = "Cancelled"
-    overpriced = deepcopy(data)
-    overpriced["fills"]["b"]["px"] = "1234.6"
-    for label, invalid in (("status", cancelled), ("history fill", overpriced)):
+    def rejected(invalid: Row, label: str) -> None:
         try:
             check(invalid)
         except AssertionError as error:
             if error.args != (label,):
                 raise
-            continue
-        raise AssertionError(f"accepted {label}")
+            return
+        raise AssertionError(f"accepted invalid {label}")
+
+    # Replacing 51 with equal volume or changing its fee preserves total
+    # size. Neither is an authoritative overlap with the committed fill.
+    for change in ({"tid": 53}, {"fee": "0.12"}):
+        replaced = deepcopy(data)
+        replaced["fills"]["other"] = {**replaced["fills"]["a"], **change}
+        replaced["events"][9]["rows"] = ["b", "other"]
+        rejected(replaced, "membership")
+    for field, value in (("origin", False), ("through", 2.0), ("through", 11), ("proof", None)):
+        missing = deepcopy(data)
+        event = missing["events"][9]
+        if value is None:
+            del event[field]
+        else:
+            event[field] = value
+        rejected(missing, "cutover")
+
+    for field in ("tid", "oid", "time"):
+        aliased = deepcopy(data)
+        original = aliased["fills"]["a"]
+        aliased["fills"]["other"] = {**original, field: float(original[field])}
+        aliased["events"][9]["rows"] = ["b", "other"]
+        rejected(aliased, "history fill")
+    for pos, field in ((1, "oid"), (4, "order_revision"), (5, "effect_revision")):
+        aliased = deepcopy(data)
+        event = aliased["events"][pos]
+        event[field] = float(event[field])
+        rejected(aliased, "identity")
+
+    cancelled = deepcopy(data)
+    cancelled["events"][4]["status"] = "Cancelled"
+    overpriced = deepcopy(data)
+    overpriced["fills"]["b"]["px"] = "1234.6"
+    rejected(cancelled, "status")
+    rejected(overpriced, "history fill")
 
 
 if __name__ == "__main__":
@@ -221,4 +263,4 @@ if __name__ == "__main__":
         data: Row = json.loads(raw)
         check(data)
         controls(data)
-    print(digest, "10 prefixes, 14 grid, 4 minimum, 5 scope, 8 fill and 4 replay controls passed")
+    print(digest, "10 prefixes, 14 grid, 4 minimum, 5 scope, 8 fill and 19 replay controls passed")

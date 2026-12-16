@@ -46,8 +46,11 @@ clock probe cannot establish time. G03 classifies ambiguous responses
 as unresolved. The tracker checks explicit item and envelope decisions
 before consuming a receipt ordinal.
 
-This step adds no environment, native adapter or independent source
-authority. The remaining sections are design requirements for review.
+The [offline probe](G08-A.md#offline-conformance-extension) also tests
+amended terms, partial buy fills and complete history membership for SYN.
+Only the existing simulated venues have runtime policies. No environment,
+native adapter or independent source authority has been added. The
+remaining sections are design requirements for review.
 
 ## Precision belongs to G02
 
