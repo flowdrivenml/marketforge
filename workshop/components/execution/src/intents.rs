@@ -33,13 +33,16 @@ pub struct OkxIntent<'a, P, Q> {
 
 pub(super) fn check_client(environment: Environment, client: Option<&str>) -> Result<()> {
     if let Some(id) = client {
-        let okx = environment == Environment::OkxDemo;
-        if id.is_empty()
-            || id.len() > if okx { 32 } else { 36 }
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || (!okx && matches!(b, b'-' | b'_')))
-        {
+        let valid = match environment {
+            BybitDemo | BybitTestnet => {
+                id.len() <= 36
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            }
+            OkxDemo => id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric()),
+        };
+        if id.is_empty() || !valid {
             return Err(Error::Identity);
         }
     }
@@ -68,8 +71,11 @@ impl<'a, P: DecodeNumber<Error = Numeric>, Q: DecodeNumber<Error = Numeric>>
         self.check(input.instrument)?;
         let spot = matches!(self.terms.product, Product::Spot { .. });
         let option = matches!(self.terms.product, Product::Option { .. });
-        if self.terms.okx()
-            || (input.reduce_only && spot)
+        match input.instrument.account.environment {
+            BybitDemo | BybitTestnet => {}
+            OkxDemo => return Err(Error::Unsupported),
+        }
+        if (input.reduce_only && spot)
             || (option && (input.order_link_id.is_none() || input.pricing == Pricing::Market))
         {
             return Err(Error::Unsupported);
@@ -100,6 +106,10 @@ impl<'a, P: DecodeNumber<Error = Numeric>, Q: DecodeNumber<Error = Numeric>>
         self.check(input.instrument)?;
         let spot = matches!(self.terms.product, Product::Spot { .. });
         let option = matches!(self.terms.product, Product::Option { .. });
+        match input.instrument.account.environment {
+            OkxDemo => {}
+            BybitDemo | BybitTestnet => return Err(Error::Unsupported),
+        }
         let market = input.pricing == Pricing::Market;
         let mode = self.terms.mode;
         let trade_mode = match mode {
@@ -109,7 +119,9 @@ impl<'a, P: DecodeNumber<Error = Numeric>, Q: DecodeNumber<Error = Numeric>>
             }
             AccountMode::OkxSpot => TradeMode::Cash,
             AccountMode::OkxFutures if spot => TradeMode::Cash,
-            _ => TradeMode::Cross,
+            AccountMode::OkxFutures | AccountMode::OkxMultiCurrency | AccountMode::OkxPortfolio => {
+                TradeMode::Cross
+            }
         };
         let reduce_allowed = !spot
             && !option

@@ -162,18 +162,34 @@ fn audit_a_rejected_amendment_cannot_drop_its_other_field() {
 type Amendments<'a> = [(Option<&'a str>, Option<&'a str>); 3];
 type Observation = (u64, usize);
 
-fn replay(terms: Amendments<'_>, order: &[Observation]) -> Option<(Decimal, Decimal)> {
+#[derive(Clone, Copy, Debug)]
+enum Scenario {
+    Positive,
+    Denial,
+    Partial,
+}
+fn replay(
+    terms: Amendments<'_>,
+    order: &[Observation],
+    scenario: Scenario,
+) -> Option<(Decimal, Decimal)> {
     let (mut t, p) = start(Limits {
         attempts: 4,
-        fills: 0,
+        fills: usize::from(matches!(scenario, Scenario::Partial)),
         ..Limits::default()
     });
     t.resolve(source(1), p, true).unwrap();
-    t.report(source(1), report(Live, "0")).unwrap();
+    if matches!(scenario, Scenario::Partial) {
+        t.fill(source(7), fill("F", "4"), "USDT").unwrap();
+        t.report(source(7), report(PartiallyFilled, "4")).unwrap();
+    } else {
+        t.report(source(1), report(Live, "0")).unwrap();
+    }
     let actions = terms.map(|(size, price)| audit_amend(&mut t, size, price));
     for &(revision, index) in order {
+        let denied = matches!(scenario, Scenario::Denial) && index == 0 && revision == 3;
         assert!(matches!(
-            t.resolve(source(revision), actions[index], true),
+            t.resolve(source(revision), actions[index], !denied),
             Ok(()) | Err(Fault::Conflict | Fault::Stale)
         ));
     }
@@ -211,7 +227,7 @@ fn check_positive_deliveries<const N: usize>(
     let mut decisions = std::collections::BTreeSet::new();
     let mut count = 0usize;
     permute(&mut facts, 0, &mut |order| {
-        if let Some(pair) = replay(terms, order) {
+        if let Some(pair) = replay(terms, order, Scenario::Positive) {
             decisions.insert(pair);
         }
         count += 1;
@@ -256,13 +272,46 @@ fn audit_backdated_tie_permutations() {
 // every permutation per set. Run through six facts on explicit opt-in.
 #[test]
 fn bounded_delivery_orders() {
-    let extended = std::env::var_os("MARKETFORGE_G04_EXTENDED").is_some();
-    let maximum = if extended { 6 } else { 4 };
     let size = [(Some("8"), None), (Some("9"), None), (Some("7"), None)];
     let mixed = [size[0], (Some("9"), Some("11")), size[2]];
     let independent = [size[0], mixed[1], (None, Some("12"))];
+    sweep(Scenario::Positive, &[size, mixed, independent]);
+}
+
+#[test]
+fn bounded_delivery_orders_with_denial() {
+    // When present, A at revision 3 is a denial. No other observation changes.
+    sweep(
+        Scenario::Denial,
+        &[[
+            (Some("8"), None),
+            (Some("9"), Some("11")),
+            (Some("7"), None),
+        ]],
+    );
+}
+
+#[test]
+fn bounded_delivery_orders_after_partial_fill() {
+    // Four filled. A total of three is admissible only as a historical
+    // loser. An agreeing price can also hide a quantity veto.
+    let later = (Some("7"), None);
+    let price = (None, Some("12"));
+    sweep(
+        Scenario::Partial,
+        &[
+            [(Some("3"), Some("11")), later, price],
+            [(Some("3"), Some("10")), later, price],
+            [(Some("8"), Some("11")), (Some("3"), Some("12")), later],
+        ],
+    );
+}
+
+fn sweep(scenario: Scenario, cases: &[Amendments<'_>]) {
+    let extended = std::env::var_os("MARKETFORGE_G04_EXTENDED").is_some();
+    let maximum = if extended { 6 } else { 4 };
     let mut discrepancies = Vec::new();
-    for terms in [size, mixed, independent] {
+    for &terms in cases {
         let mut total = 0usize;
         let mut available = 0usize;
         let mut sets = 0usize;
@@ -280,7 +329,7 @@ fn bounded_delivery_orders() {
             let mut conflict = false;
             permute(&mut facts, 0, &mut |order| {
                 total += 1;
-                if let Some(pair) = replay(terms, order) {
+                if let Some(pair) = replay(terms, order, scenario) {
                     available += 1;
                     if *winner.get_or_insert(pair) != pair {
                         conflict = true;
@@ -302,7 +351,9 @@ fn bounded_delivery_orders() {
             }
         );
         assert!(available > 0);
-        eprintln!("{terms:?} sets={sets} deliveries={total} available={available} split={split}");
+        eprintln!(
+            "{scenario:?} {terms:?} sets={sets} deliveries={total} available={available} split={split}"
+        );
         if let Some(first) = first {
             discrepancies.push((terms, split, first));
         }

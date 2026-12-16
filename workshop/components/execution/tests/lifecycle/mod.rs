@@ -6,6 +6,8 @@ use marketforge_execution::lifecycle::{
 };
 
 mod evidence;
+mod receipts;
+mod recovery;
 
 const OWNER: Owner = Owner {
     physical: 1,

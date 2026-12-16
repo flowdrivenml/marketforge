@@ -480,6 +480,60 @@ impl Tracker<'_> {
         }
         Err(fault)
     }
+    // A client check can fail before the ordinary financial checks.
+    // Reconstruct independent contradictions on the rejection path.
+    // Existing IDs never add quantity a second time.
+    fn conflicts_with_ledger(&self, key: &Text, row: &Execution) -> bool {
+        if let Some(old) = self.ledger.get(key) {
+            return old.conflicts(row)
+                || old
+                    .absent_through
+                    .is_some_and(|at| row.stamp.revision <= at);
+        }
+        self.ledger
+            .coverage
+            .is_some_and(|at| row.stamp.revision <= at.revision)
+            || plus(self.ledger.sum, row.incremental.value)
+                .and_then(|sum| self.check_sum(sum))
+                .is_err()
+    }
+
+    // A failed client check may hide an aggregate veto. Count each
+    // prospective ID once, even when staging overlaps the live ledger.
+    fn joined_veto(&self, scan: &Scan, key: Text, row: Execution) -> bool {
+        let added = scan
+            .staged
+            .keys
+            .iter()
+            .filter(|id| self.ledger.get(id).is_none() && **id != key)
+            .map(|id| scan.staged.rows[id].row.incremental.value);
+        // Check both versions without summing a duplicated ID. A smaller
+        // replacement cannot make an earlier over-limit set valid.
+        let incoming = self.ledger.get(&key).is_none().then(|| {
+            scan.staged.get(&key).map_or(row.incremental.value, |old| {
+                old.incremental.value.max(row.incremental.value)
+            })
+        });
+        added
+            .chain(incoming)
+            .try_fold(self.ledger.sum, plus)
+            .and_then(|sum| self.check_sum(sum))
+            .is_err()
+    }
+
+    fn rejected_forms<'a>(
+        ledger: &'a Ledger,
+        scan: &'a Scan,
+        veto: bool,
+        conflicting: Option<Text>,
+    ) -> impl Iterator<Item = Rejected> + Clone + 'a {
+        scan.staged
+            .keys
+            .iter()
+            .filter(move |key| Some(**key) == conflicting || (veto && ledger.get(key).is_none()))
+            .flat_map(|&key| Self::staged_claims(scan, key, None))
+    }
+
     // A validated live claim can disagree with staging even if it is
     // refused before insertion (client, quantity, or overlap budget).
     #[cold]
@@ -507,17 +561,38 @@ impl Tracker<'_> {
         });
         let fee = staged.as_ref().and_then(|(fee, ..)| *fee);
         let revision = value.stamp.revision;
-        if let Some((_, true, at, claims)) = staged {
+        if client.is_some()
+            && let Some(scan) = &self.scan
+            && self.joined_veto(scan, key, value)
+        {
+            let at = scan.stamp.revision;
+            let conflicting = scan
+                .staged
+                .get(&key)
+                .is_some_and(|old| old.conflicts(&value));
+            let added = Self::rejected_forms(&self.ledger, scan, true, conflicting.then_some(key));
+            let claim = if !conflicting
+                && self.ledger.get(&key).is_some()
+                && !self.conflicts_with_ledger(&key, &value)
+            {
+                Self::claim(key, value, client)
+            } else {
+                generic
+            };
+            let extra = !added.clone().any(|r| r == claim);
+            Self::remember_in(
+                &mut self.rejected,
+                &mut self.unindexed_fill,
+                self.limits,
+                added.chain(extra.then_some(claim)),
+            );
+            self.record_loss(Fault::Conflict, revision.max(at));
+        } else if let Some((_, true, at, claims)) = staged {
             // An economic contradiction survives omission of the client.
             self.remember(claims.chain(std::iter::once(generic)));
             self.record_loss(Fault::Conflict, revision.max(at));
         } else if fault == Fault::Conflict && Some(revision) > self.unindexed_fill {
-            let claim = if client.is_some()
-                && !self
-                    .ledger
-                    .get(&key)
-                    .is_some_and(|old| old.conflicts(&value))
-            {
+            let claim = if client.is_some() && !self.conflicts_with_ledger(&key, &value) {
                 Self::claim(key, value, client)
             } else {
                 generic
@@ -637,7 +712,8 @@ impl Tracker<'_> {
         scan: &Scan,
         key: Text,
         row: Execution,
-        client: Text,
+        client: Option<Text>,
+        disputed_scan_client: bool,
     ) -> Result<()> {
         // A different key can have supplied the walk's client. Preserve
         // the financial rejection even for clientless forms of this key.
@@ -645,29 +721,25 @@ impl Tracker<'_> {
             .staged
             .keys
             .iter()
+            .filter(|_| disputed_scan_client)
             .flat_map(|&id| Self::staged_claims(scan, id, scan.client));
-        let rejected = self.client_rejections(scan, key, row, Some(client));
-        self.remember(prior.chain(rejected));
+        let conflicting = scan.staged.get(&key).is_some_and(|old| old.conflicts(&row));
+        let veto = self.joined_veto(scan, key, row);
+        let financial = conflicting
+            || self.conflicts_with_ledger(&key, &row)
+            || (veto && self.ledger.get(&key).is_none());
+        let incoming = Self::claim(key, row, if financial { None } else { client });
+        let claims = Self::rejected_forms(&self.ledger, scan, veto, conflicting.then_some(key));
+        let extra = !claims.clone().any(|r| r == incoming);
+        Self::remember_in(
+            &mut self.rejected,
+            &mut self.unindexed_fill,
+            self.limits,
+            prior.chain(claims).chain(extra.then_some(incoming)),
+        );
         self.compare_history_fees(scan, key, row)?;
         // discarded_overlap handles any other concurrent live conflicts.
         Err(Fault::Conflict)
-    }
-
-    fn client_rejections(
-        &self,
-        scan: &Scan,
-        key: Text,
-        row: Execution,
-        client: Option<Text>,
-    ) -> impl Iterator<Item = Rejected> + Clone + use<> {
-        let conflicting = scan.staged.get(&key).is_some_and(|old| old.conflicts(&row));
-        // Quarantine an economic disagreement across client variants.
-        // A purely administrative mismatch remains scoped to its client.
-        let financial = conflicting || self.ledger.get(&key).is_some_and(|old| old.conflicts(&row));
-        let incoming = Self::claim(key, row, if financial { None } else { client });
-        Self::staged_claims(scan, key, None)
-            .filter(move |_| conflicting)
-            .chain(std::iter::once(incoming))
     }
 
     #[cold]
@@ -897,17 +969,14 @@ impl Tracker<'_> {
                 let client = match self.client_for(r.order) {
                     Err(Fault::Conflict) => {
                         let client = r.order.client_id.map(id).transpose()?;
-                        let rejected = self.client_rejections(&scan, key, row, client);
-                        self.remember(rejected);
-                        self.compare_history_fees(&scan, key, row)?;
-                        return Err(Fault::Conflict);
+                        return self.client_conflict(&scan, key, row, client, false);
                     }
                     result => result?,
                 };
                 if let (Some(bound), Some(other)) = (scan.client, client)
                     && bound != other
                 {
-                    return self.client_conflict(&scan, key, row, other);
+                    return self.client_conflict(&scan, key, row, Some(other), true);
                 }
                 scan.client = scan.client.or(client);
                 let live = self.ledger.get(&key);
@@ -971,12 +1040,7 @@ impl Tracker<'_> {
                 if fault == Fault::Conflict {
                     // Only new history IDs increased the joined quantity.
                     // Never reject committed overlap or post-cutover live rows.
-                    let added = scan
-                        .staged
-                        .keys
-                        .iter()
-                        .filter(|key| !self.ledger.rows.contains_key(*key))
-                        .flat_map(|&key| Self::staged_claims(&scan, key, None));
+                    let added = Self::rejected_forms(&self.ledger, &scan, true, None);
                     Self::remember_in(
                         &mut self.rejected,
                         &mut self.unindexed_fill,

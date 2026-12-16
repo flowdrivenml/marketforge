@@ -69,6 +69,18 @@ transmission uncertainty with the reserved attempt and leave the ID absent.
 An ID-free reply requires independent, direct correlation by the calling
 adapter. Never pass an uncorrelated socket reply.
 
+The execution component selects account, order and clock policies
+exhaustively for Bybit Demo, Bybit Testnet and OKX Demo. G03 classifies
+native responses, including ambiguous cancellation outcomes. G04 checks
+the clock family before assigning a receipt ordinal or opening a dispute.
+A reversed OKX interval, an unexpected Bybit item timestamp or an explicit
+envelope or item timeout cannot substantiate a definitive decision.
+Explicit item and envelope codes must agree with the decision. A
+nonzero Bybit envelope cannot acknowledge an item. OKX mixed batches
+are checked per item at receipt admission and as a group in G02.
+Same-family unresolved receipts can preserve clock diagnostics without
+binding the placement.
+
 ### Transition and reconciliation table
 
 | Input | Change | Evidence still needed |
@@ -136,7 +148,12 @@ otherwise win. Preserve that price revision too. If the proposed price
 agrees with the current undisputed winner, that exact witness remains
 usable. Replacing or backdating it rechecks the veto. This prevents a
 delayed intermediate price from becoming actionable merely because it
-arrived after a rejected quantity.
+arrived after a rejected quantity. A newer price can itself move earlier,
+so retain a veto even while its price loses. A failed reconstruction
+against identified fills or a cumulative report also bounds the possible
+effective date. A valid positive observation after a refusal or a client
+dispute can contest supplied fields before any accepted proof exists.
+The invalid client observation itself cannot establish an effect.
 
 For comparable proofs of an applied action, use the earliest admitted
 revision for field precedence and retain the latest confirmation on the
@@ -176,7 +193,16 @@ A stale replacement leaves its predecessor intact.
 A client-only refusal is scoped to the supplied client. A financial
 contradiction against staged or committed evidence survives omission
 of the optional client ID. Check both identities even when a replay
-disagrees with a subsequently bound client.
+disagrees with a subsequently bound client. Check an existing ID against
+its prior row and exclusion boundary without counting its quantity again.
+For a new ID, check coverage and the committed sum plus the incoming
+quantity even when the supplied client already disagrees. Include
+distinct staged IDs on this rejection path. If an ID has conflicting
+quantities, check the larger prospective contribution once. A smaller
+replacement cannot erase a previous excess. Preserve rejected forms
+for all newly implicated IDs plus any independently conflicting staged
+row for a committed ID. A compatible committed overlap does not become
+rejected just because another row exceeds the total.
 
 If another row supplies the disputed client, preserve any independent
 financial conflict on the affected ID, including clientless observations.
@@ -284,16 +310,18 @@ First-time conflicts and rejected evidence storage are separate costs.
 ### Delivery-order regression
 
 [Evidence tests](tests/lifecycle/evidence.rs) compare actionable quantity
-and price for permutations of identical positive amendment observations.
-Three action configurations cover size changes, simultaneous size and
-price changes, and independent fields. Each uses four possible revisions
-per action. Enumerate sets of three or four distinct observations by
+and price across permutations of each set of amendment observations.
+Three positive configurations cover size changes, simultaneous changes
+and independent fields. A fourth substitutes a denial for one possible
+observation. Three more start after four units have filled and include
+an amendment below that quantity. Each configuration uses four possible
+revisions per action. Enumerate sets of three or four observations by
 default. Set `MARKETFORGE_G04_EXTENDED=1` to include five and six.
 Run `cargo test --locked --release -p marketforge-execution --test contract
 lifecycle::evidence:: -- --nocapture` to inspect counts.
 
-The extended case covers 7,293 sets and 2,320,560 deliveries. It checks
+The extended run covers 17,017 cases and 5,414,640 deliveries. It checks
 uniqueness of actionable terms within each set. It permits explicit
 conflicts and checks selected outcomes independently to rule out
 blanket rejection. This finite check does not imply confluence of
-availability, arbitrary histories, denials or native revisions.
+availability, arbitrary histories or native revisions.

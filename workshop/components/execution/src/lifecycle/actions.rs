@@ -142,6 +142,20 @@ impl Tracker<'_> {
         }
     }
 
+    // A validated positive can be blocked before the first effect proof
+    // (for example by a refusal). There is no accepted contributor whose
+    // dispute counter can fence the incumbent in this case.
+    fn contest_fields(&mut self, index: usize, revision: u64) {
+        self.note_possible_effect(index, revision);
+        let action = &self.actions[index];
+        if action.total.is_some() {
+            self.total.contest(revision);
+        }
+        if action.price.is_some() {
+            self.price.contest(revision);
+        }
+    }
+
     // Only an earlier proof of an already accepted action can move a
     // current field back in time. Rebuild both candidates before publishing
     // either. Historical losers need not cover today's cumulative fills.
@@ -172,11 +186,8 @@ impl Tracker<'_> {
                 confirmed,
             );
         }
-        if total.tied() || price.tied() {
+        if total.tied() || price.tied() || !self.accepts_total(total.value) {
             self.note_possible_effect(index, revision);
-            return Err(Fault::Conflict);
-        }
-        if !self.accepts_total(total.value) {
             return Err(Fault::Conflict);
         }
         // Backdating alone is never the newer evidence required to
@@ -339,6 +350,29 @@ impl Tracker<'_> {
         {
             return Err(Fault::Unbound);
         }
+        // Validate provenance before consuming an ordinal or recording
+        // a dispute. Only a same-family unresolved item can carry malformed
+        // clock diagnostics from the classifier.
+        use crate::account::{TimingError, check_timing};
+        let environment = self.instrument().account.environment;
+        let definitive = input.decision != Decision::Unresolved;
+        match check_timing(environment, input.timing, input.time_ms) {
+            Ok(()) => {}
+            Err(TimingError::WrongVenue) => return Err(Fault::Unbound),
+            Err(TimingError::UnexpectedItemTime) if definitive => {
+                return Err(Error::Identity.into());
+            }
+            Err(TimingError::Reversed) if definitive => return Err(Error::Status.into()),
+            Err(TimingError::UnexpectedItemTime | TimingError::Reversed) => {}
+        }
+        if definitive {
+            crate::account::check_decision(
+                environment,
+                input.code,
+                input.item_code,
+                input.decision == Decision::Acknowledged,
+            )?;
+        }
         let at = self.tick()?;
         let result = (|| {
             let mut candidate = state;
@@ -351,7 +385,6 @@ impl Tracker<'_> {
             if (a.index == 0
                 && state.resolution.is_some_and(|p| !p.applied)
                 && input.decision == Decision::Acknowledged)
-                || matches!(input.timing, ReplyTime::Okx { .. }) != self.binding.terms.okx()
                 || (candidate.order_id.is_some()
                     && self.order.is_some()
                     && candidate.order_id != self.order)
@@ -510,6 +543,9 @@ impl Tracker<'_> {
             if self.replay(rejected(None)) {
                 return Err(Fault::Conflict);
             }
+            if applied && self.proofs[a.index].accepted.is_none() {
+                self.contest_fields(a.index, s.revision);
+            }
             self.set_dispute(a.index, Some(Fault::Conflict));
             self.actions[a.index].conflict_revision =
                 Some(action.conflict_revision.unwrap_or_default().max(s.revision));
@@ -534,10 +570,14 @@ impl Tracker<'_> {
             // another witness arrives. It cannot settle an active denial.
             let slot = &self.proofs[a.index];
             if applied
-                && (slot.possible_since.is_some_and(|at| s.revision < at)
-                    || (disputed && slot.accepted.is_some_and(|p| s.revision < p.first.revision)))
+                && slot.possible_since.is_none_or(|at| s.revision < at)
+                && slot.accepted.is_none_or(|p| s.revision < p.first.revision)
             {
-                self.note_possible_effect(a.index, s.revision);
+                if slot.accepted.is_none() {
+                    self.contest_fields(a.index, s.revision);
+                } else {
+                    self.note_possible_effect(a.index, s.revision);
+                }
             }
             return Err(Fault::Stale);
         }
@@ -582,25 +622,19 @@ impl Tracker<'_> {
             let price_conflict = price.admit(s.revision, action.price, false, since, false);
             if size_conflict || price_conflict || !self.accepts_total(total.value) {
                 if !self.replay(rejected(None)) {
-                    // A quantity veto can hide an otherwise winning price when
-                    // a later total arrives first in a different delivery.
                     if size_conflict || price_conflict {
+                        self.contest_fields(a.index, s.revision);
+                    } else if action.price.is_some() {
+                        // A newer price can be backdated later. Preserve a
+                        // hidden price veto even while it cannot win.
                         self.note_possible_effect(a.index, s.revision);
-                        // Reject the whole amendment, including a companion
-                        // field that cannot be published independently.
-                        if action.total.is_some() {
-                            self.total.contest(s.revision);
-                        }
-                        if action.price.is_some() {
-                            self.price.contest(s.revision);
-                        }
-                    } else if action.price.is_some() && Some(s.revision) > self.price.revision {
-                        self.note_possible_effect(a.index, s.revision);
-                        // Equal prices agree for this winner only. A change of
-                        // witness must recheck the rejected price's precedence.
-                        let agrees = price.value == self.price.value && !self.price.disputed();
+                        let agrees = Some(s.revision) >= self.price.revision
+                            && action.price == self.price.value
+                            && !self.price.disputed();
                         self.price.contest(s.revision);
-                        self.price.settled = agrees;
+                        if agrees && self.price.conflict == Some(s.revision) {
+                            self.price.settled = true;
+                        }
                     }
                     self.set_dispute(a.index, Some(Fault::Conflict));
                     self.actions[a.index].conflict_revision = Some(s.revision);

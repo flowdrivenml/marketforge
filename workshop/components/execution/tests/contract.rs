@@ -1060,3 +1060,11 @@ fn bybit_explicit_flat_requires_net() {
 
 #[path = "lifecycle/mod.rs"]
 mod lifecycle;
+
+#[test]
+fn bybit_failure_envelopes_cannot_acknowledge_items() {
+    for env in [BybitDemo, BybitTestnet] {
+        assert_eq!(check_items(env, "10001", &[ACK]), Err(Error::Status));
+        assert_eq!(check_items(env, "0", &[ACK, REFUSAL]), Ok(()));
+    }
+}

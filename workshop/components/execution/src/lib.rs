@@ -3,6 +3,7 @@
 
 use marketforge_conversion::Contract;
 use marketforge_numerical::{Decimal, Domain, Error as Numeric, IntegerTickDecoder};
+use marketforge_sdk::execution::Environment::{BybitDemo, BybitTestnet, OkxDemo};
 use marketforge_sdk::execution::*;
 use marketforge_sdk::numerical::{DecodeNumber, Denomination};
 
@@ -97,10 +98,6 @@ fn valid_currency(code: &str) -> bool {
 }
 
 impl Terms<'_> {
-    fn okx(&self) -> bool {
-        self.instrument.account.environment == Environment::OkxDemo
-    }
-
     fn unit(&self) -> Result<Denomination> {
         use Denomination::*;
         let id = self.instrument;
@@ -110,7 +107,18 @@ impl Terms<'_> {
         if !valid_currency(self.base) || !valid_currency(self.quote) || self.base == self.quote {
             return Err(Error::Currency);
         }
-        if self.okx() == (self.mode == AccountMode::BybitUnified) {
+        let environment = id.account.environment;
+        let allowed = match environment {
+            BybitDemo | BybitTestnet => self.mode == AccountMode::BybitUnified,
+            OkxDemo => matches!(
+                self.mode,
+                AccountMode::OkxSpot
+                    | AccountMode::OkxFutures
+                    | AccountMode::OkxMultiCurrency
+                    | AccountMode::OkxPortfolio
+            ),
+        };
+        if !allowed {
             return Err(Error::Unsupported);
         }
         let settlement = match self.product {
@@ -126,10 +134,15 @@ impl Terms<'_> {
                 strike,
                 ..
             } if id.category == Category::Option && expiry_ms > 0 && strike > Decimal::ZERO => {
-                let allowed = if self.okx() {
-                    settlement.asset == self.base && self.quote == "USD"
-                } else {
-                    settlement.asset == "USDT" && matches!(self.quote, "USDT" | "USD")
+                let (allowed, unit) = match environment {
+                    BybitDemo | BybitTestnet => (
+                        settlement.asset == "USDT" && matches!(self.quote, "USDT" | "USD"),
+                        Base,
+                    ),
+                    OkxDemo => (
+                        settlement.asset == self.base && self.quote == "USD",
+                        Contracts,
+                    ),
                 };
                 if !allowed
                     || settlement.multiplier.unit != Base
@@ -137,7 +150,7 @@ impl Terms<'_> {
                 {
                     return Err(Error::Terms);
                 }
-                return Ok(if self.okx() { Contracts } else { Base });
+                return Ok(unit);
             }
             _ => return Err(Error::Terms),
         };
@@ -147,12 +160,17 @@ impl Terms<'_> {
         let unit = settlement.multiplier.unit;
         let allowed = match unit {
             Base if id.category == Category::Linear => {
-                matches!(
+                let same_asset = matches!(
                     (self.quote, settlement.asset),
                     ("USDT", "USDT") | ("USDC", "USDC")
-                ) || (self.okx()
-                    && self.quote == "USD"
-                    && matches!(settlement.asset, "USDC" | "USDG"))
+                );
+                match environment {
+                    BybitDemo | BybitTestnet => same_asset,
+                    OkxDemo => {
+                        same_asset
+                            || (self.quote == "USD" && matches!(settlement.asset, "USDC" | "USDG"))
+                    }
+                }
             }
             Quote if id.category == Category::Inverse => {
                 self.quote == "USD" && settlement.asset == self.base
@@ -162,7 +180,10 @@ impl Terms<'_> {
         if !allowed || settlement.multiplier.amount <= Decimal::ZERO {
             return Err(Error::Terms);
         }
-        Ok(if self.okx() { Contracts } else { unit })
+        Ok(match environment {
+            BybitDemo | BybitTestnet => unit,
+            OkxDemo => Contracts,
+        })
     }
 }
 
