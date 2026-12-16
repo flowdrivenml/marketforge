@@ -98,3 +98,23 @@ serially restored the requested executable and both tests passed unchanged.
   record regenerated identities, optimized controls and isolated timing.
   No real credentials, authenticated exchange requests, production access,
   deployment, native acceptance, real funds or Batch 11 work.
+
+## Local main verification
+
+Local main fast-forwarded from `d8f5b34fd8c4702e2f7a150ca95db6d6ab9455ce`
+to `8f88fffc3ae3e81cd2c474bb940a42141f9a829e`. All 50 incoming commits
+were confirmed reachable. Verification on that main revision reproduced
+the combined matrix and generated identities. The final reporting commit
+changes task records only. No push or remote branch change.
+
+After fast-forward, the serial rerun reproduced all Rust, Python, SDK,
+feature, startup, documentation and replay counts above. The intentional
+logging guard failed with E0080 again. Source, lock, graph, fixture,
+artifact, assessment, optimized control and allocation comparisons matched.
+The separate [E07 repeats](../10-market-state-topologies-and-orders/RESULT.md#e07-on-local-main)
+met the original thresholds. The disposable PostgreSQL cluster was stopped.
+The seven clean, inactive worker worktrees and eight merged branches including
+the integration branch were removed after verification. Worker artifact
+stores, original E07 binaries and run data are retained locally under
+`~/.cache/marketforge/09.4-8f88fffc/`. Unrelated branches and checkouts
+were left intact.

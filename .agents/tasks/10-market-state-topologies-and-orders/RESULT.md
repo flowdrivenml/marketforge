@@ -2,6 +2,12 @@
 
 ## Current implementation after 09.4
 
+Local main fast-forwarded from `d8f5b34fd8c4702e2f7a150ca95db6d6ab9455ce`
+to `8f88fffc3ae3e81cd2c474bb940a42141f9a829e`. All 50 incoming commits
+were confirmed reachable. Verification on that main revision reproduced
+the combined matrix and generated identities. The final reporting commit
+changes task records only. No push or remote branch change.
+
 The original baseline is `d8f5b34fd8c4702e2f7a150ca95db6d6ab9455ce`.
 Previous tested implementation `8e5608db2748ac00e110409c10a403a8dd348e34`
 and reviewed branch tip `a4a8aafdd5a7038dc786c81faab88b2569530e3c` have
@@ -148,6 +154,47 @@ unfinished. Times are ns. Throughput is rounded to whole frames/s.
 | 3 | SBE | 50000 | 50018 | 65209/92340/105833/115072 | 70880/105740/119716/124121 | 20/40/50/110 |
 | 3 | JSON | 500000 | 499892 | 40075/75960/79004/87969 | 56953/87981/91402/98550 | 20/40/40/2650 |
 | 3 | SBE | 500000 | 499973 | 41076/237455/308560/319787 | 46842/464131/874655/919934 | 20/30/40/140 |
+
+### E07 on local main
+
+Repeated the same procedure after fast-forward. Timing executable,
+B10 settings and fixture hashes matched. The release allocation test
+SHA-256 was `de4f00e9e78072ff68de16315c56bd63a94bff564c03e944834f126ddd7b72f7`.
+The original [allocation controls](E07.md) matched again. The 589,824
+measured frames all committed. At operating rates, scheduled completion
+p99 ranged from 109,455 to 871,902 ns, below 5 ms. Minimum achieved
+throughput was 99.77% of offered through 50k. Stress p99 ranged from
+81,583 to 1,520,438 ns. Three repeats cannot establish the tail beyond
+this workload. No worker threshold was crossed. Columns give
+p50/p99/p99.9/max.
+
+- Run 1 `9ad82124-2916-49c1-936d-9cf5b04f8277` JSONL SHA-256 `c0f4d30a5f76d15f8e30ed0411a86fc82990c960d718c464391eac1162274d9b`
+- Run 2 `c30fff5d-a629-46ce-873f-d1eec5e5881b` JSONL SHA-256 `6b979fb3356c1e52e9fa70051d65d47eb6428d9a150ab7c3d13733914ae2b416`
+- Run 3 `6d4551c7-4058-4b18-b7d3-1fce78939740` JSONL SHA-256 `b94fa9301e9a0d5a8052942fec16699824acac7d86b4d765634c7e679485b184`
+
+Each row records 32,768 committed attempts, zero refusals and zero
+unfinished. Times are ns. Throughput is rounded to whole frames/s.
+
+| Run | Format | Offered/s | Achieved/s | Source lateness | Scheduled completion | Consumer |
+|---|---|---:|---:|---|---|---|
+| 1 | JSON | 10000 | 10004 | 72113/124310/912408/2486117 | 96446/155590/939499/2514328 | 30/110/120/180 |
+| 1 | SBE | 10000 | 10005 | 71849/128682/1081025/2536345 | 81047/156138/1087175/2585667 | 20/80/120/240 |
+| 1 | JSON | 50000 | 50017 | 64890/737430/3237888/3732218 | 77177/871902/3343362/3752779 | 20/40/60/230 |
+| 1 | SBE | 50000 | 50018 | 67034/97008/487917/779856 | 73000/109455/546800/857459 | 20/40/70/2730 |
+| 1 | JSON | 500000 | 499779 | 40028/76627/129282/153471 | 56034/175142/285054/304791 | 20/40/40/1780 |
+| 1 | SBE | 500000 | 499873 | 41257/331406/376563/393673 | 47047/751846/1154789/1203499 | 20/30/40/100 |
+| 2 | JSON | 10000 | 10005 | 71659/123539/257354/720624 | 92631/161322/293595/728864 | 20/110/130/260 |
+| 2 | SBE | 10000 | 10005 | 69739/136151/1799475/3363044 | 78105/160641/1844134/3369194 | 20/80/110/2530 |
+| 2 | JSON | 50000 | 50018 | 65115/84840/382612/680611 | 78629/115999/506036/785168 | 20/40/80/780 |
+| 2 | SBE | 50000 | 50018 | 67201/100802/132447/662592 | 73108/119264/141367/671543 | 20/40/70/4430 |
+| 2 | JSON | 500000 | 499787 | 40257/77520/148865/171073 | 55550/90414/173583/195202 | 20/40/40/2210 |
+| 2 | SBE | 500000 | 499996 | 40143/75842/79091/86122 | 45812/81583/85531/93242 | 20/30/40/1370 |
+| 3 | JSON | 10000 | 10004 | 71490/131928/1878831/2679390 | 89031/165029/1942213/2714122 | 20/80/130/5410 |
+| 3 | SBE | 10000 | 10000 | 75290/160590/2361656/2771566 | 84991/225038/2374207/2787407 | 20/80/120/1910 |
+| 3 | JSON | 50000 | 49885 | 64681/272371/2933857/3520635 | 80771/295637/2952368/3539496 | 20/40/70/570 |
+| 3 | SBE | 50000 | 50019 | 67204/102000/540426/1027781 | 73404/119252/546947/1123275 | 20/40/80/2020 |
+| 3 | JSON | 500000 | 490893 | 43556/838727/1101417/1123408 | 61186/1520438/1706255/1735044 | 20/30/40/540 |
+| 3 | SBE | 500000 | 499867 | 53484/803469/1122065/1159624 | 65445/1276473/1483549/1530519 | 20/30/40/2720 |
 
 ## Historical record
 
