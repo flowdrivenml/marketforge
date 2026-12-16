@@ -223,3 +223,22 @@ async def test_unrepresentable_valuation_rejected_before_build(analytics: str) -
     )
     with pytest.raises(ValueError, match="valuation"):
         await resolve(spec)
+
+
+@pytest.mark.asyncio
+async def test_contract_valuation_with_non_unit_ticks() -> None:
+    spec = CASES["okx"].model_copy(
+        update={
+            "market": "linear",
+            "native": "contracts",
+            "price": Units(scale=2, tick=25),
+            "quantity": Units(scale=1, tick=5),
+            "contract": Units(scale=2, tick=25),
+            "storage": "btree",
+            "grid": None,
+        }
+    )
+    artifact = await build(await resolve(spec), store=STORE)
+    lines = run_peer(artifact.executable, "okx")
+    # Four contracts at 0.25 base per contract and an ask of 12.
+    assert any("quote: 1200" in line for line in lines)
