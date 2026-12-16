@@ -241,4 +241,7 @@ async def test_contract_valuation_with_non_unit_ticks() -> None:
     artifact = await build(await resolve(spec), store=STORE)
     lines = run_peer(artifact.executable, "okx")
     # Four contracts at 0.25 base per contract and an ask of 12.
-    assert any("quote: 1200" in line for line in lines)
+    assert any(
+        "quote: 500, quote_scale: 2," in line and "quote: 1200, quote_scale: 2," in line
+        for line in lines
+    )
