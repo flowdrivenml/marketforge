@@ -48,7 +48,7 @@ Choose the starting revision according to the requested workflow.
 - For revisions, preserve the original task baseline separately from the
   revision's starting commit.
 
-Do not automatically switch to `main` or reset to `origin/main`.
+For the local profile, use `main` when safe unless explicitly overridden. Preserve existing checkout changes and never reset to `origin/main`.
 
 Local commits may contain important unpublished functionality.
 
@@ -182,7 +182,7 @@ Do not assume that every working-tree modification belongs to the task.
 
 Use the selected cleanup policy.
 
-By default, retain development branches and worktrees.
+The local profile defaults to cleanup after verified integration into main. Retain active, unrelated or unpreserved work.
 
 When cleanup is authorized, verify that:
 

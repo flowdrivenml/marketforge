@@ -16,8 +16,7 @@ Local integration and remote publication are separate operations.
 
 Internal worker integration remains part of coordinated task execution.
 
-Do not automatically merge a development branch into `main` merely
-because implementation is complete.
+For authorized implementation the local profile defaults to integrating verified task commits into `main`. Synchronize with `origin/main`, inspect the complete incoming range and preserve unrelated work. Respect explicit overrides. Confirm reachability and repeat affected verification on main before cleanup.
 
 ## 3. Integration Preparation
 

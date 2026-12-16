@@ -20,7 +20,7 @@ scope or task orchestration.
 
 | Profile | Branch | Isolation | Commit | Push |
 |---|---|---|---|---|
-| `local` | Current | Auto | Task | None |
+| `local` | Main | Auto | Task | None |
 | `isolated` | New | Auto | Task | None |
 | `incremental` | Current | Auto | Checkpoint | None |
 | `immediate` | Current | Auto | Task | On success |
@@ -38,18 +38,18 @@ Explicit parameters override profile defaults.
 ~~~yaml
 profile: local
 
-branch: current
+branch: main
 isolation: auto
 commit: task
 push: none
 
-integration: none
-cleanup: false
+integration: main
+cleanup: true
 
 references: auto
 ~~~
 
-All parameters are optional.
+All parameters are optional. These defaults apply to the local profile for authorized implementation. Use temporary branches for isolated work and return to main after integrating verified task changes. Other profiles retain their branch and commit policies and require explicit integration and cleanup selections. Planning and review alone do not trigger this workflow.
 
 ### Branch & Isolation
 

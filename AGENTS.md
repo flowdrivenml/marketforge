@@ -76,7 +76,7 @@ Applies to all repository modifications.
 
 Commit completed and verified implementation changes locally according to the Git standard.
 
-Integration into another branch and remote publication require explicit authorization. Do not request routine approval for authorized local commits.
+Use local `main` for development and integration by default on authorized implementation assignments. Temporary worker branches and isolated worktrees are allowed. Integrate verified task commits, repeat affected checks on main and clean up safely disposable task-owned branches and worktrees. Respect explicit branch and retention instructions. Other integration targets and remote publication require explicit authorization.
 
 Never:
 
@@ -235,7 +235,7 @@ For implementation tasks, follow this sequence:
 11. Execute appropriate verification.
 12. Review the final implementation and diff.
 13. Commit task-related changes.
-14. Integrate changes into another branch only when authorized; repeat affected verification.
+14. Integrate verified task changes into local `main` unless directed otherwise. Repeat affected verification before cleanup.
 15. Publish remotely only when authorized and verify remote integration if performed.
 16. Verify documentation publishing when applicable to authorized publication.
 

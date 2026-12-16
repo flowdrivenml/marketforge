@@ -11,11 +11,12 @@
 
 Unless explicitly overridden:
 
-- Continue development on the current branch.
+- Use local `main` for authorized development and integration. Isolate concurrent work on temporary branches.
 - Create coherent local commits for completed, verified work.
 - Preserve existing implementation history.
-- Do not push, merge into another branch, or publish remotely.
-- Retain development branches and worktrees.
+- Synchronize with `origin/main`, inspect incoming history and prefer fast-forward integration when ancestry permits. Preserve unrelated work and repeat affected checks on the actual integrated tree.
+- Finish on local `main` and remove only inactive task-owned branches and worktrees after confirming clean state, commit reachability and preservation of required artifacts. Keep uncertain resources and report them.
+- No remote publication without explicit authorization.
 
 The explicitly activated `git` skill may override workflow preferences,
 but never mandatory safety requirements.
@@ -57,7 +58,7 @@ artifacts, caches, datasets, or binaries.
 
 ## 6. Integration & Publication
 
-- Local integration into another branch requires authorization.
+- Authorized implementation includes local integration of its verified changes into `main` by default. Other targets require explicit authorization.
 - Preserve valid changes when resolving conflicts.
 - Remote publication requires explicit authorization, including through an
   explicitly selected publication-enabled Git workflow.
