@@ -9,7 +9,8 @@ name = "marketforge-live"
 path = "main.rs"
 
 [features]
-live-depth = ["recovery", "heartbeat", "subscription", "dep:thiserror"]
+live-depth-ws = ["integrity", "heartbeat", "subscription", "dep:thiserror"]
+live-depth = ["live-depth-ws", "recovery"]
 ordering = ["dep:marketforge-ordering", "dep:marketforge-sdk"]
 diagnostics = ["dep:marketforge-observability"]
 observability = ["live-trades", "diagnostics", "marketforge-observability/distribution"]
