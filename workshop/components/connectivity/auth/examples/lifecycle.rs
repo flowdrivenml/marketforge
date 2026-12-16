@@ -131,6 +131,58 @@ fn workload(scope: &mut Scope, n: usize) {
     assert_eq!(t.view().fills, n);
 }
 
+// Every timed proof moves an already applied amendment strictly earlier
+// while keeping it above all predecessors. Exclude construction and I/O.
+fn reconstruct(attempts: usize) {
+    let mut t = Scope::default()
+        .tracker(terms(), OWNER, Limits { attempts, ..LIMITS })
+        .unwrap();
+    let p = t
+        .reserve(
+            0,
+            Intent::Place {
+                client_id: Some(CLIENT),
+                side: Side::Buy,
+                total: quantity("1000"),
+                price: None,
+            },
+        )
+        .unwrap();
+    t.transmit(p, SendState::Written).unwrap();
+    t.associate(OWNER, p, source(1).order).unwrap();
+    t.resolve(source(1), p, true).unwrap();
+    let mut last = p;
+    for i in 1..attempts {
+        last = t
+            .reserve(
+                0,
+                Intent::Amend {
+                    amend_id: None,
+                    total: Some(quantity("900")),
+                    price: Some("20.15"),
+                    cancel_on_fail: false,
+                },
+            )
+            .unwrap();
+        t.transmit(last, SendState::Written).unwrap();
+        t.resolve(
+            source(if i + 1 == attempts {
+                50000
+            } else {
+                i as u64 + 1
+            }),
+            last,
+            true,
+        )
+        .unwrap();
+    }
+    run("reconstruct", attempts, |i| {
+        t.resolve(source(49999 - i as u64), last, true).unwrap();
+        black_box(t.view().total);
+    });
+    assert_eq!(t.action(last).unwrap().resolution.unwrap().revision, 50000);
+}
+
 fn main() {
     let p = prepared();
     let mut scope = Scope::default();
@@ -150,4 +202,7 @@ fn main() {
     run("refuse", LIMITS.attempts, |_| {
         assert_eq!(full.reserve(0, Intent::Cancel), Err(Fault::Capacity));
     });
+    for attempts in [4, 32] {
+        reconstruct(attempts)
+    }
 }

@@ -107,13 +107,103 @@ pub struct Scope {
     next: u64,
 }
 
-// Only applied proofs enter the lists. A newer revision replaces a
-// whole field's list in constant time without touching historical actions.
-#[derive(Default)]
-struct Proof {
+// A field disagreement has one shared resolution. Direct denials remain
+// attached to individual attempts, including equal-valued witnesses.
+#[derive(Clone, Copy)]
+struct Term<T> {
+    value: Option<T>,
     revision: Option<u64>,
-    previous_total: Option<usize>,
-    previous_price: Option<usize>,
+    denials: usize,
+    // Retain a tie across supersession. An earlier proof can expose it again.
+    conflict: Option<u64>,
+}
+impl<T: Copy + Eq> Term<T> {
+    const EMPTY: Self = Self {
+        value: None,
+        revision: None,
+        denials: 0,
+        conflict: None,
+    };
+
+    fn disputed(&self) -> bool {
+        self.tied() || self.denials != 0
+    }
+
+    fn tied(&self) -> bool {
+        self.conflict.is_some() && self.revision <= self.conflict
+    }
+
+    fn adjust(&mut self, revision: u64, supplied: bool, denied: bool) {
+        if supplied && self.revision == Some(revision) {
+            if denied {
+                self.denials += 1;
+            } else {
+                self.denials -= 1;
+            }
+        }
+    }
+
+    // Return true only for a new incompatible value. An equal witness
+    // neither resolves the tie nor inherits another action's denial.
+    fn admit(&mut self, revision: u64, value: Option<T>, denied: bool) -> bool {
+        if value.is_none() || self.revision > Some(revision) {
+            return false;
+        }
+        if self.revision != Some(revision) {
+            *self = Self {
+                value,
+                revision: Some(revision),
+                conflict: self.conflict,
+                denials: 0,
+            };
+        } else if self.value != value {
+            self.conflict = self.conflict.max(Some(revision));
+            return true;
+        }
+        self.denials += usize::from(denied);
+        false
+    }
+
+    // Keep distinct superseded ties in ascending order. Confirming
+    // today's winner cannot settle a lower, currently hidden revision.
+    #[cold]
+    fn contest(&mut self, revision: u64, older: &mut Vec<u64>, limit: usize) {
+        if let Some(old) = self.conflict {
+            if old == revision {
+                return;
+            }
+            let lower = old.min(revision);
+            let Err(position) = older.binary_search(&lower) else {
+                return;
+            };
+            if older.len() >= limit || older.try_reserve(1).is_err() {
+                // Never lose a fence on exhaustion.
+                self.conflict = Some(u64::MAX);
+                return;
+            }
+            older.insert(position, lower);
+        }
+        self.conflict = self.conflict.max(Some(revision));
+    }
+
+    fn confirm(&mut self, effective: u64, value: Option<T>, revision: u64, older: &mut Vec<u64>) {
+        if self.tied()
+            && self.revision == Some(effective)
+            && self.value == value
+            && Some(revision) > self.conflict
+        {
+            older.truncate(older.partition_point(|&r| r < effective));
+            self.conflict = older.pop();
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Proof {
+    first: Resolution,
+    // Preserve rejection floors independently of later denials of an
+    // established action. Those denials govern confirmation freshness.
+    rejected_through: Option<u64>,
 }
 
 pub struct Tracker<'a> {
@@ -130,17 +220,16 @@ pub struct Tracker<'a> {
     order: Option<Text>,
     client: Option<Text>,
     association: Option<u64>,
-    proofs: Vec<Proof>,
-    total_disputes: usize,
-    price_disputes: usize,
-    total_revision: Option<u64>,
-    price_action: Option<usize>,
+    // Earliest applied evidence by attempt, even for superseded terms.
+    // ActionState::resolution separately retains the latest confirmation.
+    proofs: Vec<Option<Proof>>,
     rejected: HashSet<Rejected>,
+    unindexed_fill: Option<u64>,
     disputed_fees: HashSet<Text>,
-    total_action: Option<usize>,
-    price_revision: Option<u64>,
-    total: Option<Quantity<Decimal>>,
-    price: Option<Decimal>,
+    total_ties: Vec<u64>,
+    price_ties: Vec<u64>,
+    total: Term<Quantity<Decimal>>,
+    price: Term<Decimal>,
     report: Option<OrderState>,
     ledger: Ledger,
     scan: Option<Scan>,
@@ -194,16 +283,13 @@ impl Scope {
             client: None,
             association: None,
             proofs,
-            total_disputes: 0,
-            price_disputes: 0,
-            total_revision: None,
-            price_action: None,
             rejected: HashSet::new(),
+            unindexed_fill: None,
             disputed_fees: HashSet::new(),
-            total_action: None,
-            price_revision: None,
-            total: None,
-            price: None,
+            total_ties: Vec::new(),
+            price_ties: Vec::new(),
+            total: Term::EMPTY,
+            price: Term::EMPTY,
             report: None,
             ledger,
             scan: None,
@@ -287,7 +373,7 @@ impl Tracker<'_> {
 
 // Financial revisions survive transport replacement. Receipt identities are
 // scoped by the reserved action, which already fixes its physical owner.
-#[derive(Eq, PartialEq, Hash)]
+#[derive(Clone, Eq, PartialEq, Hash)]
 enum Rejected {
     Report(u64, u8, Decimal, u64, Option<Text>, Option<Text>),
     Effect(usize, u64, bool, Option<Text>),
@@ -324,16 +410,37 @@ impl Tracker<'_> {
         if self.rejected.contains(&fact) {
             return true;
         }
-        if self.rejected.len()
-            < self
-                .limits
-                .attempts
-                .saturating_add(self.limits.fills)
-                .saturating_add(1)
-            && self.rejected.try_reserve(1).is_ok()
-        {
-            self.rejected.insert(fact);
-        }
+        self.remember(std::iter::once(fact));
         false
+    }
+
+    // Distinct claims from one failed comparison enter together or not
+    // at all. Never let the first row consume the last available slot.
+    #[cold]
+    fn remember(&mut self, facts: impl Iterator<Item = Rejected> + Clone) {
+        let limit = self
+            .limits
+            .attempts
+            .saturating_add(self.limits.fills)
+            .saturating_add(1);
+        let needed = facts
+            .clone()
+            .filter(|fact| !self.rejected.contains(fact))
+            .count();
+        if needed <= limit.saturating_sub(self.rejected.len())
+            && self.rejected.try_reserve(needed).is_ok()
+        {
+            for fact in facts {
+                self.rejected.insert(fact);
+            }
+        } else {
+            // A discarded fee might become compatible later. If an exact
+            // identity cannot fit, keep a conservative financial floor.
+            for fact in facts {
+                if let Rejected::Fill(revision, ..) = fact {
+                    self.unindexed_fill = self.unindexed_fill.max(Some(revision));
+                }
+            }
+        }
     }
 }

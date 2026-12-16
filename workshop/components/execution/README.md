@@ -113,17 +113,28 @@ An earlier terminal state followed by an active state, or an earlier
 larger cumulative quantity, disputes that progression. Keep the accepted
 report and require a compatible snapshot beyond both revisions.
 Disputes about placement or either effective term fence derived
-residuals. At equal revisions, disagreeing totals or prices dispute both
-proofs. Equal matching proofs share authority. A dispute on any active
-contributor fences residuals until independently resolved or superseded.
-A price change alone cannot supersede a size proof. A refresh keeps
-the original field membership. Repeating a value cannot bypass a dispute. A contrary
-association after refusal requires a fresh decision on the placement.
+residuals. A price change alone cannot supersede a size proof. A field
+tie between incompatible values exposes an order conflict and withholds
+residuals. A strictly newer confirmation from any matching current
+witness can settle that field. A denial of a particular action still
+requires its own resolution while it contributes to either current field.
+
+For comparable proofs of an applied action, use the earliest admitted
+revision for field precedence and retain the latest confirmation on the
+action. A refresh never reapplies old terms. An earlier proof can expose
+a different winner or a prior unresolved tie. Recompute the winning terms
+together. Reject an incompatible tie or a total inconsistent with unit,
+identified fills or the accepted report. Keep the prior terms and require
+resolution on the action. An earlier observation cannot clear an active
+denial or reinstate a previously rejected effect. A contrary association
+after refusal requires a fresh decision on the placement.
+
 A disputed fee requires explicit matching history for that execution.
-Omission cannot certify an earlier amount. A newer confirmation can
-restore authority without applying
-the original terms again. An inexact residual exposes an overflow gap.
-Terminal orders still have zero executable quantity.
+Omission cannot certify an earlier amount. If two rows in one staged
+scan conflict, neither is committed. Record both financial identities
+for replay across the history and live paths within the rejection limit.
+An inexact residual exposes an overflow gap. Terminal orders still
+have zero executable quantity.
 
 A complete history boundary proves absence for executions omitted at
 that revision. Each retained fill tracks the last such exclusion as well
@@ -157,19 +168,35 @@ fill for deterministic recovery traversal. Inspect high-water counts and the mea
 backing for the selected toolchain. Bound the number of simultaneous
 owners in the caller.
 
-Each attempt has a preallocated proof slot. The tracker indexes current
-price and total witnesses separately and counts their disputed members.
-Ordinary updates and residual checks use direct indexing. A contradictory
-equal-revision value visits just the tied contributors of the affected
-field, bounded by the attempt limit. Replacing a field drops its active
-index without walking past actions.
+Each attempt has a preallocated proof slot. The tracker counts disputed
+contributors separately for price and total. Each field retains the
+highest unresolved tie and a sorted list of older ties, allocated on
+demand up to the attempt limit. Settling a newer winner cannot settle
+an unrelated lower revision. Inserting a hidden tie may shift the bounded
+list. Confirmation locates the remaining prefix by binary search. Failure
+to retain a tie permanently fences the field at the maximum revision.
+Ordinary updates, replacement and residual checks use direct indexing. Only a strictly
+earlier admissible proof of an already applied term requires a pass over
+the bounded attempt slots. That pass uses constant scratch space and
+does not scan the execution ledger.
+
+Each ledger entry records whether a bare row, a bare row with client
+or a fee-bearing row with client was observed. This preserves exact
+variants after enrichment without storing another copy of the trade.
+A conflicting client can implicate several execution IDs. Only the
+failed scan is traversed to collect those claims. Compare explicit fees
+even on a failed join or capacity refusal.
 
 A tracker remembers exact rejected facts in a keyed in-memory set.
 Replays still return errors but leave reconciled authority intact.
 Changed payloads and revisions are separate observations. Reserve entries
 on conflict up to attempts + fills + 1 and track disputed fees separately
-up to the fill limit. Never evict. Unrepresentable or excess observations
-continue to fence authority on every arrival. Failure to retain a required
+up to the fill limit. Never evict. Reserve all distinct claims from
+one rejected comparison together. If the set cannot retain a group,
+preserve existing entries and fence unknown live fills at or below
+the highest unindexed rejection revision. This can reject unrelated
+older evidence. Require later authoritative history for recovery.
+Unrepresentable observations continue to fence on every arrival. Failure to retain a required
 fee key blocks further coverage on this owner. Only a fresh owner with
 independent proof can then restore coverage.
 
@@ -194,3 +221,10 @@ Steady-state cases exclude setup, use 12-byte execution IDs and seed
 final join. Refusal uses four occupied attempt slots. Latencies are ns.
 Throughput includes clock and sample recording. Heap traffic counts
 requested bytes, excluding allocator metadata, stack and resident pages.
+
+The reconstruction case fills four or 32 attempt slots with one placement
+and applied amendments. Each timed observation moves the latest winner
+one revision earlier while keeping it ahead of all other witnesses.
+The sample includes rebuilding both terms and reading the view. Setup
+is outside the interval. This measures a successful bounded pass.
+First-time conflicts and allocation of older tie storage are separate costs.
