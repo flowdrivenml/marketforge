@@ -256,7 +256,9 @@ async fn five_stores_publish_only_final_recovery_and_next_changes() {
 #[tokio::test]
 async fn no_partial_recovery_on_bad_tail_overflow_close_or_retirement() {
     timeout(LIMIT, async {
-        for action in ["bad", "capacity", "close", "retire", "storm", "bytes"] {
+        for action in [
+            "bad", "identity", "capacity", "close", "retire", "storm", "bytes",
+        ] {
             let (peer, mut config) = listener(1).await;
             let (tx, rx) = watch::channel(config.id.generation);
             config.active = Some(rx);
@@ -292,8 +294,13 @@ async fn no_partial_recovery_on_bad_tail_overflow_close_or_retirement() {
                 let socket = request(&http, PATH).await;
                 ws.send(Message::text(FIRST)).await.unwrap();
                 match action {
-                    "bad" => {
-                        ws.send(Message::text("{")).await.unwrap();
+                    "bad" | "identity" => {
+                        let bad = if action == "identity" {
+                            format!(r#"{{"stream":"x@depth@100ms","symbol":"ETH","data":{NEXT}}}"#)
+                        } else {
+                            "{".to_owned()
+                        };
+                        ws.send(Message::text(bad)).await.unwrap();
                         drained(&mut ws).await;
                         reply(socket, IMAGE).await;
                     }
@@ -329,7 +336,7 @@ async fn no_partial_recovery_on_bad_tail_overflow_close_or_retirement() {
                     }),
                 )
                 | (
-                    "bad",
+                    "bad" | "identity",
                     Error::Recovery(recovery::Failure {
                         error: recovery::Error::Decode(_),
                         ..
@@ -1114,4 +1121,70 @@ async fn positional_depth_argument_revokes_without_publication() {
         assert_eq!(events,[10,0]);
         assert!(matches!(result,Err(Error::Integrity(Integrity::Decode))));
     }).await.unwrap()
+}
+
+#[tokio::test]
+async fn conflicting_wrapper_revokes_recovered_book_before_reconnect() {
+    timeout(LIMIT, async {
+        for generation in [1, 2] {
+            let (peer, mut config) = listener(2).await;
+            config.id.generation = generation;
+            let (http, mut recovery) = snapshot(50).await;
+            let mut budget = Units(5);
+            let mut history = Vec::new();
+            let (tx, rx) = oneshot::channel();
+            let mut signal = Some(tx);
+            let client = run::<Binance, _, _, _, true>(
+                config,
+                tree(spot()),
+                Some(&mut recovery),
+                &mut budget,
+                |event| {
+                    match event {
+                        Event::Recovering(_) => history.push(None),
+                        Event::Published { book, .. } => {
+                            history.push(book.header().unwrap().sequence.last);
+                            if let Some(tx) = signal.take() {
+                                tx.send(()).unwrap();
+                            }
+                        }
+                        Event::Invalidated(id) => {
+                            assert_eq!(id.generation, generation);
+                            history.push(None);
+                        }
+                        _ => panic!(),
+                    }
+                    true
+                },
+            );
+            let server = async {
+                let mut ws = accept(&peer, ACK).await;
+                let socket = request(&http, PATH).await;
+                ws.send(Message::text(FIRST)).await.unwrap();
+                drained(&mut ws).await;
+                reply(socket, IMAGE).await;
+                rx.await.unwrap();
+                let symbol = if generation == 1 { "ETH" } else { "X" };
+                ws.send(Message::text(format!(
+                    r#"{{"stream":"x@depth@100ms","s":"{symbol}","data":{NEXT}}}"#
+                )))
+                .await
+                .unwrap();
+                ws.next().await;
+            };
+            let (result, ()) = tokio::join!(client, server);
+            if generation == 1 {
+                assert!(
+                    matches!(result, Err(Error::Integrity(Integrity::Decode))),
+                    "{result:?}"
+                );
+                assert_eq!(history, [None, Some(11), None]);
+            } else {
+                assert_eq!(result.unwrap(), 2);
+                assert_eq!(history, [None, Some(11), Some(12), None]);
+            }
+        }
+    })
+    .await
+    .unwrap()
 }

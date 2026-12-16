@@ -175,6 +175,8 @@ async def test_generated_depth(case: str) -> None:
         assert "before: Some(Level { price: 1000, quantity: 300" in lines[-2]
         assert "after: Some(Level { price: 1000, quantity: 500" in lines[-2]
         run_peer(a.executable, "binance-tail")
+        run_peer(a.executable, "binance-identity")
+        run_peer(a.executable, "binance-combined")
     if case == "okx":
         run_peer(a.executable, "okx-checksum")
         run_peer(a.executable, "okx-positional")

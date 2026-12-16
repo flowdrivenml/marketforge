@@ -5,7 +5,8 @@ per decoder. The caller supplies the actual connection, subscription, request,
 instrument revision, receipt time and native units. Check HTTP success and
 body completeness first. Where wire fields omit identity, a trusted binding
 is essential, particularly for raw Binance streams. Combined Binance messages
-must match the selected stream. Use a separate decoder for each selection.
+must match the selected stream. Supplied symbol, pair and market fields
+must match the bound route on both the wrapper and its payload. Use a separate decoder for each selection.
 This component consumes complete data frames. Control handling, continuity,
 checksum verification and recovery stay upstream or downstream.
 

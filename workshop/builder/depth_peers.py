@@ -142,7 +142,14 @@ def _bridge(
 def run_peer(binary: Path, case: str) -> list[str]:
     """Drive one bounded generated executable and check its publication boundary."""
     bridge = case.startswith("binance")
-    fails = case in ("binance-tail", "gate-null", "okx-positional", "okx-checksum", "bybit-inexact")
+    fails = case in (
+        "binance-identity",
+        "binance-tail",
+        "gate-null",
+        "okx-positional",
+        "okx-checksum",
+        "bybit-inexact",
+    )
     count = (
         2 if bridge or case in ("gate-null", "okx-reset", "bybit-restart", "bybit-inexact") else 1
     )
@@ -165,15 +172,36 @@ def run_peer(binary: Path, case: str) -> list[str]:
                     _subscribe(ws, stream)
                     if bridge:
                         ws.sendall(_frame('{"id":1,"result":null}'))
-                        _bridge(ws, stream, http, 10, fails)
-                        if not fails:
+                        _bridge(ws, stream, http, 10, case == "binance-tail")
+                        if case != "binance-tail":
                             assert proc.stdout is not None
                             while b"published " not in prefix:
                                 assert select.select([proc.stdout], [], [], 5)[0]
                                 line = proc.stdout.readline()
                                 assert line
                                 prefix += line
-                            if case == "binance-gap":
+                            if case in ("binance-identity", "binance-combined"):
+                                outer = "ETH" if case == "binance-identity" else "X"
+                                ws.sendall(
+                                    _frame(
+                                        json.dumps(
+                                            {
+                                                "stream": "x@depth@100ms",
+                                                "s": outer,
+                                                "data": {
+                                                    "s": "X",
+                                                    "e": "depthUpdate",
+                                                    "E": 9,
+                                                    "U": 12,
+                                                    "u": 12,
+                                                    "b": [["10", "5"]],
+                                                    "a": [],
+                                                },
+                                            }
+                                        )
+                                    )
+                                )
+                            elif case == "binance-gap":
                                 ws.sendall(
                                     _frame(
                                         '{"s":"X","e":"depthUpdate","E":10,"U":15,"u":15,"b":[],"a":[]}'
@@ -225,9 +253,18 @@ def run_peer(binary: Path, case: str) -> list[str]:
                 assert b"Backpressure" in err, err
             visible = [s for s in lines if s.startswith(("published ", "observation "))]
             assert len(visible) == (
-                int(case in ("gate-null", "bybit-inexact")) if fails else count
+                int(case in ("gate-null", "bybit-inexact", "binance-identity")) if fails else count
             ), (lines, err)
             assert any(s.startswith("invalidated ") for s in lines), lines
+            if case == "binance-identity":
+                assert b"Decode" in err, err
+                assert [line.split()[0] for line in lines] == [
+                    "recovering",
+                    "published",
+                    "invalidated",
+                ]
+                assert lines[-1].startswith("invalidated ") and "analytics=" in visible[0]
+                assert not select.select([http], [], [], 0)[0]
             if bridge and not fails:
                 assert "recovered=true" in visible[0] and "changes=None" in visible[0]
                 assert ("recovered=true" in visible[1]) == (case == "binance-gap")

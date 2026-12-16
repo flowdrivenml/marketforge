@@ -595,3 +595,87 @@ fn arrays_of_books_still_require_named_envelopes_and_bodies() {
         assert!(d.normalize(bad.as_bytes(), &fixed()).is_err());
     }
 }
+
+#[test]
+fn revision_combined_identity() {
+    let d = Decoder::websocket(
+        &Catalog::load().unwrap(),
+        Exchange::Binance,
+        Market::Spot,
+        Selection {
+            interval_ms: Some(100),
+            ..Selection::new("depth", "BTCUSDT")
+        },
+    )
+    .unwrap();
+    let body = r#"{"s":"BTCUSDT","e":"depthUpdate","E":9,"U":12,"u":12,"b":[["10","5"]],"a":[]}"#;
+    let wrap = |outer: &str, inner: &str| {
+        format!(r#"{{"stream":"btcusdt@depth@100ms",{outer}"data":{inner}}}"#)
+    };
+    for field in ["s", "symbol", "ps", "pair", "st"] {
+        let bad = if field == "st" {
+            r#""st":1,"#.to_owned()
+        } else {
+            format!(r#""{field}":"ETHUSDT","#)
+        };
+        let inner = if field == "s" {
+            body.replace("BTCUSDT", "ETHUSDT")
+        } else {
+            body.replacen('{', &format!("{{{bad}"), 1)
+        };
+        for msg in [wrap(&bad, body), wrap("", &inner)] {
+            assert!(d.decode(msg.as_bytes()).is_err(), "{msg}");
+            assert!(d.normalize(msg.as_bytes(), &fixed()).is_err());
+        }
+    }
+    for outer in ["", r#""s":"BTCUSDT","symbol":"BTCUSDT","pair":"BTCUSDT","#] {
+        let msg = wrap(outer, body);
+        assert!(d.decode(msg.as_bytes()).is_ok());
+        assert!(d.normalize(msg.as_bytes(), &fixed()).is_ok());
+    }
+}
+
+#[test]
+fn binance_wrapper_pair_and_market_follow_the_bound_contract() {
+    for (market, st) in [(Market::Linear, 1), (Market::Inverse, 2)] {
+        let d = Decoder::websocket(
+            &Catalog::load().unwrap(),
+            Exchange::Binance,
+            market,
+            Selection {
+                interval_ms: Some(100),
+                ..Selection::new("depth", "BTCUSD_260327")
+            },
+        )
+        .unwrap();
+        let body = r#"{"s":"BTCUSD_260327","e":"depthUpdate","E":9,"T":8,"U":12,"u":12,"pu":11,"b":[],"a":[]}"#;
+        let wrap = |fields: &str, body: &str| {
+            format!(r#"{{"stream":"btcusd_260327@depth@100ms",{fields}"data":{body}}}"#)
+        };
+        let valid = format!(r#""ps":"BTCUSD","st":{st},"#);
+        assert!(d.decode(wrap(&valid, body).as_bytes()).is_ok());
+        for fields in [
+            format!(r#""st":{},"#, 3 - st),
+            r#""pair":"ETHUSD","#.into(),
+            r#""ps":"BTCUSD","pair":"BTCUSD","#.into(),
+        ] {
+            assert!(d.decode(wrap(&fields, body).as_bytes()).is_err());
+            let inner = body.replacen('{', &format!("{{{fields}"), 1);
+            assert!(d.decode(wrap("", &inner).as_bytes()).is_err());
+        }
+        let missing = body.replace(r#""s":"BTCUSD_260327","#, "");
+        assert!(
+            d.decode(wrap(r#""s":"BTCUSD_260327","#, &missing).as_bytes())
+                .is_err()
+        );
+    }
+    let top = ws(Exchange::Binance, "partialDepth", 5, 100);
+    let image = r#"{"lastUpdateId":10,"bids":[],"asks":[]}"#;
+    for (symbol, valid) in [("null", true), (r#""BTC""#, true), (r#""ETH""#, false)] {
+        let combined =
+            format!(r#"{{"stream":"btc@depth5@100ms","symbol":{symbol},"data":{image}}}"#);
+        assert_eq!(top.decode(combined.as_bytes()).is_ok(), valid);
+        let rest = image.replacen('{', &format!(r#"{{"symbol":{symbol},"#), 1);
+        assert_eq!(snapshot().decode(rest.as_bytes()).is_ok(), valid);
+    }
+}

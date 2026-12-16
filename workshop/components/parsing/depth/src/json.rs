@@ -520,23 +520,27 @@ impl<'a> Decoder<'a> {
 
     fn binance(&self, meta: &mut Metadata<'a>) -> Result<(Body<'a>, Shape, bool)> {
         let r = self.route;
+        let identity = |b: &Body<'_>| {
+            check(
+                b.s.is_none_or(|s| s == r.symbol)
+                    && b.symbol.is_none_or(|s| s == r.symbol)
+                    && b.ps.is_none_or(|ps| r.symbol.split('_').next() == Some(ps)),
+            )?;
+            check(b.st.is_none_or(|st| {
+                matches!((st, r.market), (1, Market::Linear) | (2, Market::Inverse))
+            }))
+        };
         let mut b = from_slice::<Record<Body>>(meta.bytes)?.0;
         if let Some(stream) = b.stream {
             check(!r.rest && stream == self.channel)?;
+            identity(&b)?;
             b = from_str::<Record<Body>>(b.data.ok_or(Error::Message)?.get())?.0;
         }
         check(b.stream.is_none() && b.data.is_none())?;
         let spot = r.market == Market::Spot;
         let partial = r.name == "partialDepth";
         let long = r.rest || partial && spot;
-        check(
-            b.s.is_none_or(|s| s == r.symbol)
-                && b.symbol.is_none_or(|s| s == r.symbol)
-                && b.ps.is_none_or(|ps| r.symbol.split('_').next() == Some(ps)),
-        )?;
-        check(b.st.is_none_or(|st| {
-            matches!((st, r.market), (1, Market::Linear) | (2, Market::Inverse))
-        }))?;
+        identity(&b)?;
         if long {
             check(b.e.is_none())?;
             meta.sequence.last = Some(required(b.last)?.into());
