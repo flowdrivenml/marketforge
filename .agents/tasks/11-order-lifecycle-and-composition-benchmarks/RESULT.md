@@ -1,5 +1,101 @@
 # Batch 11 execution result
 
+## Corrective revision 11.4
+
+Local main baseline `dfdc2cb6ca57bd126ed70b575df9f26fb5d74979`.
+Settled implementation `7fe9f1413ee6739ed13a1ec1079b3c14503496a3`.
+Both patches passed git apply --check before application. Lifecycle
+SHA-256 `33866b042613a29caf7f113a6c14672f99c8aa113367a44208a1038a5df7f54c`.
+Applied only the lifecycle test path with --include first. Locked
+execution contract tests on the baseline failed eight and passed 62 in
+both profiles. Of nine new cases, only
+`field_confirmation_does_not_clear_another_actions_denial` passed before
+correction. The failures covered delayed effects, equal witnesses,
+discarded fees and five reconstruction cases. Applied the candidate with
+--exclude for that path, then the ownership documentation. The candidate
+passed the 70 original and supplied cases in debug. Independent checks
+then exposed further defects. [Assignments and disposition](REVIEW.md#corrective-revision-114).
+
+The coordinator serialized builds, owned all edits and verified the
+supplied test bodies against the patch via a temporary index. Only
+additional controls follow the supplied assertions. Four read-only
+subagents worked concurrently and reviewed integrated changes afresh.
+No new worktree was necessary.
+
+### Settled verification
+
+| Locked selection | Debug passed | Release passed |
+| --- | ---: | ---: |
+| Nine supplied in isolation | 9 | 9 |
+| Additional review controls | 15 | 15 |
+| Full execution contract | 85 | 85 |
+| Workspace defaults | 623 | 623 |
+| Workspace all features excluding historical Engine | 532 | 532 |
+| Auth orders alone, with HTTP, with WS | 10 / 32 / 61 | 10 / 32 / 61 |
+| Auth HTTP, WS, both without orders | 16 / 37 / 49 | 16 / 37 / 49 |
+
+Counts overlap. No final failures. Each all-feature run ignored the
+existing generated trade differential driver requiring an external C06
+artifact. Historical Engine warnings remain. No new generated campaign
+or full Registry and Builder rerun. No SDK or manifest change. Disabled
+auth dependency graphs excluded execution. Optimized classify had zero
+lifecycle references under nm and objdump, positive controls 60 and
+1753 in lifecycle. Rustfmt, scoped Clippy with warnings denied, execution
+Rustdoc, Zensical, 158-page site check and whitespace checks passed.
+Benchmarking passed 33 tests including four guarded database cases on
+socket-only PostgreSQL 18 with verified testing identity. Test server
+stopped before measurements. No external operations or credentials.
+
+### Resource measurements
+
+CPU 10, release, three independent processes per binary plus a second
+three-process set. Each case warmed 512 iterations and measured 8192.
+Occupancy denotes fills of 128 for ledger cases and attempts for refusal
+and reconstruction. Scans include allocation and join, eight rows per
+page. Every warmed case retained zero additional bytes. The table shows
+the first settled set, including maxima.
+
+| Case | Used | ops/s median (range) | p50 ns | p99 ns range | max ns | allocations / bytes per op | peak extra bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| standalone | 0 | 1413553 (1385219–1413912) | 680 | 740–760 | 5570 | 20 / 2022 | 1427 |
+| clock | 0 | 25324360 (25137856–25722019) | 20 | 20–20 | 3880 | 0 / 0 | 0 |
+| classify | 0 | 1450613 (1447133–1456976) | 660 | 710–960 | 3710 | 20 / 2022 | 1427 |
+| track | 0 | 319780 (317706–319995) | 2920 | 5630–5750 | 93933 | 26 / 151550 | 150955 |
+| report | 8 | 6234019 (5851245–6274457) | 130 | 150–150 | 81294 | 0 / 0 | 0 |
+| duplicate | 8 | 3612952 (3498911–3621963) | 250 | 270–280 | 64342 | 0 / 0 | 0 |
+| scan | 8 | 265509 (258380–267974) | 3710 | 3961–4471 | 90263 | 3 / 145056 | 145056 |
+| conflict | 8 | 3141814 (3125380–3178238) | 290 | 310–320 | 3280 | 0 / 0 | 0 |
+| report | 120 | 6151208 (6137884–6204458) | 140 | 151–160 | 2421 | 0 / 0 | 0 |
+| duplicate | 120 | 3609418 (3505964–3610627) | 250 | 270–280 | 2580 | 0 / 0 | 0 |
+| scan | 120 | 18541 (18257–18977) | 53752 | 56672–57633 | 70722 | 3 / 145056 | 145056 |
+| conflict | 120 | 3079141 (3056884–3103486) | 300 | 320–330 | 2450 | 0 / 0 | 0 |
+| refuse | 4 | 26390732 (26319594–26468327) | 20 | 20–20 | 1790 | 0 / 0 | 0 |
+| reconstruct | 4 | 8499892 (8467560–8608234) | 90 | 100–110 | 2530 | 0 / 0 | 0 |
+| reconstruct | 32 | 5461923 (5351489–5516617) | 160 | 160–180 | 2120 | 0 / 0 | 0 |
+
+Against the first 11.3 settled set at 8 and 120 fills, scan medians
+fell 3.3% and 5.2%, with amortized p50 costs of 3710 and 3583 ns/page.
+Repeated conflict throughput rose 20.1% and 18.7%. Report medians changed
++2.7% and +0.5%. Repeat scan rates were 264820 and 18825/s. These are
+separate same-host runs with no causal speedup claim. The new successful
+earlier-effect pass at four and 32 occupied actions measured 90 and 160
+ns p50 in both sets. No previous comparator exists for that case.
+
+The four-attempt owner uses 1856 inline bytes (+80), backing 149528
+(+2112). An intermediate variant at 120 fills allocated ten times for
+194428 bytes per scan. Keeping observed forms inline restored three
+allocations for 145056 bytes (+2048 against 11.3). The timed loop excludes
+first-time rejection storage and nested tie reservation. Exact limits,
+conservative rejection floors and unresolved native authority are
+documented in the [component contract](../../../workshop/components/execution/README.md).
+
+Logs, both inputs and prior attachments retained outside Git under
+`~/.cache/marketforge/11.4-7fe9f141/`. Both updated local attachments
+applied and reversed in a temporary Git index.
+
+- `.agents/tasks/11-order-lifecycle-and-composition-benchmarks/REVISION.diff` SHA-256 `aed0707d6bc867fb5610ca5f6c6143d928728ea1e2d98e41f3bcf6130086af78`
+- `.agents/tasks/11-order-lifecycle-and-composition-benchmarks/CHANGES.diff` SHA-256 `2d3485ab9f355ca7bd7ca630b09d3eab831bd73b76b50028c3296a55d0e70b6d`
+
 ## Corrective revision 11.3
 
 Baseline `265f93664fa796dd40b30de32dd262556ced393b`. Settled execution

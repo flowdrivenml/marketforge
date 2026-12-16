@@ -1,5 +1,51 @@
 # Batch 11 implementation review
 
+## Corrective revision 11.4
+
+Baseline `dfdc2cb6`. The coordinator was the sole writer on local main.
+Four concurrent subagents reviewed read-only. No concurrent writers or
+new worktrees were needed. The coordinator owned reproduction, integration,
+shared interfaces, builds, resource isolation and verification.
+
+| Role | Initial assignment and fresh review |
+| --- | --- |
+| implementer | Amendment precedence, retrograde reconstruction, conflicts and denial isolation. Identified hidden tie loss and compatible client enrichment of an adjudicated denial. Rechecked both controls and term costs |
+| reviewer | Ledger, fees, atomicity and replay saturation. Rechecked integrated changes, then reviewed the final three-way fee helper and its retained control |
+| conformance | Independently derived order permutations, supersession, capacity and contradictory evidence cases. Fresh review found an earlier tie delivered underneath a later fence, exact-capacity duplicates and concurrent client loss |
+| architect | Reviewed [G05-A ownership](../12-bybit-testnet-integration/SOURCE-OWNERSHIP.md) and the integrated draft. No interface adoption |
+
+### Disposition
+
+- A later confirmation previously determined effective precedence by
+  arrival. Separate the earliest admissible proof from latest confirmation.
+  Rebuild only on strict backdating. Validate both final winning fields,
+  comparable totals, cumulative and identified quantities before changing
+  either field. Keep the prior terms on failure. A rejected positive proof
+  cannot be rescued by relabeling it a refresh.
+- A tie belongs to a field. A newer matching witness can settle that tie
+  without clearing another attempt's denial. Nested conflicts must survive
+  supersession, including older conflicts delivered after backdating.
+  Preserve sorted lower fences per field. Compatible optional client IDs
+  share action rejection identity. A conflicting client stays distinct.
+- Opposing staged claims were indexed inconsistently. Preserve observed
+  bare, fee and explicit client forms only. Check exact rejection before
+  live membership change, fee enrichment or overlap reservation. An
+  earlier rejected claim must not become admissible after recovery.
+- Count distinct identities before admitting a comparison group. At
+  saturation, an unindexed live revision could enrich an omitted fee.
+  Fence unknown rows through that revision, retain prior identities and
+  require later evidence. This may also refuse unrelated older rows.
+- A conflicting client, saturated index, quantity mismatch or last-page
+  race could hide explicit fee disagreement. Compare staged, live and
+  incoming claims of the same execution. Require explicit proof even when
+  the triggering row is bare. Preserve committed accounting on failure.
+
+All 15 additional controls failed on the candidate or intermediate
+integration before correction. They pass alongside the unchanged patch.
+The last independent ledger review confirmed the three-way cases. No
+remaining demonstrated regression in the reviewed scope. This does not
+establish native ordering or multi-source authority. See [measurements](RESULT.md#corrective-revision-114).
+
 ## Corrective revision 11.3
 
 Local source and regression review at `83b8783c` against `265f9366`.
