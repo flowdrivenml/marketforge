@@ -1,6 +1,6 @@
 # Batch 12 — Bybit Testnet execution integration
 
-**G05 proposal for independent review. Planning only.** Baseline local
+**Offline §A executed. Sections B–D remain gated.** Baseline local
 main `76651144`, settled Batch 11.2 implementation `376fadf4`.
 This plan grants no access to credentials, network peers or accounts.
 No exchange capability has been verified during planning.
@@ -32,6 +32,9 @@ Retain existing G04 source requirements. If the venue cannot supply a
 required proof, document that gap and propose a separate amendment.
 
 ## Work order
+
+See the [offline evidence contract](G05-A.md) for the fixture inventory,
+source authority table and reconnect cases.
 
 One [G05 assignment](01-bybit-testnet.md) owns acceptance. Agree on
 the evidence schema and authority table first. Scoped query and native

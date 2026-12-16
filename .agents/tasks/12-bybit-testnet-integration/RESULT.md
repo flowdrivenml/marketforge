@@ -1,0 +1,33 @@
+# Batch 12 result — G05 §A only
+
+Offline review completed 2026-12-16 on local main. Input
+`265f93664fa796dd40b30de32dd262556ced393b`. Reviewed the supplied
+contract after git apply --check and application. Patch SHA-256
+`c2f1d12c20b60006e01925d38f5bf95f4e6f9e074acfe35b7c910d0b85523089`.
+The [evidence contract](G05-A.md) and [fixture and capability register](CAPABILITIES.md)
+are the deliverables. [Review and entry decision](REVIEW.md).
+
+- Reviewed the repository's synthetic, public and historical inputs and
+  official V5 documentation. No admitted native private captures. No
+  Testnet account, permissions, listings, latency or financial effect
+  verified. No credential access or exchange operations.
+- Checked the example's JSON against the exact literal in the pinned
+  source. SHA-256 of the UTF-8 bytes between JSON fences excluding the
+  final newline is
+  `c38337e2827f2d19cbb4e9dbb38c05c2d72270ce94ba30ba9dbead277d9a8b68`.
+  Verified source and lockfile hashes against the baseline and checkout,
+  payload length 89 and payload digest, request, operation, success,
+  venue and client IDs and separation of ACK from financial expectations.
+  This was a consistency check without a native capture or new decoder.
+- [Batch 11.3](../11-order-lifecycle-and-composition-benchmarks/RESULT.md#corrective-revision-113)
+  at `83b8783c4798b5b07651a721baec0bf7d590753e` supplied the settled
+  source for F1–F6. Both locked profiles passed 61 execution contract cases,
+  plus 10, 32 and 61 auth cases with orders alone, HTTP and WS respectively.
+  The combined all-feature run also selected the documented fixtures.
+  Counts overlap. Multi-lane traces 1–4 remain design checks, without a
+  runnable multi-owner adapter. Trace 5 passed in the G04 suite.
+- Checked local document links and headings, Git whitespace and the
+  existing documentation build. No generated or private fixture added.
+
+**§B remains closed.** No G05 implementation, native session, OKX work
+or Hyperliquid adoption. No orders were submitted or require cleanup.
