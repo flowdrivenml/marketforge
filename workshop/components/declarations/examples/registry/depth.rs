@@ -1,0 +1,157 @@
+//! D13 development-only adapter. Validate the same catalog, subscription,
+//! units, continuity and acquisition pair as the live session, without I/O.
+use super::export;
+use marketforge_declarations::{Declaration, feed};
+use marketforge_depth_decoding::{
+    Catalog, Decoder, Encoding, Exchange, Instrument, Market, Selection,
+};
+use marketforge_integrity::Policy;
+use marketforge_recovery::Recovery;
+use marketforge_sdk::subscription::Requests;
+use marketforge_subscription::{Binance, Bitget, Bybit, GateIo, Okx, Plan, Venue};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+#[derive(Deserialize)]
+struct Input {
+    venue: String,
+    market: String,
+    feed: String,
+    symbol: String,
+    revision: u64,
+    depth: Option<u16>,
+    interval_ms: Option<u32>,
+    encoding: String,
+    ack_ms: u64,
+    native: String,
+    storage: String,
+    analytics: String,
+    snapshot: Option<u16>,
+    weight: u16,
+}
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn describe<V: Venue>(input: &Input, mut configuration: Value) -> Result<Value> {
+    let market = match input.market.as_str() {
+        "spot" => Market::Spot,
+        "linear" => Market::Linear,
+        "inverse" => Market::Inverse,
+        _ => return Err("unknown market".into()),
+    };
+    let encoding = match (input.encoding.as_str(), V::EXCHANGE) {
+        ("json", _) => Encoding::Json,
+        ("sbe", Exchange::Bitget) => Encoding::Sbe {
+            schema_id: 1,
+            version: 5,
+        },
+        ("sbe", Exchange::GateIo) => Encoding::Sbe {
+            schema_id: 1,
+            version: 1,
+        },
+        _ => return Err("unsupported encoding".into()),
+    };
+    let catalog = Catalog::load().map_err(|_| "invalid catalog")?;
+    let selection = Selection {
+        name: &input.feed,
+        symbol: &input.symbol,
+        encoding,
+        depth: input.depth,
+        interval_ms: input.interval_ms,
+        product: (input.venue == "bitget-usdc").then_some("usdc-futures"),
+    };
+    let route = Decoder::websocket(&catalog, V::EXCHANGE, market, selection)?.route();
+    let mut plan = Plan::<V, 1>::new(
+        &catalog,
+        market,
+        [selection],
+        marketforge_subscription::Config {
+            ack_timeout: Duration::from_millis(input.ack_ms),
+            ..Default::default()
+        },
+    )?;
+    configuration["request_at_epoch"] = json!(plan.begin(0, Duration::ZERO, 0)?);
+    let native = route.native_unit();
+    if input.native != format!("{native:?}").to_lowercase() {
+        return Err("wrong native units".into());
+    }
+    let policy = Policy::select(route).map_err(|_| "incompatible integrity policy")?;
+    if (policy == Policy::Observation) != (input.storage == "none") {
+        return Err("storage incompatible with integrity policy".into());
+    }
+    if let Some(depth) = input.snapshot {
+        let weight = Recovery::required_weight(
+            &catalog,
+            Instrument {
+                route,
+                revision: input.revision,
+                native,
+                contract: None,
+            },
+            depth,
+        )?;
+        if input.weight < weight {
+            return Err("insufficient snapshot budget".into());
+        }
+        configuration["request_weight"] = json!(weight);
+    } else if matches!(
+        policy,
+        Policy::SpotRange | Policy::FuturesRange | Policy::BybitFull
+    ) {
+        return Err("required snapshot missing".into());
+    }
+    let (d, _) = feed(
+        &catalog,
+        V::EXCHANGE,
+        market,
+        route.name,
+        encoding,
+        route.depth,
+        route.interval_ms,
+    )
+    .map_err(|_| "missing feed")?;
+    configuration["catalog"] = d.configuration;
+    configuration["policy"] = json!(format!("{policy:?}"));
+    configuration["product"] = json!(route.product);
+    let declaration = Declaration {
+        implementation: "marketforge-live.depth",
+        version: "1",
+        contract: "depth.session",
+        revision: "1",
+        requirements: &["D13.1"],
+        representation: "exact_i64",
+        configuration,
+        constraints: &[
+            "one loopback generation",
+            "current checksum policy",
+            "native quantities",
+        ],
+        capabilities: json!({"reconstruction":policy!=Policy::Observation,"analytics":input.analytics,
+        "text_controls":true,"snapshot":input.snapshot.is_some()}),
+    };
+    Ok(export(
+        declaration,
+        "live_depth",
+        if policy == Policy::Observation {
+            "observe"
+        } else {
+            "run"
+        },
+        "inline",
+        &json!({"config":"D13"}),
+        &json!({}),
+    ))
+}
+
+pub fn binding() -> Result<Value> {
+    let value: Value = serde_json::from_reader(std::io::stdin().lock())?;
+    let input: Input = serde_json::from_value(value.clone())?;
+    match input.venue.as_str() {
+        "bitget" | "bitget-usdc" => describe::<Bitget>(&input, value),
+        "gate" => describe::<GateIo>(&input, value),
+        "okx" => describe::<Okx>(&input, value),
+        "binance" => describe::<Binance>(&input, value),
+        "bybit" => describe::<Bybit>(&input, value),
+        _ => Err("unknown venue".into()),
+    }
+}

@@ -5,24 +5,14 @@ use marketforge_depth::{Context, Denomination::Native};
 use marketforge_depth_decoding::{
     Catalog, Decoder, Encoding, Exchange, Fixed, Instrument, Market, Selection,
 };
-use marketforge_http::Response;
-use marketforge_recovery::{Budget, Cost, Endpoint, Limits, Recovery};
+use marketforge_recovery::{Endpoint, Limits, Recovery};
 use marketforge_sdk::depth::{Best, Side};
 use marketforge_subscription::{Binance, Bitget, Bybit, GateIo, Okx};
 use std::time::Duration;
 
-struct Allowance(u16);
-impl Budget for Allowance {
-    fn reserve(&mut self, cost: Cost<'_>) -> bool {
-        let Some(left) = self.0.checked_sub(cost.weight) else {
-            return false;
-        };
-        self.0 = left;
-        true
-    }
-    fn status(&mut self, _: Cost<'_>, _: u16) {}
-    fn response(&mut self, _: Cost<'_>, _: &Response<Vec<u8>>) {}
-}
+#[path = "allowance.rs"]
+mod allowance;
+use allowance::Allowance;
 
 pub fn execute() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os()

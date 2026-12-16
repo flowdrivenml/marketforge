@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import Field, StrictBool, StrictInt, TypeAdapter
 
+from workshop.builder.depth import Depth, inspect_depth
 from workshop.builder.inputs import Inputs, current
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import Outcome, Scope, canonical
@@ -67,23 +68,26 @@ class Wire(Record):
 
 
 class Plan(Record):
-    specification: Trades
+    specification: Trades | Depth
     inputs: Inputs
     nodes: dict[str, Node]
     wiring: tuple[Wire, ...]
     dispatch: str
-    entry: Literal["live_trades::run with diagnostics"] = "live_trades::run with diagnostics"
+    entry: Literal[
+        "live_trades::run with diagnostics", "live_depth::observe", "live_depth::run"
+    ] = "live_trades::run with diagnostics"
     status: Literal["experimental", "incompatible"]
     rejected: tuple[str, ...]
-    execution: Literal["one Tokio connection owner, inline borrowed frames, generation 0"] = (
-        "one Tokio connection owner, inline borrowed frames, generation 0"
-    )
-    consumer: Literal["FnMut(u64, usize, &Output<Price, Native<Size>, Details>) -> bool"] = (
-        "FnMut(u64, usize, &Output<Price, Native<Size>, Details>) -> bool"
-    )
-    admission: Literal["accepted only, drop early rows, retire on refusal"] = (
-        "accepted only, drop early rows, retire on refusal"
-    )
+    execution: Literal[
+        "one Tokio connection owner, inline borrowed frames, generation 0",
+        "one loopback Tokio owner, inline callback, generation 1",
+    ] = "one Tokio connection owner, inline borrowed frames, generation 0"
+    consumer: Literal[
+        "FnMut(u64, usize, &Output<Price, Native<Size>, Details>) -> bool", "FnMut(Event) -> bool"
+    ] = "FnMut(u64, usize, &Output<Price, Native<Size>, Details>) -> bool"
+    admission: Literal[
+        "accepted only, drop early rows, retire on refusal", "D08 current, invalidate on exit"
+    ] = "accepted only, drop early rows, retire on refusal"
     native_support: Literal["unverified"] = "unverified"
     composition: Literal["unverified"] = "unverified"
 
@@ -337,7 +341,7 @@ async def _findings(
 
 
 async def resolve(
-    spec: Trades,
+    spec: Trades | Depth,
     *,
     db: Connection | None = None,
     catalog: CatalogVerification | None = None,
@@ -346,8 +350,12 @@ async def resolve(
     """Reconstruct every binding and scope. Only explicitly verified facts can meet proof requirements."""
     if catalog is not None and type(catalog) is not CatalogVerification:
         raise ValueError("Expected the independent B03.1 verification suite")
-    spec = Trades.model_validate_json(spec.model_dump_json(), strict=True)
-    inputs, bindings = await asyncio.to_thread(_inspect, spec)
+    if isinstance(spec, Depth):
+        spec = Depth.model_validate_json(spec.model_dump_json(), strict=True)
+        inputs, bindings = await asyncio.to_thread(inspect_depth, spec)
+    else:
+        spec = Trades.model_validate_json(spec.model_dump_json(), strict=True)
+        inputs, bindings = await asyncio.to_thread(_inspect, spec)
     nodes: dict[str, Node] = {}
     cache: dict[str, Node] = {}
     rejected: list[str] = []
@@ -374,16 +382,46 @@ async def resolve(
             ):
                 rejected.append(f"{role} {requirement}: {finding.reason}")
     rejected.extend(f"{k}: no selected provider" for k in sorted(required - seen))
-    plan = Plan(
-        specification=spec,
-        inputs=inputs,
-        nodes=nodes,
-        wiring=_wires(spec),
-        dispatch="static venue and decoder types, "
-        + ("dedicated" if len(spec.subscriptions) == 1 else "two indexed subscriptions"),
-        status="incompatible" if rejected else "experimental",
-        rejected=tuple(rejected),
-    )
+    if isinstance(spec, Depth):
+        links = [
+            Wire(provider="0.feed", consumer="session", value="catalog-bound route and schema"),
+            Wire(provider="socket", consumer="session", value="text controls, data and receipt ns"),
+            Wire(
+                provider="session",
+                consumer="consumer",
+                value="borrowed observation"
+                if spec.storage == "none"
+                else "committed view and synchronous revocation",
+            ),
+        ]
+        if spec.snapshot:
+            links.append(
+                Wire(provider="snapshot", consumer="session", value="bounded D09 recovery")
+            )
+        plan = Plan(
+            specification=spec,
+            inputs=inputs,
+            nodes=nodes,
+            wiring=tuple(links),
+            dispatch=f"{spec.venue} {spec.storage} {spec.analytics}",
+            entry="live_depth::observe" if spec.storage == "none" else "live_depth::run",
+            execution="one loopback Tokio owner, inline callback, generation 1",
+            consumer="FnMut(Event) -> bool",
+            admission="D08 current, invalidate on exit",
+            status="incompatible" if rejected else "experimental",
+            rejected=tuple(rejected),
+        )
+    else:
+        plan = Plan(
+            specification=spec,
+            inputs=inputs,
+            nodes=nodes,
+            wiring=_wires(spec),
+            dispatch="static venue and decoder types, "
+            + ("dedicated" if len(spec.subscriptions) == 1 else "two indexed subscriptions"),
+            status="incompatible" if rejected else "experimental",
+            rejected=tuple(rejected),
+        )
     if imported is not None and imported != plan.snapshot():
         raise ValueError("Imported plan differs from fresh declarations, settings or evidence")
     return plan

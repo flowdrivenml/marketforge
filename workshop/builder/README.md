@@ -1,4 +1,4 @@
-# Inspect and build a typed Live trade composition
+# Inspect and build a typed Live trade or depth composition
 
 From the repository root, use the Forge environment and the locked local
 Cargo cache. Planning opens no sockets and performs no database writes.
@@ -180,3 +180,74 @@ preflight and direct projection calls.
 
 The database cases require migrated, guarded `marketforge_test` storage.
 They roll back every change.
+
+## Depth selections
+
+Generate a single loopback [Live depth](../../engine/src/live/DEPTH.md)
+executable from the same directory and environment as the trade example.
+
+```python
+import asyncio
+from workshop.builder.artifact import build
+from workshop.builder.depth import Depth, Units
+from workshop.builder.plan import resolve
+
+spec = Depth(
+    venue="bybit",
+    market="spot",
+    feed="orderbook",
+    depth=50,
+    interval_ms=20,
+    symbol="X",
+    revision=7,
+    native="base",
+    price=Units(scale=2, tick=1),
+    quantity=Units(scale=2),
+    storage="vec-binary",
+    capacity=50,
+    analytics="prefix",
+    quote_scale=2,
+)
+plan = asyncio.run(resolve(spec))
+print(plan.snapshot())
+artifact = asyncio.run(build(plan))
+print(artifact.command("127.0.0.1:8080"))
+```
+
+The [declaration adapter](../components/declarations/examples/registry/depth.rs)
+resolves the catalog route, product, epoch request, native unit, D08 policy
+and any required D09 pairing and weight. Missing proof keeps the composition
+experimental. The same catalog veto and cache checks as for trades apply.
+Use `Inventory(depth=spec.model_dump_json(exclude={"require_verified", "frame_limit"}))`
+for registration. Depth builds default to `target/workshop/depth`.
+
+- Choose `none` for independent observations, omitting capacity and analytics.
+  Reconstructed paths take a per-side `capacity`. Use `btree`, `vec-linear`,
+  `vec-binary`, `dense-linear` or `dense-bitmap`. For dense stores provide
+  `grid=(minimum, maximum, step)` in stored integer keys. The inclusive
+  span must equal capacity. Occupancy can be lower. A grid says nothing
+  about liquidity beyond the published coverage.
+- Each field stores exact i64 values. `Units(scale=s)` uses fixed point.
+  Adding `tick=t` chooses a quantum of t times ten to the power −s.
+  `changes=True` enables continuous committed differences. Images and
+  recoveries never expose tentative changes.
+- Analytics `direct` and `prefix` return both full retained side totals.
+  Check `complete` on each. Specify a quote scale, and for contracts
+  supply `contract=Units(scale=s, tick=t)` in base per linear contract
+  or quote per inverse contract. Arithmetic and valuation failures
+  terminate publication. Prefixes rebuild only at committed publications,
+  using increasing ordinals across recoveries and sequence resets.
+  Invalidation revokes the index synchronously. Answers are consumed
+  inline and never cached. Treat printed lines as historical diagnostics.
+- The executable takes a loopback socket address, ACK timeout in ms and
+  publication count. REST pairs also take a final loopback HTTP address
+  via `artifact.command(peer, http=...)`. Specify `snapshot` (request
+  depth) and `weight` (total allowance) together. Acquisition uses D10's
+  frame, byte, attempt and deadline limits. Each executable owns a single
+  generation. Ordinary and RPI stream numbers are 0 and 1 within that
+  process. No discovery, registry or credential access occurs at runtime.
+  Drain the diagnostic output while running. Blocking stdout can stall
+  the session. These local programs establish no native acceptance.
+
+Run `python -m pytest -c forge/pyproject.toml workshop/builder/test_depth.py`
+for the [scripted peers](depth_peers.py) and normal/build graph checks.

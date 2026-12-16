@@ -27,7 +27,7 @@ class Inputs(Record):
         )
 
 
-def current() -> Inputs:
+def current(features: str = "live-trades", *, analytics: bool = False) -> Inputs:
     """Hash checkout contents, including edits. Resolve normal/build features offline."""
     if Path.cwd() != ROOT:
         raise ValueError("Inspect plans from the repository root")
@@ -39,7 +39,7 @@ def current() -> Inputs:
         "-p",
         "marketforge-live",
         "--features",
-        "live-trades",
+        features,
         "-e",
         "normal,build",
         "--prefix",
@@ -49,6 +49,8 @@ def current() -> Inputs:
     )
     paths = {Path("Cargo.toml")}
     roots = {Path("workshop/components/declarations"), Path("workshop/sdk/development")}
+    if analytics:
+        roots.add(Path("workshop/components/book-analytics"))
     for directory in re.findall(r"\((/[^)]+)\)", graph):
         roots.add(Path(directory).relative_to(ROOT))
     if Path("engine/src/live") not in roots:

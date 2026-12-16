@@ -173,3 +173,20 @@ impl<O, H, R: Rows> Visit for Batch<O, H, R> {
         self.rows.for_each(emit);
     }
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StreamId {
+    pub subscription: u64,
+    pub generation: u64,
+}
+
+/// Already demultiplexed application messages in receipt order. The source
+/// must preserve unread items between polls, including on cancellation.
+pub enum Input {
+    Frame {
+        stream: StreamId,
+        bytes: Vec<u8>,
+        received_ns: i128,
+    },
+    Interrupt(StreamId),
+}

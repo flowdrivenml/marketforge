@@ -343,3 +343,18 @@ pub fn bind_prior<P: Field, Q: Field, M, E>(
     update.header.coverage = prior.coverage;
     Ok(())
 }
+
+impl Route<'_> {
+    /// Native quantity on a validated D02 WebSocket route.
+    pub fn native_unit(self) -> Denomination {
+        use marketforge_depth::Denomination::*;
+        match (self.exchange, self.market) {
+            (_, Market::Spot) => Base,
+            (Exchange::GateIo | Exchange::Okx, _) | (Exchange::Binance, Market::Inverse) => {
+                Contracts
+            }
+            (_, Market::Linear) => Base,
+            (_, Market::Inverse) => Quote,
+        }
+    }
+}

@@ -1,8 +1,8 @@
 //! Standalone Live composition entry point. Default startup is offline.
 #[cfg(feature = "live-depth")]
 mod depth_command;
-#[cfg(feature = "live-depth")]
-mod live_depth;
+#[cfg(feature = "live-depth-ws")]
+pub mod live_depth;
 #[cfg(feature = "live-trades")]
 mod live_trades;
 #[cfg(feature = "live-trades")]

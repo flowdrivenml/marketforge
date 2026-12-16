@@ -1,5 +1,6 @@
 """Static bindings for the one C04 topology. No user-supplied Rust fragments."""
 
+from workshop.builder.depth import Depth
 from workshop.builder.plan import Plan, Trades
 
 _FEEDS = {
@@ -24,6 +25,20 @@ def validate(plan: Plan) -> None:
         "projection": ("marketforge-trades", "normalize::Settings::new"),
     }
     spec = plan.specification
+    if isinstance(spec, Depth):
+        roles = {
+            "socket": roles["socket"],
+            "0.feed": ("marketforge-exchanges", "feed"),
+            "session": ("marketforge-live.depth", "observe" if spec.storage == "none" else "run"),
+        }
+        if spec.snapshot:
+            roles["snapshot"] = ("marketforge-http", "http")
+    else:
+        _trade_roles(spec, roles)
+    _check_roles(plan, roles)
+
+
+def _trade_roles(spec: Trades, roles: dict[str, tuple[str, str]]) -> None:
     if spec.encoding == "sbe":
         roles["classifier"] = ("marketforge-subscription", "Plan::classify")
     for i, sub in enumerate(spec.subscriptions):
@@ -31,6 +46,9 @@ def validate(plan: Plan) -> None:
         for field, scale in (("price", sub.price_scale), ("quantity", sub.quantity_scale)):
             decoder = "decimal" if scale is None else "fixed"
             roles[f"{i}.{field}"] = (f"marketforge-numerical.{decoder}", decoder)
+
+
+def _check_roles(plan: Plan, roles: dict[str, tuple[str, str]]) -> None:
     if roles.keys() != plan.nodes.keys():
         raise ValueError("Unsupported static composition")
     for role, binding in roles.items():
@@ -43,7 +61,7 @@ def validate(plan: Plan) -> None:
             raise ValueError(f"Unsupported implementation for {role}")
 
 
-def _literal(value: str) -> str:
+def rust_literal(value: str) -> str:
     # Rust Unicode escapes also cover delimiters, newlines and non-BMP scalars.
     return '"' + "".join(f"\\u{{{ord(c):x}}}" for c in value) + '"'
 
@@ -66,7 +84,7 @@ def emit(spec: Trades) -> str:
     for i, sub in enumerate(spec.subscriptions):
         settings.append(f"""        // {i}.feed, {i}.price, {i}.quantity
         {{
-            let symbol = {_literal(sub.symbol)};
+            let symbol = {rust_literal(sub.symbol)};
             Settings::new(
                 Route {{ symbol, market, feed: Feed::{feed} }},
                 Instrument {{ symbol, market, exchange: Exchange::{venue}, revision: {sub.revision},
