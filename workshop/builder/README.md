@@ -73,7 +73,10 @@ environment and verification binary identities. Only the exact linked
 passes can establish catalog selection. An exact current failure vetoes
 generation and cache reuse even before binding registration. Inspect its
 UUID and case digest in the requirement evidence. Missing or stale bindings
-alone leave that requirement unresolved. The [rollback example](test_plan.py)
+alone leave that requirement unresolved. A malformed scope in the
+selected Registry history makes the selection incompatible, even for
+optional proof. The reason lists invalid result UUIDs while the evidence
+retains exact current failures. The [rollback example](test_plan.py)
 registers a binding, links the two results and demonstrates a contradictory
 unlinked failure. Other contracts have declarations and ordinary tests.
 Their configuration-specific scopes remain open. No benchmark or test

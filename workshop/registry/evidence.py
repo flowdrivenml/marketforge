@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from workshop.benchmarking.evidence import Measurement, read_sample
 from workshop.conformance.evidence import Outcome, Scope, canonical, read_result
 from workshop.registry.catalog import Candidate, Record
@@ -59,8 +61,7 @@ async def _unique_candidate(connection: Connection, identity: str) -> Candidate:
         if (
             other.identity != identity
             and other.provenance == candidate.provenance
-            and canonical(other.binding.configuration)
-            == canonical(binding.configuration)
+            and canonical(other.binding.configuration) == canonical(binding.configuration)
         ):
             raise AmbiguousBinding("Ambiguous historical verification identity")
     return candidate
@@ -99,15 +100,12 @@ class Assessment(Record):
     results: dict[UUID, Outcome]
     # Include exact case references and unlinked adverse results for diagnosis.
     references: dict[UUID, tuple[str, Outcome]] = {}
+    malformed: tuple[UUID, ...] = ()
 
 
-async def assess(
-    connection: Connection, identity: str, required: tuple[Scope, ...]
-) -> Assessment:
+async def assess(connection: Connection, identity: str, required: tuple[Scope, ...]) -> Assessment:
     """The trusted suite supplies current cases, never infer required coverage from stored passes."""
-    candidate = await (_candidate if required else _unique_candidate)(
-        connection, identity
-    )
+    candidate = await (_candidate if required else _unique_candidate)(connection, identity)
     return await _evaluate(connection, candidate, required, registered=True)
 
 
@@ -128,9 +126,7 @@ async def _evaluate(
     identity = candidate.identity if registered else None
     requirements = candidate.binding.declaration.requirements
     if not required:
-        return Assessment(
-            verified=(), incomplete=requirements, eligible=False, results={}
-        )
+        return Assessment(verified=(), incomplete=requirements, eligible=False, results={})
     build_fields = {"verification_build", "toolchain", "environment"}
     first = required[0]
     build = canonical(first.model_dump(include=build_fields))
@@ -144,6 +140,7 @@ async def _evaluate(
         requested.add(case.digest())
     results: dict[UUID, Outcome] = {}
     references: dict[UUID, tuple[str, Outcome]] = {}
+    malformed: list[UUID] = []
     blocked = {key for key, cases in missing.items() if not cases}
     # Read all applicable outcomes in the same statement snapshot. An unlinked
     # contrary result for a required case cannot be hidden by choosing only passes.
@@ -183,7 +180,14 @@ async def _evaluate(
             if canonical(json.loads(raw)) == configuration:
                 raise AmbiguousBinding("Ambiguous historical verification identity")
             continue
-        scope = Scope.model_validate_json(raw)
+        try:
+            scope = Scope.model_validate_json(raw)
+        except ValidationError:
+            # Unknown applicability prevents promotion. Finish this snapshot
+            # so malformed history cannot hide a valid adverse result.
+            malformed.append(result)
+            blocked.update(requirements)
+            continue
         case_id = scope.digest()
         if case_id not in requested:
             continue
@@ -195,9 +199,7 @@ async def _evaluate(
         if linked:
             results[result] = Outcome(status)
             missing[scope.requirement].discard(case_id)
-    verified = tuple(
-        key for key in requirements if not missing[key] and key not in blocked
-    )
+    verified = tuple(key for key in requirements if not missing[key] and key not in blocked)
     incomplete = tuple(key for key in requirements if key not in verified)
     return Assessment(
         verified=verified,
@@ -205,6 +207,7 @@ async def _evaluate(
         eligible=not incomplete,
         results=results,
         references=references,
+        malformed=tuple(sorted(malformed)),
     )
 
 
@@ -231,10 +234,7 @@ async def measured(
     if row is None:
         raise LookupError("Unassociated sample")
     assessment = await assess(connection, identity, (expected,))
-    if (
-        expected.requirement not in assessment.verified
-        or row[0] not in assessment.results
-    ):
+    if expected.requirement not in assessment.verified or row[0] not in assessment.results:
         raise ValueError("Missing or contradictory correctness evidence")
     scope, measurement = await read_sample(connection, sample)
     if scope.canonical() != expected.canonical() or measurement.workload != workload:
@@ -247,8 +247,7 @@ async def measured(
 def _verify_artifacts(root: Path, scope: Scope, measurement: Measurement) -> None:
     artifacts = measurement.artifacts
     if artifacts is None or any(
-        Path(name).is_absolute() or ".." in Path(name).parts
-        for name in artifacts.sha256
+        Path(name).is_absolute() or ".." in Path(name).parts for name in artifacts.sha256
     ):
         raise ValueError("Invalid artifact reference")
     manifest = Manifest.model_validate_json(
