@@ -27,6 +27,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+marketforge-conversion.workspace = true
 futures-util.workspace = true
 ring = "0.17.14"
 tokio = { workspace = true, features = ["macros", "rt", "net", "io-util", "sync", "test-util"] }
