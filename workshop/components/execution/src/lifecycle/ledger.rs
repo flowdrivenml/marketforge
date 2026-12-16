@@ -498,25 +498,31 @@ impl Tracker<'_> {
                 .is_err()
     }
 
-    // A failed client check may hide an aggregate veto. Count each
-    // prospective ID once, even when staging overlaps the live ledger.
-    fn joined_veto(&self, scan: &Scan, key: Text, row: Execution) -> bool {
-        let added = scan
-            .staged
-            .keys
-            .iter()
-            .filter(|id| self.ledger.get(id).is_none() && **id != key)
-            .map(|id| scan.staged.rows[id].row.incremental.value);
-        // Check both versions without summing a duplicated ID. A smaller
-        // replacement cannot make an earlier over-limit set valid.
-        let incoming = self.ledger.get(&key).is_none().then(|| {
-            scan.staged.get(&key).map_or(row.incremental.value, |old| {
-                old.incremental.value.max(row.incremental.value)
-            })
+    // A failed or interrupted join may conceal an independent quantity
+    // conflict. Check the greatest observed contribution per ID against
+    // the live sum, counting only the excess for overlapping executions.
+    fn joined_veto(&self, scan: &Scan, incoming: Option<(Text, Decimal)>) -> bool {
+        let staged = scan.staged.keys.iter().map(|&key| {
+            let size = scan.staged.rows[&key].row.incremental.value;
+            let larger = incoming
+                .filter(|(id, _)| *id == key)
+                .map_or(size, |(_, n)| size.max(n));
+            (key, larger)
         });
-        added
-            .chain(incoming)
-            .try_fold(self.ledger.sum, plus)
+        let extra = incoming.filter(|(key, _)| scan.staged.get(key).is_none());
+        staged
+            .chain(extra)
+            .try_fold(self.ledger.sum, |sum, (key, size)| {
+                let Some(live) = self.ledger.get(&key) else {
+                    return plus(sum, size);
+                };
+                let old = live.incremental.value;
+                if size <= old {
+                    Ok(sum)
+                } else {
+                    plus(sum, plus(size, -old)?)
+                }
+            })
             .and_then(|sum| self.check_sum(sum))
             .is_err()
     }
@@ -561,9 +567,8 @@ impl Tracker<'_> {
         });
         let fee = staged.as_ref().and_then(|(fee, ..)| *fee);
         let revision = value.stamp.revision;
-        if client.is_some()
-            && let Some(scan) = &self.scan
-            && self.joined_veto(scan, key, value)
+        if let Some(scan) = &self.scan
+            && self.joined_veto(scan, Some((key, value.incremental.value)))
         {
             let at = scan.stamp.revision;
             let conflicting = scan
@@ -579,7 +584,11 @@ impl Tracker<'_> {
             } else {
                 generic
             };
-            let extra = !added.clone().any(|r| r == claim);
+            let extra = (fault == Fault::Conflict
+                || conflicting
+                || self.conflicts_with_ledger(&key, &value)
+                || self.ledger.get(&key).is_none())
+                && !added.clone().any(|r| r == claim);
             Self::remember_in(
                 &mut self.rejected,
                 &mut self.unindexed_fill,
@@ -724,7 +733,7 @@ impl Tracker<'_> {
             .filter(|_| disputed_scan_client)
             .flat_map(|&id| Self::staged_claims(scan, id, scan.client));
         let conflicting = scan.staged.get(&key).is_some_and(|old| old.conflicts(&row));
-        let veto = self.joined_veto(scan, key, row);
+        let veto = self.joined_veto(scan, Some((key, row.incremental.value)));
         let financial = conflicting
             || self.conflicts_with_ledger(&key, &row)
             || (veto && self.ledger.get(&key).is_none());
@@ -743,13 +752,36 @@ impl Tracker<'_> {
     }
 
     #[cold]
-    fn history_conflict(&mut self, scan: &Scan, key: Text, incoming: Execution) -> Result<()> {
+    fn history_refusal(
+        &mut self,
+        scan: &Scan,
+        key: Text,
+        incoming: Execution,
+        fault: Fault,
+    ) -> Result<()> {
         let extra = Self::claim(key, incoming, None);
-        let prior = Self::staged_claims(scan, key, None);
+        let veto = self.joined_veto(scan, Some((key, incoming.incremental.value)));
+        // Preserve the actual refusal, but retain an independently
+        // observed excess even when the decoded row could not be stored.
+        if fault != Fault::Conflict && !veto {
+            return Err(fault);
+        }
+        if veto {
+            // Capacity is still the caller-visible refusal. Financial
+            // adjudication independently needs a strictly newer revision.
+            self.record_loss(Fault::Conflict, scan.stamp.revision);
+        }
+        let implicated = fault == Fault::Conflict || self.ledger.get(&key).is_none();
+        let prior = Self::rejected_forms(&self.ledger, scan, veto, implicated.then_some(key));
         let duplicate = prior.clone().any(|claim| claim == extra);
-        self.remember(prior.chain((!duplicate).then_some(extra)));
+        Self::remember_in(
+            &mut self.rejected,
+            &mut self.unindexed_fill,
+            self.limits,
+            prior.chain((implicated && !duplicate).then_some(extra)),
+        );
         self.compare_history_fees(scan, key, incoming)?;
-        Err(Fault::Conflict)
+        Err(fault)
     }
 
     // Any of the three observations can be bare, including the row
@@ -804,7 +836,9 @@ impl Tracker<'_> {
     // Reject a stale replacement before taking its predecessor. A fee
     // disagreement requires history beyond both observations.
     fn stale_replacement(&self, scan: &Scan, revision: u64) -> bool {
-        if self.client_changed(scan) && revision <= scan.stamp.revision {
+        if revision <= scan.stamp.revision
+            && (self.client_changed(scan) || self.joined_veto(scan, None))
+        {
             return true;
         }
         scan.overlap != 0
@@ -831,13 +865,14 @@ impl Tracker<'_> {
     }
 
     // A failed join can have several disagreements, including ones
-    // after a missing member or a failed arithmetic check. Only staged
-    // rows which still disagree with live can be rejected here. Rows
-    // already merged from live cannot satisfy that predicate.
+    // after a missing member or a failed arithmetic check. An aggregate
+    // veto rejects new history IDs. Committed overlap is only rejected
+    // on an independent contradiction.
     #[cold]
     fn discarded_overlap(&mut self, scan: &mut Scan) -> Result<()> {
         let changed = self.client_changed(scan);
-        if scan.overlap == 0 && !changed {
+        let veto = self.joined_veto(scan, None);
+        if scan.overlap == 0 && !changed && !veto {
             return Ok(());
         }
         // Retiring the client does not retire the economic evidence.
@@ -846,7 +881,7 @@ impl Tracker<'_> {
         let mismatched = |key: &Text| {
             ledger
                 .get(key)
-                .is_some_and(|live| live.conflicts(&scan.staged.rows[key].row))
+                .map_or(veto, |live| live.conflicts(&scan.staged.rows[key].row))
         };
         if !changed && !scan.staged.keys.iter().any(mismatched) {
             return Ok(());
@@ -983,12 +1018,12 @@ impl Tracker<'_> {
                 if self.ledger.coverage.is_some_and(|c| c.revision == revision)
                     && live.is_none_or(|v| v.known_by > revision)
                 {
-                    return self.history_conflict(&scan, key, row);
+                    return self.history_refusal(&scan, key, row, Fault::Conflict);
                 }
                 if let Some(old) = live
                     && old.conflicts(&row)
                 {
-                    return self.history_conflict(&scan, key, row);
+                    return self.history_refusal(&scan, key, row, Fault::Conflict);
                 }
                 if let Err(fault) = scan.staged.insert(
                     key,
@@ -997,10 +1032,7 @@ impl Tracker<'_> {
                     true,
                     r.order.client_id.is_some(),
                 ) {
-                    if fault == Fault::Conflict {
-                        return self.history_conflict(&scan, key, row);
-                    }
-                    return Err(fault);
+                    return self.history_refusal(&scan, key, row, fault);
                 }
                 self.high.staging = self.high.staging.max(scan.staged.rows.len());
             }
@@ -1036,19 +1068,7 @@ impl Tracker<'_> {
                     merged.fee_stamp = row.fee_stamp
                 }
             }
-            self.check_sum(scan.staged.sum).inspect_err(|&fault| {
-                if fault == Fault::Conflict {
-                    // Only new history IDs increased the joined quantity.
-                    // Never reject committed overlap or post-cutover live rows.
-                    let added = Self::rejected_forms(&self.ledger, &scan, true, None);
-                    Self::remember_in(
-                        &mut self.rejected,
-                        &mut self.unindexed_fill,
-                        self.limits,
-                        added,
-                    );
-                }
-            })
+            self.check_sum(scan.staged.sum)
         })();
         if let Err(fault) = result {
             let fault = self.discarded_overlap(&mut scan).err().unwrap_or(fault);

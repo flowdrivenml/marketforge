@@ -81,6 +81,13 @@ fn code(v: &Value, okx: bool) -> Option<String> {
         Some(v.as_i64()?.to_string())
     }
 }
+// Bybit batch results carry their status in a separate, position-paired row.
+fn has_okx_fields(row: &Value) -> bool {
+    ["ordId", "clOrdId", "instId", "instIdCode", "sCode", "sMsg"]
+        .iter()
+        .any(|k| row.get(k).is_some())
+}
+
 impl Prepared<'_> {
     /// Retain before sending. Use this baseline after transport failure or cancellation.
     pub fn unresolved(&self) -> Report {
@@ -167,10 +174,10 @@ impl Prepared<'_> {
         };
         report.code = code(&v[if okx { "code" } else { "retCode" }], okx);
         let envelope = report.code.as_deref();
-        let ambiguous = |s: &str| {
-            marketforge_execution::is_timeout(self.scope().environment, s)
-                || !okx && matches!(s, "10016" | "10019")
-        };
+        let ambiguous =
+            |s: &str| marketforge_execution::is_indeterminate_code(self.scope().environment, s);
+        let conflicting_summary =
+            okx && envelope != Some("1") && v["msg"] == "All operations failed";
         let invalid_time = matches!(report.timing,ReplyTime::Okx{in_us:Some(start),out_us:Some(end)} if start>end)
             || if okx {
                 ["inTime", "outTime"]
@@ -185,12 +192,47 @@ impl Prepared<'_> {
                 v.get("time").is_some_and(|t| number(t).is_none())
             };
         let body = &v[if okx || self.ws { "data" } else { "result" }];
-        let statuses = v["retExtInfo"]["list"].as_array();
+        let crossed_instrument = |row: &Value| {
+            row.get("symbol")
+                .is_some_and(|s| s != self.instrument.symbol)
+                || row.get("category").is_some_and(|s| {
+                    s != match self.instrument.category {
+                        Category::Spot => "spot",
+                        Category::Option => "option",
+                        Category::Linear => "linear",
+                        Category::Inverse => "inverse",
+                    }
+                })
+        };
+        // Container-level item evidence has no unambiguous batch slot.
+        let misplaced = |container: &Value| {
+            crossed_instrument(container)
+                || has_okx_fields(container)
+                || [
+                    "orderId",
+                    "orderLinkId",
+                    "reqId",
+                    "code",
+                    "retCode",
+                    "op",
+                    "ts",
+                ]
+                .iter()
+                .any(|k| container.get(k).is_some())
+        };
+        if !okx && (misplaced(&v["retExtInfo"]) || self.batch && misplaced(body)) {
+            return report;
+        }
+        let status_list = v["retExtInfo"].get("list");
+        let statuses = status_list.and_then(Value::as_array);
         let rows = if okx {
             body.as_array().map(Vec::as_slice)
         } else if self.batch {
             body["list"].as_array().map(Vec::as_slice)
         } else {
+            if body.get("list").is_some() || status_list.is_some() {
+                return report;
+            }
             Some(std::slice::from_ref(body))
         };
         let Some(rows) = rows else { return report };
@@ -210,14 +252,27 @@ impl Prepared<'_> {
                 continue;
             };
             if matches.next().is_some()
+                || ["code", "retCode", "list", "op", "retExtInfo"]
+                    .iter()
+                    .any(|k| row.get(k).is_some())
                 || if okx {
                     ["orderId", "orderLinkId", "category", "symbol"]
                         .iter()
                         .any(|k| row.get(k).is_some())
                 } else {
-                    ["ordId", "clOrdId", "instId", "instIdCode", "sCode", "sMsg"]
-                        .iter()
-                        .any(|k| row.get(k).is_some())
+                    has_okx_fields(row)
+                        || statuses.is_some_and(|entries| {
+                            let status = &entries[pos];
+                            has_okx_fields(status)
+                                || ["ts", "reqId", "op", "retCode", "list", "retExtInfo"]
+                                    .iter()
+                                    .any(|k| status.get(k).is_some())
+                                || ["orderId", "orderLinkId", "symbol", "category"].iter().any(
+                                    |k| {
+                                        status.get(k).is_some_and(|value| row.get(k) != Some(value))
+                                    },
+                                )
+                        })
                 }
                 || row
                     .get("instId")
@@ -225,21 +280,11 @@ impl Prepared<'_> {
                 || row.get("instIdCode").is_some_and(|s| {
                     self.instrument_code.is_none() || s.as_u64() != self.instrument_code
                 })
-                || row.get("category").is_some_and(|s| {
-                    s != match self.instrument.category {
-                        Category::Spot => "spot",
-                        Category::Option => "option",
-                        Category::Linear => "linear",
-                        Category::Inverse => "inverse",
-                    }
-                })
+                || crossed_instrument(row)
                 || match self.amendments[index] {
                     Some(id) => row["reqId"] != id,
                     None => row.get("reqId").is_some_and(|id| id != ""),
                 }
-                || row
-                    .get("symbol")
-                    .is_some_and(|s| s != self.instrument.symbol)
             {
                 continue;
             }
@@ -265,6 +310,7 @@ impl Prepared<'_> {
                 || ambiguous(top)
                 || ambiguous(native)
                 || top == "51412"
+                || conflicting_summary
             {
                 continue;
             }
@@ -482,6 +528,149 @@ mod tests {
         assert_eq!(outcome(&wrong_op), Unresolved);
         v["data"][0]["orderId"] = json!("42");
         assert_eq!(outcome(&v), Unresolved);
+    }
+
+    #[test]
+    fn bybit_single_cannot_ignore_batch_evidence() {
+        for (env, ws) in [
+            (BybitDemo, false),
+            (BybitTestnet, false),
+            (BybitTestnet, true),
+        ] {
+            let p = operation(env, ws, false, 0);
+            let request = ws.then_some("o1");
+            let body = if ws { "data" } else { "result" };
+            let mut good = json!({"retCode":0,"retExtInfo":{}});
+            good[body] = json!({"orderLinkId":"L1","orderId":"42"});
+            if ws {
+                good["reqId"] = json!("o1");
+                good["op"] = json!(p.endpoint());
+            }
+            let outcome =
+                |v: &Value| p.classify(v.to_string().as_bytes(), request).items[0].outcome;
+            assert_eq!(outcome(&good), Acknowledged);
+            for section in [body, "retExtInfo"] {
+                let mut mixed = good.clone();
+                mixed[section]["list"] = json!([{"code":170146}]);
+                assert_eq!(outcome(&mixed), Unresolved);
+            }
+        }
+    }
+
+    #[test]
+    fn bybit_batch_checks_the_status_paired_with_each_result() {
+        let p = operation(BybitTestnet, false, true, 0);
+        let mut v = json!({"retCode":0,"result":{"list":[
+            {"orderLinkId":"L2","orderId":"43"},{"orderLinkId":"L1","orderId":"42"}
+        ]},"retExtInfo":{"list":[{"code":0},{"code":0}]}});
+        for status in [
+            json!({"code":0,"sCode":"50004"}),
+            json!({"code":10001,"ordId":"42"}),
+            json!({"code":0,"orderLinkId":"L2"}),
+            json!({"code":0,"orderId":"43"}),
+            json!({"code":10016}),
+            json!({"code":10019}),
+        ] {
+            v["retExtInfo"]["list"][1] = status;
+            let report = p.classify(v.to_string().as_bytes(), None);
+            assert_eq!(report.items[0].outcome, Unresolved);
+            assert_eq!(report.items[1].outcome, Acknowledged);
+        }
+        v["retExtInfo"]["list"][1] = json!({"code":0,"orderLinkId":"L1","orderId":"42"});
+        assert_eq!(
+            p.classify(v.to_string().as_bytes(), None).items[0].outcome,
+            Acknowledged
+        );
+        v["result"]["orderId"] = json!("99");
+        assert!(
+            p.classify(v.to_string().as_bytes(), None)
+                .items
+                .iter()
+                .all(|i| i.outcome == Unresolved)
+        );
+    }
+
+    #[test]
+    fn bybit_misplaced_decisions_never_override_paired_status() {
+        let p = operation(BybitTestnet, false, true, 0);
+        let good = json!({"retCode":0,"result":{"list":[
+            {"orderLinkId":"L2","orderId":"43"},{"orderLinkId":"L1","orderId":"42"}
+        ]},"retExtInfo":{"list":[{"code":0},{"code":0}]}});
+        for (section, field, value) in [
+            ("retExtInfo", "reqId", json!("amend42")),
+            ("retExtInfo", "retCode", json!(10019)),
+            ("result", "code", json!(10019)),
+            ("result", "list", json!([])),
+        ] {
+            let mut mixed = good.clone();
+            mixed[section]["list"][1][field] = value;
+            let report = p.classify(mixed.to_string().as_bytes(), None);
+            assert_eq!(report.items[0].outcome, Unresolved);
+            assert_eq!(report.items[1].outcome, Acknowledged);
+        }
+        for (section, field) in [
+            ("result", "sCode"),
+            ("result", "ordId"),
+            ("retExtInfo", "orderId"),
+        ] {
+            let mut mixed = good.clone();
+            mixed[section][field] = json!("42");
+            assert!(
+                p.classify(mixed.to_string().as_bytes(), None)
+                    .items
+                    .iter()
+                    .all(|i| i.outcome == Unresolved)
+            );
+        }
+        let single = operation(BybitDemo, false, false, 0);
+        let mixed = json!({"retCode":0,"result":{"orderLinkId":"L1","orderId":"42","code":10019}});
+        assert_eq!(
+            single.classify(mixed.to_string().as_bytes(), None).items[0].outcome,
+            Unresolved
+        );
+    }
+
+    #[test]
+    fn bybit_batch_containers_must_match_the_instrument() {
+        for ws in [false, true] {
+            let p = operation(BybitTestnet, ws, true, 0);
+            let section = if ws { "data" } else { "result" };
+            let mut good = json!({"retCode":0,"retExtInfo":{"list":[{"code":0},{"code":0}]}});
+            good[section] = json!({"category":"linear","symbol":"BTCUSDT","list":[
+                {"orderLinkId":"L2","orderId":"43"},{"orderLinkId":"L1","orderId":"42"}
+            ]});
+            if ws {
+                good["op"] = json!(p.endpoint());
+                good["reqId"] = json!("o1");
+            }
+            let classify = |v: &Value| p.classify(v.to_string().as_bytes(), ws.then_some("o1"));
+            assert!(
+                classify(&good)
+                    .items
+                    .iter()
+                    .all(|i| i.outcome == Acknowledged)
+            );
+            for container in [section, "retExtInfo"] {
+                for (field, wrong) in [("category", "spot"), ("symbol", "OTHER")] {
+                    let mut bad = good.clone();
+                    bad[container][field] = json!(wrong);
+                    assert!(classify(&bad).items.iter().all(|i| i.outcome == Unresolved));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn okx_mixed_result_cannot_confirm_all_failed_summary() {
+        let p = operation(OkxDemo, false, true, 2);
+        let mut v = json!({"code":"2","msg":"All operations failed","data":[
+            {"clOrdId":"L1","sCode":"51412","sMsg":"The order has been triggered and can't be canceled."},
+            {"clOrdId":"L2","ordId":"42","sCode":"0"}
+        ]});
+        let classify = |v: &Value| p.classify(v.to_string().as_bytes(), None);
+        assert!(classify(&v).items.iter().all(|i| i.outcome == Unresolved));
+        v["msg"] = json!("");
+        assert_eq!(classify(&v).items[0].outcome, Refused);
     }
 
     #[tokio::test(start_paused = true)]

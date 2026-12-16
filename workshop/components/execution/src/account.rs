@@ -43,7 +43,13 @@ pub(super) fn check_decision(
     acknowledged: bool,
 ) -> Result<()> {
     for code in [envelope, item].into_iter().flatten() {
-        if code.trim().is_empty() || is_timeout(environment, code) {
+        // Match the classifier's canonical signed integer spelling without
+        // allocating or converting a diagnostic into a decision.
+        if code.starts_with(['+', '0']) && code != "0"
+            || code.starts_with("-0")
+            || code.parse::<i64>().is_err()
+            || is_indeterminate_code(environment, code)
+        {
             return Err(Error::Status);
         }
     }
@@ -54,7 +60,8 @@ pub(super) fn check_decision(
         BybitDemo | BybitTestnet => envelope.is_none_or(|code| {
             code == "0" || (!acknowledged && item.is_none_or(|native| native == code))
         }),
-        OkxDemo => envelope.is_none_or(|code| code == "2" || (code == "0") == acknowledged),
+        OkxDemo => envelope
+            .is_none_or(|code| code != "51412" && (code == "2" || (code == "0") == acknowledged)),
     };
     if consistent {
         Ok(())
@@ -230,4 +237,14 @@ pub fn is_timeout(environment: Environment, code: &str) -> bool {
         }
         OkxDemo => matches!(code, "50004" | "51054" | "51149"),
     }
+}
+
+/// Codes that preclude a definitive order decision at either level.
+/// Context-dependent refusals such as OKX 51412 stay with the classifier.
+pub fn is_indeterminate_code(environment: Environment, code: &str) -> bool {
+    is_timeout(environment, code)
+        || match environment {
+            BybitDemo | BybitTestnet => matches!(code, "10016" | "10019"),
+            OkxDemo => false,
+        }
 }

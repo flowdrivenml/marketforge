@@ -972,6 +972,27 @@ fn bybit_testnet_timeouts_are_indeterminate() {
 }
 
 #[test]
+fn bybit_service_interruptions_are_indeterminate() {
+    for env in [BybitDemo, BybitTestnet] {
+        for code in ["10016", "10019"] {
+            assert!(!is_timeout(env, code));
+            let bad = ItemResult::Rejected {
+                code,
+                reason: "interrupted",
+            };
+            let unknown = ItemResult::Unresolved {
+                code,
+                reason: "interrupted",
+            };
+            for outer in ["0", code] {
+                assert_eq!(check_items(env, outer, &[bad]), Err(Error::Status));
+                assert_eq!(check_items(env, outer, &[unknown]), Ok(()));
+            }
+        }
+    }
+}
+
+#[test]
 fn okx_timeouts_do_not_establish_outcomes() {
     timeout_cases(OkxDemo, &["50004", "51149", "51054"]);
 }
@@ -1067,4 +1088,25 @@ fn bybit_failure_envelopes_cannot_acknowledge_items() {
         assert_eq!(check_items(env, "10001", &[ACK]), Err(Error::Status));
         assert_eq!(check_items(env, "0", &[ACK, REFUSAL]), Ok(()));
     }
+}
+
+#[test]
+fn definitive_codes_cannot_disguise_service_interruptions() {
+    for env in [BybitDemo, BybitTestnet] {
+        for code in ["10019 ", "010019", "+10016", "-0"] {
+            let refused = ItemResult::Rejected {
+                code,
+                reason: "invalid",
+            };
+            assert_eq!(check_items(env, "0", &[refused]), Err(Error::Status));
+        }
+    }
+    let refused = ItemResult::Rejected {
+        code: "51412",
+        reason: "ambiguous envelope",
+    };
+    assert_eq!(
+        check_items(OkxDemo, "51412", &[refused]),
+        Err(Error::Status)
+    );
 }

@@ -260,3 +260,40 @@ fn contradictory_codes_cannot_consume_a_receipt() {
         assert_eq!(t.order_id(), Some("123"));
     }
 }
+
+#[test]
+fn bybit_service_interruptions_cannot_clear_lookup() {
+    for env in [BybitDemo, BybitTestnet] {
+        for code in ["10016", "10019"] {
+            for (outer, item_code) in [(code, None), (code, Some(code)), ("0", Some(code))] {
+                let (mut t, a) = pending(env);
+                let before = *t.action(a).unwrap();
+                let bad = Receipt {
+                    decision: Decision::Rejected,
+                    code: Some(outer),
+                    item_code,
+                    order_id: None,
+                    ..acknowledgment(env)
+                };
+                assert!(t.record(a, OWNER, None, 0, bad).is_err());
+                assert_eq!(*t.action(a).unwrap(), before);
+                t.record(
+                    a,
+                    OWNER,
+                    None,
+                    0,
+                    Receipt {
+                        decision: Decision::Unresolved,
+                        ..bad
+                    },
+                )
+                .unwrap();
+                let state = t.action(a).unwrap();
+                assert!(state.needs_lookup());
+                assert_eq!(state.code.as_deref(), Some(outer));
+                assert_eq!(state.item_code.as_deref(), item_code);
+                assert_eq!(t.order_id(), None);
+            }
+        }
+    }
+}

@@ -303,6 +303,7 @@ fn bounded_delivery_orders_after_partial_fill() {
             [(Some("3"), Some("11")), later, price],
             [(Some("3"), Some("10")), later, price],
             [(Some("8"), Some("11")), (Some("3"), Some("12")), later],
+            [(Some("8"), Some("11")), (Some("3"), Some("10")), later],
         ],
     );
 }

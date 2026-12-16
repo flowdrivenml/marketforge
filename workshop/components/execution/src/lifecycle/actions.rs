@@ -632,7 +632,7 @@ impl Tracker<'_> {
                             && action.price == self.price.value
                             && !self.price.disputed();
                         self.price.contest(s.revision);
-                        if agrees && self.price.conflict == Some(s.revision) {
+                        if agrees {
                             self.price.settled = true;
                         }
                     }

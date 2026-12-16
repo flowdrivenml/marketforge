@@ -214,8 +214,11 @@ impl<T: Copy + Eq> Term<T> {
     }
 
     fn contest(&mut self, revision: u64) {
-        if Some(revision) >= self.conflict {
-            self.conflict = Some(revision);
+        // An agreeing quantity veto may postdate the current price. An
+        // intervening challenge revokes that agreement even when it does
+        // not move the maximum contested revision.
+        self.conflict = self.conflict.max(Some(revision));
+        if Some(revision) >= self.revision {
             self.settled = false;
         }
     }

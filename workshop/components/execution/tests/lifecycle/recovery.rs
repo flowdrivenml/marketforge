@@ -358,3 +358,258 @@ fn independent_smaller_row_cannot_hide_staged_excess() {
     assert_eq!(t.execution("B").unwrap().fee, None);
     assert_eq!(t.view().execution_gap, None);
 }
+
+#[test]
+fn agreeing_veto_cannot_settle_an_intervening_price() {
+    for late in [false, true] {
+        let mut t = partial();
+        let a = audit_amend(&mut t, Some("8"), Some("11"));
+        let b = audit_amend(&mut t, Some("3"), Some("10"));
+        let c = audit_amend(&mut t, Some("7"), None);
+        if late {
+            t.resolve(source(3), a, true).unwrap();
+            assert_eq!(t.resolve(source(3), c, true), Err(Fault::Conflict));
+            t.resolve(source(5), c, true).unwrap();
+            t.resolve(source(2), b, true).unwrap();
+            t.resolve(source(4), b, true).unwrap();
+            assert_eq!(t.view().price, Some(11.into()));
+            assert_eq!(t.view().executable, Some(3.into()));
+        } else {
+            assert_eq!(t.resolve(source(2), b, true), Err(Fault::Conflict));
+            t.resolve(source(3), c, true).unwrap();
+            assert_eq!(t.resolve(source(4), b, true), Err(Fault::Conflict));
+            assert_eq!(t.view().executable, Some(3.into()));
+            // The total tie also challenges the price between the accepted
+            // placement and the later agreeing veto. C confirms only size.
+            assert_eq!(t.resolve(source(3), a, true), Err(Fault::Conflict));
+            t.resolve(source(5), c, true).unwrap();
+            assert_eq!(t.view().order_gap, Some(Fault::Conflict));
+            assert_eq!(t.view().executable, None);
+        }
+        let fresh = audit_amend(&mut t, None, Some("12"));
+        t.resolve(source(6), fresh, true).unwrap();
+        assert_eq!(t.view().price, Some(12.into()));
+        assert_eq!(t.view().executable, Some(3.into()));
+    }
+}
+
+#[test]
+fn agreeing_vetoes_preserve_the_same_price_witness() {
+    let mut t = partial();
+    let a = audit_amend(&mut t, Some("3"), Some("10"));
+    let b = audit_amend(&mut t, Some("2"), Some("10"));
+    for (revision, amendment) in [(4, a), (3, b)] {
+        assert_eq!(
+            t.resolve(source(revision), amendment, true),
+            Err(Fault::Conflict)
+        );
+        assert_eq!(t.view().price, Some(10.into()));
+        assert_eq!(t.view().executable, Some(6.into()));
+    }
+}
+
+fn replay_after_retirement(t: &mut Tracker<'_>, size: &'static str, veto: bool) {
+    let a = audit_amend(t, Some("12"), None);
+    t.resolve(source(4), a, true).unwrap();
+    let b = fill("B", "2");
+    let bare_b = Row { fee: None, ..b };
+    let scan = t.begin(source(5)).unwrap();
+    t.page(scan, 0, &[(bare_a(size), "USDT"), (bare_b, "USDT")], true)
+        .unwrap();
+    let before = *t.execution("B").unwrap();
+    let result = t.fill(source(2), b, "USDT");
+    if veto {
+        assert_eq!(result, Err(Fault::Conflict));
+        assert_eq!(t.execution("B"), Some(&before));
+        assert_eq!(t.fee("USDT"), None);
+    } else {
+        result.unwrap();
+        assert_eq!(t.execution("B").unwrap().known_by, 2);
+        assert_eq!(t.fee("USDT"), Some(Decimal::new(-1, 1)));
+    }
+    assert_eq!(t.view().execution_gap, None);
+}
+
+#[test]
+fn late_client_binding_cannot_hide_staged_excess() {
+    for size in ["8", "9"] {
+        for finish in [true, false] {
+            let (mut t, p) = start(Limits::default());
+            t.resolve(source(1), p, true).unwrap();
+            let scan = t.begin(source(2)).unwrap();
+            let mut a = fill("A", size);
+            a.order.client_id = Some("Y");
+            t.page(scan, 0, &[(a, "USDT"), (fill("B", "2"), "USDT")], false)
+                .unwrap();
+            let mut bound = source(3);
+            bound.order.client_id = Some("X");
+            t.resolve(bound, p, true).unwrap();
+            if finish {
+                assert_eq!(t.page(scan, 1, &[], true), Err(Fault::Conflict));
+            } else {
+                t.interrupt(scan).unwrap();
+            }
+            replay_after_retirement(&mut t, size, size == "9");
+            let result = t.fill(source(2), fill("A", size), "USDT");
+            if size == "9" {
+                assert_eq!(result, Err(Fault::Conflict));
+                assert_eq!(t.execution("A").unwrap().known_by, 5);
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn either_conflicting_quantity_can_exceed_the_join_limit() {
+    for (first, second, veto) in [("9", "8", true), ("8", "9", true), ("8", "7", false)] {
+        let (mut t, p) = start(Limits::default());
+        t.resolve(source(1), p, true).unwrap();
+        let scan = t.begin(source(2)).unwrap();
+        t.page(
+            scan,
+            0,
+            &[(bare_a(first), "USDT"), (fill("B", "2"), "USDT")],
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            t.page(scan, 1, &[(bare_a(second), "USDT")], true),
+            Err(Fault::Conflict)
+        );
+        replay_after_retirement(&mut t, "8", veto);
+    }
+}
+
+#[test]
+fn a_smaller_live_row_cannot_hide_staged_excess() {
+    for size in ["9", "7"] {
+        let (mut t, p) = start(Limits::default());
+        t.resolve(source(1), p, true).unwrap();
+        let scan = t.begin(source(2)).unwrap();
+        t.page(
+            scan,
+            0,
+            &[(bare_a(size), "USDT"), (fill("B", "2"), "USDT")],
+            false,
+        )
+        .unwrap();
+        t.fill(source(3), bare_a("8"), "USDT").unwrap();
+        assert_eq!(t.page(scan, 1, &[], true), Err(Fault::Conflict));
+        replay_after_retirement(&mut t, "8", size == "9");
+    }
+}
+
+#[test]
+fn stale_restart_does_not_consume_an_over_limit_walk() {
+    let (mut t, p) = start(Limits::default());
+    t.resolve(source(1), p, true).unwrap();
+    let scan = t.begin(source(2)).unwrap();
+    t.page(
+        scan,
+        0,
+        &[(bare_a("9"), "USDT"), (fill("B", "2"), "USDT")],
+        false,
+    )
+    .unwrap();
+    assert_eq!(t.begin(source(2)), Err(Fault::Stale));
+    assert_eq!(t.page(scan, 1, &[], true), Err(Fault::Conflict));
+    replay_after_retirement(&mut t, "9", true);
+}
+
+#[test]
+fn over_limit_history_cannot_hide_behind_missing_membership() {
+    for size in ["8", "9"] {
+        let (mut t, p) = start(Limits::default());
+        t.resolve(source(1), p, true).unwrap();
+        t.fill(source(1), bare_a(size), "USDT").unwrap();
+        let scan = t.begin(source(2)).unwrap();
+        // Missing A hides a contradiction when A and B exceed the limit.
+        let result = t.page(scan, 0, &[(fill("B", "2"), "USDT")], true);
+        assert!(matches!(result, Err(Fault::Incomplete | Fault::Conflict)));
+        replay_after_retirement(&mut t, size, size == "9");
+    }
+}
+
+#[test]
+fn independent_partial_denial_survives_agreeing_veto_and_replay() {
+    // At four filled, a proposed total of three cannot take effect.
+    // Its agreeing price at five must not obscure the disputed price at three.
+    for veto_first in [false, true] {
+        for price_first in [false, true] {
+            let mut t = partial();
+            let a = audit_amend(&mut t, Some("8"), Some("11"));
+            let veto = audit_amend(&mut t, Some("3"), Some("10"));
+            t.resolve(source(2), a, false).unwrap();
+            if veto_first {
+                assert_eq!(t.resolve(source(5), veto, true), Err(Fault::Conflict));
+                assert_eq!(t.view().executable, Some(6.into()));
+            }
+            assert_eq!(t.resolve(source(3), a, true), Err(Fault::Conflict));
+            if !veto_first {
+                assert_eq!(t.resolve(source(5), veto, true), Err(Fault::Conflict));
+            }
+            assert_eq!(t.view().executable, None);
+            for (at, price) in [(8, price_first), (9, !price_first)] {
+                let fresh = audit_amend(&mut t, (!price).then_some("7"), price.then_some("12"));
+                t.resolve(source(at), fresh, true).unwrap();
+                let expected = (at == 9).then_some(3.into());
+                assert_eq!(t.view().executable, expected);
+                t.resolve(source(at), fresh, true).unwrap();
+                assert_eq!(t.resolve(source(3), a, true), Err(Fault::Conflict));
+                assert_eq!(t.resolve(source(5), veto, true), Err(Fault::Stale));
+                assert_eq!(t.view().executable, expected);
+            }
+            assert_eq!(t.view().price, Some(12.into()));
+            assert_eq!(t.view().unfilled, Some(3.into()));
+        }
+    }
+}
+
+#[test]
+fn capacity_does_not_hide_a_decoded_quantity_veto() {
+    for live in [false, true] {
+        for size in ["8", "9"] {
+            let (mut t, p) = start(Limits {
+                staging: 1,
+                fills: 2,
+                overlap: 0,
+                ..Limits::default()
+            });
+            t.resolve(source(1), p, true).unwrap();
+            let b = fill("B", "2");
+            let scan = t.begin(source(2)).unwrap();
+            t.page(scan, 0, &[(b, "USDT")], false).unwrap();
+            let refusal = if live {
+                t.fill(source(3), bare_a(size), "USDT")
+            } else {
+                t.page(scan, 1, &[(bare_a(size), "USDT")], true)
+            };
+            assert_eq!(refusal, Err(Fault::Capacity));
+            let same = t.begin(source(if live { 3 } else { 2 }));
+            if size == "9" {
+                assert_eq!(same, Err(Fault::Stale));
+            } else {
+                t.interrupt(same.unwrap()).unwrap();
+            }
+            let amend = audit_amend(&mut t, Some("12"), None);
+            t.resolve(source(4), amend, true).unwrap();
+            let mut bare = b;
+            bare.fee = None;
+            let scan = t.begin(source(5)).unwrap();
+            t.page(scan, 0, &[(bare, "USDT")], true).unwrap();
+            let replay = t.fill(source(2), b, "USDT");
+            if size == "9" {
+                assert_eq!(replay, Err(Fault::Conflict), "live={live}");
+                assert_eq!(t.execution("B").unwrap().known_by, 5);
+                assert_eq!(t.execution("B").unwrap().fee, None);
+            } else {
+                replay.unwrap();
+                assert_eq!(t.execution("B").unwrap().known_by, 2);
+                assert!(t.execution("B").unwrap().fee.is_some());
+            }
+            assert_eq!(t.view().execution_gap, None);
+        }
+    }
+}

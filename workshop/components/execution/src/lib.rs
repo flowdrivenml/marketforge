@@ -11,7 +11,7 @@ mod account;
 mod intents;
 pub mod lifecycle;
 
-pub use account::{balance, check_reply, is_timeout, margin};
+pub use account::{balance, check_reply, is_indeterminate_code, is_timeout, margin};
 pub use intents::{BybitIntent, OkxIntent, TradeMode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

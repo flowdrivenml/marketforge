@@ -75,9 +75,14 @@ native responses, including ambiguous cancellation outcomes. G04 checks
 the clock family before assigning a receipt ordinal or opening a dispute.
 A reversed OKX interval, an unexpected Bybit item timestamp or an explicit
 envelope or item timeout cannot substantiate a definitive decision.
+The Bybit service interruptions `10016` and `10019` also require
+independent lookup. G02, G03 and G04 share this classification.
 Explicit item and envelope codes must agree with the decision. A
 nonzero Bybit envelope cannot acknowledge an item. OKX mixed batches
 are checked per item at receipt admission and as a group in G02.
+Definitive numeric codes must use canonical signed integer spelling.
+Whitespace or leading zeros cannot turn a service interruption into a
+refusal. OKX envelope 51412 cannot supply a definitive decision.
 Same-family unresolved receipts can preserve clock diagnostics without
 binding the placement.
 
@@ -148,7 +153,9 @@ otherwise win. Preserve that price revision too. If the proposed price
 agrees with the current undisputed winner, that exact witness remains
 usable. Replacing or backdating it rechecks the veto. This prevents a
 delayed intermediate price from becoming actionable merely because it
-arrived after a rejected quantity. A newer price can itself move earlier,
+arrived after a rejected quantity. A competing claim between the winning
+price and a later agreeing veto revokes the agreement even if the latest
+contested revision does not move. A newer price can itself move earlier,
 so retain a veto even while its price loses. A failed reconstruction
 against identified fills or a cumulative report also bounds the possible
 effective date. A valid positive observation after a refusal or a client
@@ -203,6 +210,19 @@ replacement cannot erase a previous excess. Preserve rejected forms
 for all newly implicated IDs plus any independently conflicting staged
 row for a committed ID. A compatible committed overlap does not become
 rejected just because another row exceeds the total.
+
+A decoded row can prove an excess even if staging or overlap capacity
+prevents insertion. Preserve the capacity error and independently require
+a newer recovery boundary for the financial dispute. At the exact total,
+a capacity failure alone does not disqualify compatible fee enrichment.
+A page rejected before decoding supplies no per-row evidence.
+
+Apply the same quantity check when discarding an unfinished history
+walk, including on late client binding, a missing member or interruption.
+Use the maximum observed quantity per ID across live, staged and
+incoming rows as a conservative bound on a failed join. That bound
+can invalidate a replay but supplies no new execution. Reject stale
+replacements before consuming a disputed walk.
 
 If another row supplies the disputed client, preserve any independent
 financial conflict on the affected ID, including clientless observations.
@@ -313,14 +333,15 @@ First-time conflicts and rejected evidence storage are separate costs.
 and price across permutations of each set of amendment observations.
 Three positive configurations cover size changes, simultaneous changes
 and independent fields. A fourth substitutes a denial for one possible
-observation. Three more start after four units have filled and include
-an amendment below that quantity. Each configuration uses four possible
+observation. Four more start after four units have filled and include
+an amendment below that quantity. The last pairs an agreeing price
+with a competing dual-field change. Each configuration uses four possible
 revisions per action. Enumerate sets of three or four observations by
 default. Set `MARKETFORGE_G04_EXTENDED=1` to include five and six.
 Run `cargo test --locked --release -p marketforge-execution --test contract
 lifecycle::evidence:: -- --nocapture` to inspect counts.
 
-The extended run covers 17,017 cases and 5,414,640 deliveries. It checks
+The extended run covers 19,448 cases and 6,188,160 deliveries. It checks
 uniqueness of actionable terms within each set. It permits explicit
 conflicts and checks selected outcomes independently to rule out
 blanket rejection. This finite check does not imply confluence of

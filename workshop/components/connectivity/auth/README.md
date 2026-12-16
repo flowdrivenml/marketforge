@@ -239,7 +239,18 @@ or lost response treat every unconfirmed action as unresolved. Never replay
 automatically. [Reports](src/orders/reply.rs) retain input positions and
 available native codes and clocks. Malformed reply timestamps, extra rows
 in single-order replies and missing or ambiguous matches yield
-unresolved items. An acknowledgment establishes no execution. For ambiguous
+unresolved items. Bybit single responses cannot contain batch lists.
+Pair each batch status with its original result position before matching
+the target ID. A status with foreign fields or an identity inconsistent
+with its paired result leaves that item unresolved. A misplaced decision
+or operation ID cannot override a paired status. Require any instrument
+identity supplied on a batch container to agree with the binding. Mixed
+single and batch evidence at container level invalidates the response.
+Service interruptions `10016` and `10019` require lookup at either level.
+An OKX summary of "All operations failed" conflicts with a success or
+mixed envelope. No item can be settled from such a reply.
+
+An acknowledgment establishes no execution. For ambiguous
 [51412](https://www.okx.com/docs-v5/en/#error-code-rest-api), only the explicit
 already-triggered cancellation message with a compatible envelope establishes
 a refusal. The optional [lifecycle owner](../../execution/README.md#local-order-lifecycle)
