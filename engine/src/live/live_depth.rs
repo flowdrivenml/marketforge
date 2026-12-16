@@ -245,7 +245,6 @@ impl<V: Profile> Socket<V> {
             plan,
             heart,
             origin: Instant::now(),
-            earlier: 0,
         };
         current(&active, config.id.generation)?;
         let now = protocol
@@ -320,7 +319,7 @@ impl<V: Profile> Socket<V> {
             if message.is_close() {
                 return Err(ws::Error::Closed.into());
             }
-            let mut earlier = p.receipt();
+            let mut earlier = self.connection.received_before_send();
             let received_ns = wall()?.as_nanos() as i128;
             pending.set(Pending::Probe);
             let now = p

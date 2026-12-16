@@ -271,7 +271,7 @@ def run_peer(binary: Path, case: str) -> list[str]:
             return lines
 
 
-def probe_timeout(binary: Path, *, depth: bool, generated: bool) -> None:
+def probe_timeout(binary: Path, *, depth: bool, generated: bool, fresh: bool) -> None:
     """Compare one unanswered application probe across C04/C06 and D10/D13."""
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.settimeout(8)
@@ -312,9 +312,15 @@ def probe_timeout(binary: Path, *, depth: bool, generated: bool) -> None:
                     _subscribe(ws, stream)
                     ws.sendall(frames)
                     assert _receive(stream, 1) == expected
-                    # Silence after the first probe must terminate this generation.
+                    if fresh:
+                        pong = '{"op":"ping","success":true,"ret_msg":"pong"}' if depth else "pong"
+                        ws.sendall(_frame(b"*", 9) + _frame(pong) + _frame(b"+", 9))
+                        assert _receive(stream, 10) == b"*"
+                        assert _receive(stream, 10) == b"+"
+                        assert _receive(stream, 1) == expected
+                    # Silence after this probe must terminate this generation.
                     output, err = proc.communicate(timeout=10)
-                    assert not stream.read(1), "unexpected second probe"
+                    assert not stream.read(1), "unexpected extra probe"
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -328,3 +334,37 @@ def probe_timeout(binary: Path, *, depth: bool, generated: bool) -> None:
                 )
             else:
                 assert not output, output
+
+
+def trade_close(binary: Path, *, generated: bool, confirmed: bool) -> None:
+    """Compare peer Close with a pending and a confirmed subscription."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(8)
+        peer = f"127.0.0.1:{listener.getsockname()[1]}"
+        args = (
+            [peer, "3000", "2"]
+            if generated
+            else ["trades", peer, "bitget", "spot", "json", "2", "BTCUSDT@7"]
+        )
+        with subprocess.Popen(
+            [binary, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        ) as proc:
+            try:
+                with listener.accept()[0] as ws, ws.makefile("rb") as stream:
+                    ws.settimeout(5)
+                    _subscribe(ws, stream)
+                    ack = _frame(
+                        '{"event":"subscribe","arg":{"instType":"spot","topic":"publicTrade","symbol":"BTCUSDT"}}'
+                    )
+                    ws.sendall((ack if confirmed else b"") + _frame(b"", 8))
+                    assert _receive(stream, 8) == b""
+                    output, err = proc.communicate(timeout=5)
+                    assert not stream.read(1)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            if confirmed:
+                assert proc.returncode == 0 and b"frames=0 rows=0" in output, (output, err)
+            else:
+                assert proc.returncode != 0 and not output
+                assert (b"Incomplete" if generated else b"closed before confirmation") in err, err

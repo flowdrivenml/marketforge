@@ -36,6 +36,17 @@ layer. TLS, protocol read
 buffers and kernel socket buffers have their own storage. Compression and
 automatic retries are absent.
 
+## Input ordering
+
+Call `mark_input` immediately before a correlated send. After receiving a
+message, `received_before_send` identifies complete messages from bytes
+already read at that mark. It covers the queued prefix and bytes retained
+inside TLS and the frame codec. A fragmented message requires the read
+completing it. Bytes still in the kernel have no user-space receipt yet.
+The mark survives ordinary sends and reads during a blocked flush.
+Only the owner places a new mark. The transport does no payload parsing
+for correlation and needs no additional frame storage.
+
 ## Progress and failure
 
 - The caller drives progress by polling operations. Each receive returns an
@@ -45,8 +56,8 @@ automatic retries are absent.
   is blocked. Its callback runs before flushing. Resuming a cancelled
   receive can report the same queued control again. Use `send_observed`
   for equivalent Close notification during write-side read-ahead.
-  `buffered_messages` counts complete queued messages, allowing the
-  owner to exclude them from responses to a new request.
+  `buffered_messages` counts queued messages only. Use the input mark
+  for correlation across codec buffering as well.
 - A single mutable owner serializes application operations. Each send waits
   for a flush and services input during blocked writes. Read-ahead overflow
   terminates the connection with `Backpressure`. Drain queued messages before

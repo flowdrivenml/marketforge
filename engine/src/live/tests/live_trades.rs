@@ -882,28 +882,7 @@ async fn pong_before_dispatch_cannot_extend_liveness() {
                 "second probe after stale pong"
             );
         };
-        let market = Market::Spot;
-        let symbol = "BTC-USDT";
-        let field = FixedPointDecoder::new(1, Domain::NonNegative).unwrap();
-        let settings = Settings::new(
-            Route {
-                feed: Feed::OkxTrades,
-                symbol,
-                market,
-            },
-            Instrument {
-                exchange: Exchange::Okx,
-                market,
-                symbol,
-                revision: 7,
-                native: Base,
-                contract: None,
-            },
-            field,
-            Native(field),
-        )
-        .unwrap();
-
+        let settings = local_okx_settings();
         let client = run::<LocalOkx, _, _, 1>(config, [settings], |_, _, _| panic!());
         let ((), result) = tokio::join!(server, client);
         assert!(
@@ -988,8 +967,6 @@ fn queued_pongs_cannot_complete_a_new_probe() {
         plan: prepared.plan,
         heart: prepared.heart,
         origin: tokio::time::Instant::now(),
-        // Two complete frames were already buffered when this probe began.
-        earlier: 2,
     };
     let now = Duration::from_secs(30);
     assert_eq!(
@@ -997,12 +974,204 @@ fn queued_pongs_cannot_complete_a_new_probe() {
         Some("ping")
     );
     protocol.heart.sent(now, Ok(())).unwrap();
-    for deadline in [35, 35, 60] {
-        let earlier = protocol.receipt();
+    for (earlier, deadline) in [(true, 35), (true, 35), (false, 60)] {
         assert!(protocol.control(now, Input::Text("pong"), earlier).unwrap());
         assert_eq!(
             protocol.heart.deadline(),
             Some(Duration::from_secs(deadline))
         );
     }
+}
+
+fn local_okx_settings() -> Settings<'static, FixedPointDecoder, Native<FixedPointDecoder>> {
+    let market = Market::Spot;
+    let symbol = "BTC-USDT";
+    let field = FixedPointDecoder::new(1, Domain::NonNegative).unwrap();
+    Settings::new(
+        Route {
+            feed: Feed::OkxTrades,
+            symbol,
+            market,
+        },
+        Instrument {
+            exchange: Exchange::Okx,
+            market,
+            symbol,
+            revision: 7,
+            native: Base,
+            contract: None,
+        },
+        field,
+        Native(field),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn revision_coalesced_pongs() {
+    use tokio::io::AsyncWriteExt;
+    for count in [1, 2] {
+        let case = async {
+            let (peer, config) = listener(Encoding::Json).await;
+            let server = async {
+                let mut ws = accept_async(peer.accept().await.unwrap().0).await.unwrap();
+                let req = ws.next().await.unwrap().unwrap();
+                let request: Value = serde_json::from_slice(&req.into_data()).unwrap();
+                let ack = json!({"id":"1","arg":request["args"][0],"event":"subscribe"});
+                ws.send(Message::text(ack.to_string())).await.unwrap();
+                let trade=json!({"arg":request["args"][0],"data":[{"tradeId":"3","px":"10","ts":"19","sz":"1.0","instId":"BTC-USDT","side":"buy","count":"7","source":"0"}]}).to_string();
+                let mut bytes = vec![0x81, 126];
+                bytes.extend_from_slice(&(trade.len() as u16).to_be_bytes());
+                bytes.extend_from_slice(trade.as_bytes());
+                for _ in 0..count {
+                    bytes.extend_from_slice(b"\x81\x04pong");
+                }
+                assert_eq!(ws.get_mut().write(&bytes).await.unwrap(), bytes.len());
+                assert_eq!(ws.next().await.unwrap().unwrap(), Message::text("ping"));
+                assert!(
+                    !matches!(ws.next().await, Some(Ok(Message::Text(_)))),
+                    "second probe after {count} coalesced pongs"
+                );
+            };
+            let mut calls = 0;
+            let client = run::<LocalOkx, _, _, 1>(config, [local_okx_settings()], |_, _, _| {
+                calls += 1;
+                std::thread::sleep(Duration::from_millis(1050));
+                true
+            });
+            let ((), result) = tokio::join!(server, client);
+            assert_eq!(calls, 1);
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::Heartbeat(marketforge_heartbeat::Error::Timeout))
+                ),
+                "{result:?}"
+            );
+        };
+        timeout(LIMIT, case).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn revision_close_before_probe() {
+    for acknowledged in [true, false] {
+        live_trades::ATTEMPTS.set(0);
+        timeout(LIMIT, async {
+            let (peer, config) = listener(Encoding::Json).await;
+            let server = async {
+                let mut ws = accept_async(peer.accept().await.unwrap().0).await.unwrap();
+                let req = ws.next().await.unwrap().unwrap();
+                if acknowledged {
+                    let request: Value = serde_json::from_slice(&req.into_data()).unwrap();
+                    let ack = json!({"id":"1","arg":request["args"][0],"event":"subscribe"});
+                    ws.send(Message::text(ack.to_string())).await.unwrap();
+                    ws.send(Message::Ping(vec![1].into())).await.unwrap();
+                    assert!(ws.next().await.unwrap().unwrap().is_pong());
+                }
+                live_trades::RECEIPT_DELAY.set(Duration::from_millis(1050));
+                ws.send(Message::Close(None)).await.unwrap();
+                assert!(ws.next().await.unwrap().unwrap().is_close());
+            };
+            let client =
+                run::<LocalOkx, _, _, 1>(config, [local_okx_settings()], |_, _, _| panic!());
+            let ((), result) = tokio::join!(server, client);
+            assert_eq!(live_trades::ATTEMPTS.get(), 0);
+            if acknowledged {
+                result.unwrap();
+            } else {
+                assert!(matches!(result, Err(Error::Incomplete)));
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn revision_blocked_close_deadline() {
+    use std::{future::poll_fn, task::Poll};
+    timeout(LIMIT, async {
+        let (peer, config) = listener(Encoding::Json).await;
+        let server = async {
+            let mut ws = accept_async(peer.accept().await.unwrap().0).await.unwrap();
+            ws.next().await.unwrap().unwrap();
+            ws.send(Message::Close(None)).await.unwrap();
+            assert!(ws.next().await.unwrap().unwrap().is_close());
+        };
+        let client = async {
+            live_trades::CLOSE_DUE.set(false);
+            live_trades::BLOCK_CLOSE.set(true);
+            live_trades::ATTEMPTS.set(0);
+            let mut run = std::pin::pin!(run::<LocalOkx, _, _, 1>(
+                config,
+                [local_okx_settings()],
+                |_, _, _| panic!()
+            ));
+            poll_fn(|cx| {
+                assert!(run.as_mut().poll(cx).is_pending());
+                if live_trades::CLOSE_SEEN.take() {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_millis(1050)).await;
+            assert!(matches!(run.await, Err(Error::Incomplete)));
+            assert!(live_trades::CLOSE_DUE.get());
+            tokio::time::resume();
+            assert_eq!(live_trades::ATTEMPTS.get(), 0);
+        };
+        tokio::join!(server, client);
+    })
+    .await
+    .unwrap()
+}
+
+#[test]
+fn close_preserves_ack_and_response_expiry_at_equality() {
+    use marketforge_sdk::{heartbeat::Heartbeat, subscription::Requests};
+    for pending in [true, false] {
+        let config = Config {
+            ack_timeout: Duration::from_secs(2),
+            ..Config::default()
+        };
+        let prepared =
+            live_trades::prepare::<LocalOkx, _, _, 1>(&config, &[local_okx_settings()]).unwrap();
+        let mut protocol = live_trades::Protocol::<LocalOkx, 1> {
+            plan: prepared.plan,
+            heart: prepared.heart,
+            origin: tokio::time::Instant::now(),
+        };
+        if pending {
+            protocol.plan.begin(0, Duration::ZERO, 0).unwrap();
+        }
+        let due = Duration::from_secs(1);
+        assert!(protocol.heart.poll(due, 0).unwrap().is_some());
+        protocol.heart.sent(due, Ok(())).unwrap();
+        let result = protocol.check_close(Duration::from_secs(2));
+        if pending {
+            assert!(matches!(result, Err(Error::Expired(0))), "{result:?}");
+        } else {
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::Heartbeat(marketforge_heartbeat::Error::Timeout))
+                ),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn send_consumer_retains_send_future() {
+    fn check(_: impl Send) {}
+    check(run::<LocalOkx, _, _, 1>(
+        Config::default(),
+        [local_okx_settings()],
+        |_, _, _| true,
+    ));
 }

@@ -5,7 +5,11 @@ mod session {
     include!("session.rs");
 }
 pub(crate) use session::*;
-use std::{net::SocketAddr, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Duration,
+};
 
 use marketforge_exchanges::{Catalog, Encoding, Market};
 use marketforge_heartbeat::{self as hb, Input};
@@ -278,8 +282,49 @@ impl Error {
 
 #[cfg(test)]
 thread_local! {
+    pub static BLOCK_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static CLOSE_DUE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static CLOSE_SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub static RECEIPT_DELAY: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
     pub static DECODE_DELAY: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+#[cfg(test)]
+fn hold_close_write() {
+    if BLOCK_CLOSE.take() {
+        // Hold the real TCP reply at its first cooperative write.
+        use tokio::task::coop::{consume_budget, has_budget_remaining};
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        while has_budget_remaining() {
+            assert!(std::pin::pin!(consume_budget()).poll(&mut cx).is_ready());
+        }
+        CLOSE_SEEN.set(true);
+    }
+}
+
+impl<V: Profile, const N: usize> Protocol<V, N> {
+    pub(crate) fn check_close(&mut self, now: Duration) -> Result<()> {
+        self.check_ack(now)?;
+        // Evaluate expiry without claiming a new probe on a closed wire.
+        self.heart.observe(now, Input::Activity)?;
+        Ok(())
+    }
+
+    async fn wake_read(&mut self, closing: &AtomicBool) -> Result<()> {
+        self.timers().wake().await;
+        if !closing.load(Relaxed) {
+            return Ok(());
+        }
+        #[cfg(test)]
+        CLOSE_DUE.set(true);
+        // Keep the bounded automatic reply alive across a new probe deadline.
+        // An existing response or ACK timeout still wins at equality.
+        self.check_close(self.origin.elapsed())?;
+        let mut timers = self.timers();
+        timers.heartbeat = None;
+        timers.wake().await;
+        self.check_ack(self.origin.elapsed())
+    }
 }
 
 async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
@@ -308,7 +353,6 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
         plan,
         heart,
         origin,
-        earlier: 0,
     };
     for request in 0..protocol.plan.request_count() {
         current(active, generation)?;
@@ -330,17 +374,35 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
     loop {
         current(active, generation)?;
         protocol.due(&mut socket, active, &mut false, || {}).await?;
+        // The two select branches share a stack flag. Relaxed access keeps
+        // the future Send without synchronizing with another task.
+        let closing = AtomicBool::new(false);
         let message = tokio::select! {
             biased;
             _=retired(active)=>return Err(Error::Retired),
-            _=protocol.timers().wake()=>continue,
-            result=socket.receive()=>result?,
+            wake=protocol.wake_read(&closing)=>{wake?;continue},
+            result=socket.receive_observed(|m| {
+                if m.is_close() {
+                    closing.store(true,Relaxed);
+                    #[cfg(test)]
+                    hold_close_write();
+                }
+            })=>result?,
         };
-        let mut earlier = protocol.receipt();
+        let mut earlier = socket.received_before_send();
         let received_ns = wall()?.as_nanos() as i128;
         #[cfg(test)]
         {
             protocol.origin -= RECEIPT_DELAY.take();
+        }
+        if message.is_close() {
+            current(active, generation)?;
+            protocol.check_close(protocol.origin.elapsed())?;
+            return if protocol.plan.deadline().is_some() {
+                Err(Error::Incomplete)
+            } else {
+                Ok(())
+            };
         }
         let receipt = metrics.received();
         metrics.signal(Signal::Activity);
@@ -349,12 +411,6 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
             .await?;
         let start = metrics.begin();
         let packet = match &message {
-            Message::Close(_) => {
-                if protocol.plan.deadline().is_some() {
-                    return Err(Error::Incomplete);
-                }
-                return Ok(());
-            }
             Message::Ping(_) | Message::Pong(_) => continue,
             Message::Text(t)
                 if *t == "pong" && protocol.control(now, Input::Text(t), earlier)? =>

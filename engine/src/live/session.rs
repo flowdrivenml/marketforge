@@ -3,10 +3,7 @@ use super::{Error, Result};
 use marketforge_exchanges::HeartbeatRule;
 use marketforge_heartbeat::{self as hb, Active, Disabled, Input};
 use marketforge_sdk::{
-    Transmission,
-    heartbeat::Heartbeat,
-    subscription::Acknowledgments,
-    websocket::SendError,
+    Transmission, heartbeat::Heartbeat, subscription::Acknowledgments, websocket::SendError,
 };
 use marketforge_subscription::{self as sub, Plan, State, Venue};
 use marketforge_websocket::{self as ws, Connection, Message};
@@ -137,9 +134,12 @@ pub(crate) fn delivery(result: &Result<()>) -> std::result::Result<(), Transmiss
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub static ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) struct Protocol<V: Profile, const N: usize> {
-    // Already read by B01 when the latest probe was dispatched.
-    pub(crate) earlier: usize,
     pub(crate) plan: Plan<V, N>,
     pub(crate) heart: V::Heart,
     pub(crate) origin: Instant,
@@ -154,14 +154,13 @@ impl<V: Profile, const N: usize> Protocol<V, N> {
         }
     }
 
-    pub(crate) fn receipt(&mut self) -> bool {
-        let earlier = self.earlier != 0;
-        self.earlier = self.earlier.saturating_sub(1);
-        earlier
-    }
-
     // Consume a valid but pre-dispatch response without touching liveness.
-    pub(crate) fn control(&mut self, now: Duration, input: Input<'_>, earlier: bool) -> Result<bool> {
+    pub(crate) fn control(
+        &mut self,
+        now: Duration,
+        input: Input<'_>,
+        earlier: bool,
+    ) -> Result<bool> {
         use hb::Policy;
         use marketforge_exchanges::Exchange;
         if earlier {
@@ -175,6 +174,16 @@ impl<V: Profile, const N: usize> Protocol<V, N> {
         Ok(self.heart.observe(now, input)?)
     }
 
+    pub(crate) fn check_ack(&mut self, now: Duration) -> Result<()> {
+        if self.plan.deadline().is_some_and(|d| now >= d) {
+            self.plan.expire(now);
+            if let Some(i) = (0..N).find(|i| self.plan.state(*i) == Some(State::TimedOut)) {
+                return Err(Error::Expired(i));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn due(
         &mut self,
         socket: &mut Connection,
@@ -184,22 +193,23 @@ impl<V: Profile, const N: usize> Protocol<V, N> {
     ) -> Result<Duration> {
         loop {
             let now = self.origin.elapsed();
-            if self.plan.deadline().is_some_and(|d| now >= d) {
-                self.plan.expire(now);
-                if let Some(i) = (0..N).find(|i| self.plan.state(*i) == Some(State::TimedOut)) {
-                    return Err(Error::Expired(i));
-                }
-            }
+            self.check_ack(now)?;
             // Gate uses transport Ping/Pong here. No selected probe has a
             // wall clock field, so the protocol operates entirely on offsets.
             let Some(probe) = self.heart.poll(now, 0)? else {
                 return Ok(now);
             };
             *earlier = true;
-            self.earlier = socket.buffered_messages();
+            socket.mark_input();
+            #[cfg(test)]
+            ATTEMPTS.set(ATTEMPTS.get() + 1);
+
             let sent = self
                 .timers()
-                .send(active, socket.send_observed(Message::text(probe.into_owned()), &mut closed))
+                .send(
+                    active,
+                    socket.send_observed(Message::text(probe.into_owned()), &mut closed),
+                )
                 .await;
             let completion = self.heart.sent(self.origin.elapsed(), delivery(&sent));
             sent?;

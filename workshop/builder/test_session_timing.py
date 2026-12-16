@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from workshop.builder.artifact import build
-from workshop.builder.depth_peers import probe_timeout
+from workshop.builder.depth_peers import probe_timeout, trade_close
 from workshop.builder.plan import resolve
 from workshop.builder.test_artifact import BASE as TRADES
 from workshop.builder.test_depth import BASE as DEPTH
@@ -43,8 +43,16 @@ async def test_probe_timeout() -> None:
     depth = await build(await resolve(DEPTH), store=STORE)
     await asyncio.gather(
         *(
-            asyncio.to_thread(probe_timeout, binary, depth=is_depth, generated=binary != live)
+            asyncio.to_thread(
+                probe_timeout, binary, depth=is_depth, generated=binary != live, fresh=fresh
+            )
             for is_depth, artifact in [(True, depth), (False, trades)]
             for binary in (live, artifact.executable)
+            for fresh in (False, True)
         )
     )
+    for binary in (live, trades.executable):
+        for confirmed in (False, True):
+            await asyncio.to_thread(
+                trade_close, binary, generated=binary != live, confirmed=confirmed
+            )

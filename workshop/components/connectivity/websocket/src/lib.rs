@@ -2,7 +2,12 @@
 //! for cancellation, backpressure and transmission guarantees.
 
 use std::{
-    collections::VecDeque, future::poll_fn, net::IpAddr, pin::Pin, sync::Arc, task::Poll,
+    collections::VecDeque,
+    future::poll_fn,
+    net::IpAddr,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
     time::Duration,
 };
 
@@ -13,7 +18,7 @@ use marketforge_sdk::{
 };
 use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
     time::{Instant, timeout},
 };
@@ -135,16 +140,55 @@ impl Config {
     }
 }
 
-type Socket = MaybeTlsStream<TcpStream>;
+// Mark reads below both TLS and the frame codec. A complete buffered
+// message can be returned without another socket read. A partial message
+// becomes available only when the read completing it has happened.
+struct Input<S> {
+    inner: S,
+    reads: u64,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Input<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let result = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if buf.filled().len() != before {
+            self.reads = self.reads.wrapping_add(1);
+        }
+        result
+    }
+}
+impl<S: AsyncWrite + Unpin> AsyncWrite for Input<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
 
 /// One owner. No worker, implicit retry or runtime creation.
 pub struct Connection {
-    session: Option<Session<Socket>>,
+    session: Option<Session<TcpStream>>,
     config: Config,
 }
 
 struct Session<S> {
-    wire: WebSocketStream<S>,
+    wire: WebSocketStream<MaybeTlsStream<Input<S>>>,
+    dispatch: u64,
+    prior: usize,
+    last_prior: bool,
     pending: VecDeque<Message>,
 }
 
@@ -198,6 +242,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         Ok(())
     }
 
+    fn mark_input(&mut self) {
+        // FIFO order makes the pre-dispatch messages a single prefix.
+        self.dispatch = self.wire.get_ref().get_ref().reads;
+        self.prior = self.pending.len();
+    }
+
     // Drive both directions when the socket stops accepting writes. A peer can
     // be waiting for our read before it starts draining its own receive buffer.
     async fn transmit(
@@ -234,6 +284,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                         if self.pending.len() == limit {
                             return Poll::Ready(Err(Error::Backpressure));
                         }
+                        if self.wire.get_ref().get_ref().reads == self.dispatch {
+                            self.prior += 1;
+                        }
                         self.pending.push_back(message);
                     }
                 }
@@ -249,12 +302,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     async fn next_observed(&mut self, control: impl FnOnce(&Message)) -> Result<Message, Error> {
         if self.pending.is_empty() {
             let message = self.wire.next().await.ok_or(Error::Closed)??;
+            self.last_prior = self.wire.get_ref().get_ref().reads == self.dispatch;
             if !matches!(message, Message::Ping(_) | Message::Close(_)) {
                 return Ok(message);
             }
             // Keep the control event in the session across cancellation while
             // Tungstenite flushes its automatic reply. Partial frames already
             // live in the codec.
+            self.prior = usize::from(self.last_prior);
             self.pending.push_back(message);
         }
         if matches!(
@@ -264,12 +319,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
             control(&self.pending[0]);
             self.wire.flush().await?;
         }
+        self.last_prior = self.prior != 0;
+        self.prior = self.prior.saturating_sub(1);
         self.pending.pop_front().ok_or(Error::Closed)
     }
 }
 
 impl Connection {
-    /// Complete messages already received before the next write is dispatched.
+    /// Capture the input boundary immediately before a correlated send.
+    /// Other writes leave it intact, including while a reply is queued.
+    pub fn mark_input(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            session.mark_input();
+        }
+    }
+
+    /// Did the last delivered message complete from bytes read before
+    /// the latest input mark? Sample immediately after receive.
+    pub fn received_before_send(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.last_prior)
+    }
+
+    /// Complete messages queued during blocked sends (excludes codec bytes).
     pub fn buffered_messages(&self) -> usize {
         self.session
             .as_ref()
@@ -364,6 +435,10 @@ impl Connection {
             .map_err(Error::Tcp)?;
         stream.set_nodelay(config.nodelay).map_err(Error::Tcp)?;
         let wire = timeout(config.handshake_timeout, async {
+            let stream = Input {
+                inner: stream,
+                reads: 0,
+            };
             let stream = match connector {
                 Some(tls) => {
                     MaybeTlsStream::Rustls(tls.connect(name, stream).await.map_err(Error::Tls)?)
@@ -380,6 +455,9 @@ impl Connection {
             session: Some(Session {
                 wire,
                 pending: VecDeque::new(),
+                dispatch: 0,
+                prior: 0,
+                last_prior: false,
             }),
             config,
         })
@@ -447,7 +525,10 @@ mod tests {
     async fn pipe_with_capacity(capacity: usize) -> (Option<Session<DuplexStream>>, DuplexStream) {
         let (client, peer) = duplex(capacity);
         let wire = WebSocketStream::from_raw_socket(
-            client,
+            MaybeTlsStream::Plain(Input {
+                inner: client,
+                reads: 0,
+            }),
             Role::Client,
             Some(Config::default().framing()),
         )
@@ -456,6 +537,9 @@ mod tests {
             Some(Session {
                 wire,
                 pending: VecDeque::new(),
+                dispatch: 0,
+                prior: 0,
+                last_prior: false,
             }),
             peer,
         )
@@ -463,6 +547,69 @@ mod tests {
 
     fn outgoing() -> Message {
         Message::binary(vec![42; 128])
+    }
+
+    #[tokio::test]
+    async fn dispatch_separates_codec_and_blocked_flush_replies() {
+        for stale in 0..=2 {
+            let (mut slot, mut peer) = pipe_with_capacity(64).await;
+            let config = Config::default();
+            let fill = Message::text("x".repeat(58));
+            Session::send(&mut slot, &config, fill.clone())
+                .await
+                .unwrap();
+            let mut input = b"\x81\x01x".to_vec();
+            for _ in 0..stale {
+                input.extend_from_slice(b"\x81\x04pong");
+            }
+            peer.write_all(&input).await.unwrap();
+            let session = slot.as_mut().unwrap();
+            assert_eq!(session.next().await.unwrap(), Message::text("x"));
+            assert_eq!(session.wire.get_ref().get_ref().reads, 1);
+            assert!(session.pending.is_empty());
+            session.mark_input();
+            let mut send = Box::pin(Session::send(&mut slot, &config, Message::text("ping")));
+            assert!(futures_util::poll!(send.as_mut()).is_pending());
+            // The probe has entered the sink but flushing is blocked by fill.
+            peer.write_all(b"\x81\x04pong").await.unwrap();
+            assert!(futures_util::poll!(send.as_mut()).is_pending());
+            let mut reader = WebSocketStream::from_raw_socket(peer, Role::Server, None).await;
+            assert_eq!(reader.next().await.unwrap().unwrap(), fill);
+            send.await.unwrap();
+            assert_eq!(reader.next().await.unwrap().unwrap(), Message::text("ping"));
+            let session = slot.as_mut().unwrap();
+            assert_eq!(session.pending.len(), stale + 1);
+            // An unrelated subscription write cannot reclassify the reply.
+            Session::send(&mut slot, &config, Message::text("subscribe"))
+                .await
+                .unwrap();
+            let session = slot.as_mut().unwrap();
+            assert_eq!(session.wire.get_ref().get_ref().reads, 2);
+            for i in 0..=stale {
+                assert_eq!(session.next().await.unwrap(), Message::text("pong"));
+                assert_eq!(session.last_prior, i < stale);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn fragmented_response_is_received_on_completion() {
+        let (mut slot, mut peer) = pipe().await;
+        peer.write_all(b"\x81\x01x\x01\x02po\x80\x02n")
+            .await
+            .unwrap();
+        assert_eq!(
+            slot.as_mut().unwrap().next().await.unwrap(),
+            Message::text("x")
+        );
+        slot.as_mut().unwrap().mark_input();
+        Session::send(&mut slot, &Config::default(), Message::text("ping"))
+            .await
+            .unwrap();
+        peer.write_all(b"g").await.unwrap();
+        let session = slot.as_mut().unwrap();
+        assert_eq!(session.next().await.unwrap(), Message::text("pong"));
+        assert!(!session.last_prior);
     }
 
     #[tokio::test]

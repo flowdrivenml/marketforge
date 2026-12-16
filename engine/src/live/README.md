@@ -60,9 +60,12 @@ interrupt reads and writes independently. A deadline wins ties with incoming
 data. Transport Ping/Pong stays in B01. Gate and Binance use transport
 controls only. Bitget, OKX and Bybit use B05 application probes.
 Only a response received after dispatch can complete a probe. Live
-excludes complete messages already queued by B01 and the current frame
-when a probe becomes due during receipt or normalization. The original
-receipt metadata and deadline precedence are unchanged.
+excludes complete messages already read by B01, including codec-buffered
+frames and the frame being processed at dispatch. A response read while
+the probe flush is blocked remains eligible through its original deadline.
+An observed Close prevents new probes while the automatic reply is pending.
+Retirement and expired acknowledgment or response deadlines still apply.
+Close before confirmation fails the subscription.
 
 Drop valid rows received before their own acknowledgment and count them when selected. Admit
 the first eligible frame of each accepted selection immediately. A partial
