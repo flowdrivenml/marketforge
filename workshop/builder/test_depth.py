@@ -207,3 +207,18 @@ async def test_query_versions(case: str) -> None:
             assert "complete: false" in line and "quote: 4800" in line
         assert ("quote: 3000" if case == "binance-gap" else "quote: 5000") in answers[-1][-1]
     assert answers[0] == answers[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("analytics", ["direct", "prefix"])
+async def test_unrepresentable_valuation_rejected_before_build(analytics: str) -> None:
+    spec = BASE.model_copy(
+        update={
+            "price": Units(scale=28),
+            "quantity": Units(scale=28),
+            "analytics": analytics,
+            "quote_scale": 2,
+        }
+    )
+    with pytest.raises(ValueError, match="valuation"):
+        await resolve(spec)

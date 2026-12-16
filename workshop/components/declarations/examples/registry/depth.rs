@@ -3,15 +3,29 @@
 use super::export;
 use marketforge_declarations::{Declaration, feed};
 use marketforge_depth_decoding::{
-    Catalog, Decoder, Encoding, Exchange, Instrument, Market, Selection,
+    Catalog, Contract, Decoder, Encoding, Exchange, Instrument, Market, Selection,
 };
-use marketforge_integrity::Policy;
+use marketforge_integrity::{Binding, Policy};
+use marketforge_numerical::Decimal;
 use marketforge_recovery::Recovery;
+use marketforge_sdk::numerical::Denomination;
 use marketforge_sdk::subscription::Requests;
 use marketforge_subscription::{Binance, Bitget, Bybit, GateIo, Okx, Plan, Venue};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
+
+#[derive(Deserialize)]
+struct Units {
+    scale: u32,
+    tick: Option<i64>,
+}
+
+impl Units {
+    fn quantum(&self) -> Result<Decimal> {
+        Ok(Decimal::try_new(self.tick.unwrap_or(1), self.scale)?)
+    }
+}
 
 #[derive(Deserialize)]
 struct Input {
@@ -27,6 +41,10 @@ struct Input {
     native: String,
     storage: String,
     analytics: String,
+    price: Units,
+    quantity: Units,
+    contract: Option<Units>,
+    quote_scale: Option<u32>,
     snapshot: Option<u16>,
     weight: u16,
 }
@@ -79,17 +97,36 @@ fn describe<V: Venue>(input: &Input, mut configuration: Value) -> Result<Value> 
     if (policy == Policy::Observation) != (input.storage == "none") {
         return Err("storage incompatible with integrity policy".into());
     }
+    let mut instrument = Instrument {
+        route,
+        revision: input.revision,
+        native,
+        contract: None,
+    };
+    if let Some(scale) = input.quote_scale {
+        if let Some(amount) = &input.contract {
+            instrument.contract = Some(Contract {
+                amount: amount.quantum()?,
+                unit: match market {
+                    Market::Linear => Denomination::Base,
+                    Market::Inverse => Denomination::Quote,
+                    Market::Spot => return Err("spot contract valuation".into()),
+                },
+            });
+        }
+        // Use the runtime valuation arithmetic before admitting a build. Level-dependent
+        // overflows and inexact totals remain publication-time failures.
+        let context = Binding {
+            instrument,
+            price: input.price.quantum()?,
+            quantity: input.quantity.quantum()?,
+            denomination: native,
+        };
+        marketforge_book_analytics::Binding::new(context, 0, scale)
+            .map_err(|_| "incompatible analytics valuation")?;
+    }
     if let Some(depth) = input.snapshot {
-        let weight = Recovery::required_weight(
-            &catalog,
-            Instrument {
-                route,
-                revision: input.revision,
-                native,
-                contract: None,
-            },
-            depth,
-        )?;
+        let weight = Recovery::required_weight(&catalog, instrument, depth)?;
         if input.weight < weight {
             return Err("insufficient snapshot budget".into());
         }

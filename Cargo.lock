@@ -1987,6 +1987,7 @@ dependencies = [
 name = "marketforge-declarations"
 version = "0.1.0"
 dependencies = [
+ "marketforge-book-analytics",
  "marketforge-books",
  "marketforge-depth",
  "marketforge-depth-decoding",

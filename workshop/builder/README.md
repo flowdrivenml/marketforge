@@ -234,8 +234,8 @@ for registration. Depth builds default to `target/workshop/depth`.
 - Analytics `direct` and `prefix` return both full retained side totals.
   Check `complete` on each. Specify a quote scale, and for contracts
   supply `contract=Units(scale=s, tick=t)` in base per linear contract
-  or quote per inverse contract. Arithmetic and valuation failures
-  terminate publication. Prefixes rebuild only at committed publications,
+  or quote per inverse contract. Resolution rejects unrepresentable valuation factors.
+  Inexact totals and arithmetic overflow terminate publication. Prefixes rebuild only at committed publications,
   using increasing ordinals across recoveries and sequence resets.
   Invalidation revokes the index synchronously. Answers are consumed
   inline and never cached. Treat printed lines as historical diagnostics.
