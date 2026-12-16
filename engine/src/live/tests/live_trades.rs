@@ -1175,3 +1175,56 @@ fn send_consumer_retains_send_future() {
         |_, _, _| true,
     ));
 }
+
+#[tokio::test]
+async fn audit_delayed_close() {
+    use std::{future::poll_fn, task::Poll};
+    timeout(LIMIT, async {
+        let (peer, config) = listener(Encoding::Json).await;
+        let server = async {
+            let mut ws = accept_async(peer.accept().await.unwrap().0).await.unwrap();
+            let req = ws.next().await.unwrap().unwrap();
+            let request: Value = serde_json::from_slice(&req.into_data()).unwrap();
+            let ack = json!({"id":"1","arg":request["args"][0],"event":"subscribe"});
+            ws.send(Message::text(ack.to_string())).await.unwrap();
+            ws.send(Message::Ping(vec![1].into())).await.unwrap();
+            assert!(ws.next().await.unwrap().unwrap().is_pong());
+            ws.send(Message::Close(None)).await.unwrap();
+            ws.next().await
+        };
+        let client = async {
+            live_trades::CLOSE_DUE.set(false);
+            live_trades::BLOCK_CLOSE.set(true);
+            live_trades::ATTEMPTS.set(0);
+            let mut run = std::pin::pin!(run::<LocalOkx, _, _, 1>(
+                config,
+                [local_okx_settings()],
+                |_, _, _| panic!()
+            ));
+            poll_fn(|cx| {
+                assert!(run.as_mut().poll(cx).is_pending());
+                if live_trades::CLOSE_SEEN.take() {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_millis(2050)).await;
+            let outcome = run.await;
+
+            tokio::time::resume();
+            assert_eq!(live_trades::ATTEMPTS.get(), 0);
+            outcome
+        };
+        let (reply, outcome) = tokio::join!(server, client);
+        assert!(
+            outcome.is_ok(),
+            "confirmed Close: {outcome:?}, peer: {reply:?}"
+        );
+        assert!(matches!(reply, Some(Ok(Message::Close(_)))));
+    })
+    .await
+    .unwrap()
+}

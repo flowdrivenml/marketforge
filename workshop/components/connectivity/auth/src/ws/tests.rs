@@ -1321,3 +1321,128 @@ async fn trade_expiry_fences_queued_success() {
     assert_eq!(c.receive(g).await, Err(Error::Disconnected));
     assert_eq!(c.serial, 1);
 }
+
+// Review of b3bd69ea. Simulated peers only. Run with websocket and orders.
+#[cfg(feature = "orders")]
+async fn check_pre_dispatch(kind: &str) {
+    use tokio::io::AsyncWriteExt;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let mut c = Client::new(scope(OkxDemo), Service::Private).unwrap();
+        let mut budget = Budget::default();
+        let (g, mut peer, _) = connect(&mut c, &mut budget, OkxDemo, &hmac(OkxDemo)).await;
+        let second = match kind {
+            "order" => concat!(
+                r#"{"id":"o1","op":"cancel-order","code":"0","#,
+                r#""data":[{"ordId":"42","clOrdId":"L1","sCode":"0"}]}"#
+            ),
+            "subscribe" => concat!(
+                r#"{"event":"subscribe","id":"1","#,
+                r#""arg":{"channel":"orders","instType":"ANY"}}"#
+            ),
+            _ => "pong",
+        };
+        let mut bytes = Vec::new();
+        for t in [LOGIN, second] {
+            assert!(t.len() < 126);
+            bytes.extend_from_slice(&[0x81, t.len() as u8]);
+            bytes.extend_from_slice(t.as_bytes());
+        }
+        peer.get_mut().write_all(&bytes).await.unwrap();
+        assert_eq!(c.receive(g).await, Ok(Event::Authenticated));
+        // Observe B01's read boundary independently of TCP segmentation.
+        // Marking is diagnostic only. No pending state is injected.
+        c.active.as_mut().unwrap().socket.mark_input();
+        match kind {
+            "order" => {
+                c.order(
+                    g,
+                    &mut budget,
+                    &clock(OkxDemo),
+                    operation(OkxDemo, true, false, 2),
+                )
+                .await
+                .unwrap();
+                assert_eq!(read(&mut peer).await["id"], "o1");
+            }
+            "subscribe" => {
+                c.subscribe(g, Channel::Orders).await.unwrap();
+                assert_eq!(read(&mut peer).await["id"], "1");
+            }
+            _ => {
+                tokio::time::pause();
+                tokio::time::advance(c.state.ping_due - Instant::now()).await;
+            }
+        }
+
+        let e = c.receive(g).await;
+        let observed = match &e {
+            Ok(Event::Order { report, .. }) => {
+                format!("{e:?} outcome {:?}", report.items[0].outcome)
+            }
+            _ => format!("{e:?}"),
+        };
+        if e.is_ok() {
+            let buffered = c.active.as_ref().unwrap().socket.received_before_send();
+            assert!(buffered, "inconclusive trace: frame split across reads");
+            panic!("{kind}: accepted a pre-dispatch frame as {observed}");
+        }
+        assert!(!c.ready(g, Channel::Orders));
+    })
+    .await
+    .unwrap()
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn audit_stale_order() {
+    check_pre_dispatch("order").await
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn audit_stale_heartbeat() {
+    check_pre_dispatch("heartbeat").await
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn audit_stale_subscribe() {
+    check_pre_dispatch("subscribe").await
+}
+
+async fn check_mixed_ack(env: Environment, login: &str, ack: &str) {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let mut c = Client::new(scope(env), Service::Private).unwrap();
+        let (g, mut peer, _) = connect(&mut c, &mut Budget::default(), env, &hmac(env)).await;
+        respond(&mut c, g, &mut peer, login).await.unwrap();
+        c.subscribe(g, Channel::Orders).await.unwrap();
+        read(&mut peer).await;
+        assert_eq!(
+            respond(&mut c, g, &mut peer, ack).await,
+            Err(Error::Protocol)
+        );
+        assert!(!c.ready(g, Channel::Orders));
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn audit_okx_null_data() {
+    check_mixed_ack(
+        OkxDemo,
+        LOGIN,
+        r#"{"event":"subscribe","id":"1","arg":{"channel":"orders","instType":"ANY"},"data":null}"#,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn audit_bybit_conflicting_selector() {
+    check_mixed_ack(
+        BybitDemo,
+        AUTH,
+        r#"{"op":"subscribe","req_id":"1","success":true,"arg":{"channel":"orders"},"data":[]}"#,
+    )
+    .await
+}
