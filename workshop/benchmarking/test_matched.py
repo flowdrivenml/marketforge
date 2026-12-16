@@ -1,5 +1,6 @@
 """Campaign integrity and matched contrasts for direct and prefix depth workloads."""
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 from forge.shared.database.testing import testing_connection as guarded
 from forge.shared.database.testing import testing_dsn as guarded_dsn
 from workshop.benchmarking import matched as m
+from workshop.benchmarking.composition import run as runner
 from workshop.benchmarking.composition.build import SPECS
 from workshop.benchmarking.composition.run import rates
 from workshop.benchmarking.evidence import comparable
@@ -290,3 +292,111 @@ def test_stale_projection(campaign: Path) -> None:
     path.write_text(manifest.model_dump_json())
     with pytest.raises(ValueError, match="Stale composition"):
         m.audit(campaign, "local")
+
+
+def test_audit_rejects_retained_trial_failure(campaign: Path) -> None:
+    manifest = m.Manifest.model_validate_json((campaign / "manifest.json").read_bytes())
+    trial = manifest.trials[0]
+    name = f"{trial.case}-{trial.arm}-{trial.rate}-{trial.run}.json.failed"
+    (campaign / name).write_text("TimeoutError()")
+    with pytest.raises(ValueError):
+        m.audit(campaign, "local")
+
+
+def test_audit_rejects_unreversed_second_run(campaign: Path) -> None:
+    path = campaign / "manifest.json"
+    manifest = m.Manifest.model_validate_json(path.read_bytes())
+    # Use run one's arm order throughout, retaining increasing process times.
+    order = [t.cell for t in manifest.trials if t.run == 1]
+    second = {t.cell: t for t in manifest.trials if t.run == 2}
+    for i, cell in enumerate(order, start=len(order)):
+        trial = second[cell]
+        trace = json.loads((campaign / trial.file).read_bytes())
+        shift = (i + 1) * 10**10 - trace["rows"][0][0]
+        trace["rows"] = [[stamp + shift for stamp in row] for row in trace["rows"]]
+        checksum = write(campaign, trial.file, trace)
+        manifest.trials[i] = trial.model_copy(update={"sha256": checksum})
+    path.write_text(manifest.model_dump_json())
+    with pytest.raises(ValueError):
+        m.audit(campaign, "local")
+
+
+@pytest.mark.parametrize("failure", ["delay", "sample"])
+def test_failed_attempt_blocks_measurement_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    root = tmp_path / str(uuid4())
+    root.mkdir()
+    name = "bybit-direct-hand"
+    build = dict(
+        case="bybit-direct",
+        arm="hand",
+        binary=name,
+        binary_sha256=write(root, name, name),
+        binding=HASH,
+    )
+    write(root, "builds.json", [build])
+
+    def skip_recipes(_: Path) -> None:
+        pass
+
+    def skip_affinity(*_: object) -> None:
+        pass
+
+    monkeypatch.setattr(runner, "verify_recipes", skip_recipes)
+    monkeypatch.setattr(runner, "revision", lambda: "local")
+    monkeypatch.setattr(runner.os, "sched_setaffinity", skip_affinity)
+    fail = False
+    attempts: list[str] = []
+
+    def trial(binary: Path, case: str, rate: int, mode: str) -> dict[str, object]:
+        attempts.append(mode)
+        if fail and mode == failure:
+            raise TimeoutError(mode)
+        return dict(rows=[], terminal="ok", actual=HASH, expected=HASH, workload=HASH)
+
+    monkeypatch.setattr(runner, "trial", trial)
+    runner.main(root, check=True)
+    fail = True
+    with pytest.raises(TimeoutError):
+        runner.main(root, check=failure == "delay")
+    if failure == "delay":
+        assert not (root / f"{name}.check").exists()
+    fail = False
+    attempts.clear()
+    with pytest.raises((ValueError, FileNotFoundError, RuntimeError)):
+        runner.main(root, check=False)
+    assert attempts == []
+
+
+@pytest.mark.database
+@pytest.mark.asyncio
+async def test_canonical_republication(campaign: Path) -> None:
+    samples, _ = m.audit(campaign, "local")
+    async with guarded(guarded_dsn()) as connection, connection.transaction(force_rollback=True):
+        await m.archive(connection, samples, campaign)
+        copy = await asyncio.to_thread(campaign.rename, campaign.parent / str(uuid4()))
+        path = copy / "manifest.json"
+        manifest = m.Manifest.model_validate_json(path.read_bytes())
+        for i, t in enumerate(manifest.trials):
+            raw = (copy / t.file).read_bytes()
+            new = f"copy-{i}.json"
+            encoded = json.dumps(json.loads(raw), sort_keys=True, indent=1).encode()
+            (copy / new).write_bytes(encoded)
+            manifest.trials[i] = t.model_copy(
+                update={"file": new, "sha256": hashlib.sha256(encoded).hexdigest()}
+            )
+        path.write_text(manifest.model_dump_json(indent=2))
+        copied, _ = m.audit(copy, "local")
+        with pytest.raises(ValueError, match="already"):
+            await m.archive(connection, copied, copy)
+
+
+@pytest.mark.database
+@pytest.mark.asyncio
+async def test_failure_after_audit_blocks_publication(campaign: Path) -> None:
+    samples, _ = m.audit(campaign, "local")
+    (campaign / "attempt.failed").write_text("interrupted")
+    async with guarded(guarded_dsn()) as connection, connection.transaction(force_rollback=True):
+        with pytest.raises(ValueError, match="Failed"):
+            await m.archive(connection, samples, campaign)

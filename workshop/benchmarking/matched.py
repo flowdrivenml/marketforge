@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
 
 from forge.shared.database.testing import testing_connection, testing_dsn
 from workshop.benchmarking.composition.build import SPECS, project
-from workshop.benchmarking.composition.run import TRADE, rates, workload
+from workshop.benchmarking.composition.run import TRADE, eligible, rates, workload
 from workshop.benchmarking.evidence import Artifacts, Measurement, attach, read_sample
 from workshop.benchmarking.verify_cents import revision
 from workshop.builder.compile import Recipe, sources
@@ -327,7 +327,13 @@ type Samples = dict[Cell, tuple[Scope, Measurement]]
 
 
 def measurement(
-    root: Path, m: Manifest, b: Binary, trials: list[Trial], runs: list[Summary], manifest_hash: str
+    root: Path,
+    m: Manifest,
+    b: Binary,
+    trials: list[Trial],
+    runs: list[Summary],
+    manifest_hash: str,
+    campaign_hash: str,
 ) -> tuple[Scope, Measurement]:
     trial = trials[0]
     build = Build(
@@ -381,7 +387,7 @@ def measurement(
         scope_sha256=scope.digest(),
         benchmark_build=build.model_copy(update={"role": "benchmark"}),
         benchmark_settings_sha256=b.recipe,
-        artifacts=Artifacts(run=UUID(root.name), sha256=files),
+        artifacts=Artifacts(run=UUID(root.name), sha256=files, campaign_sha256=campaign_hash),
         workload=trial.workload,
         backend="e08.clock_monotonic.v1",
         boundary="first scheduled burst to final commit; mean elapsed warmup rounded to ms",
@@ -398,6 +404,7 @@ def measurement(
 
 
 def audit(root: Path, expected_revision: str) -> tuple[Samples, dict[str, object]]:
+    eligible(root)
     data = (root / "manifest.json").read_bytes()
     m = Manifest.model_validate_json(data)
     if m.revision != expected_revision:
@@ -447,6 +454,17 @@ def audit(root: Path, expected_revision: str) -> tuple[Samples, dict[str, object
         oracles[key] = oracle
     trials: dict[Cell, list[Trial]] = defaultdict(list)
     runs: dict[Cell, list[Summary]] = defaultdict(list)
+    expected_order = [
+        (b.case, b.arm, rate, run)
+        for run in RUNS
+        for b in (m.builds if run % 2 else reversed(m.builds))
+        for rate in rates(b.case)
+    ]
+    if [(*t.cell, t.run) for t in m.trials] != expected_order:
+        raise ValueError("Unexpected trial execution order")
+    # Immutable observations identify the campaign independently of UUID,
+    # serialization, paths and descriptive metadata.
+    observations: list[str] = []
     previous = 0
     for t in m.trials:
         if (t.case, t.arm) not in builds or t.workload != schedule(
@@ -457,6 +475,7 @@ def audit(root: Path, expected_revision: str) -> tuple[Samples, dict[str, object
         result = summarize(trace, t, oracles[t.case, t.arm])
         if result.first <= previous:
             raise ValueError("Overlapping or reused process runs")
+        observations.append(digest(trace.rows))
         previous = result.last
         trials[t.cell].append(t)
         runs[t.cell].append(result)
@@ -465,12 +484,19 @@ def audit(root: Path, expected_revision: str) -> tuple[Samples, dict[str, object
         tuple(t.run for t in group) != RUNS for group in trials.values()
     ):
         raise ValueError("Invalid trial inventory")
+    campaign_hash = digest(observations)
     samples: Samples = {}
     report: dict[str, object] = {}
     for cell in sorted(cells):
         case, arm, rate = cell
         samples[cell] = measurement(
-            root, m, builds[case, arm], trials[cell], runs[cell], hashlib.sha256(data).hexdigest()
+            root,
+            m,
+            builds[case, arm],
+            trials[cell],
+            runs[cell],
+            hashlib.sha256(data).hexdigest(),
+            campaign_hash,
         )
         report[f"{case}/{arm}/{rate}"] = [run.model_dump() for run in runs[cell]]
 
@@ -500,13 +526,29 @@ async def archive(
 ) -> dict[str, str]:
     """Serialize retries by campaign and reject duplicate or partial publication."""
     run = UUID(root.name)
+    if not samples:
+        raise ValueError("Empty campaign")
+    verified, _ = audit(root, next(iter(samples.values()))[0].revision)
+    if verified != samples:
+        raise ValueError("Incompatible campaign scope or incomplete samples")
+    artifacts = next(iter(samples.values()))[1].artifacts
+    if artifacts is None or artifacts.campaign_sha256 is None:
+        raise ValueError("Missing canonical campaign identity")
+    manifest = Manifest.model_validate_json((root / "manifest.json").read_bytes())
+    # Historical samples predate canonical campaign IDs. Preserve the raw
+    # trace veto even if the manifest or its directory has been renamed.
+    traces = [trial.sha256 for trial in manifest.trials]
     async with connection.transaction():
         await connection.execute("SELECT pg_advisory_xact_lock(11008)")
         checksum = hashlib.sha256((root / "manifest.json").read_bytes()).hexdigest()
         cursor = await connection.execute(
             "SELECT 1 FROM workshop_benchmarking.samples WHERE measurement #>> '{artifacts,run}'=%s "
-            "OR measurement #>> '{artifacts,sha256,manifest.json}'=%s LIMIT 1",
-            (str(run), checksum),
+            "OR measurement #>> '{artifacts,sha256,manifest.json}'=%s "
+            "OR measurement #>> '{artifacts,campaign_sha256}'=%s "
+            "OR (measurement->>'backend'='e08.clock_monotonic.v1' AND EXISTS ("
+            "SELECT 1 FROM jsonb_each_text(measurement #> '{artifacts,sha256}') "
+            "WHERE value = ANY(%s))) LIMIT 1",
+            (str(run), checksum, artifacts.campaign_sha256, traces),
         )
         if await cursor.fetchone():
             raise ValueError("Campaign already published")
@@ -529,6 +571,7 @@ async def archive(
             ) != canonical(sample.model_dump(mode="json")):
                 raise ValueError("Evidence round trip failed")
             ids[str(cell)] = str(row)
+        eligible(root)
     return ids
 
 

@@ -60,3 +60,21 @@ capacity, from warmup end through shutdown. Retained bytes are sampled
 before trace output. The observer control repeats three clocks and row
 storage without business work after each trial. It excludes allocator
 accounting overhead. Keep timing distributions unadjusted.
+
+### Campaign integrity
+
+Use one fresh UUID directory per campaign. Starting a new check invalidates
+the previous controls before any trial. A failed or interrupted attempt
+leaves a failure marker. Preserve that directory and start a fresh campaign.
+Measurement, audit and publication reject retained failures. Once a manifest
+exists the runner refuses to restart in that directory.
+
+Audit follows the declared build order for runs one and three and its
+reverse for run two. Rates stay in protocol order within each build.
+The archive repeats the audit before publication. A canonical digest
+of the ordered, validated timing rows identifies the experiment even if
+the directory, filenames or JSON formatting change. The original byte
+hashes, run UUID and manifest digest remain separate integrity checks.
+Historical rows without this digest can still be matched by original
+identities or an unchanged trial hash. A fully reserialized historical
+copy cannot be identified from old byte hashes alone.

@@ -15,6 +15,7 @@ class Artifacts(BaseModel, frozen=True):
     """Paths are relative to the run UUID under a portable evidence root."""
 
     run: UUID
+    campaign_sha256: Sha256 | None = None
     sha256: dict[str, Sha256] = Field(min_length=1)
 
     def verify(self, root: Path) -> None:

@@ -13,7 +13,7 @@ from pathlib import Path
 from time import monotonic_ns as now
 from typing import Any
 
-from workshop.benchmarking.composition.build import verify_recipes
+from workshop.benchmarking.composition.build import SPECS, verify_recipes
 from workshop.benchmarking.verify_cents import revision
 from workshop.builder.depth_peers import frame as _frame
 from workshop.builder.depth_peers import image as _image
@@ -228,7 +228,29 @@ def trial(binary: Path, case: str, rate: int, mode: str) -> dict[str, Any]:
     }
 
 
+def eligible(out: Path) -> None:
+    if any(out.glob("*.failed")):
+        raise ValueError("Failed or interrupted campaign requires a new run directory")
+
+
 def main(out: Path, check: bool) -> None:
+    eligible(out)
+    if (out / "manifest.json").exists():
+        raise ValueError("Existing campaign cannot be rerun")
+    # Exclusive and fail-closed even on cancellation or process termination.
+    marker = out / "attempt.failed"
+    marker.touch(exist_ok=False)
+    if check:
+        # Invalidate the whole declared inventory before the first peer
+        # starts, including arms after a possible failing control.
+        for case in SPECS:
+            for arm in ("generated", "hand"):
+                (out / f"{case}-{arm}.check").unlink(missing_ok=True)
+    _execute(out, check)
+    marker.unlink()
+
+
+def _execute(out: Path, check: bool) -> None:
     if not __debug__:
         raise RuntimeError("The composition oracle requires assertions")
     if not check:
