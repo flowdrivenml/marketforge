@@ -1,5 +1,32 @@
 # Batch 11 implementation review
 
+## Corrective revision 11.3
+
+Local source and regression review at `83b8783c` against `265f9366`.
+All three red cases now pass without modifying supplied assertions.
+See [results](RESULT.md#corrective-revision-113).
+
+| Reproduction | Cause and correction |
+| --- | --- |
+| Equal proofs followed by a denial | Retaining the first matching owner made residuals depend on arrival order. Keep separate price and total witness lists by effective revision and count disputed contributors. Proof refresh preserves membership. A replacement discards only the affected field's index. |
+| Rejected quantity replay under full overlap | The missing fee made the input look like enrichment before checking immutable fields. Validate conflicting and duplicate facts first. Reserve overlap only for genuine changes, before mutating sums or fees. |
+| History fee dispute replayed live | Only the live path indexed rejections. Index validated rejected history rows including staged collisions and late joins. For the same proven revision and financial payload, a replay still returns conflict without renewing the fence. Apply equivalent rules to reports and snapshots. |
+
+Additional controls cover all six permutations of three mixed terms,
+multiple simultaneous disputes, partial replacement, later contradictions,
+changed payload at equal revision, compatible client enrichment,
+conflicting client identity, earlier absence, concurrent joins, zero
+overlap and both report/snapshot directions. New disputes still invalidate
+active recovery. Compatible metadata cannot bypass identity validation.
+
+Witness storage is bounded by the action limit. Ordinary transitions,
+confirmation, replacement and view remain keyed. An incompatible value
+visits the tied proofs of that field only. Rejection-index saturation
+continues to fail closed. The adapter must prove a common revision
+domain. G04 stamps history with its cutover and cannot represent a separate
+native row revision in that call. See [G05 §A](../12-bybit-testnet-integration/G05-A.md).
+No outstanding supplied regression. This was self-review.
+
 ## Corrective revision 11.2
 
 Working-source review against `5a89fd53`. All seven supplied regressions

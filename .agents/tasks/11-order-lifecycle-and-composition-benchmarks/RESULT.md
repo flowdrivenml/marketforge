@@ -1,5 +1,84 @@
 # Batch 11 execution result
 
+## Corrective revision 11.3
+
+Baseline `265f93664fa796dd40b30de32dd262556ced393b`. Settled execution
+implementation `83b8783c4798b5b07651a721baec0bf7d590753e` on local main.
+Checked both supplied patches with git apply --check before applying.
+Regression patch SHA-256
+`55dda060d1bf169a5651af663cbfe2bd568807681ba54c9fe39d1c2caa691794`.
+Before editing, the locked execution audit selection failed all three new
+cases, passed seven existing cases and filtered 46. Compared the supplied
+test file via a temporary index. Only extra tests follow the patch.
+[Review and disposition](REVIEW.md#corrective-revision-113).
+
+| Locked selection | Debug passed | Release passed |
+| --- | ---: | ---: |
+| Supplied cases alone | 3 | 3 |
+| Execution contract including five additional controls | 61 | 61 |
+| Default workspace | 599 | 599 |
+| All features excluding historical Engine | 508 | 508 |
+| Auth orders alone | 10 | 10 |
+| Auth orders plus HTTP | 32 | 32 |
+| Auth orders plus WebSocket | 61 | 61 |
+
+Counts overlap. No failures. Both all-feature selections ignored the
+existing generated trade differential driver requiring a C06 artifact.
+Historical Engine warnings remain. No new generated campaign. Rustfmt,
+all-target all-feature Clippy for execution, auth and benchmarking with
+warnings denied, execution Rustdoc, Zensical, 158-page local link check
+and Git whitespace checks passed. Benchmarking passed 33 tests including
+four database tests on socket-only PostgreSQL 18 with verified
+`marketforge_test` testing identity. Server stopped before timing.
+No Registry or persistence changes. No full Builder/Registry rerun.
+The disabled auth graph excluded execution. Optimized standalone classify
+had zero lifecycle matches under nm and objdump, positive controls 41 and
+1000 in lifecycle. No exchange operations, credentials or worker changes.
+
+### G04 costs on the settled implementation
+
+CPU 10, release, three independent processes per binary, 512 warmup
+and 8192 measured operations per case. Occupancy 8 or 120 of 128, four
+attempts, pages of eight. Owner 1776 bytes (+32), initial backing
+147416 bytes (+192). One extra allocation reserves the per-attempt proof
+index at construction. No retained growth during warmed measurement.
+First-time rejection allocation remains bounded separately.
+The intermediate version repeated trade validation during joins. The
+settled version reuses insert validation and handles failed joins separately.
+
+| Case | Used | ops/s median (range) | p50 ns | p99 ns range | max ns | allocations / bytes per op | peak extra bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| standalone | 0 | 1422032 (928031–1435468) | 670 | 730–1101 | 4500 | 20 / 2022 | 1427 |
+| clock | 0 | 25392653 (22643283–25563014) | 20 | 20–20 | 3570 | 0 / 0 | 0 |
+| classify | 0 | 1425446 (904251–1454962) | 670 | 720–1130 | 4860 | 20 / 2022 | 1427 |
+| track | 0 | 321641 (234908–322259) | 2920 | 5171–7480 | 84564 | 26 / 149438 | 148843 |
+| report | 8 | 6069389 (4265007–6124613) | 140 | 150–230 | 2940 | 0 / 0 | 0 |
+| duplicate | 8 | 3568190 (2326062–3579869) | 260 | 280–420 | 51582 | 0 / 0 | 0 |
+| scan | 8 | 274539 (189742–276293) | 3600 | 4110–5750 | 57492 | 3 / 143008 | 143008 |
+| conflict | 8 | 2615760 (2585730–2660160) | 350 | 370–560 | 3590 | 0 / 0 | 0 |
+| report | 120 | 6121231 (5981680–6209810) | 140 | 160–160 | 2810 | 0 / 0 | 0 |
+| duplicate | 120 | 3572033 (3570630–3573404) | 260 | 280–280 | 2690 | 0 / 0 | 0 |
+| scan | 120 | 19566 (19448–19848) | 50902 | 53712–54992 | 71863 | 3 / 143008 | 143008 |
+| conflict | 120 | 2593491 (2472345–2619499) | 360 | 380–400 | 2850 | 0 / 0 | 0 |
+| refuse | 4 | 26722164 (26666493–26788576) | 20 | 20–20 | 120 | 0 / 0 | 0 |
+
+Against 11.2 the first settled set's median scan throughput changed
++2.3% and +2.8%, conflict throughput +7.1% and +7.7%, and reports
+−0.3% and +1.2% at low and high occupancy respectively. Duplicate
+p50 stayed at 260 ns. Median recovery cost per page including final join
+was 3600 ns and approximately 3393 ns. One process had much lower
+throughput across several cases. All runs are retained. A second set
+of three confirmed 278808 and 19689 scans/s and 2563174 and 2576474
+conflicts/s. Its high-occupancy report rate was 5928902/s (−2.0%).
+Treat these as same-host observations with visible variation. The harness
+does not measure worst-case fan-out across tied amendments.
+
+Local logs and both patches are under `~/.cache/marketforge/11.3-83b8783c/`.
+Both workshop attachments applied and reversed in a temporary Git index.
+
+- `.agents/tasks/11-order-lifecycle-and-composition-benchmarks/REVISION.diff` SHA-256 `a7d058aa1f29efacc3265941f8ac384a9467cb9242279e2f45ceb9f4d07b5e1d`
+- `.agents/tasks/11-order-lifecycle-and-composition-benchmarks/CHANGES.diff` SHA-256 `42cb7b8164614c8941188415723b506952d7d79229ddb7a3e3c3f32ce6404d93`
+
 ## Corrective revision 11.2
 
 Local main baseline `5a89fd533757ad026a065fc0d01adde8e91c306d`.
