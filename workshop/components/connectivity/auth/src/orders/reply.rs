@@ -155,6 +155,11 @@ impl Prepared<'_> {
                 ["inTime", "outTime"]
                     .iter()
                     .any(|k| v.get(k).is_some_and(|t| number(t).is_none()))
+            } else if self.ws {
+                v.get("header").is_some_and(|header| {
+                    !header.is_object()
+                        || header.get("Timenow").is_some_and(|t| number(t).is_none())
+                })
             } else {
                 v.get("time").is_some_and(|t| number(t).is_none())
             };
@@ -168,6 +173,9 @@ impl Prepared<'_> {
             Some(std::slice::from_ref(body))
         };
         let Some(rows) = rows else { return report };
+        if !self.batch && rows.len() != 1 {
+            return report;
+        }
         if self.batch && !okx && statuses.is_none_or(|s| s.len() != rows.len()) {
             return report;
         }
@@ -309,6 +317,34 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn g03_malformed_clock_or_extra_single_result_cannot_acknowledge() {
+        let p = operation(BybitTestnet, true, false, 2);
+        let mut v = json!({"op":"order.cancel","reqId":"o1","retCode":0,
+            "header":{"Timenow":"100"},"data":{"orderLinkId":"L1","orderId":"42"}});
+        let classify = |v: &Value| p.classify(v.to_string().as_bytes(), Some("o1"));
+        let good = classify(&v);
+        assert_eq!(good.items[0].outcome, Acknowledged);
+        assert_eq!(good.timing, ReplyTime::Bybit { time_ms: Some(100) });
+        for header in [
+            json!({"Timenow":false}),
+            json!({"Timenow":"bad"}),
+            json!([]),
+        ] {
+            v["header"] = header;
+            let report = classify(&v);
+            assert_eq!(report.items[0].outcome, Unresolved);
+            assert_eq!(report.code.as_deref(), Some("0"));
+        }
+        let p = operation(OkxDemo, false, false, 2);
+        let v = json!({"code":"0","data":[{"clOrdId":"L1","ordId":"42","sCode":"0"},
+            {"clOrdId":"another","ordId":"43","sCode":"0"}]});
+        assert_eq!(
+            p.classify(v.to_string().as_bytes(), None).items[0].outcome,
+            Unresolved
+        );
+    }
+
     #[test]
     fn g03_wrong_instrument_and_control_collisions() {
         let p = operation(OkxDemo, true, false, 2);

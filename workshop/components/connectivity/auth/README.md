@@ -204,7 +204,8 @@ operation with a four-second deadline, monotonic prefixed request IDs and
 a separate subscription ID space. Expiry retires the socket. On interruption
 or lost response treat every unconfirmed action as unresolved. Never replay
 automatically. [Reports](src/orders/reply.rs) retain input positions and
-available native codes and clocks. Missing or ambiguous matches yield
+available native codes and clocks. Malformed reply timestamps, extra rows
+in single-order replies and missing or ambiguous matches yield
 unresolved items. An acknowledgment establishes no execution. For ambiguous
 [51412](https://www.okx.com/docs-v5/en/#error-code-rest-api), only the explicit
 already-triggered cancellation message with a compatible envelope establishes
