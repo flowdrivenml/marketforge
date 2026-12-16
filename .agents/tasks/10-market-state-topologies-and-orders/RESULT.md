@@ -52,7 +52,7 @@ repetition of each shape.
 | 16 | 2318364 → 2318486 | 5711 → 5711 | 7711 → 7703 | 4096 | 6422528 |
 
 Small-record median p99 increased 32 ns and coalesced median throughput
-fell 122 frames/s. The ranges overlap. The largest small-record p99
+rose 122 frames/s. The ranges overlap. The largest small-record p99
 rose from 37567 to 37823 ns. The example does not force the buffered
 branch on each read. These closed-loop measurements cannot isolate that
 branch or demonstrate a speedup. See duplex fixtures for causal assertions.
