@@ -1,14 +1,27 @@
 use std::{sync::Arc, time::Duration};
 
 use marketforge_sdk::{Transmission, websocket::WebSocket};
-use marketforge_websocket::{Config, Connection, Error as TransportError, Message};
+use marketforge_websocket::{Config, Connection, Error as TransportError, InputBoundary, Message};
 use serde_json::json;
 use tokio::time::{Instant, timeout_at};
 
 use super::{ACK, Channel, Event, Session};
 use crate::{Budget, Clock, Credentials, Error, Failure, Scope, Service, reserve, websocket_url};
 
+enum Request {
+    Ack,
+    Ping,
+    #[cfg(feature = "orders")]
+    Order,
+}
+
 struct Active {
+    // Login and subscription are mutually exclusive. A probe and an
+    // operation may each overlap either acknowledgment window.
+    ack: InputBoundary,
+    ping: InputBoundary,
+    #[cfg(feature = "orders")]
+    operation: InputBoundary,
     socket: Connection,
     _lease: Arc<()>,
 }
@@ -141,11 +154,17 @@ impl<'a> Client<'a> {
         let login = self.login(credentials, ms)?;
         let generation = self.state.begin_login()?;
         self.state.deadline = Some(signed_at + ACK - Duration::from_millis(clock.uncertainty_ms()));
+        let initial = socket.input_boundary();
         self.active = Some(Active {
+            ack: initial,
+            ping: initial,
+            #[cfg(feature = "orders")]
+            operation: initial,
             socket,
             _lease: budget.active.clone(),
         });
-        self.send(Message::text(login.to_string())).await?;
+        self.send(Request::Ack, Message::text(login.to_string()))
+            .await?;
         Ok(generation)
     }
 
@@ -190,7 +209,9 @@ impl<'a> Client<'a> {
         let env = p.scope().environment;
         clock.timestamp(env)?;
         if let Some(ping) = self.heartbeat(generation)? {
-            self.write(Message::text(ping)).await.map_err(|e| e.cause)?;
+            self.write(Request::Ping, Message::text(ping))
+                .await
+                .map_err(|e| e.cause)?;
         }
         let timestamp = clock.timestamp(env)?;
         let frame = if self.state.okx() {
@@ -203,7 +224,7 @@ impl<'a> Client<'a> {
         budget.reserve_order(&p)?;
         self.serial = n;
         self.order = Some((n, Instant::now() + Duration::from_secs(4), p));
-        self.send(message).await?;
+        self.send(Request::Order, message).await?;
         Ok(n)
     }
 
@@ -212,7 +233,9 @@ impl<'a> Client<'a> {
         if let Some(ping) = self.heartbeat(generation)? {
             // A cancelled preflight can retire the socket, but the
             // subscription itself has not entered the transport.
-            self.write(Message::text(ping)).await.map_err(|e| e.cause)?;
+            self.write(Request::Ping, Message::text(ping))
+                .await
+                .map_err(|e| e.cause)?;
         }
         let request = self.state.begin_subscription(generation, channel)?;
         let message = if self.state.okx() {
@@ -220,7 +243,8 @@ impl<'a> Client<'a> {
         } else {
             json!({"op":"subscribe","args":[channel.name(false)],"req_id":request.to_string()})
         };
-        self.send(Message::text(message.to_string())).await?;
+        self.send(Request::Ack, Message::text(message.to_string()))
+            .await?;
         Ok(request)
     }
 
@@ -250,14 +274,14 @@ impl<'a> Client<'a> {
         result
     }
 
-    async fn send(&mut self, message: Message) -> Result<(), Failure> {
+    async fn send(&mut self, request: Request, message: Message) -> Result<(), Failure> {
         self.failed = Some(Transmission::Uncertain);
-        let result = self.write(message).await;
+        let result = self.write(request, message).await;
         self.failed = result.as_ref().err().map(|e| e.transmission);
         result
     }
 
-    async fn write(&mut self, message: Message) -> Result<(), Failure> {
+    async fn write(&mut self, request: Request, message: Message) -> Result<(), Failure> {
         // Cancellation after polling permanently removes the socket. Unsent
         // queued bytes can never be flushed by a subsequent operation.
         let mut active = self.active.take().ok_or(Error::Disconnected)?;
@@ -274,6 +298,13 @@ impl<'a> Client<'a> {
         let hold = self.hold_ping && message.to_text().ok() == Some("ping");
         #[cfg(all(test, feature = "orders"))]
         let hold = hold || self.hold_order && self.order.is_some();
+        let boundary = active.socket.input_boundary();
+        match request {
+            Request::Ack => active.ack = boundary,
+            Request::Ping => active.ping = boundary,
+            #[cfg(feature = "orders")]
+            Request::Order => active.operation = boundary,
+        }
         match timeout_at(deadline, active.socket.send(message)).await {
             Ok(Ok(())) if Instant::now() < deadline => {
                 // Model cancellation after peer visibility, before local completion.
@@ -300,7 +331,9 @@ impl<'a> Client<'a> {
     pub async fn receive(&mut self, generation: u64) -> Result<Event<'_>, Error> {
         loop {
             if let Some(ping) = self.heartbeat(generation)? {
-                self.send(Message::text(ping)).await.map_err(|e| e.cause)?;
+                self.send(Request::Ping, Message::text(ping))
+                    .await
+                    .map_err(|e| e.cause)?;
             }
             let deadline = self.state.deadline().ok_or(Error::Disconnected)?;
             #[cfg(feature = "orders")]
@@ -333,12 +366,20 @@ impl<'a> Client<'a> {
             self.check(generation)?;
             match message {
                 Message::Text(_) => {
+                    let active = self.active.as_ref().ok_or(Error::Disconnected)?;
                     self.received = message;
                     let raw = self.received.to_text().map_err(|_| Error::Protocol)?;
                     #[cfg(feature = "orders")]
                     if let Some((n, _, p)) = &self.order {
                         let report = p.classify(raw.as_bytes(), Some(&format!("o{n}")));
                         if report.code.is_some() {
+                            if active.socket.received_before(active.operation) {
+                                self.active = None;
+                                self.state.disconnect();
+                                self.order = None;
+                                self.report = None;
+                                return Err(Error::Correlation);
+                            }
                             let request = *n;
                             self.order = None;
                             return Ok(Event::Order {
@@ -347,8 +388,18 @@ impl<'a> Client<'a> {
                             });
                         }
                     }
-                    let event = self.state.accept(generation, raw);
+                    let event = self.state.accept_received(
+                        generation,
+                        raw,
+                        active.socket.received_before(active.ack),
+                        active.socket.received_before(active.ping),
+                    );
                     if event.is_err() {
+                        #[cfg(feature = "orders")]
+                        {
+                            self.order = None;
+                            self.report = None;
+                        }
                         self.active = None;
                     }
                     return event;

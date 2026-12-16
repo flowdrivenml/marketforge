@@ -351,7 +351,8 @@ async fn cancellation_during_blocked_write_retires_socket_and_fences_readiness()
     // first pending B01 send, without relying on a sleep or timer.
     let bytes = Message::binary(vec![0; 3 << 20]);
     for _ in 0..32 {
-        if futures_util::FutureExt::now_or_never(client.send(bytes.clone())).is_none() {
+        if futures_util::FutureExt::now_or_never(client.send(Request::Ack, bytes.clone())).is_none()
+        {
             break;
         }
     }
@@ -1053,6 +1054,48 @@ async fn anonymous_probes_require_consistent_service_specific_pongs() {
             r#"{"op":"pong","retCode":0}"#,
             true,
         ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0,"retMsg":"OK","connId":"peer"}"#,
+            r#"{"op":"pong","retCode":0,"data":["1711002002529"],"connId":"peer"}"#,
+            true,
+        ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0,"retMsg":"OK","connId":"peer"}"#,
+            r#"{"op":"pong","retCode":0,"data":["abc"],"connId":"peer"}"#,
+            false,
+        ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0,"retMsg":"OK","connId":"peer"}"#,
+            r#"{"op":"pong","retCode":0,"data":[],"connId":"peer"}"#,
+            false,
+        ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0,"retMsg":"OK","connId":"peer"}"#,
+            r#"{"op":"pong","retCode":0,"data":[{}],"connId":"peer"}"#,
+            false,
+        ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0,"retMsg":"OK","connId":"peer"}"#,
+            r#"{"op":"pong","retCode":0,"data":[123],"connId":"peer"}"#,
+            false,
+        ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0,"retMsg":"OK","connId":"peer"}"#,
+            r#"{"op":"pong","retCode":0,"data":["1","2"],"connId":"peer"}"#,
+            false,
+        ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0,"retMsg":"OK","connId":"peer"}"#,
+            r#"{"op":"pong","retCode":0,"data":null,"connId":"peer"}"#,
+            false,
+        ),
     ] {
         let env = BybitTestnet;
         let mut state = Session::new(scope(env));
@@ -1445,4 +1488,378 @@ async fn audit_bybit_conflicting_selector() {
         r#"{"op":"subscribe","req_id":"1","success":true,"arg":{"channel":"orders"},"data":[]}"#,
     )
     .await
+}
+
+// Exercise only the production dispatch boundaries, without diagnostic marks.
+async fn coalesce(peer: &mut Peer, frames: &[&str]) {
+    use tokio::io::AsyncWriteExt;
+    let mut bytes = vec![];
+    for frame in frames {
+        assert!(frame.len() < 126);
+        bytes.extend([0x81, frame.len() as u8]);
+        bytes.extend(frame.as_bytes());
+    }
+    peer.get_mut().write_all(&bytes).await.unwrap();
+}
+
+#[tokio::test]
+async fn stale_private_controls_without_marks() {
+    for (env, login, ack, pong) in [
+        (
+            BybitDemo,
+            AUTH,
+            r#"{"op":"subscribe","req_id":"1","success":true}"#,
+            r#"{"op":"pong","success":true}"#,
+        ),
+        (
+            OkxDemo,
+            LOGIN,
+            r#"{"event":"subscribe","id":"1","arg":{"channel":"orders","instType":"ANY"}}"#,
+            "pong",
+        ),
+    ] {
+        for early in [ack, pong] {
+            let mut c = Client::new(scope(env), Service::Private).unwrap();
+            let (g, mut peer, _) = connect(&mut c, &mut Budget::default(), env, &hmac(env)).await;
+            coalesce(&mut peer, &[login, early]).await;
+            assert_eq!(c.receive(g).await, Ok(Event::Authenticated));
+            if early == ack {
+                c.subscribe(g, Channel::Orders).await.unwrap();
+                read(&mut peer).await;
+            } else {
+                tokio::time::pause();
+                tokio::time::advance(c.state.ping_due - Instant::now()).await;
+            }
+            assert_eq!(c.receive(g).await, Err(Error::Correlation));
+            assert_eq!(c.receive(g).await, Err(Error::Disconnected));
+            assert!(!c.ready(g, Channel::Orders));
+            if early == pong {
+                tokio::time::resume();
+            }
+        }
+    }
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn order_and_subscription_have_independent_boundaries() {
+    let count = r#"{"event":"channel-conn-count","channel":"orders","connCount":"1"}"#;
+    let ack = r#"{"event":"subscribe","id":"1","arg":{"channel":"orders","instType":"ANY"}}"#;
+    let order = r#"{"id":"o1","op":"cancel-order","code":"0","data":[{"ordId":"42","clOrdId":"L1","sCode":"0"}]}"#;
+    for order_first in [true, false] {
+        let mut c = Client::new(scope(OkxDemo), Service::Private).unwrap();
+        let mut budget = Budget::default();
+        let (g, mut peer, _) = connect(&mut c, &mut budget, OkxDemo, &hmac(OkxDemo)).await;
+        respond(&mut c, g, &mut peer, LOGIN).await.unwrap();
+        for first in [true, false] {
+            if first == order_first {
+                c.order(
+                    g,
+                    &mut budget,
+                    &clock(OkxDemo),
+                    operation(OkxDemo, true, false, 2),
+                )
+                .await
+                .unwrap();
+                assert_eq!(read(&mut peer).await["id"], "o1");
+            } else {
+                c.subscribe(g, Channel::Orders).await.unwrap();
+                assert_eq!(read(&mut peer).await["id"], "1");
+            }
+            if first {
+                let frames = if order_first {
+                    [count, order, ack]
+                } else {
+                    [count, ack, order]
+                };
+                coalesce(&mut peer, &frames).await;
+                assert_eq!(c.receive(g).await, Ok(Event::Count));
+            }
+        }
+        if order_first {
+            assert!(matches!(
+                c.receive(g).await,
+                Ok(Event::Order { request: 1, .. })
+            ));
+        } else {
+            assert_eq!(c.receive(g).await, Ok(Event::Ready(Channel::Orders)));
+        }
+        assert_eq!(c.receive(g).await, Err(Error::Correlation));
+        assert_eq!(c.receive(g).await, Err(Error::Disconnected));
+        assert!(!c.ready(g, Channel::Orders));
+        assert!(c.report.is_none());
+        assert_eq!(c.serial, 1);
+        assert_eq!(c.failed_transmission(), None);
+    }
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn stale_trade_reply_without_marks() {
+    let env = BybitTestnet;
+    for code in [0, 10001] {
+        let mut c = Client::new(scope(env), Service::Trade).unwrap();
+        let mut budget = Budget::default();
+        let (g, mut peer, _) = connect(&mut c, &mut budget, env, &hmac(env)).await;
+        let reply = format!(
+            r#"{{"reqId":"o1","op":"order.cancel","retCode":{code},"data":{{"orderId":"42","orderLinkId":"L1"}}}}"#
+        );
+        coalesce(&mut peer, &[r#"{"op":"auth","retCode":0}"#, &reply]).await;
+        assert_eq!(c.receive(g).await, Ok(Event::Authenticated));
+        c.order(g, &mut budget, &clock(env), operation(env, true, false, 2))
+            .await
+            .unwrap();
+        assert_eq!(read(&mut peer).await["reqId"], "o1");
+        assert_eq!(c.receive(g).await, Err(Error::Correlation));
+        assert!(c.active.is_none() && c.report.is_none());
+    }
+}
+
+#[tokio::test]
+async fn private_controls_exclude_foreign_selectors() {
+    for (env, login, ack) in [
+        (
+            BybitDemo,
+            AUTH,
+            r#"{"op":"subscribe","req_id":"1","success":true"#,
+        ),
+        (
+            OkxDemo,
+            LOGIN,
+            r#"{"event":"subscribe","id":"1","arg":{"channel":"orders","instType":"ANY"}"#,
+        ),
+    ] {
+        for extra in [
+            r#""arg":{"channel":"orders"}"#,
+            r#""data":null"#,
+            r#""data":[]"#,
+            r#""topic":"order""#,
+            r#""channel":"orders""#,
+            r#""data":null,"data":[]"#,
+            r#""arg":0"#,
+        ] {
+            let payload = format!("{ack},{extra}}}");
+            let mut state = Session::new(scope(env));
+            let g = state.begin_login().unwrap();
+            state.accept(g, login).unwrap();
+            state.begin_subscription(g, Channel::Orders).unwrap();
+            assert_eq!(state.accept(g, &payload), Err(Error::Protocol));
+            assert!(!state.ready(Channel::Orders));
+            check_mixed_ack(env, login, &payload).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn login_count_and_pong_exclude_private_selectors() {
+    for (env, prior, bad) in [
+        (
+            OkxDemo,
+            None,
+            r#"{"event":"login","code":"0","arg":{"channel":"orders"}}"#,
+        ),
+        (OkxDemo, None, r#"{"event":"login","code":"0","data":null}"#),
+        (
+            BybitDemo,
+            None,
+            r#"{"op":"auth","success":true,"arg":{"channel":"orders"}}"#,
+        ),
+        (BybitDemo, None, r#"{"op":"auth","success":true,"data":[]}"#),
+        (
+            OkxDemo,
+            Some(LOGIN),
+            r#"{"event":"channel-conn-count","channel":"orders","data":null}"#,
+        ),
+        (
+            OkxDemo,
+            Some(LOGIN),
+            r#"{"event":"channel-conn-count-error","channel":"orders","id":"1"}"#,
+        ),
+        (
+            BybitDemo,
+            Some(AUTH),
+            r#"{"op":"pong","success":true,"arg":{"channel":"orders"}}"#,
+        ),
+        (
+            BybitDemo,
+            Some(AUTH),
+            r#"{"op":"pong","success":true,"data":[]}"#,
+        ),
+    ] {
+        let mut state = Session::new(scope(env));
+        let mut c = Client::new(scope(env), Service::Private).unwrap();
+        let (g, mut peer, _) = connect(&mut c, &mut Budget::default(), env, &hmac(env)).await;
+        let generation = state.begin_login().unwrap();
+        if let Some(login) = prior {
+            state.accept(generation, login).unwrap();
+            respond(&mut c, g, &mut peer, login).await.unwrap();
+            if env == BybitDemo {
+                tokio::time::pause();
+                tokio::time::advance(state.ping_due - Instant::now()).await;
+                assert!(state.heartbeat(generation).unwrap().is_some());
+                // Drive the real send to the peer before delivering the mixed frame.
+                tokio::select! {
+                    _=c.receive(g)=>panic!("missing pong"),
+                    ping=read(&mut peer)=>assert_eq!(ping["op"],"ping")
+                }
+                tokio::time::resume();
+            }
+        }
+        assert_eq!(state.accept(generation, bad), Err(Error::Protocol));
+        assert_eq!(
+            respond(&mut c, g, &mut peer, bad).await,
+            Err(Error::Protocol)
+        );
+        assert!(c.active.is_none());
+    }
+}
+
+async fn error_status(env: Environment, login: &str, payload: &str, contradictory: bool) {
+    let mut state = Session::new(scope(env));
+    let g = state.begin_login().unwrap();
+    state.accept(g, login).unwrap();
+    state.begin_subscription(g, Channel::Orders).unwrap();
+    let mut c = Client::new(scope(env), Service::Private).unwrap();
+    let (generation, mut peer, _) = connect(&mut c, &mut Budget::default(), env, &hmac(env)).await;
+    respond(&mut c, generation, &mut peer, login).await.unwrap();
+    c.subscribe(generation, Channel::Orders).await.unwrap();
+    read(&mut peer).await;
+    let expected = if contradictory {
+        Err(Error::Protocol)
+    } else {
+        Ok(Event::Rejected(Channel::Orders))
+    };
+    assert_eq!(state.accept(g, payload), expected);
+    assert_eq!(
+        respond(&mut c, generation, &mut peer, payload).await,
+        expected
+    );
+    assert_eq!(c.active.is_none(), contradictory);
+    assert_eq!(state.deadline().is_none(), contradictory);
+}
+
+#[tokio::test]
+async fn okx_error_status() {
+    error_status(
+        OkxDemo,
+        LOGIN,
+        r#"{"event":"error","id":"1","code":"60012"}"#,
+        false,
+    )
+    .await;
+    error_status(
+        OkxDemo,
+        LOGIN,
+        r#"{"event":"error","id":"1","code":"0"}"#,
+        true,
+    )
+    .await;
+}
+#[tokio::test]
+async fn bybit_error_status() {
+    error_status(
+        BybitDemo,
+        AUTH,
+        r#"{"op":"error","req_id":"1","success":false}"#,
+        false,
+    )
+    .await;
+    error_status(
+        BybitDemo,
+        AUTH,
+        r#"{"op":"error","req_id":"1","success":true}"#,
+        true,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn trade_login_excludes_data() {
+    let env = BybitTestnet;
+    let mut state = Session::new(scope(env));
+    state.service = Service::Trade;
+    let g = state.begin_login().unwrap();
+    let mut c = Client::new(scope(env), Service::Trade).unwrap();
+    let (generation, mut peer, _) = connect(&mut c, &mut Budget::default(), env, &hmac(env)).await;
+    let payload = r#"{"op":"auth","retCode":0,"data":["1711002002529"]}"#;
+    assert_eq!(state.accept(g, payload), Err(Error::Protocol));
+    assert_eq!(
+        respond(&mut c, generation, &mut peer, payload).await,
+        Err(Error::Protocol)
+    );
+}
+
+#[tokio::test]
+async fn upgrade_leftover_cannot_authenticate_a_fresh_owner() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = Client::new(scope(OkxDemo), Service::Private).unwrap();
+        client.peer = Some(listener.local_addr().unwrap());
+        let server = async {
+            let mut socket = BufReader::new(listener.accept().await.unwrap().0);
+            let mut line = String::new();
+            let mut key = None;
+            loop {
+                line.clear();
+                assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.strip_prefix("Sec-WebSocket-Key: ") {
+                    key = Some(derive_accept_key(value.trim().as_bytes()));
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+                key.unwrap()
+            );
+            let mut bytes = response.into_bytes();
+            bytes.extend([0x81, LOGIN.len() as u8]);
+            bytes.extend(LOGIN.as_bytes());
+            socket.get_mut().write_all(&bytes).await.unwrap();
+            let mut peer = WebSocketStream::from_raw_socket(
+                socket.into_inner(),
+                tokio_tungstenite::tungstenite::protocol::Role::Server,
+                None,
+            ).await;
+            assert_eq!(read(&mut peer).await["op"], "login");
+        };
+        let owner = async {
+            let g = client.connect(&mut Budget::default(), &hmac(OkxDemo), &clock(OkxDemo)).await.unwrap();
+            assert_eq!(client.receive(g).await, Err(Error::Correlation));
+            assert_eq!(client.receive(g).await, Err(Error::Disconnected));
+            assert!(!client.ready(g, Channel::Orders));
+        };
+        tokio::join!(server, owner);
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn buffered_ack_remains_fresh_across_later_probe() {
+    let mut c = Client::new(scope(OkxDemo), Service::Private).unwrap();
+    let (g, mut peer, _) = connect(&mut c, &mut Budget::default(), OkxDemo, &hmac(OkxDemo)).await;
+    respond(&mut c, g, &mut peer, LOGIN).await.unwrap();
+    // Start the subscription just before ping dispatch, within the ACK window.
+    tokio::time::pause();
+    tokio::time::advance(c.state.ping_due - Instant::now() - Duration::from_secs(1)).await;
+    c.subscribe(g, Channel::Orders).await.unwrap();
+    tokio::time::resume();
+    read(&mut peer).await;
+    coalesce(
+        &mut peer,
+        &[
+            r#"{"event":"channel-conn-count","channel":"orders","connCount":"1"}"#,
+            r#"{"event":"subscribe","id":"1","arg":{"channel":"orders","instType":"ANY"}}"#,
+            "pong",
+        ],
+    )
+    .await;
+    assert_eq!(c.receive(g).await, Ok(Event::Count));
+    tokio::time::pause();
+    tokio::time::advance(c.state.ping_due - Instant::now()).await;
+    assert_eq!(c.receive(g).await, Ok(Event::Ready(Channel::Orders)));
+    assert_eq!(c.receive(g).await, Err(Error::Correlation));
+    assert!(!c.ready(g, Channel::Orders));
 }

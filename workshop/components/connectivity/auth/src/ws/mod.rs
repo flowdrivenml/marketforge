@@ -172,8 +172,19 @@ fn supplied<'de, D: de::Deserializer<'de>, T: Deserialize<'de>>(
     T::deserialize(d).map(Some)
 }
 
+#[derive(Default)]
+struct NonNullData;
+
+impl<'de> Deserialize<'de> for NonNullData {
+    fn deserialize<D: de::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Option::<de::IgnoredAny>::deserialize(d)?
+            .map(|_| Self)
+            .ok_or_else(|| de::Error::custom("null data"))
+    }
+}
+
 #[derive(Deserialize)]
-struct Envelope<'a> {
+struct Envelope<'a, Data> {
     #[serde(default, deserialize_with = "supplied")]
     op: Option<&'a str>,
     #[serde(default, deserialize_with = "supplied")]
@@ -199,7 +210,9 @@ struct Envelope<'a> {
     #[serde(borrow)]
     #[serde(default, deserialize_with = "supplied")]
     arg: Option<Arg<'a>>,
-    data: Option<serde::de::IgnoredAny>,
+    #[serde(default, deserialize_with = "supplied")]
+    #[serde(bound(deserialize = "Data: Deserialize<'de>"))]
+    data: Option<Data>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -341,34 +354,84 @@ impl<'a> Session<'a> {
     }
 
     pub fn accept<'b>(&mut self, generation: u64, payload: &'b str) -> Result<Event<'b>, Error> {
+        self.accept_received(generation, payload, false, false)
+    }
+
+    fn accept_received<'b>(
+        &mut self,
+        generation: u64,
+        payload: &'b str,
+        before_ack: bool,
+        before_ping: bool,
+    ) -> Result<Event<'b>, Error> {
         self.check(generation)?;
-        let result = self.classify(payload);
+        let result = self.classify(payload, before_ack, before_ping);
         if result.is_err() {
             self.disconnect();
         }
         result
     }
 
-    fn classify<'b>(&mut self, payload: &'b str) -> Result<Event<'b>, Error> {
+    fn classify<'b>(
+        &mut self,
+        payload: &'b str,
+        before_ack: bool,
+        before_ping: bool,
+    ) -> Result<Event<'b>, Error> {
         let okx = self.okx();
         if okx && payload == "pong" {
-            return self.pong();
+            return self.pong(before_ping);
         }
         // Derived struct deserialization also accepts positional arrays.
         if !payload.trim_start().starts_with('{') {
             return Err(Error::Protocol);
         }
-        let frame: Envelope<'_> = serde_json::from_str(payload).map_err(|_| Error::Protocol)?;
+        if self.service == Service::Trade {
+            // Trade pong may include exactly one string timestamp. Private
+            // push bodies remain borrowed and opaque to this classifier.
+            let frame: Envelope<'_, [&str; 1]> =
+                serde_json::from_str(payload).map_err(|_| Error::Protocol)?;
+            if let Some([timestamp]) = frame.data
+                && (frame.op != Some("pong")
+                    || timestamp.is_empty()
+                    || !timestamp.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return Err(Error::Protocol);
+            }
+            self.classify_frame(payload, frame, before_ack, before_ping)
+        } else {
+            let frame: Envelope<'_, NonNullData> =
+                serde_json::from_str(payload).map_err(|_| Error::Protocol)?;
+            self.classify_frame(payload, frame, before_ack, before_ping)
+        }
+    }
+
+    fn classify_frame<'b, Data>(
+        &mut self,
+        payload: &'b str,
+        frame: Envelope<'_, Data>,
+        before_ack: bool,
+        before_ping: bool,
+    ) -> Result<Event<'b>, Error> {
+        let okx = self.okx();
         let action = if okx { frame.event } else { frame.op };
         if (okx && frame.op.is_some())
-            || (okx && action.is_some() && (frame.data.is_some() || frame.topic.is_some()))
+            || (action.is_some()
+                && (frame.topic.is_some()
+                    || (self.service == Service::Private && frame.data.is_some())))
+            || (frame.arg.is_some()
+                && (!okx || !matches!(action, None | Some("subscribe" | "error"))))
+            || (frame.channel.is_some()
+                && !(okx
+                    && matches!(
+                        action,
+                        Some("channel-conn-count" | "channel-conn-count-error")
+                    )))
             || (!okx && frame.event.is_some())
             || frame.trade_id.is_some()
             || (okx
                 && (frame.req_id.is_some() || frame.success.is_some() || frame.ret_code.is_some()))
-            || (!okx
-                && action.is_some()
-                && (frame.id.is_some() || frame.code.is_some() || frame.topic.is_some()))
+            || (!okx && action.is_some() && (frame.id.is_some() || frame.code.is_some()))
             || (!okx && self.service == Service::Private && frame.ret_code.is_some())
             || (!okx
                 && self.service == Service::Trade
@@ -377,6 +440,9 @@ impl<'a> Session<'a> {
             return Err(Error::Protocol);
         }
         if self.phase == Phase::Login {
+            if before_ack {
+                return Err(Error::Correlation);
+            }
             let accepted = match (okx, self.service, action) {
                 (true, _, Some("login")) => frame.code == Some("0") && frame.id.is_none(),
                 (false, Service::Private, Some("auth")) => {
@@ -402,7 +468,12 @@ impl<'a> Session<'a> {
                         Service::Trade => frame.ret_code == Some(0),
                     } =>
             {
-                self.pong()
+                self.pong(before_ping)
+            }
+            Some("channel-conn-count" | "channel-conn-count-error")
+                if okx && (frame.id.is_some() || frame.code.is_some()) =>
+            {
+                Err(Error::Protocol)
             }
             Some("channel-conn-count") if okx => Ok(Event::Count),
             Some("channel-conn-count-error") if okx => {
@@ -413,8 +484,13 @@ impl<'a> Session<'a> {
             Some("subscribe" | "error") => {
                 let c = self.pending.ok_or(Error::Correlation)?;
                 let id = if okx { frame.id } else { frame.req_id };
-                if id != Some(self.request.to_string().as_str()) {
+                if before_ack || id != Some(self.request.to_string().as_str()) {
                     return Err(Error::Correlation);
+                }
+                if action == Some("error")
+                    && (frame.code == Some("0") || frame.success == Some(true))
+                {
+                    return Err(Error::Protocol);
                 }
                 let accepted = action == Some("subscribe")
                     && if okx {
@@ -463,7 +539,10 @@ impl<'a> Session<'a> {
         }
     }
 
-    fn pong(&mut self) -> Result<Event<'static>, Error> {
+    fn pong(&mut self, before_ping: bool) -> Result<Event<'static>, Error> {
+        if before_ping {
+            return Err(Error::Correlation);
+        }
         self.pong_due.take().ok_or(Error::Correlation)?;
         Ok(Event::Heartbeat)
     }

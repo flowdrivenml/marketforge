@@ -111,9 +111,22 @@ immediately, disconnect on interruption or failure, and pass the venue
 pong to `accept`. An unsolicited pong retires the session.
 Bybit private controls use `success` and `req_id`. An anonymous private
 pong can omit these fields or supply true and the empty ID. Testnet Trade
-pongs require `retCode` zero. Contradictory status fields, explicit nulls
+pongs require `retCode` zero. When supplied, [Trade pong
+data](https://bybit-exchange.github.io/docs/v5/websocket/trade/guideline#ping)
+contains one string timestamp. Trade authentication replies exclude data.
+An error acknowledgment carrying success retires the connection. Contradictory status fields, explicit nulls
 or unrelated request IDs retire the session without granting readiness
 or extending the heartbeat window.
+
+The client records independent B01 input boundaries for the login or
+subscription, heartbeat, and outstanding order. A matching reply already
+complete in the transport before its own dispatch retires the connection
+without settling the request. A later write does not invalidate fresh
+replies to earlier requests, including replies read during blocked flush.
+Standalone callers must enforce receipt order before passing raw frames
+to `Session::accept` or `Prepared::classify`. These APIs have no transport
+history. Private control acknowledgments exclude push data, even null,
+and foreign selectors. Trade order replies use their own data schema.
 
 A peer Close revokes readiness before the automatic reply can block.
 JSON envelopes and OKX channel arguments require objects. Private data
