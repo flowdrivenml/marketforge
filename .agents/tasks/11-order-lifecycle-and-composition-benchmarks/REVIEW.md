@@ -1,5 +1,57 @@
 # Batch 11 implementation review
 
+## Corrective revision 11.7
+
+The coordinator isolated the supplied tests, integrated the reviewed
+changes and serialized Cargo and timed work. Four concurrent assignments
+covered amendment authority, rejected executions, G02/G04 consistency
+and G01/G03 implementation. [Venue findings](../13-hyperliquid-testnet-integration/REVIEW.md#revision-132).
+
+### Amendment authority
+
+A positive claim after a refusal can contradict the refusal even if no
+effect has yet been admitted. A stale valid claim can bound possible
+effect time without adjudicating it. An invalid client alone supplies
+no such proof. Preserve challenges to every supplied field. An effective
+price newer than a rejected companion may later move behind it.
+Dropping the hidden veto would then publish a different actionable price.
+A rejected backdate must survive an unrelated increase in total.
+
+Independent controls in [recovery.rs](../../../workshop/components/execution/tests/lifecycle/recovery.rs)
+exercise a cumulative report before fill coverage and a refused dual-field
+change followed by independent replacements in both orders. Matching
+the cumulative quantity with an identified fill cannot repair disputed
+price precedence. Replaying a known rejected positive cannot revoke
+both newer replacements. These controls passed the supplied correction.
+
+### Rejected financial evidence
+
+Review reproduced three additional failures across the candidate and
+the first repair. The initial committed-only sum check admitted fee replay
+after a failed client check on a staged set. Two further interactions
+were exposed on follow-up.
+
+- Stage B2, then disagree on the client for A9 under total 10. Cover
+  one page, split pages and an overlapping live refusal. After raising
+  the total and reconciling without fees, neither rejected row can
+  supply a fee or backdate membership. The A8 control permits compatible
+  enrichment exactly at the limit.
+- Commit bare A8, stage explicit A8 and B3, then dispute A's price and
+  client. Aggregate failure must retain the independent staged A conflict
+  even though A already belongs to the committed ledger.
+- Stage A9 and B2. A smaller conflicting A8 cannot hide the earlier
+  aggregate veto on B. Check the greater prospective contribution for
+  the single changing ID. Never sum two versions of one execution.
+
+Cold rejection handling now inspects the bounded staged keys with
+checked exact arithmetic and existing lookup tables. Preserve new forms
+and independently disputed overlap, with the existing capacity floor
+on exhaustion. No unbounded rejection list or additional normal-fill
+scan. The benchmark does not isolate first refusal or interrupted scans.
+The seven finite sweeps cover distinct observations across three actions
+and four revisions. They cannot establish confluence for arbitrary
+histories, all denial patterns, repeated events or native clocks.
+
 ## Corrective revision 11.6
 
 Four concurrent read-only reviewers covered temporal authority, execution

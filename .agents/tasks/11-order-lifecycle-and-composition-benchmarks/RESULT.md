@@ -1,5 +1,105 @@
 # Batch 11 execution result
 
+## Corrective revision 11.7
+
+Clean local main baseline `f20e691bdb9a2961be1daf62feecef3611baca87`.
+Execution `886912212f5f282b47f3989f9b53731e74cc637e`, integrated simulated
+connectivity `a8e00080c9d9e4dfe45e74a96cd517fe61bb2e44`.
+The supplied 11.7/13.2 patch passed `git apply --check`. SHA-256
+`3929a64665dd374a5fc77d5688c23fe89102d79e696532b1f0678013ef6ace80`.
+
+Applied only `--include='workshop/components/execution/tests/lifecycle/*'`.
+Locked execution contract runs in debug and release each failed the same
+ten tests and passed 115. The original implementation failed both added
+extended scenarios in release. Applied the corresponding exclusion for
+the remainder. The candidate passed the supplied contract in debug.
+Independent controls then exposed further failures. See [review](REVIEW.md#corrective-revision-117).
+
+### Seven configurations
+
+Run `MARKETFORGE_G04_EXTENDED=1 cargo test --locked --release -p marketforge-execution --test contract bounded_delivery_orders -- --nocapture`.
+Omit `--release` for debug. Each row represents 2431 sets and 773520
+deliveries of three to six distinct observations. Available counts
+deliveries yielding an executable quantity and price. Split counts
+sets yielding multiple actionable pairs. Final debug and release
+counts matched exactly. The baseline column uses release.
+
+| Configuration | Available before | Available after | Split before | Split after |
+| --- | ---: | ---: | ---: | ---: |
+| Positive totals | 351900 | 351900 | 0 | 0 |
+| Positive with dual-field change | 336828 | 336828 | 0 | 0 |
+| Positive independent fields | 313212 | 313212 | 0 | 0 |
+| Denial for first action at revision 3 | 353838 | 283508 | 68 | 0 |
+| Four filled, below-total amendment at price 11 | 121294 | 98692 | 64 | 0 |
+| Four filled, below-total amendment at price 10 | 141267 | 108899 | 64 | 0 |
+| Four filled, two dual-field actions | 102111 | 101630 | 8 | 0 |
+| Total | 1720450 | 1594669 | 204 | 0 |
+
+Zero contradictory actionable outcomes across 17017 sets and 5414640
+deliveries per profile. Availability fell from 31.77% to 29.45%, a net
+125781 fewer actionable deliveries (2.32 percentage points). The three
+positive configurations retained their exact counts. Withholding terms
+during unresolved disputes accounts for the conservative tradeoff.
+This synthetic workload does not estimate operational availability.
+
+### Verification
+
+Both profiles passed 132 execution contract tests and the original ten
+in isolation. Locked workspace defaults passed 673. All features excluding
+historical Engine passed 588 with the existing C06-dependent
+`generated::differential` ignored once per profile. No fresh generated
+campaign or full Registry and Builder rerun. [Feature and SDK evidence](../13-hyperliquid-testnet-integration/RESULT.md#revision-132)
+includes the disabled graphs and optimized checks. Benchmarking pytest
+passed 33 including four guarded cases on socket-only PostgreSQL 18
+(marketforge_test, testing). The server stopped before measurement.
+All checks used synthetic local resources.
+
+### Release measurements
+
+Serialized three processes per orders example pinned to CPU 10, followed
+by an independent repeat of three per example. Built with
+`cargo build --locked --release -p marketforge-auth --features orders --examples`.
+512 warmups and 8192 measured operations per case. The first settled
+series follows. Used means occupancy or attempt count.
+
+| Case | Used | ops/s median (range) | p50 ns | p99 ns range | max ns | allocations / bytes per op | peak extra bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| standalone | 0 | 1325241 (1267690–1333163) | 720 | 790–1280 | 4950 | 20 / 2022 | 1427 |
+| clock | 0 | 25181824 (25103115–25458150) | 20 | 20–20 | 40 | 0 / 0 | 0 |
+| classify | 0 | 1282042 (1265889–1365190) | 710 | 750–1300 | 19241 | 20 / 2022 | 1427 |
+| track | 0 | 307919 (304972–307985) | 3010 | 5990–6301 | 148006 | 26 / 151614 | 151019 |
+| report | 8 | 6226462 (5656521–6237888) | 130 | 150–160 | 91324 | 0 / 0 | 0 |
+| duplicate | 8 | 3582494 (3447349–3585315) | 260 | 270–330 | 68783 | 0 / 0 | 0 |
+| scan | 8 | 271840 (269452–275603) | 3630 | 3730–4930 | 49822 | 3 / 145056 | 145056 |
+| conflict | 8 | 3159948 (2860087–3185037) | 290 | 310–520 | 4330 | 0 / 0 | 0 |
+| report | 120 | 6129741 (5938138–6134969) | 140 | 150–160 | 2210 | 0 / 0 | 0 |
+| duplicate | 120 | 3528378 (3463280–3558046) | 260 | 280–420 | 2720 | 0 / 0 | 0 |
+| scan | 120 | 19184 (19137–19338) | 51312 | 59182–82833 | 92884 | 3 / 145056 | 145056 |
+| conflict | 120 | 3102491 (3091309–3113444) | 300 | 320–320 | 3230 | 0 / 0 | 0 |
+| refuse | 4 | 26536833 (26278899–26708137) | 20 | 20–20 | 2330 | 0 / 0 | 0 |
+| reconstruct | 4 | 7809536 (6966229–7898774) | 100 | 120–130 | 2110 | 0 / 0 | 0 |
+| reconstruct | 32 | 3343371 (3142793–3385528) | 280 | 290–310 | 3290 | 0 / 0 | 0 |
+
+Against recorded 11.6, owner and four-attempt backing stayed 1872 and
+149592 bytes. Report, duplicate, repeated conflict, refusal and
+reconstruction paths retained zero allocations. Scan remained three
+allocations and 145056 bytes. Reconstruction medians at four and 32
+attempts were 100 / 280 ns and 110 / 290 ns on repeat versus 100 / 290
+previously. Scan rates were 271840 / 19184 versus 272249 / 19359 ops/s.
+
+Classification regressed. Standalone throughput was 1325241 and 1355450
+versus 1435730 ops/s previously. In the lifecycle binary it was 1282042
+and 1354295 versus 1393139. Tracking was 307919 and 313860 versus
+317795. Classification allocations stayed 20 / 2022 bytes. Historical
+comparisons cannot isolate the cost of the new validation from run noise.
+
+Local logs and samples are in `~/.cache/marketforge/11.7-88691221`.
+Combined Workshop and docs attachments through a8e00080 round-tripped
+against f20e691b and 37f8da1c respectively. SHA-256 identities follow.
+
+- `919e1a51f926aec9db9e1be8ca0a75ff1c04b7304255466f526c02b0ef7be266` .agents/tasks/11-order-lifecycle-and-composition-benchmarks/REVISION.diff
+- `42376ec1919882fe9718a6cc0f9b52fba863d46e2db6faed27d95f3885d940c4` .agents/tasks/11-order-lifecycle-and-composition-benchmarks/CHANGES.diff
+
 ## Corrective revision 11.6
 
 Baseline `8093a354c077519d4899fb02ac6ed7912801383c` on local main.

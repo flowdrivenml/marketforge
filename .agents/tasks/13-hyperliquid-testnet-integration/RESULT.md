@@ -1,5 +1,50 @@
 # G08-A offline result
 
+## Revision 13.2
+
+Existing simulated venue selection is implemented through G01–G04.
+Main baseline `f20e691b`, execution `88691221` and connectivity
+`a8e00080`. See [implementation scope](VENUE-ADMISSION.md#implementation-scope),
+[review](REVIEW.md#revision-132) and [combined evidence](../11-order-lifecycle-and-composition-benchmarks/RESULT.md#corrective-revision-117).
+No SDK variant, native adapter or source ownership change.
+
+### Locked verification
+
+Counts per profile overlap with workspace runs. Both debug and release
+used `cargo test --locked -p marketforge-auth --no-default-features`
+with the indicated features or `--all-features` for all three.
+
+| Features | Debug passed | Release passed |
+| --- | ---: | ---: |
+| None | 3 | 3 |
+| HTTP | 18 | 18 |
+| WebSocket | 37 | 37 |
+| HTTP and WebSocket | 51 | 51 |
+| Orders | 10 | 10 |
+| Orders and HTTP | 37 | 37 |
+| Orders and WebSocket | 64 | 64 |
+| All | 84 | 84 |
+
+- SDK all-feature tests passed all three trybuild harnesses per profile.
+  Interrupt, best-only and financial clients compiled. Overlap, depth
+  borrow, depth capability and outcome confusion failed as expected.
+  All-feature conformance passed 16 per profile including three offline
+  G08 cases. No-orders normal and build graphs excluded execution.
+  Optimized classify showed zero lifecycle references in nm and objdump
+  against positive controls of 68 and 2345 in lifecycle.
+- Rustfmt, scoped warnings-denied all-feature all-target Clippy without
+  dependencies (auth, execution, benchmarking and conformance), Rustdoc
+  for auth and execution, Ruff formatting and lint, Pyright, Zensical,
+  158-page site validation, local references and whitespace passed.
+  Historical Engine dependency dead-code warning remains.
+- Pinned Python replay passed ten prefixes, 14 grid checks, four minimum
+  cases, five scope controls, eight fill mutations and four replay
+  controls. The original fixture digest below is unchanged.
+- No credential access, exchange operation, production resource or
+  deployment. The offline checks do not establish native support.
+  Independent financial source ownership and third-venue SDK compatibility
+  remain separate decisions.
+
 ## Revision 13.1 — offline conformance
 
 Baseline `8093a354`. Settled conformance and design

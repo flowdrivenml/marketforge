@@ -1,5 +1,39 @@
 # G08-A independent review
 
+## Revision 13.2
+
+The G02/G04 reviewer inspected execution and implemented receipt controls.
+The G01/G03 reviewer covered simulated connectivity and order policies.
+The coordinator integrated both assignments, reproduced the findings
+and applied the final isolation corrections. Two other reviewers examined
+[financial authority](../11-order-lifecycle-and-composition-benchmarks/REVIEW.md#corrective-revision-117).
+
+- **G02 and G04.** The candidate accepted Bybit failure envelopes with
+  acknowledged items and contradictory explicit receipt codes. Both
+  additional regression cases failed before correction. Shared checks
+  preserve Bybit mixed item outcomes and OKX mixed envelope 2. A single
+  projected receipt cannot certify the mix of an entire batch. Reject
+  foreign timing before consuming ordinals. Keep malformed same-family
+  diagnostics only as unresolved evidence. No guessed correlation.
+- **G01.** Match current environments for origins, service eligibility,
+  credential shape, headers and clock windows. Crossed local scope and
+  clock checks precede order quota and transmission. Follow-up found
+  that an OKX time reply carrying Bybit result metadata could still
+  establish a clock. Reject foreign time fields in both directions.
+- **G03.** Check transport, account, service and operation. Test separate
+  account, environment and operation quota buckets. The Testnet Trade
+  egress cap remains shared across its accounts. Check envelope and
+  item family before acknowledgment. An additional OKX cancellation
+  carrying an unexpected nonempty amendment reqId was accepted before
+  correction. It now remains unresolved. Missing or empty echoes pass
+  when no amendment ID was requested. Explicit expected IDs must match.
+
+Existing simulated traces remain the compatibility boundary. Tests use
+local peers or direct observations. No claim of native schema coverage,
+latency at an exchange or production quota calibration. A third venue
+still needs SDK compatibility and independent source decisions. G05-B,
+G06 and G07 authorization and acceptance gates are unchanged.
+
 ## Revision 13.1 — independent review
 
 Two of four concurrent read-only reviewers covered this assignment.
