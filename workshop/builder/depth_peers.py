@@ -1,0 +1,204 @@
+"""Loopback counterparts of Live depth tests with independent SBE encoders."""
+
+import base64
+import hashlib
+import json
+import select
+import socket
+import struct
+import subprocess
+from pathlib import Path
+from typing import BinaryIO
+
+
+def _frame(payload: str | bytes, opcode: int = 2) -> bytes:
+    if isinstance(payload, str):
+        opcode, payload = 1, payload.encode()
+    size = len(payload)
+    length = bytes([size]) if size < 126 else struct.pack(">BH", 126, size)
+    return bytes([128 | opcode]) + length + payload
+
+
+def _receive(stream: BinaryIO, opcode: int) -> bytes:
+    kind, length = stream.read(2)
+    assert kind == 128 | opcode and length & 128
+    size = length & 127
+    assert size < 127
+    if size == 126:
+        size = int.from_bytes(stream.read(2))
+    mask = stream.read(4)
+    data = stream.read(size)
+    assert len(data) == size
+    return bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+
+
+def _headers(stream: BinaryIO) -> bytes:
+    data = bytearray()
+    while len(data) < 16384:
+        line = stream.readline(16384)
+        assert line
+        data.extend(line)
+        if line == b"\r\n":
+            return bytes(data)
+    raise AssertionError("excessive headers")
+
+
+def _subscribe(ws: socket.socket, stream: BinaryIO) -> None:
+    headers = _headers(stream)
+    (key,) = [
+        line.split(b":", 1)[1].strip()
+        for line in headers.splitlines()
+        if line.lower().startswith(b"sec-websocket-key:")
+    ]
+    digest = hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11", usedforsecurity=False)
+    ws.sendall(
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        b"Sec-WebSocket-Accept: " + base64.b64encode(digest.digest()) + b"\r\n\r\n"
+    )
+    assert isinstance(json.loads(_receive(stream, 1)), dict)
+
+
+def _image(case: str) -> tuple[str, str | bytes]:
+    if case.startswith("bybit"):
+        level = 1 if case == "bybit-one" else 50
+        return (
+            '{"success":true,"ret_msg":"subscribe","op":"subscribe","req_id":"1"}',
+            json.dumps(
+                {
+                    "topic": f"orderbook.{level}.X",
+                    "type": "snapshot",
+                    "ts": 10,
+                    "data": {"s": "X", "u": 7, "seq": 10, "b": [["10", "2"]], "a": [["12", "4"]]},
+                }
+            ),
+        )
+    if case.startswith("okx"):
+        image = '{"arg":{"channel":"books","instId":"X"},"action":"snapshot","data":[{"asks":[["12","4","0","2"]],"bids":[["10","2","0","3"]],"ts":"10","seqId":10,"prevSeqId":-1}]}'
+        if case == "okx-checksum":
+            image = image.replace('"ts"', '"checksum":17,"ts"')
+        return '{"id":"1","event":"subscribe","arg":{"channel":"books","instId":"X"}}', image
+    levels = struct.pack("<HHqqHHqq", 16, 1, 12, 4, 16, 1, 10, 2)
+    if case.startswith("bitget"):
+        ack = '{"event":"subscribe","arg":{"instType":"spot","topic":"books50","symbol":"X"}}'
+        if case == "bitget-sbe":
+            return ack, struct.pack(
+                "<4HQQbbQBQB4x", 40, 1001, 1, 5, 8000, 12, 0, 0, 8001, 0, 0, 0
+            ) + levels + b"\x01X"
+        return (
+            ack,
+            '{"arg":{"instType":"spot","topic":"books50","symbol":"X"},"action":"snapshot","data":[{"a":[["12","4"]],"b":[["10","2"]],"ts":"8","pseq":0,"seq":12}]}',
+        )
+    if case in ("gate-sbe", "gate-observation"):
+        ack = '{"id":1,"channel":"futures.rpi_order_book","event":"subscribe","error":null,"result":{"status":"success"}}'
+        if case == "gate-sbe":
+            return ack, struct.pack(
+                "<4HqBqqbbB", 28, 4, 1, 1, 230001, 3, 220021, 18, 0, 0, 5
+            ) + levels + b"\x16futures.rpi_order_book\x01X"
+        return (
+            ack,
+            '{"channel":"futures.rpi_order_book","event":"all","time_ms":230,"time_us":230001,"result":{"t":220,"t_us":220021,"id":18,"contract":"X","l":"5","asks":[{"p":"12","s":"4"}],"bids":[{"p":"10","s":"2"}]}}',
+        )
+    assert case in ("gate", "gate-null")
+    return (
+        '{"id":1,"channel":"spot.obu","event":"subscribe","error":null,"result":{"status":"success"}}',
+        '{"channel":"spot.obu","event":"update","result":{"t":72,"s":"ob.X.50","full":true,"u":7,"a":[["12","4"]],"b":[["10","2"]]}}',
+    )
+
+
+def _bridge(
+    ws: socket.socket, stream: BinaryIO, http: socket.socket, start: int, bad: bool
+) -> None:
+    with http.accept()[0] as peer:
+        peer.settimeout(5)
+        with peer.makefile("rb") as request:
+            assert _headers(request).startswith(b"GET /api/v3/depth?symbol=X&limit=50 ")
+        update = json.dumps(
+            {
+                "s": "X",
+                "e": "depthUpdate",
+                "E": 8,
+                "U": start,
+                "u": start + 1,
+                "b": [["10", "3"]],
+                "a": [],
+            }
+        )
+        # The Pong proves the complete replay tail arrived during stalled HTTP.
+        ws.sendall(_frame(update) + (_frame("{") if bad else b"") + _frame(b"*", 9))
+        assert _receive(stream, 10) == b"*"
+        body = json.dumps(
+            {"lastUpdateId": start, "bids": [["10", "2"]], "asks": [["12", "4"]]}
+        ).encode()
+        peer.sendall(
+            f"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+
+
+def run_peer(binary: Path, case: str) -> list[str]:
+    """Drive one bounded generated executable and check its publication boundary."""
+    bridge = case.startswith("binance")
+    fails = case in ("binance-tail", "gate-null", "okx-checksum")
+    count = 2 if bridge or case == "gate-null" else 1
+    with (
+        socket.create_server(("127.0.0.1", 0)) as listener,
+        socket.create_server(("127.0.0.1", 0)) as http,
+    ):
+        listener.settimeout(5)
+        http.settimeout(5)
+        args = [str(binary), f"127.0.0.1:{listener.getsockname()[1]}", "3000", str(count)]
+        if bridge:
+            args.append(f"127.0.0.1:{http.getsockname()[1]}")
+        with subprocess.Popen(
+            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0
+        ) as proc:
+            prefix = b""
+            try:
+                with listener.accept()[0] as ws, ws.makefile("rb") as stream:
+                    ws.settimeout(5)
+                    _subscribe(ws, stream)
+                    if bridge:
+                        ws.sendall(_frame('{"id":1,"result":null}'))
+                        _bridge(ws, stream, http, 10, fails)
+                        if not fails:
+                            assert proc.stdout is not None
+                            while b"published " not in prefix:
+                                assert select.select([proc.stdout], [], [], 5)[0]
+                                line = proc.stdout.readline()
+                                assert line
+                                prefix += line
+                            if case == "binance-gap":
+                                ws.sendall(
+                                    _frame(
+                                        '{"s":"X","e":"depthUpdate","E":10,"U":15,"u":15,"b":[],"a":[]}'
+                                    )
+                                )
+                                _bridge(ws, stream, http, 16, False)
+                            else:
+                                ws.sendall(
+                                    _frame(
+                                        '{"s":"X","e":"depthUpdate","E":9,"U":12,"u":12,"b":[["10","5"]],"a":[]}'
+                                    )
+                                )
+                    else:
+                        ack, image = _image(case)
+                        ws.sendall(_frame(ack) + _frame(image))
+                        if case == "gate-null":
+                            ws.sendall(
+                                _frame(
+                                    '{"channel":"spot.obu","event":"update","result":{"t":73,"s":"ob.X.50","U":8,"u":8,"a":null,"b":[["10","3"]]}}'
+                                )
+                            )
+                    output, err = proc.communicate(timeout=6)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            lines = (prefix + output).decode().splitlines()
+            assert (proc.returncode != 0) == fails, (lines, err)
+            visible = [s for s in lines if s.startswith(("published ", "observation "))]
+            assert len(visible) == (int(case == "gate-null") if fails else count), (lines, err)
+            assert any(s.startswith("invalidated ") for s in lines), lines
+            if bridge and not fails:
+                assert "recovered=true" in visible[0] and "changes=None" in visible[0]
+                assert ("recovered=true" in visible[1]) == (case == "binance-gap")
+            return lines
