@@ -1,4 +1,6 @@
 //! Explicit, development-only discovery from freshly validated B07 bindings.
+#[path = "registry/depth.rs"]
+mod depth;
 #[path = "registry/trades.rs"]
 pub mod trades;
 use marketforge_declarations::{Declaration, decimal, feed, fixed, http, ticks, websocket};
@@ -118,6 +120,9 @@ fn main() -> Result<(), String> {
     }
     if std::env::args().nth(1).as_deref() == Some("--trades") {
         rows.extend(trades::bindings().map_err(|e| e.to_string())?);
+    }
+    if std::env::args().nth(1).as_deref() == Some("--depth") {
+        rows.push(depth::binding().map_err(|e| e.to_string())?);
     }
     println!("{}", Value::Array(rows));
     Ok(())

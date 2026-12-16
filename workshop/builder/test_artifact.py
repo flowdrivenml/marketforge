@@ -14,6 +14,7 @@ import pytest
 from workshop.builder import artifact, compile
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.compile import Recipe
+from workshop.builder.depth import Depth, Units
 from workshop.builder.generate import emit
 from workshop.builder.inputs import file_digest
 from workshop.builder.plan import Subscription, Trades, resolve
@@ -47,6 +48,7 @@ BASE = selection("json", False, 1)
 def inspect(a: Artifact) -> None:
     folder = a.executable.parent
     source = (folder / "source/src/main.rs").read_text()
+    assert isinstance(a.plan.specification, Trades)
     assert source == emit(a.plan.specification)
     assert f"run::<Bitget, _, _, {len(a.plan.specification.subscriptions)}>" in source
     manifest = json.loads((folder / "manifest.json").read_text())
@@ -237,10 +239,30 @@ def test_linker_change_invalidates_cached_recipe(
     assert list(store.iterdir()) == [store / folder.name]
 
 
+@pytest.mark.parametrize(
+    "spec",
+    [
+        BASE,
+        Depth(
+            venue="bybit",
+            market="spot",
+            feed="orderbook",
+            depth=50,
+            interval_ms=20,
+            symbol="X",
+            revision=7,
+            native="base",
+            price=Units(scale=2),
+            quantity=Units(scale=2),
+            storage="btree",
+            capacity=50,
+        ),
+    ],
+)
 def test_compilation_and_commit_interruptions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spec: Trades | Depth
 ) -> None:
-    plan = asyncio.run(resolve(BASE))
+    plan = asyncio.run(resolve(spec))
     original = asyncio.run(build(plan))
     store = tmp_path / "private"
 
@@ -251,10 +273,8 @@ def test_compilation_and_commit_interruptions(
     with pytest.raises(subprocess.CalledProcessError):
         asyncio.run(build(plan, store=store))
     (report,) = store.glob("failure-*")
-    assert (
-        json.loads(report.read_text())["bindings"]["projection"]
-        == plan.nodes["projection"].identity
-    )
+    role = "session" if isinstance(spec, Depth) else "projection"
+    assert json.loads(report.read_text())["bindings"][role] == plan.nodes[role].identity
 
     def changed(root: Path, _recipe: Recipe, _cache: Path) -> Path:
         (root / "src/session.rs").write_text("interrupted source")

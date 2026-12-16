@@ -8,7 +8,9 @@ from pathlib import Path
 
 import tomlkit
 
+from workshop.builder.depth import Depth
 from workshop.builder.generate import emit
+from workshop.builder.generate_depth import emit_depth
 from workshop.builder.inputs import ROOT, file_digest
 from workshop.builder.plan import Trades
 from workshop.registry.catalog import Record, digest
@@ -24,7 +26,7 @@ _CRATES = (
     "heartbeat",
     "subscription",
 )
-_DIRECT = {
+_DIRECT: dict[str, dict[str, list[str]]] = {
     "marketforge-sdk": {},
     "marketforge-exchanges": {},
     "marketforge-numerical": {},
@@ -43,20 +45,42 @@ def _local(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def sources(spec: Trades) -> dict[str, bytes]:
+def sources(spec: Trades | Depth) -> dict[str, bytes]:
     """Project the production sections only. Reject new build inputs until supported."""
-    files = {
-        "src/main.rs": emit(spec).encode(),
-        "src/diagnostics.rs": _local(Path("workshop/builder/diagnostics.rs")),
-    }
-    for name in ("live_trades.rs", "session.rs"):
+    packages: dict[str, dict[str, list[str]]] = dict(_DIRECT)
+    features: dict[str, list[str]] = {}
+    if isinstance(spec, Depth):
+        files = {"src/main.rs": emit_depth(spec).encode()}
+        modules = ["live_depth.rs", "session.rs"]
+        del packages["marketforge-trades"]
+        packages.update({"serde_json": {}, "futures-util": {}})
+        crates = [c for c in _CRATES if c != "trades"]
+        additions = ["books", "depth", "depth-decoding", "integrity"]
+        if spec.snapshot:
+            additions.extend(["http", "recovery"])
+            modules.append("allowance.rs")
+        for component in additions:
+            packages["marketforge-" + component] = {}
+        crates.extend(additions)
+        if spec.analytics != "none":
+            crates.append("book-analytics")
+            packages["marketforge-book-analytics"] = {"features": ["decoding"]}
+        features = {"default": ["live-depth"] if spec.snapshot else [], "live-depth": []}
+    else:
+        crates = list(_CRATES)
+        modules = ["live_trades.rs", "session.rs"]
+        files = {
+            "src/main.rs": emit(spec).encode(),
+            "src/diagnostics.rs": _local(Path("workshop/builder/diagnostics.rs")),
+        }
+    for name in modules:
         files[f"src/{name}"] = _local(Path("engine/src/live") / name)
-    direct = {k: {"workspace": True, **v} for k, v in _DIRECT.items()}
+    direct = {k: {"workspace": True, **v} for k, v in packages.items()}
     dependencies = set(direct)
     workspace = tomllib.loads(_local(Path("Cargo.toml")).decode())["workspace"]
     declarations = workspace["dependencies"]
     roots: list[str] = []
-    for component in _CRATES:
+    for component in crates:
         name = f"marketforge-{component}"
         root = Path(declarations[name]["path"])
         if root.parts[:1] != ("workshop",) or (root / "build.rs").exists():
@@ -81,12 +105,22 @@ def sources(spec: Trades) -> dict[str, bytes]:
         for key in ("dev-dependencies", "bench", "test", "example"):
             manifest.pop(key, None)
         files[str(path)] = tomlkit.dumps(manifest).encode()
-        dependencies.update(manifest.get("dependencies", {}))
+        dependencies.update(
+            name
+            for name, dep in manifest.get("dependencies", {}).items()
+            if isinstance(dep, dict) and "workspace" in dep
+        )
         for source in sorted((root / "src").rglob("*.rs")):
             files[str(source)] = _local(source)
     files["Cargo.toml"] = tomlkit.dumps(
         {
-            "package": {"name": BINARY, "version": "0.1.0", "edition": "2024", "publish": False},
+            "package": {
+                "name": _binary(files),
+                "version": "0.1.0",
+                "edition": "2024",
+                "publish": False,
+            },
+            **({"features": features} if features else {}),
             "dependencies": direct,
             "workspace": {
                 "resolver": "3",
@@ -177,7 +211,15 @@ class Compiler(Record):
         )
 
 
+def _binary(files: dict[str, bytes] | dict[str, str]) -> str:
+    return "generated-depth" if "src/live_depth.rs" in files else BINARY
+
+
 class Recipe(Record):
+    @property
+    def binary(self) -> str:
+        return _binary(self.files)
+
     compiler: Compiler
     files: dict[str, str]
     graph: tuple[str, ...]
@@ -195,7 +237,7 @@ def _pins(path: Path) -> set[tuple[str, str, str, str]]:
     }
 
 
-def prepare(root: Path, spec: Trades) -> Recipe:
+def prepare(root: Path, spec: Trades | Depth) -> Recipe:
     files = sources(spec)
     for name, contents in files.items():
         dest = root / name
@@ -211,7 +253,7 @@ def prepare(root: Path, spec: Trades) -> Recipe:
         "--target",
         compiler.target,
         "-p",
-        BINARY,
+        _binary(files),
         "-e",
         "normal,build",
         "--prefix",
@@ -241,7 +283,7 @@ def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
         "--locked",
         "--release",
         "-p",
-        BINARY,
+        recipe.binary,
         "--target",
         target,
         "--target-dir",
@@ -249,4 +291,4 @@ def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
         "--jobs",
         "4",
     )
-    return cache / target / "release" / BINARY
+    return cache / target / "release" / recipe.binary

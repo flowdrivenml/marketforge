@@ -1,4 +1,4 @@
-"""Locally committed generated trade binaries and independent plan assessments."""
+"""Locally committed generated Live binaries and independent plan assessments."""
 
 import asyncio
 import fcntl
@@ -13,7 +13,6 @@ from pathlib import Path
 from uuid import uuid4
 
 from workshop.builder.compile import (
-    BINARY,
     Compiler,
     Recipe,
     compile_release,
@@ -21,6 +20,7 @@ from workshop.builder.compile import (
     prepare,
     sources,
 )
+from workshop.builder.depth import Depth
 from workshop.builder.generate import validate
 from workshop.builder.inputs import ROOT, current, file_digest
 from workshop.builder.plan import Plan, resolve
@@ -39,13 +39,15 @@ class Artifact:
     assessment: Path
     reused: bool
 
-    def command(self, peer: str) -> tuple[str, ...]:
+    def command(self, peer: str, *, http: str | None = None) -> tuple[str, ...]:
         """Only deployment parameters are runtime arguments. C04 enforces loopback or catalog."""
         spec = self.plan.specification
         limit = "none" if spec.frame_limit is None else str(spec.frame_limit)
         if file_digest(self.executable) != self.sha256:
             raise ValueError("Executable changed after validation")
-        return str(self.executable), peer, str(spec.ack_ms), limit
+        if (isinstance(spec, Depth) and spec.snapshot is not None) != (http is not None):
+            raise ValueError("HTTP peer must match the selected recovery mode")
+        return (str(self.executable), peer, str(spec.ack_ms), limit, *([http] if http else []))
 
 
 def _open_store(store: Path) -> int:
@@ -85,9 +87,9 @@ def _validate(folder: Path, recipe: Recipe) -> str:
             raise ValueError("Invalid artifact member")
         if path.is_file():
             files.add(str(path.relative_to(folder)))
-    if folder.is_symlink() or files != {*expected, BINARY, "manifest.json"}:
+    if folder.is_symlink() or files != {*expected, recipe.binary, "manifest.json"}:
         raise ValueError("Incomplete artifact")
-    binary = folder / BINARY
+    binary = folder / recipe.binary
     sha = file_digest(binary)
     if (
         not os.access(binary, os.X_OK)
@@ -113,7 +115,7 @@ def _stage(store: Path, staging: Path, plan: Plan) -> tuple[Recipe, str, bool]:
 
     # Private Cargo intermediates are never hard-linked into immutable artifacts.
     cache = store / "intermediate" / digest(recipe.compiler.model_dump())
-    binary = staging / BINARY
+    binary = staging / recipe.binary
     shutil.copyfile(compile_release(source, recipe, cache), binary)
     binary.chmod(0o500)
     (staging / "manifest.json").write_text(_manifest(recipe, file_digest(binary)))
@@ -140,11 +142,17 @@ def _publish(source: Path, final: Path) -> None:
 def _commit(
     store: Path, staging: Path, plan: Plan, recipe: Recipe, sha: str, reused: bool
 ) -> Artifact:
-    expected = fingerprints(sources(plan.specification))
+    spec = plan.specification
+    expected = fingerprints(sources(spec))
+    inputs = (
+        current(spec.features, analytics=spec.analytics != "none")
+        if isinstance(spec, Depth)
+        else current()
+    )
     if (
         expected != {k: v for k, v in recipe.files.items() if k != "Cargo.lock"}
         or Compiler.host(staging / "source") != recipe.compiler
-        or current() != plan.inputs
+        or inputs != plan.inputs
     ):
         raise ValueError("Compilation inputs changed during construction")
     folder = store / f"{recipe.identity}-{sha}"
@@ -170,7 +178,7 @@ def _commit(
         temp = staging.parent / "assessment.json"
         temp.write_text(contents)
         _publish(temp, receipt)
-    return Artifact(plan, recipe.identity, folder / BINARY, sha, receipt, reused)
+    return Artifact(plan, recipe.identity, folder / recipe.binary, sha, receipt, reused)
 
 
 async def build(
@@ -178,9 +186,12 @@ async def build(
     *,
     db: Connection | None = None,
     catalog: CatalogVerification | None = None,
-    store: Path = ROOT / "target/workshop/trades",
+    store: Path | None = None,
 ) -> Artifact:
     """Only return a binary in the context of a freshly accepted plan."""
+    if store is None:
+        kind = "depth" if isinstance(plan.specification, Depth) else "trades"
+        store = ROOT / "target/workshop" / kind
     store = ROOT / store
     imported = plan.snapshot()
     async with _writer(store):

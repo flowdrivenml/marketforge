@@ -6,6 +6,7 @@ mod session {
 use futures_util::{StreamExt, stream};
 use marketforge_books::{Book, Change, Error as BookError};
 use marketforge_depth::Level;
+use marketforge_depth::{Input as FrameInput, StreamId};
 use marketforge_depth_decoding::{
     Catalog, Decoder, Encoding, Exchange, Field, Market, Selection, Settings,
 };
@@ -14,7 +15,8 @@ use marketforge_integrity::{
     Baseline, Binding, Current, Decision, Error as Integrity, Message as Batch, Observer, Policy,
     Stream,
 };
-use marketforge_recovery::{self as recovery, Budget, Recovery, StreamId};
+#[cfg(feature = "live-depth")]
+use marketforge_recovery::{self as recovery, Budget, Recovery};
 use marketforge_sdk::{
     Transmission,
     depth::{Absolute, Apply, Side, Snapshot},
@@ -113,8 +115,10 @@ pub enum Error {
     Decode(#[from] marketforge_depth_decoding::Error),
     #[error("depth integrity {0:?}")]
     Integrity(Integrity),
+    #[cfg(feature = "live-depth")]
     #[error(transparent)]
     Pair(#[from] recovery::Error),
+    #[cfg(feature = "live-depth")]
     #[error("recovery failed: {0:?}")]
     Recovery(recovery::Failure),
     #[error("invalid wall clock")]
@@ -184,7 +188,7 @@ struct Socket<V: Profile> {
     active: ActiveGeneration,
     id: StreamId,
     encoding: Encoding,
-    early: Option<recovery::Input>,
+    early: Option<FrameInput>,
 }
 
 impl<V: Profile> Socket<V> {
@@ -251,7 +255,7 @@ impl<V: Profile> Socket<V> {
         &mut self,
         confirming: bool,
         pending: &Cell<Pending>,
-    ) -> Result<Option<recovery::Input>> {
+    ) -> Result<Option<FrameInput>> {
         if !confirming && self.early.is_some() {
             return Ok(self.early.take());
         }
@@ -293,7 +297,7 @@ impl<V: Profile> Socket<V> {
                         if self.encoding != Encoding::Json || self.early.is_some() {
                             return Err(Error::Unconfirmed);
                         }
-                        self.early = Some(recovery::Input::Frame {
+                        self.early = Some(FrameInput::Frame {
                             stream: self.id,
                             received_ns,
                             bytes: t.as_bytes().to_vec(),
@@ -319,7 +323,7 @@ impl<V: Profile> Socket<V> {
             }
             p.heart.observe(now, Input::Activity)?;
             // Detach from transport read-ahead. D09 charges actual Vec capacity.
-            let frame = recovery::Input::Frame {
+            let frame = FrameInput::Frame {
                 stream: self.id,
                 received_ns,
                 bytes: message.into_data().to_vec(),
@@ -343,8 +347,8 @@ type Store<'a, P, Q, S, const E: bool> = Book<Binding<'a, P, Q>, i64, i64, (), S
 pub async fn run<'a, V: Profile, P: Field<Value = i64>, Q: Field<Value = i64>, S, const E: bool>(
     mut config: Config,
     book: Store<'a, P, Q, S, E>,
-    mut rest: Option<&mut Recovery>,
-    budget: &mut impl Budget,
+    #[cfg(feature = "live-depth")] mut rest: Option<&mut Recovery>,
+    #[cfg(feature = "live-depth")] budget: &mut impl Budget,
     mut consume: impl FnMut(Event<'_, Store<'a, P, Q, S, E>>) -> bool,
 ) -> Result<usize>
 where
@@ -371,59 +375,23 @@ where
     {
         return Err(Error::Configuration);
     }
-    use marketforge_depth::Denomination::*;
-    let units = match (route.exchange, route.market) {
-        (_, Market::Spot) => Base,
-        (Exchange::GateIo | Exchange::Okx, _) | (Exchange::Binance, Market::Inverse) => Contracts,
-        (_, Market::Linear) => Base,
-        (_, Market::Inverse) => Quote,
-    };
-    if instrument.native != Native && instrument.native != units
-        || instrument.contract.is_some_and(|c| {
-            !matches!(
-                (route.market, c.unit),
-                (Market::Linear, Base) | (Market::Inverse, Quote)
-            )
-        })
+    let (catalog, selection, decoder, policy, rule) = prepare::<V>(instrument)?;
+    #[cfg(feature = "live-depth")]
+    let has_rest = rest.is_some();
+    #[cfg(not(feature = "live-depth"))]
+    let has_rest = false;
+    #[cfg(feature = "live-depth")]
+    if let Some(owner) = rest.as_ref() {
+        owner.validate(instrument, config.peer.is_some())?;
+    }
+    if !has_rest
+        && matches!(
+            policy,
+            Policy::SpotRange | Policy::FuturesRange | Policy::BybitFull
+        )
     {
         return Err(Error::Configuration);
     }
-    let catalog = Catalog::load().map_err(|_| Error::Configuration)?;
-    let selection = Selection {
-        name: route.name,
-        symbol: route.symbol,
-        depth: route.depth,
-        interval_ms: route.interval_ms,
-        encoding: route.encoding,
-        product: route.product,
-    };
-    let decoder = Decoder::websocket(&catalog, V::EXCHANGE, route.market, selection)?
-        .require_gate_decimal_sizes();
-    if decoder.route() != route {
-        return Err(Error::Configuration);
-    }
-    let policy = Policy::select(route)?;
-    if let Some(owner) = rest.as_ref() {
-        owner.validate(instrument, config.peer.is_some())?;
-    } else if matches!(
-        policy,
-        Policy::SpotRange | Policy::FuturesRange | Policy::BybitFull
-    ) {
-        return Err(Error::Configuration);
-    }
-    let rule = catalog
-        .websocket(
-            V::EXCHANGE,
-            route.market,
-            route.name,
-            route.encoding,
-            route.depth,
-            route.interval_ms,
-        )
-        .map_err(|_| Error::Configuration)?
-        .endpoint
-        .protocol
-        .heartbeat;
     let mut state = if policy == Policy::Observation {
         None
     } else {
@@ -481,7 +449,7 @@ where
             callback: &mut consume,
             marker: std::marker::PhantomData,
         };
-        if attempt > 0 && rest.is_none() {
+        if attempt > 0 && !has_rest {
             out.send(Event::Recovering(id))?;
         }
         let result = async {
@@ -497,45 +465,50 @@ where
                     Ok(None) => None,
                     Err(error) => {
                         failure.set(Some(error));
-                        Some((recovery::Input::Interrupt(id), socket))
+                        Some((FrameInput::Interrupt(id), socket))
                     }
                 }
             });
             tokio::pin!(input);
-            let mut acquiring = rest.is_some();
+            let mut acquiring = has_rest;
             let mut replacement = attempt > 0;
             loop {
                 let recovered = acquiring;
                 let decision = if acquiring {
-                    let stream = state.as_mut().ok_or(Error::Configuration)?;
-                    out.send(Event::Recovering(id))?;
-                    let result = rest
-                        .as_mut()
-                        .ok_or(Error::Configuration)?
-                        .run(stream, id, &mut input, budget)
-                        .await;
-                    if let Some(error) = failure.take() {
-                        return Err(error);
-                    }
-                    result.map_err(Error::Recovery)?;
-                    // A suspended heartbeat write can own unread B01 frames.
-                    match pending.get() {
-                        Pending::Read => (),
-                        Pending::Closing => return Err(ws::Error::Closed.into()),
-                        Pending::AutomaticReply => return Err(Error::ControlPending),
-                        Pending::Probe => {
-                            return Err(Error::Interrupted {
-                                outcome: Transmission::Uncertain,
-                                ack: false,
-                                heartbeat: true,
-                                retired: false,
-                            });
+                    #[cfg(not(feature = "live-depth"))]
+                    return Err(Error::Configuration);
+                    #[cfg(feature = "live-depth")]
+                    {
+                        let stream = state.as_mut().ok_or(Error::Configuration)?;
+                        out.send(Event::Recovering(id))?;
+                        let result = rest
+                            .as_mut()
+                            .ok_or(Error::Configuration)?
+                            .run(stream, id, &mut input, budget)
+                            .await;
+                        if let Some(error) = failure.take() {
+                            return Err(error);
                         }
+                        result.map_err(Error::Recovery)?;
+                        // A suspended heartbeat write can own unread B01 frames.
+                        match pending.get() {
+                            Pending::Read => (),
+                            Pending::Closing => return Err(ws::Error::Closed.into()),
+                            Pending::AutomaticReply => return Err(Error::ControlPending),
+                            Pending::Probe => {
+                                return Err(Error::Interrupted {
+                                    outcome: Transmission::Uncertain,
+                                    ack: false,
+                                    heartbeat: true,
+                                    retired: false,
+                                });
+                            }
+                        }
+                        acquiring = false;
+                        Decision::Image
                     }
-                    acquiring = false;
-                    Decision::Image
                 } else {
-                    let Some(recovery::Input::Frame {
+                    let Some(FrameInput::Frame {
                         bytes, received_ns, ..
                     }) = input.next().await
                     else {
@@ -566,7 +539,7 @@ where
                         received_ns,
                     ) {
                         Ok(d) => d,
-                        Err(Integrity::Gap | Integrity::Reset) if rest.is_some() => {
+                        Err(Integrity::Gap | Integrity::Reset) if has_rest => {
                             out.send(Event::Invalidated(id))?;
                             acquiring = true;
                             continue;
@@ -625,4 +598,131 @@ where
         }
     }
     Err(Error::Configuration)
+}
+
+type Prepared<'a> = (
+    Catalog,
+    Selection<'a>,
+    Decoder<'a>,
+    Policy,
+    marketforge_exchanges::HeartbeatRule,
+);
+
+fn prepare<V: Profile>(
+    instrument: marketforge_depth_decoding::Instrument<'_>,
+) -> Result<Prepared<'_>> {
+    let route = instrument.route;
+    if V::EXCHANGE != route.exchange {
+        return Err(Error::Configuration);
+    }
+    use marketforge_depth::Denomination::*;
+    let units = route.native_unit();
+    if instrument.native != Native && instrument.native != units
+        || instrument.contract.is_some_and(|c| {
+            !matches!(
+                (route.market, c.unit),
+                (Market::Linear, Base) | (Market::Inverse, Quote)
+            )
+        })
+    {
+        return Err(Error::Configuration);
+    }
+    let catalog = Catalog::load().map_err(|_| Error::Configuration)?;
+    let selection = Selection {
+        name: route.name,
+        symbol: route.symbol,
+        depth: route.depth,
+        interval_ms: route.interval_ms,
+        encoding: route.encoding,
+        product: route.product,
+    };
+    let decoder = Decoder::websocket(&catalog, V::EXCHANGE, route.market, selection)?
+        .require_gate_decimal_sizes();
+    if decoder.route() != route {
+        return Err(Error::Configuration);
+    }
+    let policy = Policy::select(route)?;
+    let rule = catalog
+        .websocket(
+            V::EXCHANGE,
+            route.market,
+            route.name,
+            route.encoding,
+            route.depth,
+            route.interval_ms,
+        )
+        .map_err(|_| Error::Configuration)?
+        .endpoint
+        .protocol
+        .heartbeat;
+
+    Ok((catalog, selection, decoder, policy, rule))
+}
+
+/// Single-generation observation owner. No store or reconstruction state is constructed.
+pub async fn observe<V: Profile, P: Field<Value = i64>, Q: Field<Value = i64>>(
+    config: Config,
+    context: Binding<'_, P, Q>,
+    mut consume: impl FnMut(Event<'_, ()>) -> bool,
+) -> Result<usize> {
+    if config.reconnects != 0
+        || config.publication_limit == Some(0)
+        || Instant::now().checked_add(config.ack_timeout).is_none()
+    {
+        return Err(Error::Configuration);
+    }
+    let i = context.instrument;
+    let (catalog, selection, decoder, _, rule) = prepare::<V>(i)?;
+    let settings = Settings::new(i.revision, i.native, context.price, context.quantity)
+        .convert(context.denomination, i.contract)?;
+    let id = config.id;
+    let mut observer = Observer::new(i.route, id.generation, settings)?;
+    let plan = Plan::<V, 1>::new(
+        &catalog,
+        i.route.market,
+        [selection],
+        sub::Config {
+            ack_timeout: config.ack_timeout,
+            ..Default::default()
+        },
+    )?;
+    let mut out = Delivery {
+        id,
+        callback: &mut consume,
+        marker: std::marker::PhantomData,
+    };
+    current(&config.active, id.generation)?;
+    let mut socket = Socket::connect(
+        &config,
+        plan,
+        V::heartbeat(rule)?,
+        i.route.encoding,
+        i.route.market,
+    )
+    .await?;
+    let pending = Cell::new(Pending::Read);
+    let mut published = 0;
+    loop {
+        let Some(FrameInput::Frame {
+            bytes, received_ns, ..
+        }) = socket.read(false, &pending).await?
+        else {
+            return Err(Error::Unconfirmed);
+        };
+        if observer.observe(id.generation, &decoder.decode(&bytes)?)? != Decision::Image {
+            continue;
+        }
+        let (baseline, rows) = observer.latest().ok_or(Error::Configuration)?;
+        current(&config.active, id.generation)?;
+        out.send(Event::Observation {
+            id,
+            baseline: &baseline,
+            rows,
+            received_ns,
+        })?;
+        published += 1;
+        if config.publication_limit == Some(published) {
+            return Ok(published);
+        }
+    }
 }

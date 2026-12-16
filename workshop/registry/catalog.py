@@ -72,7 +72,7 @@ class Candidate(Record):
         )
 
 
-def _builtin(trades: str | None) -> str:
+def _builtin(trades: str | None, depth: str | None) -> str:
     return subprocess.check_output(
         [
             "cargo",
@@ -85,9 +85,10 @@ def _builtin(trades: str | None) -> str:
             "--all-features",
             "--example",
             "registry",
+            *(["--", "--depth"] if depth is not None else []),
             *(["--", "--trades"] if trades is not None else []),
         ],
-        input=trades,
+        input=trades if depth is None else depth,
         stderr=subprocess.PIPE,
         cwd=Path(__file__).resolve().parents[2],
         text=True,
@@ -105,14 +106,16 @@ def _read(provider: Provider) -> Iterator[Binding]:
 class Inventory:
     """Collect fresh B07 and explicitly trusted user exports for a registration run."""
 
-    def __init__(self, *providers: Provider, trades: str | None = None):
+    def __init__(self, *providers: Provider, trades: str | None = None, depth: str | None = None):
+        if trades is not None and depth is not None:
+            raise ValueError("Select one declaration adapter")
         contracts: dict[tuple[str, str], tuple[str, ...]] = {}
         definitions: dict[tuple[str, str, str, str], str] = {}
         self._exports: dict[str, str] = {}
         owners: set[str] = set()
 
         def builtin() -> str:
-            return _builtin(trades)
+            return _builtin(trades, depth)
 
         for provider in (builtin, *providers):
             current: set[str] = set()

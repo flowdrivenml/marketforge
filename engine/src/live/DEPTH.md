@@ -112,3 +112,13 @@ eight original confirmation/image pairs, including Gate ordinary and RPI
 SBE images received before confirmation. This establishes local decoding
 and admission only. The REST bridges are scripted. Existing missing RPI
 coverage and Gate integer-mode limitations remain unverified.
+
+## Generated selections
+
+The [Builder](../../../workshop/builder/README.md#depth-selections)
+can also specialize the typed path for one loopback generation.
+The `live-depth-ws` feature compiles the WebSocket path without D09 or
+the HTTP client. The handwritten CLI still requires `live-depth`.
+The generated observation entry point uses D08 native validation and
+the same socket, subscription, timers and retirement guard as a book
+session. It has no store parameter. See the [differential checks](../../../workshop/builder/test_depth.py).

@@ -36,22 +36,7 @@ pub struct Limits {
     pub total: Duration,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StreamId {
-    pub subscription: u64,
-    pub generation: u64,
-}
-
-/// Already demultiplexed application messages in receipt order. The source
-/// must preserve unread items between polls, including on cancellation.
-pub enum Input {
-    Frame {
-        stream: StreamId,
-        bytes: Vec<u8>,
-        received_ns: i128,
-    },
-    Interrupt(StreamId),
-}
+pub use marketforge_depth::{Input, StreamId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Attempt {
@@ -303,6 +288,15 @@ impl Recovery {
             return Err(Error::Route);
         }
         Plan::new(&self.catalog, instrument, self.limits.depth, self.endpoint).map(|_| ())
+    }
+
+    /// Resolve a candidate with the same route, depth and budget rules as acquisition.
+    pub fn required_weight(
+        catalog: &Catalog,
+        instrument: marketforge_depth_decoding::Instrument<'_>,
+        depth: u16,
+    ) -> Result<u16, Error> {
+        Plan::new(catalog, instrument, depth, Endpoint::Catalog).map(|p| p.weight)
     }
 
     /// Inspect after dropping a polled recovery future and before the next run.

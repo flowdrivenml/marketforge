@@ -139,7 +139,7 @@ def run_peer(binary: Path, case: str) -> list[str]:
     """Drive one bounded generated executable and check its publication boundary."""
     bridge = case.startswith("binance")
     fails = case in ("binance-tail", "gate-null", "okx-checksum")
-    count = 2 if bridge or case == "gate-null" else 1
+    count = 2 if bridge or case in ("gate-null", "okx-reset") else 1
     with (
         socket.create_server(("127.0.0.1", 0)) as listener,
         socket.create_server(("127.0.0.1", 0)) as http,
@@ -183,6 +183,12 @@ def run_peer(binary: Path, case: str) -> list[str]:
                     else:
                         ack, image = _image(case)
                         ws.sendall(_frame(ack) + _frame(image))
+                        if case == "okx-reset":
+                            ws.sendall(
+                                _frame(
+                                    '{"arg":{"channel":"books","instId":"X"},"action":"update","data":[{"asks":[],"bids":[["10","5","0","3"]],"ts":"11","seqId":3,"prevSeqId":10}]}'
+                                )
+                            )
                         if case == "gate-null":
                             ws.sendall(
                                 _frame(

@@ -1,6 +1,6 @@
 //! Dedicated public depth sessions on deterministic loopback peers only.
 #[path = "../live_depth.rs"]
-mod live_depth;
+pub mod live_depth;
 use futures_util::{SinkExt, StreamExt};
 use live_depth::{Config, Error, Event, run};
 use marketforge_books::{BTreeBook, DenseBook, SortedVecBook};
