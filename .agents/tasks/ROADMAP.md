@@ -193,6 +193,20 @@ Restrict authenticated execution verification to Bybit and OKX Demo/Testnet envi
 
 Do not use real funds.
 
+### Robot engineering (future)
+
+Use the same decision logic for recorded and live inputs. Keep simulated execution local, with no route to real funds. The [public roadmap](../../ROADMAP.md) places robot engineering alongside research and optimization. Neither optimization nor deployment is a prerequisite for local simulation.
+
+| ID | Task | Dependencies |
+|---|---|---|
+| RB01 | Compose decision components from declared observations and state. Produce typed intents and record input availability | A02, G02, C03 and applicable D10, E01–E03 inputs |
+| RB02 | Replay recorded inputs through decisions and simulated fills, accounting for fees, latency and available liquidity without look-ahead | RB01, G02, existing historical replay and applicable reconstruction |
+| RB03 | Apply robot risk controls before submission and on invalid state, exposure changes or uncertain outcomes. Verify refusal and stop behavior | RB01, G02, G04 for venue reconciliation |
+| RB04 | Run paper trading on current market data with simulated execution. Verify recovery and risk controls without venue writes | RB02, RB03, C04, D10 where books are required |
+| RB05 | Generate and validate a complete robot. Compare decisions, risk actions, orders and lifecycle traces across simulation and paper operation | RB04, C06, D13 for generated book inputs, G07 only for a separate Demo/Testnet execution path |
+
+Decision interfaces, simulation fidelity and fill models, risk limit ownership, persistence and restart policy remain TBD. These entries establish dependencies only.
+
 ### Stage H — Advanced Builder and Optimization
 
 | ID | Task | Dependencies |
@@ -252,7 +266,7 @@ Follow the [deployment plan](../design/deployment/remote-deployment-implementati
 | L01 | Target profiles, read-only SSH probe and `mf deploy <target> <instance> --plan` | Forge CLI |
 | L02 | Repeatable enrollment, workstation packaging, verified SSH staging and immutable releases | L01 |
 | L03 | Real systemd readiness, idempotent activation, interruption recovery and rollback on one VM | L02 |
-| L04 | Deploy generated instances and verify independent Live and collector lifecycles | L03, C06, E04 for collector, F05 for bootstrap-enabled Live |
+| L04 | Require generated instances to signal runtime readiness after required connectivity and initialization. Validate that signal within the activation deadline before accepting deployment. Verify rollback and independent Live and collector lifecycles | L03, C06, E04 for collector, F05 for bootstrap-enabled Live |
 
 ### Interactive Forge workspace
 
@@ -262,7 +276,7 @@ Extend the existing [Textual workspace](../design/workspace/TUI.md) through shar
 |---|---|---|
 | T01 | Isolate navigation and view registration while preserving existing interactions | Existing TUI |
 | T02 | Local projects, notebooks and JupyterLab launch | T01, R01 |
-| T03 | Data → Use in Research with exact registry, stream and interval scope | T02, R02 |
+| T03 | Data → Use in Research with exact registry, stream and interval scope. Preview the selected notebook template and prevent output collisions before creation | T02, R02, W01 notebook templates |
 | T04 | Inspect results, persistent studies and comparisons incrementally | T02 plus the corresponding R03, R04 or R05 service |
 | T05 | Workshop component inventory, validation and benchmark evidence | T01, B08–B10 as applicable |
 | T06 | Inspect instance composition, compatibility, builds and lifecycle | T01, C05, C06 |
@@ -305,6 +319,8 @@ Conformance and benchmarking begin with the first components; their dedicated in
 | M13 | Reproduce a static Live benchmark and independently validate a selected configuration. |
 | M14 | Deploy a VM fixture, reject an incompatible release and recover from failed activation. |
 | M15 | Inspect a build, deploy it and trace the release and its outcome through Runs. |
+
+A future robot milestone requires reproducible decision traces and verified risk and lifecycle behavior through RB05.
 
 ## 7. Development Cycle
 
