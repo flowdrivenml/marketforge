@@ -55,6 +55,21 @@ pub fn operation(
     batch: bool,
     index: usize,
 ) -> crate::orders::Prepared<'static> {
+    fixture(env, ws, batch, index, ["L1", "L2"]).0
+}
+
+#[cfg(feature = "orders")]
+fn fixture(
+    env: Environment,
+    ws: bool,
+    batch: bool,
+    index: usize,
+    ids: [&'static str; 2],
+) -> (
+    crate::orders::Prepared<'static>,
+    marketforge_execution::Terms<'static>,
+    [crate::orders::Action<'static>; 2],
+) {
     use crate::orders::*;
     use marketforge_execution::*;
     use marketforge_numerical::{Decimal, DecimalDecoder, Domain::*};
@@ -108,7 +123,7 @@ pub fn operation(
         price: "100.10",
         policy: LimitPolicy::GoodTillCancelled,
     };
-    let actions = ["L1", "L2"].map(|id| {
+    let actions = ids.map(|id| {
         let target = Target::Client(id);
         match index {
             0 if okx => Action::Okx(OkxIntent {
@@ -141,7 +156,7 @@ pub fn operation(
         }
     });
     let map = [(instrument, 42)];
-    Prepared::new(
+    let prepared = Prepared::new(
         &binding,
         if ws {
             Route::WebSocket(if okx { &map } else { &[] })
@@ -151,7 +166,8 @@ pub fn operation(
         batch,
         &actions[..if batch { 2 } else { 1 }],
     )
-    .unwrap()
+    .unwrap();
+    (prepared, binding.terms(), actions)
 }
 
 #[cfg(feature = "orders")]
@@ -225,3 +241,7 @@ pub fn expected(
         (name, if ws { json!([arg]) } else { arg })
     }
 }
+
+#[cfg(feature = "orders")]
+#[path = "tracked.rs"]
+pub mod tracked;

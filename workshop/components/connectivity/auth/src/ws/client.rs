@@ -47,6 +47,8 @@ pub struct Client<'a> {
     hold_ping: bool,
     #[cfg(all(test, feature = "orders"))]
     hold_order: bool,
+    #[cfg(all(test, feature = "orders"))]
+    order_completion: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 
 fn transport(e: TransportError) -> Error {
@@ -84,6 +86,8 @@ impl<'a> Client<'a> {
             hold_ping: false,
             #[cfg(all(test, feature = "orders"))]
             hold_order: false,
+            #[cfg(all(test, feature = "orders"))]
+            order_completion: None,
         })
     }
 
@@ -311,6 +315,12 @@ impl<'a> Client<'a> {
                 #[cfg(test)]
                 if hold {
                     std::future::pending::<()>().await;
+                }
+                #[cfg(all(test, feature = "orders"))]
+                if matches!(request, Request::Order)
+                    && let Some(release) = self.order_completion.take()
+                {
+                    release.await.unwrap();
                 }
                 self.active = Some(active);
                 Ok(())

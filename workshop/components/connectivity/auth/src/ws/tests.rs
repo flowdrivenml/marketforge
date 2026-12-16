@@ -1863,3 +1863,7 @@ async fn buffered_ack_remains_fresh_across_later_probe() {
     assert_eq!(c.receive(g).await, Err(Error::Correlation));
     assert!(!c.ready(g, Channel::Orders));
 }
+
+#[cfg(feature = "orders")]
+#[path = "lifecycle.rs"]
+mod lifecycle;

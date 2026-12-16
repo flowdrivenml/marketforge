@@ -32,3 +32,11 @@ futures-util.workspace = true
 ring = "0.17.14"
 tokio = { workspace = true, features = ["macros", "rt", "net", "io-util", "sync", "test-util"] }
 tokio-tungstenite.workspace = true
+
+[[example]]
+name = "classify"
+required-features = ["orders"]
+
+[[example]]
+name = "lifecycle"
+required-features = ["orders"]

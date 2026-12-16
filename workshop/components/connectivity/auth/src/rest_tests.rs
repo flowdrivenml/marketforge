@@ -585,3 +585,133 @@ async fn cancelled_refusal_reserves_shared_cooldown_through_exact_expiry() {
         assert_eq!(another.request_id(), 1);
     }
 }
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn g04_rest_mixed_and_timeout_items() {
+    tokio::time::timeout(Duration::from_secs(60), rest_lifecycle_matrix())
+        .await
+        .unwrap();
+}
+
+#[cfg(feature = "orders")]
+async fn rest_lifecycle_matrix() {
+    use marketforge_execution::lifecycle::Decision::*;
+    for env in [BybitDemo, BybitTestnet, OkxDemo] {
+        let (mut client, listener) = setup(env).await;
+        let mut budget = Budget::default();
+        let key = hmac(env);
+        let mut scope = marketforge_execution::lifecycle::Scope::default();
+        let (batch, mut slots) = tracked::place(&mut scope, env, 1, false, true);
+        let (single, mut solo) = tracked::place(&mut scope, env, 1, false, false);
+        let okx = env == OkxDemo;
+        let mixed = if okx {
+            r#"{"code":"2","data":[{"clOrdId":"B2","sCode":"51000"},{"clOrdId":"B1","ordId":"42","sCode":"0"}]}"#
+        } else {
+            r#"{"retCode":0,"result":{"list":[{"orderLinkId":"B2"},{"orderLinkId":"B1","orderId":"42"}]},"retExtInfo":{"list":[{"code":10001},{"code":0}]}}"#
+        };
+        let success = if okx {
+            r#"{"code":"0","data":[{"clOrdId":"L1","ordId":"44","sCode":"0"}]}"#
+        } else {
+            r#"{"retCode":0,"result":{"orderLinkId":"L1","orderId":"44"}}"#
+        };
+        let ambiguous = if okx {
+            r#"{"code":"1","data":[{"clOrdId":"L1","sCode":"51412","sMsg":"timeout"}]}"#
+        } else {
+            r#"{"retCode":170007,"result":{"orderLinkId":"L1"}}"#
+        };
+        let mut count = 0;
+        for step in 0..4 {
+            if step != 0 {
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(5)).await;
+                tokio::time::resume();
+            }
+            let follow;
+            let (p, body, items) = match step {
+                0 => (&batch, mixed, &mut slots),
+                1 => (&single, success, &mut solo),
+                _ => {
+                    follow = solo[0].follow(false, step - 1);
+                    (
+                        &follow,
+                        if step == 2 { success } else { ambiguous },
+                        &mut solo,
+                    )
+                }
+            };
+            let time = clock(env);
+            let (result, wire) = tokio::join!(client.order(&mut budget, &key, &time, p), async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let wire = read_request(&mut socket, p.bytes().len()).await;
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+                wire
+            });
+            assert_eq!(wire.matches("POST ").count(), 1);
+            count += 1;
+            let (reply, report) = result.unwrap();
+            assert_eq!(reply.request_id, count);
+            let id = reply.request_id.to_string();
+            for (i, item) in items.iter_mut().enumerate() {
+                item.written(&id);
+                item.record(
+                    &id,
+                    &report,
+                    match (step, i) {
+                        (0, 1) => Rejected,
+                        (3, _) => Unresolved,
+                        _ => Acknowledged,
+                    },
+                );
+            }
+        }
+        assert_eq!(count, 4);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[cfg(feature = "orders")]
+#[tokio::test]
+async fn g04_rest_lost_reply_without_bound_request() {
+    use marketforge_execution::lifecycle::SendState;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let env = OkxDemo;
+        let (mut client, listener) = setup(env).await;
+        let mut budget = Budget::default();
+        let key = hmac(env);
+        let (p, mut ledgers) = tracked::place(&mut Default::default(), env, 1, false, false);
+        let time = clock(env);
+        let (mut socket, wire) = tokio::select! {
+            _=client.order(&mut budget,&key,&time,&p)=>panic!(),
+            visible=async{
+                let (mut socket,_)=listener.accept().await.unwrap();
+                let wire=read_request(&mut socket,p.bytes().len()).await;
+                (socket,wire)
+            }=>visible
+        };
+        assert_eq!(wire.matches("POST ").count(), 1);
+        assert!(wire.ends_with(std::str::from_utf8(p.bytes()).unwrap()));
+        assert_eq!(client.failed_transmission(), Some(Transmission::Uncertain));
+        let item = &mut ledgers[0];
+        item.tracker
+            .transmit(item.attempt, SendState::Uncertain)
+            .unwrap();
+        item.tracker.disconnect(item.owner).unwrap();
+        let state = item.tracker.action(item.attempt).unwrap();
+        assert_eq!(state.request, None);
+        assert_eq!(state.reply, None);
+        assert!(state.needs_lookup());
+        assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), listener.accept())
+                .await
+                .is_err()
+        );
+    })
+    .await
+    .unwrap();
+}

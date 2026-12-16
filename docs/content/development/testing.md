@@ -405,8 +405,11 @@ It checks the account, simulated environment and connection generation.
 A separate local peer drops an HTTP response after reading the request.
 The resulting uncertainty supplies no evidence of acceptance or rejection.
 The `orders` tests use local peers to inspect simulated submissions,
-amendments and cancellations. They check shared quota windows and
-per-item replies. An unresolved response requires independent review
+amendments and cancellations. They check shared quota windows and per-item replies.
+The lifecycle tests reserve item identities before dispatch, retain uncertainty
+across reconnects and reconcile order status separately from identified
+fills and fees. These tests use explicitly scoped synthetic history.
+An unresolved response requires independent review
 before any further action. No requests go to exchanges.
 Exchange authentication, listing availability and
 account permissions remain unverified.

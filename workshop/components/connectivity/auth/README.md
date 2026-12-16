@@ -232,4 +232,6 @@ in single-order replies and missing or ambiguous matches yield
 unresolved items. An acknowledgment establishes no execution. For ambiguous
 [51412](https://www.okx.com/docs-v5/en/#error-code-rest-api), only the explicit
 already-triggered cancellation message with a compatible envelope establishes
-a refusal. No order lifecycle or reconciliation is implemented.
+a refusal. The optional [lifecycle owner](../../execution/README.md#local-order-lifecycle)
+retains these outcomes separately from financial observations. The
+[local adapter](src/tracked.rs) demonstrates correlation across transport loss.
