@@ -44,6 +44,8 @@ pub struct Client<'a> {
     submitted: bool,
     #[cfg(test)]
     peer: Option<std::net::SocketAddr>,
+    #[cfg(test)]
+    observed: Option<tokio::sync::oneshot::Sender<Instant>>,
 }
 
 impl<'a> Client<'a> {
@@ -61,6 +63,8 @@ impl<'a> Client<'a> {
             submitted: false,
             #[cfg(test)]
             peer: None,
+            #[cfg(test)]
+            observed: None,
         })
     }
 
@@ -257,7 +261,12 @@ impl<'a> Client<'a> {
                 429 => 60,
                 _ => return,
             };
-            budget.rest = Some(Instant::now() + Duration::from_secs(seconds));
+            let now = Instant::now();
+            budget.rest = Some(now + Duration::from_secs(seconds));
+            #[cfg(test)]
+            if let Some(observer) = self.observed.take() {
+                observer.send(now).unwrap();
+            }
         };
         let response = self
             .transport

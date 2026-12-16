@@ -343,22 +343,42 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         status: impl FnOnce(u16),
         first_data: impl FnOnce(),
     ) -> Result<(Response<Vec<u8>>, bool), Cause> {
+        use std::{future::poll_fn, pin::Pin, task::Poll};
+
+        // Hyper dispatches the parsed head through a one-shot. Always poll
+        // that receiver immediately after the driver, even on its last poll.
+        // Only this bounded handoff bypasses cooperative accounting. Socket
+        // I/O and response body processing retain the normal task budget.
+        let mut closed = None;
         let response = {
-            let exchange = async {
+            let head = async {
                 self.sender.ready().await?;
                 ready();
-                let response = self.sender.send_request(request).await?;
-                status(response.status().as_u16());
-                bounded(response, limit, first_data).await
+                tokio::task::unconstrained(self.sender.send_request(request)).await
             };
-            tokio::pin!(exchange);
-            // A valid close-delimited response may finish in the same poll as the driver.
-            tokio::select! {
-                result = &mut exchange => result?,
-                closed = &mut self.driver => {
-                    closed?;
-                    return Ok((exchange.await?, false));
+            tokio::pin!(head);
+            poll_fn(|cx| {
+                if closed.is_none()
+                    && let Poll::Ready(result) = Pin::new(&mut self.driver).poll(cx)
+                {
+                    closed = Some(result);
                 }
+                head.as_mut().poll(cx)
+            })
+            .await?
+        };
+        status(response.status().as_u16());
+        let body = bounded(response, limit, first_data);
+        if let Some(result) = closed {
+            result?;
+            return Ok((body.await?, false));
+        }
+        tokio::pin!(body);
+        let response = tokio::select! {
+            result = &mut body => result?,
+            closed = &mut self.driver => {
+                closed?;
+                return Ok((body.await?, false));
             }
         };
         Ok((response, !self.sender.is_closed()))
@@ -400,4 +420,99 @@ async fn bounded(
         }
     }
     Ok(Response::from_parts(parts, body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        cell::Cell,
+        future::poll_fn,
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadBuf},
+        task::coop::{consume_budget, has_budget_remaining},
+    };
+
+    struct Constrained<'a>(DuplexStream, &'a Cell<usize>);
+    impl AsyncRead for Constrained<'_> {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            let before = buf.filled().len();
+            let result = Pin::new(&mut self.0).poll_read(cx, buf);
+            if buf.filled().len() > before {
+                self.1.set(buf.filled().len() - before);
+                while has_budget_remaining() {
+                    assert!(std::pin::pin!(consume_budget()).poll(cx).is_ready());
+                }
+            }
+            result
+        }
+    }
+    impl AsyncWrite for Constrained<'_> {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            data: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Pin::new(&mut self.0).poll_write(cx, data)
+        }
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.0).poll_flush(cx)
+        }
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.0).poll_shutdown(cx)
+        }
+    }
+    #[tokio::test]
+    async fn observe_refusal_before_yield_with_exhausted_budget() {
+        for status in [429, 403] {
+            for close in [false, true] {
+                let (stream, mut peer) = tokio::io::duplex(2048);
+                let consumed = Cell::new(0);
+                let observed = Cell::new(None);
+                let mut session = Session::open(Constrained(stream, &consumed)).await.unwrap();
+                let request = Request::new(Full::new(Bytes::new()));
+                let mut operation = std::pin::pin!(session.send(
+                    request,
+                    32,
+                    || {},
+                    |s| observed.set(Some(s)),
+                    || {}
+                ));
+                let mut buf = [0; 512];
+                tokio::select! {
+                    result=&mut operation=>panic!("{result:?}"),
+                    n=peer.read(&mut buf)=>assert!(buf[..n.unwrap()].ends_with(b"\r\n\r\n")),
+                }
+                let head = format!(
+                    "HTTP/1.1 {status} refused\r\nContent-Length: 4\r\nConnection: close\r\n\r\n"
+                );
+                peer.write_all(head.as_bytes()).await.unwrap();
+                if close {
+                    peer.shutdown().await.unwrap();
+                }
+                poll_fn(|cx| {
+                    let outcome = operation.as_mut().poll(cx);
+                    if consumed.get() == 0 {
+                        assert!(outcome.is_pending());
+                        return Poll::Pending;
+                    }
+                    assert_eq!(consumed.get(), head.len());
+                    assert!(close || outcome.is_pending());
+                    Poll::Ready(())
+                })
+                .await;
+                assert_eq!(observed.get(), Some(status));
+            }
+        }
+    }
 }

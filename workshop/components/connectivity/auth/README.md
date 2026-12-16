@@ -109,6 +109,11 @@ ping time even when polling resumes late. Standalone adapters use
 `Session::heartbeat(generation)` before waiting. Send a returned ping
 immediately, disconnect on interruption or failure, and pass the venue
 pong to `accept`. An unsolicited pong retires the session.
+Bybit private controls use `success` and `req_id`. An anonymous private
+pong can omit these fields or supply true and the empty ID. Testnet Trade
+pongs require `retCode` zero. Contradictory status fields, explicit nulls
+or unrelated request IDs retire the session without granting readiness
+or extending the heartbeat window.
 
 A peer Close revokes readiness before the automatic reply can block.
 JSON envelopes and OKX channel arguments require objects. Private data

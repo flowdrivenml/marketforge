@@ -164,17 +164,31 @@ impl<'de: 'a, 'a> Deserialize<'de> for Arg<'a> {
     }
 }
 
+// Only omission denotes an absent status or correlation field. A JSON
+// null must not turn a malformed control into an anonymous success.
+fn supplied<'de, D: de::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
 #[derive(Deserialize)]
 struct Envelope<'a> {
     op: Option<&'a str>,
     event: Option<&'a str>,
+    #[serde(default, deserialize_with = "supplied")]
     success: Option<bool>,
     #[serde(rename = "retCode")]
+    #[serde(default, deserialize_with = "supplied")]
     ret_code: Option<i64>,
+    #[serde(default, deserialize_with = "supplied")]
     code: Option<&'a str>,
+    #[serde(default, deserialize_with = "supplied")]
     req_id: Option<&'a str>,
     #[serde(rename = "reqId")]
+    #[serde(default, deserialize_with = "supplied")]
     trade_id: Option<&'a str>,
+    #[serde(default, deserialize_with = "supplied")]
     id: Option<&'a str>,
     topic: Option<&'a str>,
     channel: Option<&'a str>,
@@ -344,6 +358,15 @@ impl<'a> Session<'a> {
         if (okx && frame.op.is_some())
             || (!okx && frame.event.is_some())
             || frame.trade_id.is_some()
+            || (okx
+                && (frame.req_id.is_some() || frame.success.is_some() || frame.ret_code.is_some()))
+            || (!okx
+                && action.is_some()
+                && (frame.id.is_some() || frame.code.is_some() || frame.topic.is_some()))
+            || (!okx && self.service == Service::Private && frame.ret_code.is_some())
+            || (!okx
+                && self.service == Service::Trade
+                && (frame.success.is_some() || frame.req_id.is_some()))
         {
             return Err(Error::Protocol);
         }
@@ -351,13 +374,9 @@ impl<'a> Session<'a> {
             let accepted = match (okx, self.service, action) {
                 (true, _, Some("login")) => frame.code == Some("0") && frame.id.is_none(),
                 (false, Service::Private, Some("auth")) => {
-                    frame.success == Some(true)
-                        && frame.ret_code.is_none()
-                        && frame.req_id.unwrap_or("").is_empty()
+                    frame.success == Some(true) && frame.req_id.unwrap_or("").is_empty()
                 }
-                (false, Service::Trade, Some("auth")) => {
-                    frame.ret_code == Some(0) && frame.success.is_none()
-                }
+                (false, Service::Trade, Some("auth")) => frame.ret_code == Some(0),
                 _ => false,
             };
             if !accepted {
@@ -369,7 +388,13 @@ impl<'a> Session<'a> {
         }
         match action {
             Some("pong")
-                if !okx && (self.service == Service::Private || frame.ret_code == Some(0)) =>
+                if !okx
+                    && match self.service {
+                        Service::Private => {
+                            frame.success != Some(false) && frame.req_id.unwrap_or("").is_empty()
+                        }
+                        Service::Trade => frame.ret_code == Some(0),
+                    } =>
             {
                 self.pong()
             }

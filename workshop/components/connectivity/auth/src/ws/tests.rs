@@ -950,3 +950,137 @@ async fn g03_cancel_order_during_preflight_and_after_peer_observation() {
         tokio::time::resume();
     }
 }
+
+#[tokio::test]
+async fn contradictory_subscription_cannot_grant_readiness() {
+    let bad = r#"{"op":"subscribe","req_id":"1","success":true,"retCode":10001}"#;
+    let mut client = Client::new(scope(BybitDemo), Service::Private).unwrap();
+    let (g, mut peer, _) = connect(
+        &mut client,
+        &mut Budget::default(),
+        BybitDemo,
+        &hmac(BybitDemo),
+    )
+    .await;
+    respond(&mut client, g, &mut peer, AUTH).await.unwrap();
+    client.subscribe(g, Channel::Orders).await.unwrap();
+    assert_eq!(read(&mut peer).await["req_id"], "1");
+    assert_eq!(
+        respond(&mut client, g, &mut peer, bad).await,
+        Err(Error::Protocol)
+    );
+    assert!(!client.state.ready(Channel::Orders));
+    let mut state = Session::new(scope(BybitDemo));
+    let g = state.begin_login().unwrap();
+    state.accept(g, AUTH).unwrap();
+    state.begin_subscription(g, Channel::Orders).unwrap();
+    assert_eq!(state.accept(g, bad), Err(Error::Protocol));
+    assert!(!state.ready(Channel::Orders));
+}
+
+#[tokio::test]
+async fn anonymous_probes_require_consistent_service_specific_pongs() {
+    for (service, login, payload, valid) in [
+        (
+            Service::Private,
+            AUTH,
+            r#"{"op":"pong","req_id":null}"#,
+            false,
+        ),
+        (
+            Service::Private,
+            AUTH,
+            r#"{"op":"pong","success":null}"#,
+            false,
+        ),
+        (
+            Service::Private,
+            AUTH,
+            r#"{"op":"pong","id":"wrong"}"#,
+            false,
+        ),
+        (
+            Service::Private,
+            AUTH,
+            r#"{"op":"pong","reqId":"wrong"}"#,
+            false,
+        ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0}"#,
+            r#"{"op":"pong","retCode":10001}"#,
+            false,
+        ),
+        (
+            Service::Private,
+            AUTH,
+            r#"{"op":"pong","req_id":"other"}"#,
+            false,
+        ),
+        (
+            Service::Private,
+            AUTH,
+            r#"{"op":"pong","success":false}"#,
+            false,
+        ),
+        (
+            Service::Private,
+            AUTH,
+            r#"{"op":"pong","retCode":10001}"#,
+            false,
+        ),
+        (
+            Service::Private,
+            AUTH,
+            r#"{"op":"pong","req_id":"","success":true}"#,
+            true,
+        ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0}"#,
+            r#"{"op":"pong","retCode":0,"success":false}"#,
+            false,
+        ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0}"#,
+            r#"{"op":"pong","retCode":0,"req_id":"other"}"#,
+            false,
+        ),
+        (
+            Service::Trade,
+            r#"{"op":"auth","retCode":0}"#,
+            r#"{"op":"pong","retCode":0}"#,
+            true,
+        ),
+    ] {
+        let env = BybitTestnet;
+        let mut state = Session::new(scope(env));
+        state.service = service;
+        let g = state.begin_login().unwrap();
+        state.accept(g, login).unwrap();
+        let mut client = Client::new(scope(env), service).unwrap();
+        let (generation, mut peer, _) =
+            connect(&mut client, &mut Budget::default(), env, &hmac(env)).await;
+        respond(&mut client, generation, &mut peer, login)
+            .await
+            .unwrap();
+        tokio::time::pause();
+        tokio::time::advance(HEARTBEAT).await;
+        tokio::time::resume();
+        assert!(state.heartbeat(g).unwrap().is_some());
+        let expected = if valid {
+            Ok(Event::Heartbeat)
+        } else {
+            Err(Error::Protocol)
+        };
+        assert_eq!(state.accept(g, payload), expected);
+        let (actual, ()) = tokio::join!(client.receive(generation), async {
+            assert_eq!(read(&mut peer).await, json!({"op":"ping"}));
+            peer.send(Message::text(payload)).await.unwrap();
+        });
+        assert_eq!(actual, expected);
+        assert_eq!(state.deadline().is_some(), valid);
+        assert_eq!(client.state.deadline().is_some(), valid);
+    }
+}
