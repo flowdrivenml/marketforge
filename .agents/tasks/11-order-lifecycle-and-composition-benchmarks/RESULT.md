@@ -1,5 +1,87 @@
 # Batch 11 execution result
 
+## Corrective revision 11.1
+
+Baseline `0b8ee215b9a9dd6c736144b8d1ae9cbc4b25106f` on local main.
+The original execution record below remains historical.
+
+| Implementation | Scope |
+| --- | --- |
+| `e147a5896c364a37e62314a7b11404f60726e90e` | E08 invalidation, interleaving, failure veto and canonical deduplication |
+| `2e4f18a62cfcb6709adf4ecf5e3764d6c68f9eb5` | G04 financial authority, revision floors, history and arithmetic. Settled source |
+
+Before implementation, the supplied working-tree patch had SHA-256
+`93d957c9669e170ca09d6ba65c5089588e157769d02e1f998d3b2ae60e9bee36`.
+All seven Rust cases failed with `cargo test --locked -p marketforge-execution audit_`.
+All four Python cases failed with pytest on `workshop/benchmarking/test_matched.py`
+selecting `retained_trial_failure or unreversed or failed_attempt`.
+A further guarded reproduction confirmed renamed and reserialized copies
+could be published twice. [Review and disposition](REVIEW.md#corrective-revision-111).
+No supplied assertion was weakened. Two mock lambdas received typed
+no-op replacements for strict Pyright.
+
+### Verification on corrected inputs
+
+| Selection | Debug | Release |
+| --- | ---: | ---: |
+| Locked default workspace | 580 | 580 |
+| Locked all features excluding historical Engine | 489 | 489 |
+| Supplied G04 regressions separately | 7 | 7 |
+
+All passed. The all-feature runs each ignored the existing generated trade
+driver that requires an external artifact. No new Builder differential
+or full E08 performance campaign was run. Existing Engine unused-item
+warnings remain. Rustfmt, scoped all-feature Clippy with warnings denied,
+execution Rustdoc, Ruff lint and format, strict Pyright and whitespace
+checks passed.
+
+- Guarded PostgreSQL 18 used the verified testing identity of
+  `marketforge_test` over a private Unix socket without TCP listeners.
+  The combined Registry, Builder, conformance and benchmarking database
+  selection passed 14 cases with 96 deselected. Registry concurrency passed
+  3 with 7 deselected. The final benchmarking selection passed 30 cases,
+  including three database tests and all four supplied Python regressions.
+  Counts overlap. The added late-failure publication check ran in the final
+  selection. Archive probes rolled back and the server was stopped.
+- All 14 retained E08 release executables passed fresh synthetic preflight
+  controls in a separate directory. Auditing the original 96 trials against
+  their original source identity reproduced all 32 cell summaries and 20
+  contrasts exactly. Re-publication was rejected. Canonical observation
+  SHA-256 `df8965c4dab5099fdf4f7152b39a560bccc7e6a4617f9ef03855e76ee63c1f19`.
+  New records retain this type of digest alongside the original byte hashes.
+  No historical record was rewritten.
+
+### G04 resource cost
+
+Repeated the original isolated CPU 10 release protocol three times.
+The tracker now occupies 1632 inline and 147224 requested backing bytes
+at 8 and 120 fills, increases of 16 and 4096 bytes respectively. Each
+scan allocated three times for 143008 bytes, up 4096 bytes. No net heap
+growth. Reports, duplicate fills, conflicts and refusal still allocated
+nothing. Report throughput medians were 6.26M and 6.21M/s. Duplicates
+were 3.48M and 3.47M/s. Scan medians were 282883 and 19766/s, down
+6.0% and 7.1% against the original runs. Median scan latency rose from
+3270 to 3500 ns and from 46601 to 50382 ns. These are separate runs on
+the same host, with no causal performance claim. The additional fixed
+storage preserves exclusions without a growing snapshot log.
+
+### Limits and attachments
+
+G04 still depends on a trusted adapter, ordered evidence and retention
+for the lifetime of the owner. E08 can reject historical duplicates by
+UUID, manifest or unchanged trial hashes. Fully reserialized historical
+data without a previously stored canonical digest cannot be identified
+by old byte hashes alone. No exchange requests, G05/G06, workers or remote
+publication. Logs and original patch retained outside Git under
+`~/.cache/marketforge/11.1-2e4f18a6/`.
+
+The local attachments cover implementation and related documentation
+through the settled source. Both applied forward and in reverse with
+tree checks on the implementation paths.
+
+- `REVISION.diff` from 0b8ee215, SHA-256 `7ab5f6c93cfc75834ef723bd0c61932b75da5f709226b732b3527bbc5c4320f2`.
+- `CHANGES.diff` from 37f8da1c, SHA-256 `ec9409ce0c004c292c2629ae8ad8b3e50948c201bcf901a230949ab39c08975d`.
+
 ## Identity and scope
 
 Approved and original baseline `37f8da1c2cc85f1ca53501c0ae9baee580aabb9c`.

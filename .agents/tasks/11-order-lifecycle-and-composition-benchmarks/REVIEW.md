@@ -1,5 +1,37 @@
 # Batch 11 implementation review
 
+## Corrective revision 11.1
+
+Coordinator review of baseline `0b8ee215` and settled source `2e4f18a6`.
+The original independent review below applies to Batch 11. No separate
+independent review was performed for 11.1. [Verification](RESULT.md#corrective-revision-111).
+
+| Supplied reproduction | Root cause and corrected invariant |
+| --- | --- |
+| Delayed terminal before newer active | An early stale return skipped progression checks. Validate reverse progression and require a snapshot strictly beyond both conflicting revisions. |
+| Disputed amendment size | Residuals ignored action disputes. Retain the index of the proof supplying the current total and check it and the placement in constant time. |
+| Conflicting client during fill | Validation returned before loss handling. Preserve the binding and ledger, retire pending scans and fence authority until a later complete boundary. Order and action evidence handle scoped conflicts separately. |
+| Earlier absence after inclusive history | Latest coverage alone discarded prior absence. Retain an exclusion bound per fill across joins and check it before fee enrichment or duplicate admission. |
+| Replayed refusal after late ACK | A replay could clear a dispute with the same or older proof. Require strictly newer authority, including after refreshed confirmations. |
+| Conflicting placement lookup | The error left the placement resolved. Preserve the venue ID and mark the original attempt disputed. |
+| Unrepresentable residual | Converting checked arithmetic to an empty option hid the reason. Expose overflow and withhold the residual. |
+| Retained failed trial | Audit ignored failure files. Check eligibility at entry and again during transactional publication. |
+| Unreversed second replicate | Per-cell ordering could not prove global interleaving. Match every arm, rate and replicate against the declared forward, reverse, forward schedule and validate chronological separation. |
+| Failed delay preflight | A previous successful receipt remained usable. Invalidate the declared controls before replacement and leave an exclusive failure marker until success. |
+| Failed sample then retry | A recorded failure did not prevent retry. Refuse failed directories before launching any peer, including after process interruption. |
+
+Additional tests cover historical membership learned only through snapshots,
+updated proofs without repeated application of terms, failure between audit
+and publication, and canonical deduplication after changing UUID, filenames
+and JSON formatting. The last case failed before the archival correction.
+The canonical digest uses validated timing rows in execution order.
+Immutable byte checks remain separate. The transaction lock serializes
+duplicate checks. Existing repeat-comparison semantics are unchanged.
+
+No outstanding supplied assertion or known unresolved 11.1 regression.
+Legacy duplicate detection and financial source authority remain limited
+as described in the result. No new performance eligibility is inferred.
+
 Baseline `37f8da1c2cc85f1ca53501c0ae9baee580aabb9c`. Reviewed working
 sources, then rechecked corrections integrated on local main at
 `d376f1c4bf3f3559bf93cf124bd320534150c9c7`. Two independent read-only
