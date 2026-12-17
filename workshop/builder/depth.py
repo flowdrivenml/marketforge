@@ -5,6 +5,7 @@ from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, StrictBool, StrictInt, model_validator
 
+from workshop.builder.compatibility import Limits
 from workshop.builder.inputs import Inputs, current
 from workshop.registry.catalog import Binding, Inventory, Record
 
@@ -21,6 +22,7 @@ class Units(_DepthInput):
 
 
 class Depth(_DepthInput):
+    limits: Limits = Field(default=Limits(), exclude_if=Limits.unconstrained)
     venue: Literal["bitget", "bitget-usdc", "binance", "bybit", "gate", "okx"]
     market: Literal["spot", "linear", "inverse"]
     feed: str
@@ -88,11 +90,14 @@ class Depth(_DepthInput):
 class DepthPair(_DepthInput):
     """Two independent OKX books sharing instrument terms and operational limits."""
 
+    limits: Limits = Field(default=Limits(), exclude_if=Limits.unconstrained)
     ordinary: Depth
 
     @model_validator(mode="after")
     def compatible(self) -> Self:
         d = self.ordinary
+        if not d.limits.unconstrained():
+            raise ValueError("Specify aggregate limits on DepthPair only")
         if (
             d.venue != "okx"
             or d.market != "spot"
@@ -119,7 +124,7 @@ class DepthPair(_DepthInput):
 def _select(spec: Depth) -> dict[str, Binding]:
     try:
         inventory = Inventory(
-            depth=spec.model_dump_json(exclude={"require_verified", "frame_limit"})
+            depth=spec.model_dump_json(exclude={"require_verified", "frame_limit", "limits"})
         )
     except subprocess.CalledProcessError as e:
         if e.stderr.strip().startswith("Error:"):

@@ -4,10 +4,20 @@ import asyncio
 import subprocess
 from collections.abc import Iterable
 from typing import Literal, Self
-from uuid import UUID
 
 from pydantic import ConfigDict, Field, StrictBool, StrictInt, TypeAdapter, model_validator
 
+from workshop.builder.compatibility import (
+    Compatibility,
+    Contribution,
+    Edge,
+    Occurrence,
+    assess_graph,
+)
+from workshop.builder.compatibility import Finding as Finding
+from workshop.builder.compatibility import Limits as Limits
+from workshop.builder.compatibility import Node as Node
+from workshop.builder.compatibility import Wire as Wire
 from workshop.builder.depth import Depth, DepthPair, inspect_depth
 from workshop.builder.inputs import Inputs, current
 from workshop.conformance.catalog import CatalogVerification
@@ -38,6 +48,7 @@ class Hybrid(_TradeInput):
 
 
 class Trades(_TradeInput):
+    limits: Limits = Field(default=Limits(), exclude_if=Limits.unconstrained)
     feed: Literal[
         "binance-trade",
         "binance-aggregate",
@@ -114,26 +125,6 @@ class Trades(_TradeInput):
         )
 
 
-class Finding(Record):
-    status: Literal["declared", "verified", "unresolved", "incompatible"]
-    reason: str
-    cases: tuple[Scope, ...] = ()
-    evidence: dict[UUID, tuple[str, Outcome]] = {}
-
-
-class Node(Record):
-    candidate: Candidate
-    revision: str
-    identity: str
-    requirements: dict[str, Finding]
-
-
-class Wire(Record):
-    provider: str
-    consumer: str
-    value: str
-
-
 class Plan(Record):
     specification: Trades | Depth | DepthPair
     inputs: Inputs
@@ -181,6 +172,11 @@ class Plan(Record):
             del resolved[key]
         resolved["bindings"] = {role: node.identity for role, node in self.nodes.items()}
         return digest(resolved)
+
+    @property
+    def compatibility(self) -> Compatibility:
+        self._checked()
+        return _compatibility(self.specification, self.nodes, self.wiring)
 
     def snapshot(self) -> str:
         return canonical(self._checked())
@@ -431,6 +427,115 @@ async def _findings(
     return findings
 
 
+def _compatibility(
+    spec: Trades | Depth | DepthPair, nodes: dict[str, Node], wiring: tuple[Wire, ...]
+) -> Compatibility:
+    occurrences: dict[str, Occurrence] = {}
+    edges: list[Edge] = []
+    contributions: list[Contribution] = []
+
+    def bind(owner: int, role: str, contract: str) -> Binding:
+        node = nodes.get(role)
+        if node is None or node.candidate.binding.declaration.contract != contract:
+            raise ValueError(f"{role}: expected {contract}")
+        occurrences[role] = Occurrence(owner=owner, node=node)
+        return node.candidate.binding
+
+    if isinstance(spec, Trades):
+        occurrences["consumer"] = Occurrence(owner=None, node=None)
+        for owner, group in enumerate(spec.groups):
+            socket = spec.connection_role(owner, "socket")
+            bind(owner, socket, "websocket.transport")
+            contributions.append(Contribution(role=socket, sockets=1))
+            requests = spec.connection_role(owner, "requests")
+            request = bind(owner, requests, "subscription.requests").configuration
+            ack = spec.connection_role(owner, "ack")
+            bind(owner, ack, "subscription.acknowledgments")
+            heartbeat = spec.connection_role(owner, "heartbeat")
+            bind(owner, heartbeat, "heartbeat")
+            projection = spec.connection_role(owner, "projection")
+            fused = bind(owner, projection, "trades.fused").configuration
+            selections = TypeAdapter(list[Values]).validate_python(request["selections"])
+            if request["selections"] != fused["selections"] or [
+                s["symbol"] for s in selections
+            ] != [spec.subscriptions[i].symbol for i in group]:
+                raise ValueError(f"{projection}: mismatched request group")
+            edges.extend(
+                (
+                    Edge(owner=owner, provider=requests, consumer=socket, kind="control"),
+                    Edge(owner=owner, provider=heartbeat, consumer=socket, kind="control"),
+                    Edge(owner=owner, provider=socket, consumer=projection, kind="control"),
+                    Edge(owner=owner, provider=projection, consumer=heartbeat, kind="control"),
+                    Edge(owner=owner, provider=projection, consumer=ack, kind="control"),
+                    Edge(owner=owner, provider=ack, consumer="consumer", kind="lifecycle"),
+                    Edge(
+                        owner=owner,
+                        provider=projection,
+                        consumer="consumer",
+                        kind="data",
+                        logical=group,
+                    ),
+                )
+            )
+            data = socket
+            if spec.encoding == "sbe":
+                data = spec.connection_role(owner, "classifier")
+                if bind(owner, data, "subscription.classify").configuration != request:
+                    raise ValueError(f"{data}: mismatched request group")
+                edges.append(Edge(owner=owner, provider=socket, consumer=data, kind="data"))
+            edges.append(Edge(owner=owner, provider=data, consumer=projection, kind="data"))
+            for logical in group:
+                feed = f"{logical}.feed"
+                bind(owner, feed, "exchanges.websocket")
+                edges.append(
+                    Edge(owner=owner, provider=feed, consumer=requests, kind="configuration")
+                )
+                for field in ("feed", "price", "quantity"):
+                    role = f"{logical}.{field}"
+                    if field != "feed":
+                        bind(owner, role, "numerical.decode")
+                    edges.append(
+                        Edge(owner=owner, provider=role, consumer=projection, kind="configuration")
+                    )
+    else:
+        for stream, member in enumerate(spec.members):
+            prefix = f"{stream}." if isinstance(spec, DepthPair) else ""
+            socket, session, sink = (prefix + field for field in ("socket", "session", "consumer"))
+            feed = f"{stream}.feed"
+            occurrences[sink] = Occurrence(owner=stream, node=None)
+            bind(stream, socket, "websocket.transport")
+            catalog = bind(stream, feed, "exchanges.websocket")
+            selected = bind(stream, session, "depth.session").configuration
+            if (
+                selected["catalog"] != catalog.configuration
+                or selected["feed"] != member.feed
+                or selected["capacity"] != member.capacity
+            ):
+                raise ValueError(f"{session}: mismatched stream or capacity")
+            contributions.append(Contribution(role=socket, sockets=1))
+            if member.capacity is not None:
+                contributions.append(Contribution(role=session, book_slots=2 * member.capacity))
+            edges.extend(
+                (
+                    Edge(owner=stream, provider=feed, consumer=session, kind="configuration"),
+                    Edge(owner=stream, provider=socket, consumer=session, kind="control"),
+                    Edge(owner=stream, provider=socket, consumer=session, kind="data"),
+                    Edge(owner=stream, provider=session, consumer=sink, kind="data"),
+                    Edge(owner=stream, provider=session, consumer=sink, kind="lifecycle"),
+                )
+            )
+            if member.snapshot:
+                bind(stream, "snapshot", "http.transport")
+                edges.append(Edge(owner=stream, provider="snapshot", consumer=session, kind="data"))
+    if nodes.keys() != {role for role, occurrence in occurrences.items() if occurrence.node}:
+        raise ValueError("Unexpected provider in composition")
+    # Keep rejection ordering in legacy discovery order, including for
+    # unconstrained imports requiring proof from more than one provider.
+    ordered = {role: occurrences[role] for role in nodes}
+    ordered.update(occurrences)
+    return assess_graph(ordered, edges, wiring, contributions, spec.limits, spec.require_verified)
+
+
 async def resolve(
     spec: Trades | Depth | DepthPair,
     *,
@@ -453,9 +558,6 @@ async def resolve(
         inputs, bindings = await asyncio.to_thread(_inspect, spec)
     nodes: dict[str, Node] = {}
     cache: dict[str, Node] = {}
-    rejected: list[str] = []
-    required = set(spec.require_verified)
-    seen: set[str] = set()
     for role, binding in bindings.items():
         candidate = Candidate(binding=binding, provenance=inputs.provenance)
         if candidate.identity not in cache:
@@ -473,13 +575,6 @@ async def resolve(
         # Capabilities are claims about a binding and excluded from its identity.
         if canonical(node.candidate.binding.capabilities) != canonical(binding.capabilities):
             raise ValueError(f"{role}: conflicting capabilities for the same binding")
-        for requirement, finding in node.requirements.items():
-            seen.add(requirement)
-            if finding.status == "incompatible" or (
-                requirement in required and finding.status != "verified"
-            ):
-                rejected.append(f"{role} {requirement}: {finding.reason}")
-    rejected.extend(f"{k}: no selected provider" for k in sorted(required - seen))
     if isinstance(spec, (Depth, DepthPair)):
         paired = isinstance(spec, DepthPair)
         members = spec.members
@@ -513,11 +608,13 @@ async def resolve(
                 links.append(
                     Wire(provider="snapshot", consumer=session, value="bounded D09 recovery")
                 )
+        wiring = tuple(links)
+        rejected = _compatibility(spec, nodes, wiring).rejected
         plan = Plan(
             specification=spec,
             inputs=inputs,
             nodes=nodes,
-            wiring=tuple(links),
+            wiring=wiring,
             dispatch=f"{first.venue} {first.storage} {first.analytics}"
             + (" ordinary and RPI" if paired else ""),
             entry="live_depth::observe" if first.storage == "none" else "live_depth::run",
@@ -527,7 +624,7 @@ async def resolve(
             consumer="FnMut(Event) -> bool",
             admission="D08 current, invalidate on exit",
             status="incompatible" if rejected else "experimental",
-            rejected=tuple(rejected),
+            rejected=rejected,
         )
     else:
         dispatch = "dedicated" if len(spec.subscriptions) == 1 else "two indexed subscriptions"
@@ -535,15 +632,15 @@ async def resolve(
             dispatch = "two dedicated subscriptions"
         elif isinstance(spec.allocation, Hybrid):
             dispatch = "two indexed subscriptions and one dedicated subscription"
+        wiring = tuple(
+            wire for owner, group in enumerate(spec.groups) for wire in _wires(spec, owner, group)
+        )
+        rejected = _compatibility(spec, nodes, wiring).rejected
         plan = Plan(
             specification=spec,
             inputs=inputs,
             nodes=nodes,
-            wiring=tuple(
-                wire
-                for owner, group in enumerate(spec.groups)
-                for wire in _wires(spec, owner, group)
-            ),
+            wiring=wiring,
             execution=(
                 "two loopback Tokio connection owners, inline borrowed frames, generation 0"
                 if spec.allocation != "one_connection"
@@ -551,7 +648,7 @@ async def resolve(
             ),
             dispatch=f"static venue and decoder types, {dispatch}",
             status="incompatible" if rejected else "experimental",
-            rejected=tuple(rejected),
+            rejected=rejected,
         )
     if imported is not None and imported != plan.snapshot():
         raise ValueError("Imported plan differs from fresh declarations, settings or evidence")
