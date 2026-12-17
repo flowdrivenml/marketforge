@@ -206,7 +206,7 @@ timing, optimizer integration and promotion need separate evidence.
 
 ## 2. Explicit local CPU requirements
 
-**Proposed H06.2.** Add one opt-in local specialization for the Linux
+**Implemented H06.2.** Add one opt-in local specialization for the Linux
 GNU x86-64 host target. Use an explicit `x86-64-v2` requirement with
 the release baseline. Keep §1's portable choices unchanged. This bounds
 the comparison to one variable. Exclude native CPU inference, free-form

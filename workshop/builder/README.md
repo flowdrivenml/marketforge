@@ -227,6 +227,37 @@ Builder checks the requested arrangement without choosing a replacement.
 Changing a ceiling changes selection identity and requires reassessment,
 even when the generated source and executable are reusable.
 
+### Choose a reconstructed store
+
+Use the paired example and `bounded` above to compare a BTree with a
+dense bitmap on an explicitly guaranteed synthetic price grid.
+
+```python
+from workshop.builder.choice import BookRequest, Store, choose, construct
+
+tree = Store(storage="btree", capacity=400)
+dense = Store(storage="dense-bitmap", capacity=401, grid=(900, 1300, 1))
+request = BookRequest(base=bounded, options=(tree, dense), preference=(tree,))
+decision = asyncio.run(choose(request))
+print(decision.reason, decision.selected)
+for option in decision.alternatives:
+    print(option.option, option.plan.compatibility.rejected)
+artifact = asyncio.run(construct(decision))
+```
+
+The dense pair needs 1604 slots. Only the BTree fits at 1600. With
+both eligible, the first admitted explicit preference wins. Without
+a preference that resolves the tie, the decision is ambiguous. With
+no eligible alternative it is incompatible. Both outcomes have no
+plan. Inspect every alternative before changing a limit or a grid.
+The request covers one single or paired reconstructed book with a
+finite list of stores. It never infers a price range or ranks performance.
+
+Keep `decision.snapshot()` to compare with a fresh
+`choose(request, imported=snapshot)`. Construction rechecks the full
+decision, including the losing alternatives. An identical concrete
+winner retains its own plan and build identities.
+
 ## Build a standalone diagnostic executable
 
 Use the plan above from the repository root on Linux with rustup, Cargo,
@@ -315,6 +346,45 @@ The [profile checks](test_profiles.py) inspect fresh compiler commands
 and run the fixed Bitget and paired OKX loopback controls against each
 executable. These checks establish behavior only. They provide no timing
 comparison or deployment recommendation.
+
+### Require a local CPU profile
+
+For an explicit Linux GNU x86-64 release use
+`asyncio.run(build(plan, profile="x86-64-v2"))`. This checks the selected
+compiler's feature set, Linux flags on every online CPU and stable
+affinity. Missing or inconsistent evidence stops the request, including
+on a cache hit. Only target crates receive the specialized flag.
+The profile has a distinct recipe and cache. It cannot be combined
+with Thin LTO. Use `artifact.command(...)` on the execution host to
+repeat preflight. A historical receipt cannot establish current host
+support. Migration or later changes in processor availability require
+another check.
+
+### Verify the selected prefix pair
+
+For the synthetic OKX prefix decision above, use an in-memory session
+to check both owner orders against single controls and expected traces,
+plus wrong acknowledgement, gap and checksum refusals.
+
+```python
+from workshop.builder.verification import verify
+from workshop.conformance.paired_cases import Session
+
+session = Session()
+for profile in ("release", "thin-lto"):
+    observed = asyncio.run(verify(decision, session, profile=profile, reuse=False))
+    cached = asyncio.run(verify(decision, session, profile=profile, reuse=True))
+    for result in cached:
+        print(result.scope.name, result.outcome, result.reused, result.detail)
+```
+
+Both modes revalidate selection and construct the applicable artifacts.
+Only `reuse=False` runs loopback peers. A lookup without an exact
+observation reports missing coverage. The scope includes the assessment,
+profile, bytes, test inputs, implementation and any required controls.
+A contradictory failure blocks a previous pass. Historical success files
+cannot populate a new session. Optimized Python and specialized CPU
+profiles are outside this verifier's contract.
 
 ## Verification
 

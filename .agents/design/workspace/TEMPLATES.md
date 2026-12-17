@@ -350,7 +350,7 @@ Verify:
 
 ## 16. Single-notebook preview and publication
 
-**Proposed W01.1.** Resolve one notebook by category, scope, name and
+**Implemented W01.1.** Resolve one notebook by category, scope, name and
 version. Support a plain notebook and a versioned descriptor with one
 notebook source. Define a stable identity for descriptor-free files.
 Require qualification on ambiguity across scopes or versions. A

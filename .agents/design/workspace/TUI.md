@@ -581,7 +581,7 @@ this historical view.
 
 ## 17. Local Lab sessions
 
-**Proposed T02.** Append Lab after Instances with Projects and Notebooks.
+**Implemented T02.** Append Lab after Instances with Projects and Notebooks.
 Use [R01 services](../lab/PROJECTS.md#8-local-project-operations) for
 both CLI and TUI. Keep invalid and duplicate locations visible without
 making them actionable. Key selection by resolved root and project UUID,

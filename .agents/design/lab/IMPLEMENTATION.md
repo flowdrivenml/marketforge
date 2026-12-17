@@ -1,6 +1,6 @@
 # MarketForge Research — Implementation Plan
 
-R01 is implemented in [Forge](../../../forge/lab/projects/__init__.py). Subsequent stages remain planned.
+R01 is implemented in [Forge](../../../forge/lab/projects/__init__.py). R02 is available through the [notebook API](../../../forge/lab/research.py). Result registration and tracking remain planned.
 
 ## 1. Development Contract
 

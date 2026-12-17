@@ -104,7 +104,7 @@ without introducing an independent mutable verdict.
 
 ## 2. Resolving a bounded choice of book stores
 
-**Proposed H01.2 and H02.1.** Keep §1 as the authority for each
+**Implemented H01.2 and H02.1.** Keep §1 as the authority for each
 concrete plan. An explicit [Depth or DepthPair](../../../../workshop/builder/depth.py)
 remains pinned. For an opt-in choice, separate the common reconstruction
 requirements from the finite set of permitted store configurations.

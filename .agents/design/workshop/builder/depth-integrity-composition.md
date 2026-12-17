@@ -157,7 +157,7 @@ diagnostics and never confer query authority.
 
 ## 7. Reusing paired verification
 
-**Proposed H05.1.** Limit the claim to the selected §6 pair and the
+**Implemented H05.1.** Limit the claim to the selected §6 pair and the
 exact synthetic prefix scenario under examination. Validate the
 [selection decision](COMPATIBILITY.md#22-selection-and-freshness)
 first. Reassess the concrete plan even if the policy now yields the

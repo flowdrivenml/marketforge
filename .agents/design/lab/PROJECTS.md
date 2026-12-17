@@ -229,7 +229,7 @@ Keep structured command output separate from interactive server output.
 
 ## 9. Notebook project and input identity
 
-**Proposed R02.** Resolve `Research.open` through §8 from an explicit
+**Implemented R02.** Resolve `Research.open` through §8 from an explicit
 checkout or an enclosing project or notebook directory. Use the same
 descriptor and UUID ambiguity rules as the CLI. Keep discovery and open
 read-only and independent of optional scientific packages. A relocated
