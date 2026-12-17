@@ -4,13 +4,17 @@ use marketforge_websocket::Message;
 use std::fs;
 use tokio::{net::TcpListener, time::timeout};
 
-fn catalog(name: &str) -> InstrumentCatalog {
+pub(super) fn catalog(name: &str) -> InstrumentCatalog {
     InstrumentCatalog::load(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../live/tests/support")
             .join(name),
     )
     .unwrap()
+}
+
+pub(super) fn variable_reader() -> Reader {
+    Reader::new(&catalog("collector-spot.json"), SYNTHETIC).unwrap()
 }
 
 async fn subscribed(
@@ -114,7 +118,7 @@ async fn reject_foreign_authority_before_any_effect() {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Case {
+pub(super) enum Case {
     Complete,
     Uninterrupted,
     Held,
@@ -127,7 +131,7 @@ enum Case {
     Interrupt,
 }
 
-async fn exercise(root: &Path, case: Case) {
+pub(super) async fn exercise(root: &Path, case: Case) -> Outcome {
     let peer_data = trace();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -272,14 +276,14 @@ async fn exercise(root: &Path, case: Case) {
     eprintln!("{case:?} {out:?} lab_rows={count}");
     assert!(discover(root).is_err());
     assert!(pin_trace(root, &receipts[..1]).is_err());
-    if case == Case::Complete {
-        oracle::corrupt(root, &peer_data, receipts);
-    }
+    out
 }
 
 #[tokio::test]
 async fn variable_prefix() {
-    exercise(tempfile::tempdir().unwrap().path(), Case::Complete).await;
+    let temp = tempfile::tempdir().unwrap();
+    let out = exercise(temp.path(), Case::Complete).await;
+    oracle::corrupt(temp.path(), &trace(), &out.receipts);
 }
 #[tokio::test]
 async fn ten_rows_without_idle_seal() {

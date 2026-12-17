@@ -157,8 +157,8 @@ Pass the recorded receipt prefix through the committed position to
 The loopback reader requires one complete contiguous committed prefix in
 epoch 1 and verifies every file against the prescribed trace and supplied
 receipt evidence. The original discovery and retention APIs remain limited
-to the fixed fixture. Loopback restart, retention, native capture and
-bootstrap are outside this test. Coverage is unknown and durability false.
+to the fixed fixture. Fixed loopback restart and retention stay outside this test.
+Native capture and bootstrap remain pending. Coverage is unknown and durability false.
 
 ## Variable loopback trades
 
@@ -184,6 +184,32 @@ to `variable::pin_prefix`. Keep the returned pins alive throughout readback.
 The reader checks the full committed prefix in epoch 1 before returning
 paths. The evidence stays with the caller. This synthetic binding provides
 no native authority, coverage remains unknown and durability is false.
+
+## Independent variable replay
+
+Construct a [variable::Reader](src/loopback/variable/reader.rs) with the
+same trusted catalogue and synthetic declaration. A fresh process can
+call `discover(root)`, select an ordered subset and call
+`pin(root, &selection)` without the peer trace or a receipt file.
+Hold the returned handle until all Lab readers of `paths()` close.
+The original fixed fixture APIs retain their own binding.
+
+The variable reader accepts epoch 1 and at most 32 rows. Each selection
+exposes its inclusive collector-local `positions()`. Pass candidates to
+`retire(root, &candidates)` in discovery order. Retirement skips pinned
+segments and follows the fixed fixture's locking and cleanup rules.
+Rediscover after retirement and preserve gaps. A missing interval gives
+no evidence about trades outside the selected segments.
+
+Before exposing any paths the reader validates the schema, [spot fields](src/loopback/variable/rows.rs),
+exact decimal representability and manifest ID endpoints. Lab locates ranges
+by row group, so replay checks the footer against each flat column count
+and the decoded rows in each group as well as the file total. IDs must be
+unique within the selected rows. Neither ID order nor cross-clock order
+is required. A plausible changed value can still pass these checks.
+Use `variable::pin_prefix` with independent rows and C04 receipts when
+exact equality with the source matters. Run that check before retention
+removes any part of the prefix.
 
 ## Archived spot replay
 

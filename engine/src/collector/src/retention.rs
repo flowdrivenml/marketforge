@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    replay::{Selection, inventory, revalidate},
+    replay::{Inventory, Selection},
     spool::{Lease, existing_lock, vacant},
 };
 
@@ -23,10 +23,19 @@ pub struct Report {
 /// during rename or cleanup may leave detached segments in trash. Rediscover
 /// before another operation. Never restore detached data on startup.
 pub fn retire(root: &Path, candidates: &[Selection]) -> io::Result<Report> {
-    retire_with(root, candidates, |path| fs::remove_dir_all(path))
+    retire_for(&Inventory::Fixed, root, candidates)
+}
+
+pub(crate) fn retire_for(
+    inventory: &Inventory,
+    root: &Path,
+    candidates: &[Selection],
+) -> io::Result<Report> {
+    retire_with(inventory, root, candidates, |path| fs::remove_dir_all(path))
 }
 
 fn retire_with(
+    inventory: &Inventory,
     root: &Path,
     candidates: &[Selection],
     cleanup: impl Fn(&Path) -> io::Result<()>,
@@ -37,7 +46,7 @@ fn retire_with(
     };
     let mut eligible = Vec::new();
     let mut seen = BTreeSet::new();
-    let guard = inventory(root)?;
+    let guard = inventory.lock(root)?;
     // Validate the entire request before the first irreversible change.
     for candidate in candidates {
         let key = (candidate.epoch, candidate.ordinal);
@@ -47,7 +56,7 @@ fn retire_with(
                 "duplicate retention candidate",
             ));
         }
-        revalidate(root, candidate)?;
+        inventory.revalidate(root, candidate)?;
         let dir = candidate.dir(root);
         let pin = existing_lock(&dir.join("pin.lock"))?;
         match pin.try_lock() {
@@ -125,7 +134,7 @@ mod tests {
             io::ErrorKind::AlreadyExists
         );
         assert_eq!(discover(root).unwrap(), all);
-        let error = retire_with(root, &all[..1], |_| {
+        let error = retire_with(&Inventory::Fixed, root, &all[..1], |_| {
             let file = existing_lock(&root.join("inventory.lock"))?;
             file.try_lock().unwrap();
             Err(io::ErrorKind::PermissionDenied.into())
@@ -144,7 +153,7 @@ mod tests {
             // Create a fresh fixture here, never operate on pre-existing data.
             fixture(root).unwrap();
             let all = discover(root).unwrap();
-            retire_with(root, &all[..1], |_| process::exit(86)).unwrap();
+            retire_with(&Inventory::Fixed, root, &all[..1], |_| process::exit(86)).unwrap();
             panic!("cleanup hook not reached");
         }
         let spool = tempfile::tempdir().unwrap();

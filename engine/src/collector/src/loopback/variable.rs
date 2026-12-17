@@ -1,5 +1,5 @@
 //! Finite synthetic capture. The peer determines trade contents. Only the
-//! independent reader receives the expected trace.
+//! peer-side oracle receives the expected trace. Reader uses the spool alone.
 use super::*;
 use marketforge_engine::{
     canonical::{EventEnvelope, Exchange as Venue, TradeSide},
@@ -7,6 +7,12 @@ use marketforge_engine::{
 };
 use marketforge_numerical::Decimal;
 use tokio::sync::oneshot;
+
+mod reader;
+mod rows;
+pub use reader::Reader;
+#[cfg(test)]
+mod reader_tests;
 
 /// Per-run bound for accepted timestamps and independent replay evidence.
 pub const MAX_ROWS: usize = 32;

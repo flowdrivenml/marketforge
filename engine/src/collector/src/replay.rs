@@ -8,7 +8,7 @@ use crate::{
     wire,
 };
 use marketforge_engine::storage::parquet::{TradeBatchBuilder, trade_schema};
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ParquetRecordBatchReaderBuilder};
 use std::{
     fs::{self, File},
     io,
@@ -24,6 +24,11 @@ pub struct Selection {
 }
 
 impl Selection {
+    /// Inclusive collector positions within this epoch. Retention can leave gaps.
+    pub fn positions(&self) -> std::ops::RangeInclusive<u64> {
+        self.snapshot.first..=self.snapshot.last
+    }
+
     pub(crate) fn dir(&self, root: &Path) -> PathBuf {
         root.join("committed")
             .join(self.epoch.to_string())
@@ -44,10 +49,6 @@ impl Pinned {
     }
 }
 
-pub(crate) fn inventory(root: &Path) -> io::Result<(Lease, u64)> {
-    inventory_for(root, &source())
-}
-
 pub(crate) fn inventory_for(root: &Path, identity: &crate::Identity) -> io::Result<(Lease, u64)> {
     spool::directory(root)?;
     let guard = spool::inventory_lock(root)?;
@@ -65,92 +66,153 @@ pub(crate) fn inventory_for(root: &Path, identity: &crate::Identity) -> io::Resu
     Ok((guard, last))
 }
 
-fn snapshot(dir: &Path, epoch: u64, ordinal: u64) -> io::Result<Manifest> {
-    let m = manifest::validate(dir, epoch, ordinal)?;
-    // The only admitted spool format is the finite, deterministic trace.
-    // Bind native endpoints to positions, without inferring ID continuity.
-    if m.last > IDS.len() as u64
-        || m.first_id != IDS[m.first as usize - 1].to_string()
-        || m.last_id != IDS[m.last as usize - 1].to_string()
-    {
-        return Err(io::Error::other("unexpected fixture interval"));
-    }
-    Ok(m)
-}
-
-pub(crate) fn revalidate(root: &Path, item: &Selection) -> io::Result<()> {
-    let dir = item.dir(root);
-    spool::directory(dir.parent().unwrap())?;
-    if snapshot(&dir, item.epoch, item.ordinal)? != item.snapshot {
-        return Err(io::Error::other("stale segment selection"));
-    }
-    Ok(())
-}
-
-/// Inspect committed reservations only. Retention may leave gaps.
-pub fn discover(root: &Path) -> io::Result<Vec<Selection>> {
-    let (_guard, last) = inventory(root)?;
-    let mut result = Vec::new();
-    for epoch in 1..=last {
-        let start = result.len();
-        for entry in fs::read_dir(root.join("committed").join(epoch.to_string()))? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let ordinal = name
-                .to_str()
-                .and_then(|s| s.parse::<u64>().ok())
-                .filter(|n| name == n.to_string().as_str())
-                .ok_or_else(|| io::Error::other("invalid segment name"))?;
-            result.push(Selection {
-                epoch,
-                ordinal,
-                snapshot: snapshot(&entry.path(), epoch, ordinal)?,
-            });
+pub(crate) fn ordered(items: &[Selection]) -> io::Result<()> {
+    for pair in items.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if (a.epoch, a.ordinal) >= (b.epoch, b.ordinal) {
+            return Err(io::Error::other("expected an ordered selection"));
         }
-        let current = &mut result[start..];
-        current.sort_unstable_by_key(|s| s.ordinal);
-        for pair in current.windows(2) {
-            let distance = pair[1].ordinal - pair[0].ordinal;
-            let gap = pair[1].snapshot.first.checked_sub(pair[0].snapshot.last);
+        if a.epoch == b.epoch {
+            let distance = b.ordinal - a.ordinal;
+            let gap = b.snapshot.first.checked_sub(a.snapshot.last);
             if gap.is_none_or(|n| n < distance || (distance == 1 && n != 1)) {
                 return Err(io::Error::other("inconsistent segment positions"));
             }
         }
     }
-    Ok(result)
+    Ok(())
 }
 
-/// Revalidate and acquire all shared locks before decoding any payload.
-/// Contention or a bad tail releases the complete selection.
-pub fn pin(root: &Path, selection: &[Selection]) -> io::Result<Pinned> {
-    if selection.is_empty()
-        || selection
-            .windows(2)
-            .any(|p| (p[0].epoch, p[0].ordinal) >= (p[1].epoch, p[1].ordinal))
-    {
-        return Err(io::Error::other("expected an ordered nonempty selection"));
-    }
-    let guard = inventory(root)?;
-    let root = root.canonicalize()?;
-    let mut pins = Vec::new();
-    for item in selection {
-        revalidate(&root, item)?;
-        let file = spool::existing_lock(&item.dir(&root).join("pin.lock"))?;
-        file.try_lock_shared()?;
-        pins.push(Lease(file));
-    }
-    drop(guard);
-    let mut paths = Vec::new();
-    for item in selection {
-        let m = &item.snapshot;
-        let mut start = m.first as usize - 1;
-        for (path, file) in m.paths(&item.dir(&root)).into_iter().zip(&m.files) {
-            verify_file(&path, start, file.rows as usize)?;
-            start += file.rows as usize;
-            paths.push(path);
+// The caller chooses the binding before reading the spool. Never infer it
+// from the first manifest or fall back from one format to another.
+pub(crate) enum Inventory {
+    Fixed,
+    #[cfg(feature = "loopback")]
+    Variable(crate::Identity),
+}
+
+impl Inventory {
+    pub(crate) fn lock(&self, root: &Path) -> io::Result<(Lease, u64)> {
+        match self {
+            Self::Fixed => inventory_for(root, &source()),
+            #[cfg(feature = "loopback")]
+            Self::Variable(identity) => {
+                let (guard, last) = inventory_for(root, identity)?;
+                if last != 1 {
+                    return Err(io::Error::other("unexpected variable spool epoch"));
+                }
+                Ok((guard, last))
+            }
         }
     }
-    Ok(Pinned { paths, _pins: pins })
+
+    fn snapshot(&self, dir: &Path, epoch: u64, ordinal: u64) -> io::Result<Manifest> {
+        match self {
+            Self::Fixed => {
+                let m = manifest::validate(dir, epoch, ordinal)?;
+                if m.last > IDS.len() as u64
+                    || m.first_id != IDS[m.first as usize - 1].to_string()
+                    || m.last_id != IDS[m.last as usize - 1].to_string()
+                {
+                    return Err(io::Error::other("unexpected fixture interval"));
+                }
+                Ok(m)
+            }
+            #[cfg(feature = "loopback")]
+            Self::Variable(identity) => {
+                let m = manifest::validate_for(dir, epoch, ordinal, identity)?;
+                if epoch != 1 || m.last > crate::loopback::variable::MAX_ROWS as u64 {
+                    return Err(io::Error::other("unexpected variable interval"));
+                }
+                Ok(m)
+            }
+        }
+    }
+
+    pub(crate) fn revalidate(&self, root: &Path, item: &Selection) -> io::Result<()> {
+        let dir = item.dir(root);
+        spool::directory(dir.parent().unwrap())?;
+        if self.snapshot(&dir, item.epoch, item.ordinal)? != item.snapshot {
+            return Err(io::Error::other("stale segment selection"));
+        }
+        Ok(())
+    }
+
+    /// Inspect committed reservations only. Retention may leave gaps.
+    pub(crate) fn discover(&self, root: &Path) -> io::Result<Vec<Selection>> {
+        let (_guard, last) = self.lock(root)?;
+        let mut result = Vec::new();
+        for epoch in 1..=last {
+            let start = result.len();
+            for entry in fs::read_dir(root.join("committed").join(epoch.to_string()))? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let ordinal = name
+                    .to_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .filter(|n| name == n.to_string().as_str())
+                    .ok_or_else(|| io::Error::other("invalid segment name"))?;
+                result.push(Selection {
+                    epoch,
+                    ordinal,
+                    snapshot: self.snapshot(&entry.path(), epoch, ordinal)?,
+                });
+            }
+            let current = &mut result[start..];
+            current.sort_unstable_by_key(|s| s.ordinal);
+            ordered(current)?;
+        }
+        Ok(result)
+    }
+
+    /// Revalidate and acquire all shared locks before decoding any payload.
+    /// Contention or a bad tail releases the complete selection.
+    pub(crate) fn pin_with(
+        &self,
+        root: &Path,
+        selection: &[Selection],
+        mut verify: impl FnMut(&Manifest, &[PathBuf]) -> io::Result<()>,
+    ) -> io::Result<Pinned> {
+        if selection.is_empty() {
+            return Err(io::Error::other("expected a nonempty selection"));
+        }
+        ordered(selection)?;
+        let guard = self.lock(root)?;
+        let root = root.canonicalize()?;
+        let mut pins = Vec::new();
+        for item in selection {
+            self.revalidate(&root, item)?;
+            let file = spool::existing_lock(&item.dir(&root).join("pin.lock"))?;
+            file.try_lock_shared()?;
+            pins.push(Lease(file));
+        }
+        drop(guard);
+        let mut paths = Vec::new();
+        for item in selection {
+            let m = &item.snapshot;
+            let files = m.paths(&item.dir(&root));
+            verify(m, &files)?;
+            paths.extend(files);
+        }
+        Ok(Pinned { paths, _pins: pins })
+    }
+}
+
+/// Inspect committed deterministic fixture segments in discovery order.
+pub fn discover(root: &Path) -> io::Result<Vec<Selection>> {
+    Inventory::Fixed.discover(root)
+}
+
+/// Pin the ordered selection and verify it against the fixed trace.
+pub fn pin(root: &Path, selection: &[Selection]) -> io::Result<Pinned> {
+    Inventory::Fixed.pin_with(root, selection, |m, paths| {
+        let mut start = m.first as usize - 1;
+        for (path, file) in paths.iter().zip(&m.files) {
+            verify_file(path, start, file.rows as usize)?;
+            start += file.rows as usize;
+        }
+        Ok(())
+    })
 }
 
 // Reconstruct the configured trace through the projection. The independent
@@ -182,37 +244,71 @@ pub(crate) fn verify_rows(
     rows: usize,
     expected_row: impl Fn(usize) -> io::Result<marketforge_engine::canonical::Trade>,
 ) -> io::Result<()> {
+    let mut next = start;
+    visit_file(path, rows, |batch| {
+        let mut expected = TradeBatchBuilder::new();
+        for _ in 0..batch.num_rows() {
+            expected.push(expected_row(next)?);
+            next += 1;
+        }
+        if expected.finish().map_err(io::Error::other)?.as_ref() != Some(batch) {
+            return Err(io::Error::other("unexpected fixture contents"));
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn visit_file(
+    path: &Path,
+    rows: usize,
+    mut visit: impl FnMut(&arrow_array::RecordBatch) -> io::Result<()>,
+) -> io::Result<()> {
     let file = File::open(path)?;
     if file.metadata()?.len() > 1024 * 1024 {
         return Err(io::Error::other("oversized fixture payload"));
     }
-    let reader = ParquetRecordBatchReaderBuilder::try_new(file).map_err(io::Error::other)?;
-    if reader.schema() != &trade_schema()
-        || reader.metadata().file_metadata().num_rows() != rows as i64
+    let metadata =
+        ArrowReaderMetadata::load(&file, Default::default()).map_err(io::Error::other)?;
+    if metadata.schema() != &trade_schema()
+        || metadata.metadata().file_metadata().num_rows() != rows as i64
     {
         return Err(io::Error::other("unexpected schema or row count"));
     }
-    let mut count = 0;
-    for batch in reader
-        .with_batch_size(IDS.len())
-        .build()
-        .map_err(io::Error::other)?
-    {
-        let batch = batch.map_err(io::Error::other)?;
-        if batch.num_rows() > rows - count {
-            return Err(io::Error::other("extra fixture rows"));
+    // Lab uses row-group boundaries for range reads. A correct file total
+    // alone can hide a shifted boundary. Every trade column is flat.
+    let mut remaining = rows;
+    for (index, group) in metadata.metadata().row_groups().iter().enumerate() {
+        let expected = usize::try_from(group.num_rows()).map_err(io::Error::other)?;
+        if expected == 0
+            || expected > remaining
+            || group
+                .columns()
+                .iter()
+                .any(|c| c.num_values() != group.num_rows())
+        {
+            return Err(io::Error::other("inconsistent trade row-group counts"));
         }
-        let mut expected = TradeBatchBuilder::new();
-        for _ in 0..batch.num_rows() {
-            let i = start + count;
-            expected.push(expected_row(i)?);
-            count += 1;
+        let reader =
+            ParquetRecordBatchReaderBuilder::new_with_metadata(file.try_clone()?, metadata.clone())
+                .with_row_groups(vec![index])
+                .with_batch_size(expected)
+                .build()
+                .map_err(io::Error::other)?;
+        let mut decoded = 0;
+        for batch in reader {
+            let batch = batch.map_err(io::Error::other)?;
+            if batch.num_rows() > expected - decoded {
+                return Err(io::Error::other("extra rows in trade row group"));
+            }
+            visit(&batch)?;
+            decoded += batch.num_rows();
         }
-        if expected.finish().map_err(io::Error::other)?.as_ref() != Some(&batch) {
-            return Err(io::Error::other("unexpected fixture contents"));
+        if decoded != expected {
+            return Err(io::Error::other("missing rows in trade row group"));
         }
+        remaining -= decoded;
     }
-    if count != rows {
+    if remaining != 0 {
         return Err(io::Error::other("missing fixture rows"));
     }
     Ok(())

@@ -1,6 +1,6 @@
 //! Independent Lab checks use peer expectations and original C04 receipts.
 use super::super::oracle::financial::schema;
-use super::{Expected, pin_prefix};
+use super::{Expected, pin_prefix, tests::variable_reader};
 use arrow_array::{Array, Decimal256Array, Int64Array, RecordBatch, StringArray};
 use marketforge_engine::historical::merge::CanonicalParquetReader;
 use marketforge_numerical::Decimal;
@@ -66,7 +66,13 @@ pub(super) fn verify(
     layout: Option<&[usize]>,
 ) -> usize {
     assert_eq!(expected.len(), receipts.len());
-    let held = pin_prefix(root, expected, receipts).unwrap();
+    let reader = variable_reader();
+    let selection = reader.discover(root).unwrap();
+    let held = reader.pin(root, &selection).unwrap();
+    // Keep the exact E04.5 check separate from structural validation.
+    let peer = pin_prefix(root, expected, receipts).unwrap();
+    assert_eq!(held.paths(), peer.paths());
+    drop(peer);
     let mut counts = Vec::new();
     for path in held.paths() {
         let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(path).unwrap()).unwrap();
@@ -137,7 +143,15 @@ pub(super) fn corrupt(root: &Path, expected: &[Expected], receipts: &[i64]) {
         .map(|p| p.with_file_name("pin.lock"))
         .collect();
     let path = held.paths().last().unwrap().clone();
-    let rejected = || {
+    let middle = held.paths()[1].clone();
+    let reader = variable_reader();
+    let rejected = |structurally_invalid: bool| {
+        if structurally_invalid {
+            // Rediscover the changed file. A stale snapshot alone would
+            // fail before the independent payload checks run.
+            let selected = reader.discover(root).unwrap();
+            assert!(reader.pin(root, &selected).is_err());
+        }
         assert!(pin_prefix(root, expected, receipts).is_err());
         for pin in &pins {
             // A second shared read would not detect a leaked reader.
@@ -152,6 +166,10 @@ pub(super) fn corrupt(root: &Path, expected: &[Expected], receipts: &[i64]) {
     let first = row(0);
     let last = row(1);
     let original = fs::read(&path).unwrap();
+    let middle_original = fs::read(&middle).unwrap();
+    let mut group: Vec<_> = (0..3)
+        .map(|i| lab.read_range(&middle, i, 1).unwrap().remove(0))
+        .collect();
     for pin in &pins {
         assert!(matches!(
             super::spool::existing_lock(pin).unwrap().try_lock(),
@@ -159,6 +177,24 @@ pub(super) fn corrupt(root: &Path, expected: &[Expected], receipts: &[i64]) {
         ));
     }
     drop(held);
+
+    // Copy an ID from segment one into the interior of segment two.
+    // Endpoints and counts still match. Only a combined read can see it.
+    let mut columns = group[1].columns().to_vec();
+    let repeated = expected[0].id.to_string();
+    columns[6] = Arc::new(StringArray::from(vec![repeated.as_str()]));
+    group[1] = RecordBatch::try_new(group[1].schema(), columns).unwrap();
+    let mut writer =
+        ArrowWriter::try_new(File::create(&middle).unwrap(), group[0].schema(), None).unwrap();
+    for batch in &group {
+        writer.write(batch).unwrap();
+    }
+    writer.close().unwrap();
+    let current = reader.discover(root).unwrap();
+    drop(reader.pin(root, &current[1..2]).unwrap());
+    rejected(true);
+    fs::write(&middle, middle_original).unwrap();
+
     let mut columns = last.columns().to_vec();
     columns[8] = Arc::new(StringArray::from(vec![if expected.last().unwrap().sell {
         "buy"
@@ -166,11 +202,12 @@ pub(super) fn corrupt(root: &Path, expected: &[Expected], receipts: &[i64]) {
         "sell"
     }]));
     let changed = RecordBatch::try_new(last.schema(), columns).unwrap();
-    for rows in [
-        vec![&first, &changed],
-        vec![&last, &first],
-        vec![&first],
-        vec![&first, &last, &last],
+    for (rows, structurally_invalid) in [
+        // A plausible different side is detectable by peer evidence alone.
+        (vec![&first, &changed], false),
+        (vec![&last, &first], true),
+        (vec![&first], true),
+        (vec![&first, &last, &last], true),
     ] {
         let mut writer =
             ArrowWriter::try_new(File::create(&path).unwrap(), first.schema(), None).unwrap();
@@ -178,10 +215,45 @@ pub(super) fn corrupt(root: &Path, expected: &[Expected], receipts: &[i64]) {
             writer.write(batch).unwrap();
         }
         writer.close().unwrap();
-        rejected();
+        rejected(structurally_invalid);
     }
     fs::remove_file(&path).unwrap();
-    rejected();
+    assert!(reader.discover(root).is_err());
+    rejected(false);
     fs::write(&path, original).unwrap();
     assert!(pin_prefix(root, expected, receipts).is_ok());
+}
+
+#[tokio::test]
+async fn reject_inconsistent_row_groups_even_when_file_total_matches() {
+    use super::tests::{Case, exercise};
+    use parquet::file::metadata::ParquetMetaDataWriter;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    exercise(root, Case::Uninterrupted).await;
+    let path = root.join("committed/1/1/part-000000.parquet");
+    let original = ParquetRecordBatchReaderBuilder::try_new(File::open(&path).unwrap()).unwrap();
+    let mut footer = original.metadata().as_ref().clone().into_builder();
+    let mut groups = footer.take_row_groups();
+    // Lab uses these lengths for range offsets. Keep the original data
+    // pages, column counts, total and endpoint IDs, but shift a boundary.
+    for (group, rows) in groups.iter_mut().zip([3, 1]) {
+        *group = group
+            .clone()
+            .into_builder()
+            .set_num_rows(rows)
+            .build()
+            .unwrap();
+    }
+    let changed = footer.set_row_groups(groups).build();
+    let file = File::options().append(true).open(&path).unwrap();
+    ParquetMetaDataWriter::new(file, &changed).finish().unwrap();
+
+    let altered = ParquetRecordBatchReaderBuilder::try_new(File::open(&path).unwrap()).unwrap();
+    assert_eq!(altered.metadata().file_metadata().num_rows(), 5);
+    assert_eq!(altered.metadata().row_group(0).num_rows(), 3);
+    let reader = variable_reader();
+    let current = reader.discover(root).unwrap();
+    assert!(reader.pin(root, &current).is_err());
 }

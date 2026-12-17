@@ -80,6 +80,12 @@ independent pinned replay. See the [offline evidence](RESULT.md).
 independent rotation schedules and a pinned local B04 archive. See the
 [verification limits](RESULT.md) before interpreting the evidence.
 
+## E04.6 independent variable replay
+
+[Independent replay](06-independent-replay.md) covers discovery, pinned
+readback and retention of variable segments after writer exit. The
+[verification record](RESULT.md) separates isolated checks from Lab runs.
+
 ## Later E04 verification
 
 Keep fixture output in isolated temporary spools. See the [results](RESULT.md)
