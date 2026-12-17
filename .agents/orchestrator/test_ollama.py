@@ -1,9 +1,11 @@
 """Fake loopback tests. Never call an installed server."""
 
 import json
+import os
 from collections.abc import Iterator
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
 
@@ -79,3 +81,28 @@ def test_pinned_route(inventory: dict[str, object]) -> None:
         assert client.getresponse().status == 403
         assert "/v1/responses" not in inventory
         client.close()
+
+
+def test_local_command(
+    inventory: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from .models import Review, Route
+    from .providers import invoke
+
+    binary = tmp_path / "codex"
+    binary.write_text("""#!/usr/bin/env python3
+import json,sys,os
+assert sys.argv[1:7]==["exec","--oss","--local-provider","ollama","-m","qwen:local"]
+assert "read-only" in sys.argv and "--output-schema" in sys.argv
+assert os.environ["CODEX_OSS_BASE_URL"].startswith("http://127.0.0.1:")
+assert "OPENAI_API_KEY" not in os.environ
+print(json.dumps(dict(type="item.completed",item=dict(type="agent_message",text="ack"))))
+print(json.dumps(dict(type="turn.completed")))
+""")
+    binary.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    assert invoke(Route(provider="local", model=_MODEL), tmp_path, "prompt", 5, schema=Review) == (
+        "ack",
+        [],
+    )

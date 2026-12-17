@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+python="$root/forge/.venv/bin/python"
+if [ ! -x "$python" ]; then python=python3; fi
+exec "$python" -IB -c 'import sys; sys.path.insert(0,sys.argv.pop(1)); from orchestrator.cli import main; sys.exit(main())' "$root/.agents" "$@"

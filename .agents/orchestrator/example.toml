@@ -1,0 +1,43 @@
+# Copy outside the repository. Review every command and model before authorizing a run.
+timeout = 900
+retries = 2
+parallelism = "auto"
+
+# Local-only example. Change this tag to match your own inventory.
+[roles]
+worker     = [{ provider = "local", model = "qwen4:35b-a3b" }]
+correction = [{ provider = "local", model = "qwen4:35b-a3b" }]
+planner    = [{ provider = "local", model = "qwen4:35b-a3b" }]
+reviewer   = [{ provider = "local", model = "qwen4:35b-a3b" }]
+
+# For hosted roles, REPLACE the [roles] section above with the following
+# block, including the two top-level fields. Confirm model access and
+# disable paid overages on the accounts first. Omit unused routes.
+#
+# overages_disabled = true
+# subscriptions = [
+#   { provider = "codex", model = "gpt-6.2-sol", effort = "high" },
+#   { provider = "codex", model = "gpt-6.3-astra", effort = "ultra" },
+#   { provider = "claude", model = "sonnet", effort = "high" },
+# ]
+# [roles]
+# worker = [
+#   { provider = "codex", model = "gpt-6.2-sol", effort = "high" },
+#   { provider = "local", model = "qwen4:35b-a3b" },
+# ]
+# correction = [{ provider = "codex", model = "gpt-6.2-sol", effort = "high" }]
+# planner = [{ provider = "claude", model = "sonnet", effort = "high" }]
+# reviewer = [{ provider = "codex", model = "gpt-6.3-astra", effort = "ultra" }]
+
+# Illustrative mappings for a synthetic Markdown inventory. Replace with
+# approved IDs, evidence, file boundaries and acceptance commands.
+# [milestones]
+# M99 = ["Z99"]
+# [accepted]
+# Z98 = "<full verified ancestor commit>"
+# [tasks.Z99]
+# paths = ["example.py", "tests/test_example.py"]
+# checks = [["python", "-m", "pytest", "-q", "tests/test_example.py"]]
+# design = [".agents/design/platform/repository-structure.md §1–2"]
+# dependencies = ["Z98"]
+# plan_batch = 99
