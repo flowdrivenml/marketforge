@@ -22,7 +22,7 @@ pub(crate) struct Payload {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Manifest {
     version: u64,
-    epoch: u64,
+    pub epoch: u64,
     ordinal: u64,
     identity: crate::Identity,
     feed: String,

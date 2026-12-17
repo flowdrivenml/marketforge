@@ -29,6 +29,12 @@ impl Selection {
         self.snapshot.first..=self.snapshot.last
     }
 
+    /// Row counts in manifest order. Flatten these iterators in selection
+    /// order to pair each file with its corresponding [Pinned::paths] entry.
+    pub fn file_rows(&self) -> impl ExactSizeIterator<Item = u64> + '_ {
+        self.snapshot.files.iter().map(|file| file.rows)
+    }
+
     pub(crate) fn dir(&self, root: &Path) -> PathBuf {
         root.join("committed")
             .join(self.epoch.to_string())
@@ -89,12 +95,16 @@ pub(crate) enum Inventory {
     Fixed,
     #[cfg(feature = "loopback")]
     Variable(crate::Identity),
+    #[cfg(feature = "loopback")]
+    VariableMultiEpoch(crate::Identity),
 }
 
 impl Inventory {
     pub(crate) fn lock(&self, root: &Path) -> io::Result<(Lease, u64)> {
         match self {
             Self::Fixed => inventory_for(root, &source()),
+            #[cfg(feature = "loopback")]
+            Self::VariableMultiEpoch(identity) => inventory_for(root, identity),
             #[cfg(feature = "loopback")]
             Self::Variable(identity) => {
                 let (guard, last) = inventory_for(root, identity)?;
@@ -119,9 +129,9 @@ impl Inventory {
                 Ok(m)
             }
             #[cfg(feature = "loopback")]
-            Self::Variable(identity) => {
+            Self::Variable(identity) | Self::VariableMultiEpoch(identity) => {
                 let m = manifest::validate_for(dir, epoch, ordinal, identity)?;
-                if epoch != 1 || m.last > crate::loopback::variable::MAX_ROWS as u64 {
+                if m.last > crate::loopback::variable::MAX_ROWS as u64 {
                     return Err(io::Error::other("unexpected variable interval"));
                 }
                 Ok(m)
