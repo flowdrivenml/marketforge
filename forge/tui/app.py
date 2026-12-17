@@ -39,6 +39,7 @@ from forge.historical.authoring import (
     replace_reviewed,
 )
 from forge.historical.pipelines.progress import PipelineSnapshot, StageSnapshot
+from forge.lab import projects
 from forge.orchestration.inspection import (
     MANAGED_RUN,
     read_managed_logs,
@@ -78,6 +79,7 @@ from forge.tui import (
     build_views,
     data_actions,
     data_recipes,
+    lab,
     market_recipes,
     overview,
 )
@@ -249,6 +251,8 @@ class ForgeApp(App[str]):
         self.version = 0
         self.build_detail_version = 0
         self.build_page_version = 0
+        self.lab_project: str | None = None
+        self.lab_root = context.paths.root
         self.root_screen = self.screen_stack[0] if self.screen_stack else None
         self.editor_sessions: dict[Path, EditorSession] = {}
         self.inspection_sessions: set[Path | int] = set()
@@ -379,7 +383,7 @@ class ForgeApp(App[str]):
 
     @work(group="workspace-registry", exit_on_error=False)
     async def check_registry(self) -> None:
-        if self.area == "Instances":
+        if self.area in {"Instances", "Lab"}:
             return
         if (
             sum(
@@ -424,7 +428,7 @@ class ForgeApp(App[str]):
         if self.root_screen is None:
             return
         now = datetime.now(UTC)
-        state = "local" if self.area == "Instances" else self.database_indicator
+        state = "local" if self.area in {"Instances", "Lab"} else self.database_indicator
         if (
             state == "connected"
             and self.registry_checked
@@ -574,6 +578,9 @@ class ForgeApp(App[str]):
         self, area: str, view: str | None = None, *, raw_complete: bool = False
     ) -> None:
         destination = NAVIGATION.resolve(area, view, raw_complete=raw_complete)
+        if self.lab_root != self.context.paths.root:
+            self.select_lab(None)
+            self.states.pop(("Lab", "Projects", False), None)
         was_configs = self.area == "Configs"
         if was_configs:
             editor = self.query_one(ConfigurationEditor)
@@ -594,7 +601,7 @@ class ForgeApp(App[str]):
             self.inventory_pending = False
         # Invalidate the previous visit before the first asynchronous widget change.
         self.version += 1
-        leaving_local = self.area == "Instances" and area != "Instances"
+        leaving_local = self.area in {"Instances", "Lab"} and area not in {"Instances", "Lab"}
         self.area, self.view, self.raw_complete = destination.state_key
         if leaving_local:
             self.check_registry()
@@ -622,6 +629,9 @@ class ForgeApp(App[str]):
         new = self.query_one("#recipe-new", Button)
         new.display = area in {"Workflows", "Catalogue"} or self.view == "Policies"
         new.label = f"New {catalogue_ui.LABELS[self.view]}" if area == "Catalogue" else "New recipe"
+        if area == "Lab":
+            new.display = True
+            new.label = "New project" if self.view == "Projects" else "New notebook"
         self.query_one("#browse-filters", Button).display = bool(
             self.filter_fields() or self.sort_fields()
         )
@@ -726,7 +736,22 @@ class ForgeApp(App[str]):
             await asyncio.sleep(0.16)
             if version != self.version:
                 return
-            if area == "Instances":
+            if area == "Lab":
+                local = await disk(
+                    lab.page,
+                    self.context.paths,
+                    view,
+                    self.lab_project,
+                    search,
+                    offset,
+                    self.page_size(),
+                )
+                if version != self.version or root != self.context.paths.root:
+                    return
+                if local.project is None:
+                    self.select_lab(None)
+                rows, more, issues = local.rows, local.more, local.issues
+            elif area == "Instances":
                 size = self.page_size()
                 records = await disk(
                     build_inventory.scan, root, query=search, page=offset // size, size=size
@@ -742,6 +767,10 @@ class ForgeApp(App[str]):
             raise
         except Exception as error:
             if version == self.version:
+                if area == "Lab":
+                    self.select_lab(None)
+                    self.state.rows.clear()
+                    self.render_rows()
                 state.remove_class("-loading").add_class("-error")
                 state.update("Query failed · Ctrl+R to retry")
                 self.resource_message(
@@ -761,7 +790,7 @@ class ForgeApp(App[str]):
         page = self.state
         page.rows = {row.id: row for row in rows}
         page.more = more
-        if area == "Instances":
+        if area in {"Instances", "Lab"}:
             self.build_page_version = version
             if page.selection not in page.rows:
                 page.selection = None
@@ -1131,7 +1160,19 @@ class ForgeApp(App[str]):
         else:
             self.open_managed_run(row.id)
 
+    def select_lab(self, identity: str | None) -> None:
+        if identity != self.lab_project or self.lab_root != self.context.paths.root:
+            self.states.pop(("Lab", "Notebooks", False), None)
+            self.lab_project = identity
+            self.lab_root = self.context.paths.root
+
     def search_scope(self) -> str:
+        if self.area == "Lab":
+            return (
+                f"Notebooks · {self.lab_project}"
+                if self.view == "Notebooks" and self.lab_project
+                else self.view
+            )
         if self.area == "Instances":
             return "Historical assessments"
         if self.area == "Data" and self.view == "Raw":
@@ -1173,6 +1214,8 @@ class ForgeApp(App[str]):
             return
 
         def row_columns(row: Row) -> tuple[Cell, ...]:
+            if self.area == "Lab":
+                return lab.columns(row)
             if isinstance(row.value, build_inventory.Build):
                 return build_views.columns(row.value)
             if self.area == "Catalogue":
@@ -1314,7 +1357,9 @@ class ForgeApp(App[str]):
         screen.query_one("#page-previous", Button).disabled = self.state.offset == 0
         screen.query_one("#page-next", Button).disabled = not self.state.more
         screen.query_one("#context-menu", Button).disabled = self.area != "Overview" and not (
-            row or self.related(row) or self.area in {"Data", "Runs", "Catalogue", "Workflows"}
+            row
+            or self.related(row)
+            or self.area in {"Data", "Runs", "Catalogue", "Workflows", "Lab"}
         )
 
     @on(DataTable.RowHighlighted, "#results, #overview-results")
@@ -1360,6 +1405,9 @@ class ForgeApp(App[str]):
         )
 
     async def inspect_row(self, row: Row) -> None:
+        if self.area == "Lab":
+            await lab.inspect(self, row)
+            return
         if isinstance(row.value, build_inventory.Build):
             await self.inspect_build(row, row.value)
             return
@@ -2535,7 +2583,9 @@ class ForgeApp(App[str]):
             self.query_one("#filter", Input).value = ""
             self.request_query()
         elif key == "recipe-new":
-            if self.area == "Catalogue":
+            if self.area == "Lab":
+                self.run_worker(lab.create(self))
+            elif self.area == "Catalogue":
                 self.new_catalogue(self.view)
             else:
                 self.open_action(BY_KEY[FAMILIES[self.view] + " new"])
@@ -3919,6 +3969,21 @@ class ForgeApp(App[str]):
         *,
         anchor: tuple[int, int] | None = None,
     ) -> None:
+        if self.area == "Lab":
+            menu: dict[str, Callable[[], object]] = {
+                "New project" if self.view == "Projects" else "New notebook": lambda: (
+                    self.run_worker(lab.create(self))
+                )
+            }
+            if row:
+                menu["Inspect"] = lambda: self.run_worker(lab.inspect(self, row, details=True))
+                project = row.value
+                if isinstance(project, projects.Project):
+                    if row.kind == "Project":
+                        menu["View notebooks"] = partial(self.open_row, row)
+                    menu["Open in JupyterLab"] = lambda: self.run_worker(lab.launch(self, project))
+            self.show_data_actions(self.view, menu, anchor=anchor)
+            return
         if self.area == "Data":
             data_actions.row_actions(self, row, anchor)
             return

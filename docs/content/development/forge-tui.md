@@ -72,7 +72,22 @@ identifiers confined to display columns.
 A detail response must match the current project root, page generation,
 selected row and latest detail request. A return visit to the same build
 still invalidates earlier work. The monitor pauses registry probes while
-Instances is active and requests a fresh check when leaving.
+either local area is active and requests a fresh check on returning to a connected area.
+
+## Local project sessions
+
+The Lab area uses project UUIDs and notebook filenames within the
+current root. `forge/tui/lab.py` projects service results into pages and
+discards outdated inspection responses on a switch. Selecting another
+project resets the notebook state. A duplicate UUID leaves only issue
+rows. Discovery and file operations use joined disk workers. Publication
+rechecks project identity and holds workspace ownership only for the write.
+
+Keep `projects.lab_command` shared with the foreground CLI. The TUI
+uses `GhosttyWindow.launch_command` with detached lifetime and no captured
+diagnostics. This action hands off to the user. It neither monitors server
+readiness nor adds a managed operation. Test this boundary with a window
+double and keep Jupyter output outside Forge.
 
 ## Supported actions
 
