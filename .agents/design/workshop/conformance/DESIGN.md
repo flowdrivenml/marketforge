@@ -169,6 +169,38 @@ Verify ordering, ownership, state consistency, representation compatibility and 
 
 Builder owns final composition validation.
 
+### 9.1 Ownership of local verification peers
+
+**Proposed for Batch 30.** A verification call owns its scheduled
+observations through retirement. Cancelling an await does not stop a
+blocking worker. Signal cancellation per call, prevent subsequent cases
+and controls from starting and drain the active worker through repeated
+cancellation. Reap children and close listeners under existing peer
+deadlines before propagating cancellation. A queued worker must check
+cancellation before starting a peer. Preserve cancellation if cleanup
+also reports a failed observation. Never serialize unrelated sessions.
+
+Stage observations privately until both scope and current resolution
+have been rechecked. Discard the whole pending set on cancellation or
+drift. Completed adverse observations remain part of history.
+
+### 9.2 Completing an existing local suite
+
+**Proposed for Batch 30.** An explicit completion request derives the
+whole ordered obligation set from the supported concrete subjects and
+the existing fixture selectors. Reject unsupported combinations before
+construction. Never infer coverage from a caller-selected subset, a
+similar topology or a matching executable alone.
+
+Resolve every exact case in the same session. Run only `NOT_VERIFIED`
+cases. Reuse an exact pass, preserve the veto of any failure and report
+execution errors separately until an explicit forced retry. Keep lookup
+and forced execution available with their current semantics. Return one
+result per obligation, identifying reused passes and counts of passed
+and required cases. Only a nonempty all-pass set is complete. Recheck
+even a fully warm set using §9.1. This is diagnostic coverage of named
+fixtures only. It confers no persistent registration or promotion.
+
 ## 10. Verification Results
 
 Distinguish:

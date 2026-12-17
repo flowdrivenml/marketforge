@@ -235,3 +235,19 @@ Check storage kind and coordinates even at equal capacity. Keep shared
 instrument, representations, analytics, publication settings and
 aggregate limits. Follow [paired generation](depth-integrity-composition.md#64-role-specific-stores)
 for identity and lifetime. This extension supplies no ranking evidence.
+
+## 6. Consistency across book alternatives
+
+**Proposed for Batch 30.** A decision is one observation of its inputs.
+For every explicitly permitted option, require the returned concrete
+specification to equal the option applied to the base. Compare input
+snapshots across the whole decision. For each repeated binding identity,
+compare canonical complete node content, including capabilities and
+requirement findings, regardless of role or eligibility. Use the same
+equivalence as joint and trade choices. Distinct bindings can differ.
+
+A conflicting observation invalidates the decision before ranking or
+construction. Dropping that alternative would allow availability or
+preference to mask stale evidence. Reapply these checks during fresh
+resolution before cache use. Keep the existing ordered permissions,
+decision serialization and per-plan alias checks.

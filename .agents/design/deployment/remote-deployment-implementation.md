@@ -53,6 +53,26 @@ Do not infer remote capabilities from the workstation or treat supplied
 data as a probe, release authorization or a reusable readiness result.
 The actual CLI plan in §1 still requires a read-only probe.
 
+### 1.2 Requirements from a pinned local build
+
+**Proposed for Batch 30.** Bind §1.1 to bounded canonical Builder
+manifest bytes and independently retained build and executable SHA-256
+values. Check the exact envelope, recomputed recipe identity and both
+pins before using compiler fields. The manifest cannot supply its own
+trust anchors or establish that a binary still exists.
+
+Accept only supported Linux target and profile combinations. Portable
+release and Thin LTO carry no specialization record. For `x86-64-v2`
+require exact agreement of compiler flag, Rust features and Linux flags
+with an independently supplied trusted Builder CPU declaration. Keep
+Workshop imports and the feature table out of Forge. Reject unsupported,
+incomplete or contradictory records without falling back to portable.
+
+Require explicit instance, minimum glibc and writable space inputs.
+Neither ABI floor nor installed size follows from the target triple.
+Feed the resulting artifact requirements into the existing comparison.
+This adapter reads no paths and grants no execution or deployment authority.
+
 ## 2. Build and release
 
 Start with one Linux architecture and one pinned build environment matching the VM's userspace baseline. Build on the workstation with the locked Rust toolchain and dependency resolution. If Workshop cannot yet resolve a deployable graph, use an explicit build and artifact mapping for the VM fixture. Switch to the actual Builder interface when available.

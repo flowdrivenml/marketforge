@@ -275,3 +275,27 @@ update inserting a better bid at 10.01 is representable but off grid.
 It cannot be discarded as an irrelevant deep level. Both output paths
 must revoke authority without rounding, switching stores or publishing
 a second view. Preserve the initiating failure through writer cleanup.
+
+### 11.4 Composition-wide writer budgets
+
+**Proposed for Batch 30.** Extend [aggregate limits](COMPATIBILITY.md#12-aggregate-limits-and-identity)
+with optional strict nonnegative integer ceilings `writer_threads` and
+`queue_lines`. Count only diagnostic writer threads and reserved channel
+entries. A queued executable owns one writer and four entries even for
+two books or three sockets. Inline costs zero of each. The in-flight
+write, callback, runtime threads, bytes and throughput are outside these
+units. A full queue retains its existing terminal behavior.
+
+Derive the charge once from the concrete output topology. Reuse it for
+fixed plans, alternative rejection and placement reporting. Enforce
+both composition and request limits, including nonwaiting requirements.
+Equality passes. A three-line ceiling excludes every queued plan even
+when the request allows four. Only an explicitly permitted inline
+alternative can then win. Never resize a channel or rewrite an input.
+
+Omit absent new dimensions independently, including on legacy bounded
+requests. Preserve canonical unextended plans and receipts by deriving
+costs without adding unconditional serialized fields. Explicit ceilings
+bind selection and assessment even when loose. Equivalent generated
+sources keep the same build recipe. Report rejected dimensions with
+actual and allowed values. Historical readers must retain zero limits.
