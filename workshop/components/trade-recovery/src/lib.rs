@@ -1,7 +1,9 @@
-//! Offline historical trades. A scripted HTTP peer can supply pages, never
+//! Offline historical trades. A loopback HTTP peer can supply pages, never
 //! authority to join identity domains. The owner retains one suspended gate.
 mod acquisition;
 mod reconcile;
+
+pub use acquisition::{Budget, Cost, Coverage, NativePage, Pagination};
 
 use marketforge_admission::{
     self as admission, Action, Candidate, ContentAwareWindow, Contract, Decision, Eviction, Gate,
@@ -221,6 +223,7 @@ pub struct Recovery<'d, O = Unordered> {
     baseline: Option<Observation>,
     pending: Option<Pending>,
     attempt: Attempt,
+    failed: Option<marketforge_sdk::Transmission>,
     limits: Limits,
 }
 
@@ -262,6 +265,7 @@ impl<'d, O: OrderPolicy> Recovery<'d, O> {
         {
             return Err(Error::Bounds);
         }
+        std::alloc::Layout::array::<Observation>(limits.records).map_err(|_| Error::Bounds)?;
         let route = Route {
             feed: Feed::BinanceTrade,
             market: Market::Spot,
@@ -291,6 +295,7 @@ impl<'d, O: OrderPolicy> Recovery<'d, O> {
             domains,
             baseline: None,
             pending: None,
+            failed: None,
             attempt: Attempt {
                 generation,
                 number: 0,

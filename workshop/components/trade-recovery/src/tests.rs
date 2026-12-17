@@ -605,3 +605,5 @@ fn native_ids_do_not_imply_order_and_conflicts_do_not_request_recovery() {
     assert!(matches!(recovery.begin(), Err(Error::State)));
     f.rows["c"].check(&recovery.baseline().unwrap());
 }
+
+mod native;

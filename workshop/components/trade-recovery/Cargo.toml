@@ -13,6 +13,8 @@ marketforge-http.workspace = true
 tokio = { workspace = true, features = ["time", "macros", "rt"] }
 futures-util.workspace = true
 thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 marketforge-fixtures = { path = "../../fixtures" }
@@ -20,5 +22,3 @@ sha2 = "0.11"
 tempfile = "3.27.0"
 marketforge-conformance = { workspace = true, features = ["http"] }
 tokio = { workspace = true, features = ["test-util", "io-util", "net", "sync"] }
-serde.workspace = true
-serde_json.workspace = true
