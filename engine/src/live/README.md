@@ -39,6 +39,17 @@ trades PEER FEED MARKET ENCODING FRAME_LIMIT SYMBOL@REVISION [SYMBOL@REVISION]
   index, original bytes, header, normalized rows and receipt time sampled
   when B01 returns the message. This time can include read-ahead delay.
 
+## Offline historical trades
+
+Enable `trade-recovery` to connect one [loopback Binance spot subscription](trade_recovery.rs)
+to the [Workshop recovery owner](../../../workshop/components/trade-recovery/README.md).
+The [two-peer check](tests/trade_recovery.rs) reports loss before a typed
+trade, then receives the next trade during the historical request. The
+original baseline stays suspended even when the response matches the
+trigger. Native REST and WebSocket identity equivalence remains unproven.
+This selection adds no command or background queue. Default Live and
+`live-trades` alone exclude the recovery owner and HTTP client.
+
 ## Selecting diagnostics
 
 The command and `run` select early and delivered counts plus cumulative

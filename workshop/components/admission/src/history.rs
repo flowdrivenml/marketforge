@@ -163,6 +163,7 @@ pub enum Eviction {
     LeastRecentlyAccepted,
 }
 
+#[derive(Clone)]
 pub struct ContentAwareWindow<C, S = RandomState> {
     entries: HashMap<Key, C, S>,
     queue: VecDeque<Key>,

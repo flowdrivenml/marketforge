@@ -7,6 +7,7 @@ members = [
     "engine/src/shared/merge",
     "workshop/components/ordering",
     "workshop/components/recovery",
+    "workshop/components/trade-recovery",
     "workshop/components/admission",
     "workshop/components/parsing/observations",
     "workshop/components/integrity",
@@ -41,6 +42,7 @@ marketforge-execution = { path = "workshop/components/execution" }
 marketforge-observability = { path = "workshop/components/observability" }
 marketforge-merge-core = { path = "engine/src/shared/merge" }
 marketforge-ordering = { path = "workshop/components/ordering" }
+marketforge-trade-recovery = { path = "workshop/components/trade-recovery" }
 marketforge-recovery = { path = "workshop/components/recovery" }
 marketforge-admission = { path = "workshop/components/admission" }
 marketforge-observations = { path = "workshop/components/parsing/observations" }

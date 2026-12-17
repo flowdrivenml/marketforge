@@ -46,6 +46,7 @@ pub struct Candidate<'a, C> {
     pub proof: C,
 }
 
+#[derive(Clone)]
 pub struct Gate<D, H, O, R> {
     domain: D,
     contract: Contract,
@@ -97,6 +98,15 @@ impl<D: PartialEq, H: History, O: OrderPolicy, R: Response> Gate<D, H, O, R> {
             return Err(Error::Generation);
         }
         self.generation = generation;
+        Ok(())
+    }
+
+    /// Record external loss without manufacturing identity or order evidence.
+    pub fn suspend(&mut self, generation: u64) -> Result<(), Error> {
+        if generation != self.generation {
+            return Err(Error::Generation);
+        }
+        self.suspended = true;
         Ok(())
     }
 

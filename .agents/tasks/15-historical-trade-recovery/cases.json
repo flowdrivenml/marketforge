@@ -1,0 +1,33 @@
+{
+  "baseline_id": 100,
+  "rows": {
+    "a": {"id":101,"event_ms":1700000000000,"side":"buy","price":"42000.01","base":"0.01000000"},
+    "b": {"id":102,"event_ms":1700000000000,"side":"sell","price":"42000.01","base":"0.01000000"},
+    "c": {"id":103,"event_ms":1700000000001,"side":"buy","price":"42000.01","base":"0.01000000"},
+    "d": {"id":104,"event_ms":1700000000001,"side":"sell","price":"42000.01","base":"0.01000000"},
+    "e": {"id":105,"event_ms":1700000000002,"side":"buy","price":"42000.01","base":"0.01000000"},
+    "scaled": {"id":103,"event_ms":1700000000001,"side":"buy","price":"42000.0100","base":"0.01"},
+    "price": {"id":103,"event_ms":1700000000001,"side":"buy","price":"42000.02","base":"0.01000000"},
+    "size": {"id":103,"event_ms":1700000000001,"side":"buy","price":"42000.01","base":"0.01000001"},
+    "side": {"id":103,"event_ms":1700000000001,"side":"sell","price":"42000.01","base":"0.01000000"},
+    "time": {"id":103,"event_ms":1700000000002,"side":"buy","price":"42000.01","base":"0.01000000"},
+    "b_changed": {"id":102,"event_ms":1700000000000,"side":"sell","price":"42000.02","base":"0.01000000"}
+  },
+  "cases": [
+    {"name":"exact_boundary","domain":"synthetic_consecutive","pages":[["a","b","c"]],"live":["c"],"expected":["a","b","c"]},
+    {"name":"split_equal_time","domain":"synthetic_consecutive","pages":[["a"],["b","c"]],"live":["c","d","e"],"expected":["a","b","c","d","e"]},
+    {"name":"overlapping_pages","domain":"synthetic_consecutive","pages":[["a","b"],["b","c"]],"live":["c","d"],"expected":["a","b","c","d"]},
+    {"name":"scaled_and_repeated","domain":"synthetic_consecutive","pages":[["a","b","c"]],"live":["scaled","d","d","e"],"expected":["a","b","c","d","e"]},
+    {"name":"empty","domain":"synthetic_consecutive","pages":[[]],"live":["c","d"],"expected":[]},
+    {"name":"missing_first","domain":"synthetic_consecutive","pages":[["b","c"]],"live":["c","a","d"],"expected":[]},
+    {"name":"missing_interior","domain":"synthetic_consecutive","pages":[["a","c"]],"live":["c","b","d"],"expected":[]},
+    {"name":"missing_trigger","domain":"synthetic_consecutive","pages":[["a","b"]],"live":["c","d"],"expected":[]},
+    {"name":"suffix_gap","domain":"synthetic_consecutive","pages":[["a","b","c"]],"live":["c","e"],"expected":[]},
+    {"name":"page_conflict","domain":"synthetic_consecutive","pages":[["a","b"],["b_changed","c"]],"live":["c"],"expected":[]},
+    {"name":"price_conflict","domain":"synthetic_consecutive","pages":[["a","b","c"]],"live":["price","d"],"expected":[]},
+    {"name":"size_conflict","domain":"synthetic_consecutive","pages":[["a","b","c"]],"live":["size","d"],"expected":[]},
+    {"name":"side_conflict","domain":"synthetic_consecutive","pages":[["a","b","c"]],"live":["side","d"],"expected":[]},
+    {"name":"time_conflict","domain":"synthetic_consecutive","pages":[["a","b","c"]],"live":["time","d"],"expected":[]},
+    {"name":"no_common_domain","domain":"unproven","pages":[["a","b","c"]],"live":["c","d"],"expected":[]}
+  ]
+}

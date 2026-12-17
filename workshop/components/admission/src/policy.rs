@@ -4,6 +4,7 @@ pub struct ReportAndContinue;
 pub struct DiscardDuplicate;
 pub struct RejectInvalid;
 pub struct SuspendAdmission;
+#[derive(Clone)]
 pub struct RequestRecovery;
 
 impl Response for ReportAndContinue {

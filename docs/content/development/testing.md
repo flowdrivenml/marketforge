@@ -281,6 +281,8 @@ do
 done
 cargo test --locked -p marketforge-live --features admission --test admission
 cargo test --locked -p marketforge-live --features causal --test causal
+cargo test --frozen -p marketforge-trade-recovery
+cargo test --frozen -p marketforge-live --features trade-recovery --test trade_recovery
 cargo test --locked -p marketforge-live --features recovery --test recovery
 ```
 
@@ -288,6 +290,13 @@ cargo test --locked -p marketforge-live --features recovery --test recovery
 fences connection generations independently of retained financial identities.
 [Conversion](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/conversion/README.md)
 checks both event time and when each price became available.
+
+[Offline trade recovery](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/trade-recovery/README.md)
+tests pagination, independent historical coverage and atomic delivery
+with a synthetic consecutive sequence. The Live test uses two loopback
+peers. A matching Binance spot execution leaves admission suspended
+because REST and WebSocket identity equivalence remains unproven.
+
 [Depth recovery](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/recovery/README.md)
 restores current book authority within the reconciled coverage. Gaps in the
 observation history remain. The scripted peers establish local behavior.

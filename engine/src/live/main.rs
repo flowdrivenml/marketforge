@@ -7,6 +7,8 @@ pub mod live_depth;
 mod live_trades;
 #[cfg(feature = "live-trades")]
 mod trade_command;
+#[cfg(feature = "trade-recovery")]
+pub mod trade_recovery;
 
 fn main() -> std::process::ExitCode {
     #[cfg(feature = "live-depth")]

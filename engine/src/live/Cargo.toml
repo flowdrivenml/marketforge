@@ -16,6 +16,7 @@ ordering = ["dep:marketforge-ordering", "dep:marketforge-sdk"]
 diagnostics = ["dep:marketforge-observability"]
 observability = ["live-trades", "diagnostics", "marketforge-observability/distribution"]
 live-trades = ["normalize", "heartbeat", "subscription", "dep:thiserror"]
+trade-recovery = ["live-trades", "dep:marketforge-trade-recovery"]
 recovery = ["integrity", "http", "exchanges", "dep:futures-util", "dep:marketforge-recovery"]
 admission = ["normalize", "observations", "dep:marketforge-admission"]
 causal = ["numerical", "dep:marketforge-conversion", "marketforge-conversion/causal"]
@@ -42,6 +43,7 @@ marketforge-engine = { path = "../..", default-features = false, optional = true
 marketforge-observability = { workspace = true, optional = true }
 marketforge-ordering = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
+marketforge-trade-recovery = { workspace = true, optional = true }
 marketforge-recovery = { workspace = true, optional = true }
 marketforge-admission = { workspace = true, optional = true, features = ["trades", "liquidations"] }
 marketforge-conversion = { workspace = true, optional = true }
@@ -134,6 +136,10 @@ required-features = ["causal"]
 [[test]]
 name = "admission"
 required-features = ["admission"]
+
+[[test]]
+name = "trade_recovery"
+required-features = ["trade-recovery"]
 
 [[test]]
 name = "recovery"

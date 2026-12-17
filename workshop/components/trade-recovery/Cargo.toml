@@ -1,0 +1,21 @@
+[package]
+name = "marketforge-trade-recovery"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-admission.workspace = true
+marketforge-sdk.workspace = true
+marketforge-trades = { workspace = true, features = ["normalize"] }
+marketforge-numerical.workspace = true
+marketforge-http.workspace = true
+tokio = { workspace = true, features = ["time", "macros", "rt"] }
+futures-util.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+marketforge-conformance = { workspace = true, features = ["http"] }
+tokio = { workspace = true, features = ["test-util", "io-util", "net", "sync"] }
+serde.workspace = true
+serde_json.workspace = true

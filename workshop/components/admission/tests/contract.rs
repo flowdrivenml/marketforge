@@ -490,3 +490,29 @@ fn anonymous_contract_cannot_bind_deduplication_or_reinterpret_ids() {
         )
     );
 }
+
+#[test]
+fn external_interruption_preserves_the_original_gate_during_staging() {
+    let mut gate = Gate::new(
+        1,
+        ORDERED,
+        3,
+        2,
+        HashWindow::new(4, 8, Eviction::Fifo).unwrap(),
+        MarketRange::default(),
+        RequestRecovery,
+    )
+    .unwrap();
+    assert_eq!(gate.suspend(2), Err(Error::Generation));
+    gate.admit(&1, 3, nums(&[11])).unwrap();
+    gate.suspend(3).unwrap();
+    let mut staged = gate.clone();
+    staged.resume(3).unwrap();
+    staged.admit(&1, 3, nums(&[12, 13])).unwrap();
+    assert_eq!(gate.admit(&1, 3, nums(&[12])), Err(Error::Suspended));
+    gate.resume(3).unwrap();
+    let decision = gate.admit(&1, 3, nums(&[12])).unwrap()[0];
+    assert_eq!(decision.action, Action::Accept);
+    assert_eq!(decision.evidence.membership, Membership::Unseen);
+    assert_eq!(decision.evidence.order, Order::Advanced);
+}
