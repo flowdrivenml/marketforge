@@ -16,7 +16,7 @@ import pytest
 
 from workshop.builder.artifact import build
 from workshop.builder.plan import Plan, resolve
-from workshop.builder.recovery_verification import verify
+from workshop.builder.recovery_verification import complete, verify
 from workshop.builder.test_depth import BRIDGE
 from workshop.conformance import recovery_peer
 from workshop.conformance.evidence import Outcome, canonical
@@ -54,15 +54,21 @@ async def test_recovery(weight: int | None, names: tuple[str, ...]) -> None:
         subset = await verify(*plans, session, reuse=True, cases=names[-2:])
         assert tuple(r.scope.name for r in subset) == names[-2:] and all(r.reused for r in subset)
         assert peer.call_count == len(names) * 2
+        report = await complete(*plans, session)
+        assert report.complete and tuple(r.scope.name for r in report.results) == names
+        assert all(r.reused for r in report.results)
+        assert peer.call_count == len(names) * 2
 
 
-def test_optimized_python() -> None:
+@pytest.mark.parametrize("call", ["verify(None,None,None,reuse=False)", "complete(None,None,None)"])
+def test_optimized_python(call: str) -> None:
     result = subprocess.run(
         [
             sys.executable,
             "-O",
             "-c",
-            "from workshop.builder.recovery_verification import verify; import asyncio; asyncio.run(verify(None,None,None,reuse=False))",
+            "from workshop.builder.recovery_verification import complete, verify; import asyncio; "
+            f"asyncio.run({call})",
         ],
         capture_output=True,
         timeout=15,

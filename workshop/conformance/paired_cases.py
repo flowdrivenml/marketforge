@@ -99,6 +99,7 @@ class Session(Ledger[Case]):
         driver: str,
         *,
         reuse: bool,
+        fill: bool = False,
         recheck: Callable[[], Awaitable[None]],
     ) -> tuple[Result, ...]:
         if not __debug__:
@@ -111,5 +112,6 @@ class Session(Ledger[Case]):
             scopes,
             lambda case, cancelled: _observe(case, pair, controls, cancelled),
             reuse=reuse,
+            fill=fill,
             recheck=recheck,
         )

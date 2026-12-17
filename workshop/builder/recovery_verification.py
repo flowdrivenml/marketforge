@@ -5,7 +5,8 @@ from pathlib import Path
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.plan import Plan
 from workshop.conformance.catalog import CatalogVerification
-from workshop.conformance.recovery_cases import Result, Session, select
+from workshop.conformance.observations import Coverage
+from workshop.conformance.recovery_cases import Case, Result, Session, select
 from workshop.registry.store import Connection
 
 
@@ -15,6 +16,39 @@ async def verify(
     session: Session,
     *,
     reuse: bool,
+    cases: tuple[str, ...] | None = None,
+    store: Path | None = None,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+) -> tuple[Result, ...]:
+    return await _check(
+        direct, prefix, session, reuse=reuse, cases=cases, store=store, db=db, catalog=catalog
+    )
+
+
+async def complete(
+    direct: Plan,
+    prefix: Plan,
+    session: Session,
+    *,
+    store: Path | None = None,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+) -> Coverage[Case]:
+    return Coverage(
+        await _check(
+            direct, prefix, session, reuse=False, fill=True, store=store, db=db, catalog=catalog
+        )
+    )
+
+
+async def _check(
+    direct: Plan,
+    prefix: Plan,
+    session: Session,
+    *,
+    reuse: bool,
+    fill: bool = False,
     cases: tuple[str, ...] | None = None,
     store: Path | None = None,
     db: Connection | None = None,
@@ -41,4 +75,4 @@ async def verify(
             ):
                 raise ValueError("Recovery verification inputs changed")
 
-    return await session.evaluate(a, b, names, __file__, reuse=reuse, recheck=recheck)
+    return await session.evaluate(a, b, names, __file__, reuse=reuse, fill=fill, recheck=recheck)

@@ -8,7 +8,7 @@ import pytest
 
 from workshop.builder.artifact import build
 from workshop.builder.plan import resolve
-from workshop.builder.recovery_verification import verify
+from workshop.builder.recovery_verification import complete, verify
 from workshop.conformance import bybit_reset, recovery_peer
 from workshop.conformance.evidence import Outcome
 from workshop.conformance.recovery_cases import Session, bybit_fixture
@@ -38,6 +38,10 @@ async def test_bybit_reset(weight: int, names: tuple[str, ...]) -> None:
         subset = await verify(*plans, session, reuse=True, cases=names[:2])
         assert tuple(r.scope.name for r in subset) == names[:2]
         assert all(r.reused and r.outcome == Outcome.PASSED for r in subset)
+        assert peer.call_count == len(names) * 2
+        report = await complete(*plans, session)
+        assert report.complete and tuple(r.scope.name for r in report.results) == names
+        assert all(r.reused for r in report.results)
         assert peer.call_count == len(names) * 2
 
 

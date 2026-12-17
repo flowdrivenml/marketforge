@@ -7,6 +7,7 @@ from workshop.builder.artifact import build
 from workshop.builder.compile import Profile
 from workshop.builder.plan import Plan, Trades
 from workshop.conformance.catalog import CatalogVerification
+from workshop.conformance.observations import validate_mode
 from workshop.conformance.trade_cases import Result, Session, Suite
 from workshop.conformance.trade_driver import driver_path
 from workshop.registry.store import Connection
@@ -19,6 +20,7 @@ async def check(
     adapter: str,
     *,
     reuse: bool,
+    fill: bool = False,
     profile: Profile = "release",
     cases: tuple[str, ...] | None = None,
     store: Path | None = None,
@@ -27,8 +29,9 @@ async def check(
 ) -> tuple[Result, ...]:
     if not __debug__:
         raise RuntimeError("Trade verification requires assertions")
-    if type(reuse) is not bool or profile not in ("release", "thin-lto"):
-        raise ValueError("Expected an explicit reuse choice and a portable profile")
+    validate_mode(reuse=reuse, fill=fill)
+    if (fill and cases is not None) or profile not in ("release", "thin-lto"):
+        raise ValueError("Expected a portable profile and full coverage for completion")
     spec = plan.specification
     if not isinstance(spec, Trades) or session.suite is not suite:
         raise ValueError(f"Expected a {suite.layout} trade plan and session")
@@ -50,5 +53,5 @@ async def check(
             raise ValueError("Trade verification inputs changed")
 
     return await session.evaluate(
-        a, profile, names, driver, adapter, __file__, reuse=reuse, recheck=recheck
+        a, profile, names, driver, adapter, __file__, reuse=reuse, fill=fill, recheck=recheck
     )
