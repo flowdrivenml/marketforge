@@ -123,3 +123,41 @@ letters, digits, hyphens or underscores. Parameter identifiers start
 with an ASCII letter and follow Python naming rules. Use notebook format
 4 through minor version 5. Each template file is limited to 8 MiB.
 Discovery accepts up to 256 entries per root and 32 MiB in total.
+
+## Read a selection from Data
+
+In Forge, select normalized, merged or converted data and choose
+**Use in Research**. Review the project, Python template, members, file
+coverage and interval before confirming. The displayed observed range
+does not impose a time filter. The requested start is inclusive and
+the end exclusive, in integer nanoseconds on the selected clock.
+
+Review the generated notebook before running it. Its first cell
+(`forge-data`) reopens the project by UUID and checks every input
+against the reviewed registry and environment. Use the Lab environment
+in the same checkout with access to that registry and its files.
+The notebook stores the references and checks, without copying data
+or connection credentials. Preview and creation do not execute cells.
+
+After running the setup cell, `research_project` is the
+[local project](python-api.md#open-a-research-project). Each entry of
+`research_inputs` corresponds to one reviewed row in selection order.
+For example, to inspect the first row's files individually, run
+
+```python
+for rows in research_inputs[0]:
+    print(rows.request, rows.membership)
+    display(rows.head(5, columns=["instrument_id"]))
+```
+
+A normalized row retains its selected primary file IDs in order.
+Merged and converted entries each open the selected stream through
+one publication or indexed output. No global ordering across files
+is implied. If an input disappears, changes membership or cannot be
+resolved unambiguously, reopening fails. Each registry read uses its
+own transaction. Restart the kernel before retrying to avoid reusing
+variables from an earlier successful run.
+
+Reserve the cell ID `forge-data` and parameter names `research_project`
+and `research_inputs` for this workflow. The optional `forge-inputs`
+parameter cell follows the setup cell. Raw archives are unsupported.
