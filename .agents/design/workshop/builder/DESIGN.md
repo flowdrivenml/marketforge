@@ -975,10 +975,11 @@ Preserve logical subscription identity independently of physical connection iden
 
 #### 6.2.1 Resolving a fixed subscription set
 
-**Proposed for generated trade diagnostics.** A logical subscription
-keeps its position in the ordered specification. Each physical connection
-owns an ordered subset. Within that connection, the request plan, decoder
-settings and acknowledgment state use the same local indices. Resolve
+**Implemented for [generated trade diagnostics](../../../../workshop/builder/README.md#choose-the-trade-connections).**
+A logical subscription keeps its position in the ordered specification.
+Each physical connection owns an ordered subset. Within that connection,
+the request plan, decoder settings and acknowledgment state use the
+same local indices. Resolve
 each logical subscription exactly once. Reject ambiguous identities before
 partitioning. Splitting a duplicate across two sockets would hide it from
 both local [subscription plans](../../../../workshop/components/connectivity/subscription/src/lib.rs).
@@ -991,6 +992,14 @@ Identical immutable component evidence can serve multiple occurrences
 within its scope. Each socket still needs its own protocol state. Check
 requirements at every occurrence and reject the entire selection if any
 mandatory check fails.
+
+The [planner](../../../../workshop/builder/plan.py) uses `Trades.groups`
+for local selection, wiring and generation. `one_connection` preserves
+the original role names. With `dedicated`, the owner prefixes each socket
+role and the two projections report their logical destinations explicitly.
+The exporter receives only the settings for its own connection. Recheck
+common build inputs across exports. Resolve existing trade specifications
+again because the canonical snapshot now includes the allocation.
 
 The grouping changes generated calls and therefore belongs to composition
 and build identity (§§10.2–10.6). Operational limits remain runtime inputs
@@ -1466,9 +1475,9 @@ Concrete lifecycle representations and transition-generation mechanisms remain T
 
 See:
 
-- [Bootstrap Lifecycle](../../live/Infrastructure/bootstrap-lifecycle.md)
-- [Recording and State Initialization](../../live/Infrastructure/recording-bootstrap.md)
-- [Financial Recovery](../../live/Recovery/recovery.md)
+- [Bootstrap Lifecycle](../../live/infrastructure/bootstrap-lifecycle.md)
+- [Recording and State Initialization](../../live/infrastructure/recording-bootstrap.md)
+- [Financial Recovery](../../live/recovery/recovery.md)
 - [Static Execution Topology](execution-topology.md)
 
 ## 8. Static Code Generation

@@ -64,21 +64,20 @@ Do not assume dispatch cost increases linearly with branch count.
 
 ## 1. Trade diagnostics
 
-**Current implementation.** The [trade planner](../../../../workshop/builder/plan.py)
-selects one or two subscriptions. The [generator](../../../../workshop/builder/generate.py)
+**Default allocation.** The [trade planner](../../../../workshop/builder/plan.py)
+selects one or two subscriptions. By default the [generator](../../../../workshop/builder/generate.py)
 emits one call to [C04](../../../../engine/src/live/live_trades.rs).
 After both subscriptions confirm, either can consume the entire connection's
 frame allowance. If the limit arrives with a reply still pending, C04
 reports an incomplete session.
 
-**Proposed extension.** A caller who needs independent allowances can
-explicitly request two dedicated connections for two distinct Bitget
-spot `publicTrade` symbols (Builder feed `bitget`). Both use JSON or
-both use SBE schema 1 version 5. Retain the common price and quantity
-decoder types across the pair. Preserve each instrument's revision,
-field domains, scales and native base quantity. Keep the current single
-connection as the default.
-Unsupported requests fail during resolution. Apply [Builder §6.2.1](DESIGN.md#621-resolving-a-fixed-subscription-set).
+**Implemented for loopback.** A caller who needs independent allowances can
+select [`allocation="dedicated"`](../../../../workshop/builder/README.md#choose-the-trade-connections)
+for two distinct Bitget spot `publicTrade` symbols (Builder feed
+`bitget`). Both use the same encoding, either JSON or SBE schema 1
+version 5. They share price and quantity decoder types. Each instrument
+retains its own revision, field domains, scales and native base quantity.
+Unsupported requests fail during [resolution](DESIGN.md#621-resolving-a-fixed-subscription-set).
 
 ### 1.1 Dispatch and identity
 
@@ -93,6 +92,11 @@ arrival order nor generation alone identifies a subscription. Attribute
 indexed errors to their owning connection as well. Preserve frame and row
 order per socket. Interleaving at the diagnostic writer carries no financial
 ordering guarantee across sockets.
+
+The SBE header retains the binding index within its own plan. The
+[paired comparison](../../../../engine/src/live/tests/combined/dedicated.rs)
+checks this index separately when comparing the second subscription
+with its counterpart on a shared connection.
 
 Each owner validates only its own traffic. A reply or payload for the
 other symbol cannot confirm a binding or be forwarded to the other owner.
@@ -110,7 +114,8 @@ listener. Reject missing or invalid arguments, including `catalog`, before
 connecting. Validate at the executable boundary even for direct invocation.
 The existing single-connection entry point retains its current peer contract.
 
-Drive both sessions concurrently on one current-thread runtime. Each
+The generator drives both C04 futures with `tokio::try_join!` on one
+current-thread runtime and watches the writer in the outer select. Each
 can deliver after its own confirmation. Apply the acknowledgment timeout
 and optional positive frame limit independently. The limit counts complete
 successful callbacks on that socket. Early data and controls consume no

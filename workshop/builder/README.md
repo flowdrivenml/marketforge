@@ -55,6 +55,50 @@ Use `requests_at_epoch` to see the effective request grouping. JSON shares typed
 projection. Binary frames use the subscription classifier. Control frames
 stay distinct from financial output. Planning and compilation are separate operations.
 
+## Choose the trade connections
+
+The default `allocation="one_connection"` puts all selected symbols on
+one socket. Its frame limit counts successful callbacks across that socket.
+After both replies arrive, two BTCUSDT frames can consume a limit of two
+before the first ETHUSDT trade. Reaching the limit while a reply is still
+pending fails the session.
+
+To give each symbol its own allowance, use the two-symbol example above
+with a local peer that accepts two WebSocket connections.
+
+```python
+from workshop.builder.artifact import build
+
+pair = spec.model_copy(update={"allocation": "dedicated", "frame_limit": 2})
+paired_plan = asyncio.run(resolve(pair))
+print(paired_plan.nodes["1.requests"].candidate.binding.configuration)
+paired = asyncio.run(build(paired_plan))
+print(paired.command("127.0.0.1:8080"))
+```
+
+This option supports exactly two distinct Bitget spot `publicTrade`
+symbols with `feed="bitget"`, base quantities and a common encoding
+(JSON or SBE schema 1 version 5). Each socket sends a single-symbol
+request to the same loopback listener. Use a literal IPv4 or bracketed
+IPv6 loopback address with a nonzero port. Both the command helper and
+the executable reject `catalog` for this allocation.
+
+The [planner](plan.py) checks each socket through the typed exporter.
+Roles such as `0.requests` and `1.requests` belong to separate owners.
+Each C04 callback sees local index zero. The diagnostic line identifies
+the logical subscription by its position in `subscriptions`, even when
+the second socket confirms first. The SBE header keeps its local index.
+Frame order holds within each socket. Output interleaving establishes
+no order across sockets.
+
+Each connection starts its own acknowledgment clock and heartbeat.
+Early rows and controls consume no allowance. A confirmed peer can close
+before reaching the limit. A successful session lets the other finish.
+Only after both succeed does the writer print two summaries in logical
+order. A session error identifies the logical subscription and stops
+the other session. Both share the four-frame output queue and its
+shutdown rules. A frame limit supplies no elapsed-time bound.
+
 ## Requirements and proof
 
 Invalid settings or conflicting typed exports raise errors. Use
@@ -93,6 +137,10 @@ have their own hashes. Imported snapshots must exactly match fresh
 canonical output, including evidence UUIDs. The identity and snapshot
 accessors reject nested edits to settings or findings after resolution.
 Resolve a fresh plan to change a selection.
+Trade snapshots now include `allocation`. Resolve older specifications
+again before importing or building. Changing the allocation changes the
+generated source and build identity. Changing only the operational
+timeout or limit permits reuse after fresh assessment.
 
 ## Build a standalone diagnostic executable
 
@@ -121,11 +169,12 @@ The emitted Rust calls C04 directly. The inline consumer attempts to enqueue
 one owned diagnostic per complete frame. A [writer](diagnostics.rs) prints
 the generation, index and typed Debug value to stdout. Drain stdout promptly.
 A full four-frame queue rejects the new frame without emitting any part of
-it. A write failure interrupts the connection, including an idle read.
+it. A write failure interrupts all active sessions, including idle reads.
 Shutdown allows one second for queued output. Even a previously accepted
 frame may be lost on output failure or drain timeout. This diagnostic format
-has no persistence or stable wire contract. The three arguments are the peer (loopback address or
-`catalog`), acknowledgment timeout in milliseconds and frame limit
+has no persistence or stable wire contract. The three arguments are the
+peer (loopback address, or `catalog` for a single connection only),
+positive acknowledgment timeout in milliseconds and frame limit
 (positive count or `none`). Use the command from the assessed artifact.
 Changing runtime parameters can invalidate evidence. The binary alone
 requires no repository, Registry, configuration files or Python.
@@ -171,14 +220,18 @@ python -m pytest -c forge/pyproject.toml workshop/builder workshop/registry -m d
 cargo test --locked -p marketforge-live --features live-trades --test live_trades
 ```
 
-The non-database suite builds eight Bitget spot selections covering JSON
-and SBE, one and two subscriptions, Decimal and fixed fields. It invokes
-the [artifact-dependent Rust peer test](../../engine/src/live/tests/combined/generated.rs)
-explicitly for each executable. Ordinary Cargo runs ignore this one test
-because they lack the selected binaries. The harness compares accepted
-frames, early rows, malformed tails, rejection and close behavior against
-C04, independently checking values and bounding variable clocks. A dedicated
-JSON case exercises a closed output pipe and a stalled reader. A changed
+The non-database suite builds eight single-connection Bitget spot
+selections covering JSON and SBE, one and two subscriptions, Decimal
+and fixed fields. Five [paired runs](../../engine/src/live/tests/combined/dedicated.rs)
+cover both encodings and representations plus reversed fixed-point
+JSON symbols. The [pytest driver](test_artifact.py) explicitly selects
+the [artifact-dependent Rust tests](../../engine/src/live/tests/combined/generated.rs)
+that ordinary Cargo runs ignore. The harness compares frames, early
+rows, malformed tails, rejection and Close against handwritten C04,
+independently checking values and bounding variable clocks. The paired
+cases also exercise wrong-socket traffic, unequal completion, cancellation
+and the difference between shared and per-symbol limits. JSON cases
+exercise closed and stalled stdout. A changed
 linker fingerprint must invalidate the previous executable cache. Run pytest
 with `-s` to print the case identities. Use `nm -C` and `objdump -Cd` on
 the returned executable to inspect the selected protocol specialization,
