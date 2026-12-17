@@ -247,7 +247,7 @@ async def test_objective_freshness() -> None:
             plan.nodes["session"].requirements["D13.1"] = finding.model_copy(
                 update={"reason": "new diagnostic evidence"}
             )
-        plans.append(plan)
+        plans.append(Plan.model_validate(plan.model_dump()))
     with (
         patch.object(joint, "resolve", AsyncMock(side_effect=plans)),
         patch.object(joint, "build") as build_spy,
