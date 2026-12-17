@@ -50,7 +50,13 @@ def inspect(a: Artifact) -> None:
     source = (folder / "source/src/main.rs").read_text()
     assert isinstance(a.plan.specification, Trades)
     assert source == emit(a.plan.specification)
-    assert f"run::<Bitget, _, _, {len(a.plan.specification.subscriptions)}>" in source
+    if a.plan.specification.allocation == "dedicated":
+        assert source.count("run::<Bitget, _, _, 1>") == 2
+        assert "run::<Bitget, _, _, 2>" not in source
+        assert '"catalog"' not in source and "is_loopback()" in source
+    else:
+        assert f"run::<Bitget, _, _, {len(a.plan.specification.subscriptions)}>" in source
+        assert "try_join!" not in source
     manifest = json.loads((folder / "manifest.json").read_text())
     assert manifest["build"] == digest(manifest["recipe"]) == a.build
     assert manifest["executable"] == a.sha256 == file_digest(a.executable)
@@ -78,7 +84,9 @@ def inspect(a: Artifact) -> None:
     assert "marketforge_subscription::Bybit," not in symbols
 
 
-def peer(a: Artifact, binding: str) -> None:
+def peer(
+    a: Artifact, binding: str, *, shared: Artifact | None = None, reverse: bool = False
+) -> None:
     # Capture the actual independent test executable as well as all fixture sources.
     metadata = subprocess.check_output(
         [
@@ -104,9 +112,21 @@ def peer(a: Artifact, binding: str) -> None:
         for m in messages
         if m.get("executable") and m["target"]["name"] == "live_trades"
     )
+    spec = a.plan.specification
+    assert isinstance(spec, Trades)
+    assert (spec.allocation == "dedicated") == (shared is not None)
+    case = "generated::dedicated" if shared else "generated::differential"
+    env = {
+        "MARKETFORGE_GENERATED_TRADES": str(a.executable),
+        "C06_BINDING": binding,
+        "C06_ENCODING": spec.encoding,
+    }
     report = {
-        "case": "generated::differential",
+        "case": case,
         "binding": binding,
+        "allocation": spec.allocation,
+        "encoding": spec.encoding,
+        "harness": file_digest(__file__),
         "fixture": file_digest("engine/src/live/tests/live_trades.rs"),
         "bitget": file_digest("engine/src/live/tests/support/bitget.rs"),
         "suite": file_digest("engine/src/live/tests/combined/generated.rs"),
@@ -116,13 +136,23 @@ def peer(a: Artifact, binding: str) -> None:
         "build": a.build,
         "executable": a.sha256,
     }
+    if shared is not None:
+        env["C06_SHARED_TRADES"] = str(shared.executable)
+        env["C06_REVERSED"] = "1" if reverse else "0"
+        report.update(
+            dedicated=file_digest("engine/src/live/tests/combined/dedicated.rs"),
+            reversed=env["C06_REVERSED"],
+        )
+        if not reverse:
+            report.update(
+                shared_plan=shared.plan.identity,
+                shared_assessment=file_digest(shared.assessment),
+                shared_build=shared.build,
+                shared_executable=shared.sha256,
+            )
     result = subprocess.run(
-        [driver, "--exact", "generated::differential", "--ignored"],
-        env={
-            "MARKETFORGE_GENERATED_TRADES": str(a.executable),
-            "C06_BINDING": binding,
-            "C06_ENCODING": a.plan.specification.encoding,
-        },
+        [driver, "--exact", case, "--ignored"],
+        env=env,
         capture_output=True,
         text=True,
         timeout=90,
@@ -132,6 +162,7 @@ def peer(a: Artifact, binding: str) -> None:
         and "1 passed; 0 failed" in result.stdout
         and file_digest(driver) == report["driver"]
         and file_digest(a.executable) == report["executable"]
+        and (shared is None or file_digest(shared.executable) == shared.sha256)
     )
     record = canonical({**report, "passed": passed})
     print(record)
@@ -146,11 +177,7 @@ def peer(a: Artifact, binding: str) -> None:
     assert passed, (result.stdout, result.stderr)
 
 
-@pytest.mark.parametrize("encoding", ["json", "sbe"])
-@pytest.mark.parametrize("n", [1, 2])
-@pytest.mark.parametrize("fixed", [False, True])
-def test_release(encoding: Literal["json", "sbe"], n: int, fixed: bool) -> None:
-    spec = selection(encoding, fixed, n)
+def concurrent_build(spec: Trades) -> Artifact:
     plan = asyncio.run(resolve(spec))
 
     async def race() -> tuple[Artifact, Artifact]:
@@ -161,7 +188,39 @@ def test_release(encoding: Literal["json", "sbe"], n: int, fixed: bool) -> None:
     assert first.executable == second.executable
     assert first.assessment == second.assessment
     inspect(first)
+    return first
+
+
+@pytest.mark.parametrize("encoding", ["json", "sbe"])
+@pytest.mark.parametrize("n", [1, 2])
+@pytest.mark.parametrize("fixed", [False, True])
+def test_release(encoding: Literal["json", "sbe"], n: int, fixed: bool) -> None:
+    first = concurrent_build(selection(encoding, fixed, n))
     peer(first, ("fixed" if fixed else "decimal") + str(n))
+
+
+@pytest.mark.parametrize(
+    ("encoding", "fixed", "reverse"),
+    [
+        ("json", False, False),
+        ("json", True, False),
+        ("sbe", False, False),
+        ("sbe", True, False),
+        ("json", True, True),
+    ],
+)
+def test_dedicated_release(encoding: Literal["json", "sbe"], fixed: bool, reverse: bool) -> None:
+    spec = selection(encoding, fixed, 2)
+    shared = asyncio.run(build(asyncio.run(resolve(spec))))
+    symbols = spec.subscriptions[::-1] if reverse else spec.subscriptions
+    pair = concurrent_build(
+        spec.model_copy(update={"allocation": "dedicated", "subscriptions": symbols})
+    )
+    assert pair.plan.identity != shared.plan.identity
+    assert pair.build != shared.build
+    assert pair.assessment != shared.assessment
+    assert pair.sha256 != shared.sha256
+    peer(pair, "fixed2" if fixed else "decimal2", shared=shared, reverse=reverse)
 
 
 def test_source_and_assessment_independence() -> None:
