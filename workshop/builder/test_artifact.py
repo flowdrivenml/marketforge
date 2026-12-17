@@ -17,33 +17,11 @@ from workshop.builder.compile import Recipe
 from workshop.builder.depth import Depth, Units
 from workshop.builder.generate import emit
 from workshop.builder.inputs import file_digest
-from workshop.builder.plan import Hybrid, Subscription, Trades, resolve
+from workshop.builder.plan import Hybrid, Trades, resolve
 from workshop.conformance.evidence import canonical
+from workshop.conformance.trade_driver import driver_path
+from workshop.conformance.trade_driver import selection as selection
 from workshop.registry.catalog import digest
-
-
-def selection(
-    encoding: Literal["json", "sbe"], fixed: bool, n: int, *, isolated: int | None = None
-) -> Trades:
-    return Trades(
-        feed="bitget",
-        market="spot",
-        encoding=encoding,
-        allocation=Hybrid(isolated=isolated) if isolated is not None else "one_connection",
-        frame_limit=2 if isolated is not None else n,
-        subscriptions=tuple(
-            Subscription(
-                symbol=symbol,
-                revision=scale if fixed else 7,
-                native="base",
-                price_scale=scale if fixed else None,
-                quantity_scale=scale + 1 if fixed else None,
-                signed_size=not fixed,
-            )
-            for symbol, scale in (("BTCUSDT", 2), ("ETHUSDT", 4), ("SOLUSDT", 6))[:n]
-        ),
-    )
-
 
 BASE = selection("json", False, 1)
 
@@ -93,31 +71,7 @@ def inspect(a: Artifact) -> None:
 def peer(
     a: Artifact, binding: str, *, shared: Artifact | None = None, reverse: bool = False
 ) -> None:
-    # Capture the actual independent test executable as well as all fixture sources.
-    metadata = subprocess.check_output(
-        [
-            "cargo",
-            "test",
-            "--locked",
-            "--offline",
-            "-p",
-            "marketforge-live",
-            "--features",
-            "live-trades",
-            "--test",
-            "live_trades",
-            "--no-run",
-            "--message-format=json",
-        ],
-        text=True,
-        timeout=300,
-    )
-    messages = [json.loads(line) for line in metadata.splitlines()]
-    (driver,) = (
-        m["executable"]
-        for m in messages
-        if m.get("executable") and m["target"]["name"] == "live_trades"
-    )
+    driver = driver_path()
     spec = a.plan.specification
     assert isinstance(spec, Trades)
     assert (spec.allocation == "dedicated") == (shared is not None)

@@ -258,7 +258,9 @@ async fn compare<D: Field + Debug>(
                 | (Case::ForeignTrade, 1, Error::Decode(_))
                 | (Case::BadTail, 0, Error::Decode(_)) => String::new(),
                 (Case::RejectShared, 0, Error::Rejected(1))
-                | (Case::ExpireShared, 0, Error::Expired(1)) => "subscription 2: ".to_owned(),
+                | (Case::ExpireShared, 0, Error::Expired(1)) => {
+                    format!("subscription {}: ", layout.shared[1])
+                }
                 (Case::RejectIsolated, 1, Error::Rejected(0)) => {
                     format!("subscription {}: ", layout.isolated)
                 }
@@ -286,7 +288,7 @@ async fn compare<D: Field + Debug>(
     });
 }
 
-pub(super) async fn compare_allocations() {
+pub(super) async fn compare_allocations(selected: Option<&str>) {
     let exe = std::path::PathBuf::from(env::var_os("MARKETFORGE_GENERATED_TRADES").unwrap());
     let encoding = match env::var("C06_ENCODING").unwrap().as_str() {
         "json" => Encoding::Json,
@@ -294,6 +296,10 @@ pub(super) async fn compare_allocations() {
         _ => panic!(),
     };
     let layout = match env::var("C06_ISOLATED").unwrap().as_str() {
+        "2" => Layout {
+            shared: [0, 1],
+            isolated: 2,
+        },
         "1" => Layout {
             shared: [0, 2],
             isolated: 1,
@@ -318,6 +324,10 @@ pub(super) async fn compare_allocations() {
         Case::ForeignTrade,
         Case::BadTail,
     ] {
+        let name = format!("{case:?}");
+        if selected.is_some_and(|s| s != name) {
+            continue;
+        }
         timeout(LIMIT, async {
             match binding.as_str() {
                 "decimal3" => compare(&exe, layout, encoding, SYMBOLS.map(decimal), case).await,
@@ -336,9 +346,16 @@ pub(super) async fn compare_allocations() {
         })
         .await
         .unwrap_or_else(|_| panic!("stalled {case:?}"));
+        println!("verified {name} {} {}", case.ack_ms(), case.limit());
+        if selected.is_some() {
+            return;
+        }
     }
     if encoding == Encoding::Json && binding == "decimal3" && layout.isolated == 1 {
-        for pipe in [Pipe::Closed, Pipe::Stalled] {
+        for (name, pipe) in [("Closed", Pipe::Closed), ("Stalled", Pipe::Stalled)] {
+            if selected.is_some_and(|s| s != name) {
+                continue;
+            }
             timeout(
                 LIMIT,
                 failed_writer(
@@ -351,6 +368,14 @@ pub(super) async fn compare_allocations() {
             )
             .await
             .unwrap();
+            println!("verified {name} 10000 none");
+            if selected.is_some() {
+                return;
+            }
         }
     }
+    assert!(
+        selected.is_none(),
+        "unsupported hybrid scenario {selected:?}"
+    );
 }
