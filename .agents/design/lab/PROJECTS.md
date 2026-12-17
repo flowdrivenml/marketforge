@@ -188,3 +188,41 @@ Exclude generated artifacts by default:
 Preserve existing tracked research materials.
 
 Do not introduce mandatory notebook output stripping or modify existing notebooks automatically.
+
+## 8. Local project operations
+
+**Proposed R01 contract.** Resolve `workspace/research/` under the
+selected [Forge project root](../../../forge/shared/paths.py). A data
+storage override has no effect on user notebooks. Read only direct child
+project descriptors. A missing root is an empty inventory. Leave unmanaged
+directories untouched. Report malformed and unsupported descriptors by
+location alongside usable results. Do not execute project code to
+discover metadata.
+
+### 8.1 Identity and safe publication
+
+Use the version, UUID and project name in §2 as the required identity
+fields. A directory move within the discovery root preserves identity.
+Resolve UUIDs exactly and names only when unambiguous. Surface every
+location of a duplicate UUID and refuse operations through any alias
+until the conflict is resolved. Never regenerate a copied UUID implicitly.
+Recheck the target before creating a notebook or launching Lab.
+
+Use a documented single-component naming rule for new paths. Refuse
+traversal, absolute paths and symlink escapes, including descriptor and
+notebook parents. Never adopt an existing unmanaged directory during
+initialization. Publish complete files with exclusive creation semantics
+even for concurrent attempts. On interruption clean up only files known
+to belong to the failed operation. Avoid rewriting an existing descriptor
+or notebook as part of an unrelated operation.
+
+### 8.2 Notebook and launch boundaries
+
+One general-purpose template produces an ordinary unexecuted notebook
+with no saved outputs or credentials. Resolve optional Lab support only
+for operations that use it. Explicit opening uses the selected project's
+directory and an argument vector in the chosen environment. Keep the
+server local, preserve authentication and avoid logging launch secrets.
+Creation never launches a server. Missing Lab support or launch failure
+leaves the notebook intact. Release write locks before starting a child.
+Keep structured command output separate from interactive server output.

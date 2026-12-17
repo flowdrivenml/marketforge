@@ -167,3 +167,39 @@ allocate trial budgets accordingly.
 - [Target CPU](https://doc.rust-lang.org/rustc/codegen-options/index.html#target-cpu)
 - [Link-Time Optimization](https://doc.rust-lang.org/rustc/codegen-options/index.html#lto)
 - [Profile-Guided Optimization](https://doc.rust-lang.org/rustc/profile-guided-optimization.html)
+
+## 1. Portable candidate evaluation
+
+**Proposed H06 scope.** The current [C06 compiler](../../../../workshop/builder/compile.py)
+uses an isolated release workspace and a restricted environment.
+Compare that exact baseline with one explicit portable Thin LTO candidate.
+The benchmark matrix above illustrates possible settings. Verify actual
+settings before describing a comparison. The first experiment changes
+LTO alone. Keep the existing target, generic CPU, release semantics,
+codegen policy, panic strategy and overflow behavior.
+
+### 1.1 Build boundary
+
+Select a closed profile at construction. Materialize its Cargo settings
+only in the private generated workspace. Retain the default release
+projection and existing caller signatures. Reject arbitrary flags,
+unrecognized profiles and conflicting settings. A requested profile
+must match what Cargo actually builds. Capture the effective target
+compilation in a fresh build, including the final binary crate. A
+manifest alone cannot establish that the intended flags reached rustc.
+
+Bind the effective profile to compiler and recipe identity, intermediate
+cache, artifact lookup and the final precommit check. Keep baseline
+receipt interpretation intact. One C05 plan can have multiple builds.
+Two recipes can even produce identical executable bytes. Reuse requires
+the matching recipe and fresh assessment under [Builder §§10.2–10.8](DESIGN.md#102-identity-model).
+A candidate failure must never fall back to another profile.
+
+### 1.2 Evidence boundary
+
+Hold the selection, lock, input, host target, peer script and correctness
+oracle fixed. Exercise the exact executable from each receipt. Preserve
+the assessment and case identities for each result. A recorded file size
+describes those bytes only. Equivalence, build success and file size
+cannot select a faster profile. CPU-specific eligibility, controlled
+timing, optimizer integration and promotion need separate evidence.

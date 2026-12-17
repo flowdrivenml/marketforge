@@ -517,3 +517,64 @@ Verify:
 Measure startup latency, interactive response latency, refresh cost and memory consumption for large inventories and retained execution histories.
 
 Preserve existing Textual testing conventions and shared visual design.
+
+## 16. Built-in navigation and recorded builds
+
+**Proposed T01 and T06 scope.** The current [shell](../../../forge/tui/app.py)
+owns both area ordering and dispatch. The [workspace principles](#6-interactive-workspace-principles)
+apply to built-in views even when their data lives outside PostgreSQL.
+
+### 16.1 Navigation contract
+
+Derive buttons, keyboard destinations, palette entries, initial selection
+and view-state keys from one ordered inventory. Preserve existing area
+and tab order. Numeric widget IDs map to current positions. Keep durable
+state anchored to the destination and relevant scope, including the
+distinct Raw selection modes. Existing domain tables remain authoritative
+for their tab order. Reject duplicate destinations. Adding a view must
+not require parallel dispatch tables for each input method.
+
+Navigation intent can be resolved without side effects. The shell still
+owns permission to leave, draft confirmation, modal focus, environment
+changes and operation ownership. A refused switch leaves state untouched.
+Invalidate obsolete queries on an accepted switch. A response for an
+earlier visit to the same destination can still be stale. Retain the
+existing independent refresh counters where applicable.
+
+### 16.2 Local assessment inventory
+
+The [Builder publisher](../../../workshop/builder/artifact.py) writes a
+receipt after committing an artifact. Use the store kind and assessment
+digest as the row key. Different operational settings or evidence can
+refer to the same executable. Different compiler profiles can use one
+selection. Keep all records distinct. A receipt records a historical
+decision. Only fresh Builder resolution can establish current eligibility.
+
+Read the default `target/workshop/trades` and `target/workshop/depth`
+stores under the selected Forge root. Discover only canonical assessment
+filenames. Never create missing directories or acquire the writer lock.
+Check the receipt content digest using Builder's [canonical convention](../../../workshop/conformance/evidence.py).
+Validate the two lowercase SHA-256 components of the artifact identifier
+before resolving a direct child manifest. Match its build and executable
+fields, and the canonical recipe digest. This establishes consistency of
+metadata only. Never imply verification of binary contents, provenance
+authenticity or current source compatibility.
+
+Bound enumeration, file reads and screen output. Keep incomplete scans
+visible. Reject duplicate JSON keys, unsafe paths, symlinks, nonregular
+files, invalid types and oversized inputs. A corrupt or disappearing
+entry must not invalidate unrelated rows. Render recorded text literally
+and show only selected fields. Avoid dumping configurations, command
+lines or absolute host paths. Do not import checkout code, run Cargo,
+query a registry or launch a diagnostic while reading these records.
+
+### 16.3 Inspection lifecycle
+
+Append Instances with a Builds view only once a working inventory is
+available. Resolve the selected row by full key on refresh. Clear stale
+details on removal, corruption or root change. Preserve selection when
+sorting or filtering retains the same key. Keep all disk work off the
+UI loop. Show recorded status and verification gaps separately from
+current metadata errors. No receipt is written for a rejected pre-build
+plan. Explaining those decisions needs an explicit plan source beyond
+this historical view.
