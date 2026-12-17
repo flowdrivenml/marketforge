@@ -2,17 +2,18 @@
 use super::{Declaration, InstrumentCatalog, MAX_ROWS, resolve, rows};
 use crate::{
     Pinned, Report, Selection,
+    evidence::Source,
     replay::{self, Inventory},
     retention,
 };
 use std::{io, path::Path};
 
 /// Validated offline binding. The reader needs neither expected rows nor
-/// receipt evidence from the original process. Only version 1 is supported.
+/// receipt evidence from the original process.
 pub struct Reader(Inventory);
 
 impl Reader {
-    /// Resolve the synthetic feed and require a single writer epoch.
+    /// Resolve the v1 synthetic feed and require a single writer epoch.
     /// Even an empty second reservation invalidates this mode.
     pub fn new(catalog: &InstrumentCatalog, declaration: Declaration<'_>) -> io::Result<Self> {
         Ok(Self(Inventory::Variable(resolve(
@@ -21,7 +22,7 @@ impl Reader {
         )?)))
     }
 
-    /// Allow discovery, pinning and retirement across independent writer
+    /// Allow v1 discovery, pinning and retirement across independent writer
     /// epochs. Each epoch has its own 32 positions and trade ID history.
     /// Repeated observations across epochs carry no continuity guarantee.
     pub fn multi_epoch(
@@ -32,6 +33,13 @@ impl Reader {
             Some(catalog),
             Some(declaration),
         )?)))
+    }
+
+    /// Read a v2 spool across independent epochs. Resolve the expected
+    /// source outside the spool. Every operation requires that binding,
+    /// including the original execution window, irrespective of replay time.
+    pub fn for_source(source: &Source) -> Self {
+        Self(Inventory::VariableMultiEpoch(source.0.clone()))
     }
 
     /// Return discovery hints in collector order. Gaps after retention
@@ -57,7 +65,9 @@ impl Reader {
             let start = seen.len();
             for (file, path) in manifest.files.iter().zip(paths) {
                 replay::visit_file(path, file.rows as usize, |batch| {
-                    rows::check(batch, &mut seen)
+                    // Inventory revalidated the complete snapshot against
+                    // this reader's binding before acquiring the pins.
+                    rows::check(batch, &mut seen, &manifest.identity)
                 })?;
             }
             let ids = &seen[start..];
