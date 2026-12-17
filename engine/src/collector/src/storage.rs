@@ -74,6 +74,16 @@ impl Writer {
         limits: Limits,
         start: Start,
     ) -> io::Result<Self> {
+        Self::new_with_reservation(root, identity, limits, start, |_| {})
+    }
+
+    pub(crate) fn new_with_reservation(
+        root: &Path,
+        identity: Identity,
+        limits: Limits,
+        start: Start,
+        reserved: impl FnOnce(u64),
+    ) -> io::Result<Self> {
         if limits.segment_bytes == 0
             || limits.age_ns == 0
             || limits.row_group_bytes == 0
@@ -82,7 +92,7 @@ impl Writer {
             return Err(io::Error::other("invalid segment or Parquet targets"));
         }
         let binding = identity.binding()?;
-        let spool = Spool::open(root, start, &binding)?;
+        let spool = Spool::open_with(root, start, &binding, reserved)?;
         Ok(Self {
             spool,
             identity,

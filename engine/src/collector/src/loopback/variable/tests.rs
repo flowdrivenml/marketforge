@@ -17,7 +17,7 @@ pub(super) fn variable_reader() -> Reader {
     Reader::new(&catalog("collector-spot.json"), SYNTHETIC).unwrap()
 }
 
-async fn subscribed(
+pub(super) async fn subscribed(
     listener: &TcpListener,
 ) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
     let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
@@ -32,7 +32,7 @@ async fn subscribed(
 }
 
 // Peer-owned inputs. No inspection of collector reports or payloads.
-fn trace() -> Vec<Expected> {
+pub(super) fn trace() -> Vec<Expected> {
     [905, 22, 44, 31, 9, u64::MAX, 19, 88, 112, 3]
         .into_iter()
         .enumerate()
@@ -50,7 +50,7 @@ fn trace() -> Vec<Expected> {
         .collect()
 }
 
-fn frame(e: &Expected) -> Message {
+pub(super) fn frame(e: &Expected) -> Message {
     let t = e.event_ns / 1_000_000;
     Message::text(
         serde_json::json!({"e":"trade","s":"BTCUSDT","E":t+9,"T":t,"t":e.id,

@@ -39,6 +39,9 @@ pub enum Retirement {
 
 #[derive(Clone, Debug)]
 pub struct Outcome {
+    /// Writer reservation for this run, including empty or failed epochs.
+    /// `None` means the writer never reserved an epoch.
+    pub epoch: Option<u64>,
     pub reason: Retirement,
     pub early_rows: usize,
     pub accepted: usize,
@@ -97,6 +100,7 @@ impl Handoff {
                 failed: false,
                 accepted_at: Vec::with_capacity(variable::MAX_ROWS),
                 outcome: Outcome {
+                    epoch: None,
                     reason: Retirement::Closed,
                     early_rows: 0,
                     accepted: 0,
@@ -306,7 +310,15 @@ async fn run_with(
     peer: Option<SocketAddr>,
     shared: Arc<Handoff>,
 ) -> io::Result<Outcome> {
-    run_bound::<false>(root, peer, shared, binding(), std::future::pending()).await
+    run_bound::<false>(
+        root,
+        peer,
+        shared,
+        binding(),
+        Start::Fresh,
+        std::future::pending(),
+    )
+    .await
 }
 
 async fn run_bound<const VARIABLE: bool>(
@@ -314,6 +326,7 @@ async fn run_bound<const VARIABLE: bool>(
     peer: Option<SocketAddr>,
     shared: Arc<Handoff>,
     identity: Identity,
+    mode: Start,
     stop: impl Future<Output = Retirement>,
 ) -> io::Result<Outcome> {
     let addr = peer
@@ -343,7 +356,17 @@ async fn run_bound<const VARIABLE: bool>(
             if ready.is_closed() {
                 return Ok(());
             }
-            let writer = storage::Writer::new(&path, writer_identity, owner.limits, Start::Fresh)?;
+            let writer = storage::Writer::new_with_reservation(
+                &path,
+                writer_identity,
+                owner.limits,
+                mode,
+                |epoch| {
+                    owner.state.lock().unwrap().outcome.epoch = Some(epoch);
+                    #[cfg(test)]
+                    owner.changed.notify_one();
+                },
+            )?;
             if ready.send(()).is_err() {
                 return Ok(());
             }
