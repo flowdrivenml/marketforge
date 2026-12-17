@@ -18,6 +18,10 @@ pub enum WriterStatus {
 /// spool alive through verification. Dropping the outer future loses this report.
 pub struct Capture {
     pub outcome: Outcome,
+    /// Present only on an explicitly limited attempt.
+    pub limits: Option<AcquisitionLimits>,
+    /// Processing charges for that attempt. Zero when limits were disabled.
+    pub usage: Usage,
     /// C04 was entered. The connection may still have failed.
     pub started: bool,
     /// The peer accepted this subscription on this connection.
@@ -164,6 +168,90 @@ impl Source {
         mode: Start,
         shared: Arc<Handoff>,
     ) -> io::Result<Capture> {
+        self.capture_with(
+            root,
+            peer,
+            variable::retirement(stop),
+            byte_limit,
+            (mode, shared),
+            (),
+        )
+        .await
+    }
+
+    /// Start a fresh observed v2 run with independent processing and JSON
+    /// storage limits. The deadline covers startup and acquisition. Await
+    /// the writer even after retirement to account for the final publication.
+    pub async fn run_limited(
+        &self,
+        root: &Path,
+        peer: Option<SocketAddr>,
+        stop: oneshot::Receiver<()>,
+        byte_limit: usize,
+        limits: AcquisitionLimits,
+    ) -> io::Result<Capture> {
+        self.observe_limited(
+            root,
+            peer,
+            stop,
+            byte_limit,
+            (Start::Fresh, variable::handoff()),
+            limits,
+        )
+        .await
+    }
+
+    /// Like [`Source::run_limited`] in a matching initialized spool.
+    /// All input accounting and the deadline start anew.
+    pub async fn restart_limited(
+        &self,
+        root: &Path,
+        peer: Option<SocketAddr>,
+        stop: oneshot::Receiver<()>,
+        byte_limit: usize,
+        limits: AcquisitionLimits,
+    ) -> io::Result<Capture> {
+        self.observe_limited(
+            root,
+            peer,
+            stop,
+            byte_limit,
+            (Start::Restart, variable::handoff()),
+            limits,
+        )
+        .await
+    }
+
+    pub(super) async fn observe_limited(
+        &self,
+        root: &Path,
+        peer: Option<SocketAddr>,
+        stop: oneshot::Receiver<()>,
+        byte_limit: usize,
+        writer: (Start, Arc<Handoff>),
+        limits: AcquisitionLimits,
+    ) -> io::Result<Capture> {
+        let budget = limits::Budget::new(limits)?;
+        self.capture_with(
+            root,
+            peer,
+            limits::until(stop, budget.deadline),
+            byte_limit,
+            writer,
+            budget,
+        )
+        .await
+    }
+
+    async fn capture_with(
+        &self,
+        root: &Path,
+        peer: Option<SocketAddr>,
+        stop: impl Future<Output = Retirement>,
+        byte_limit: usize,
+        (mode, shared): (Start, Arc<Handoff>),
+        mut policy: impl limits::Control,
+    ) -> io::Result<Capture> {
         let root = std::path::absolute(root)?;
         let mut inputs = Messages::new(byte_limit)?;
         let mut confirmed = false;
@@ -173,15 +261,18 @@ impl Source {
             shared,
             self.0.clone(),
             mode,
-            variable::retirement(stop),
+            stop,
             (
                 |_: usize| confirmed = true,
                 |pos, raw: &[u8]| inputs.record(pos, raw),
+                &mut policy,
             ),
         )
         .await?;
         Ok(Capture {
             outcome: run.outcome,
+            limits: policy.budget().map(|b| b.limits),
+            usage: policy.budget().map(|b| b.usage).unwrap_or_default(),
             started: run.started,
             confirmed,
             delivered: run.delivered,

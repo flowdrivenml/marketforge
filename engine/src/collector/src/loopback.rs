@@ -9,6 +9,8 @@ mod live_trades;
 use super::*;
 mod capture;
 pub use capture::{Capture, WriterStatus};
+mod limits;
+pub use limits::{AcquisitionLimits, Limit, Usage};
 pub mod variable;
 use std::{
     net::SocketAddr,
@@ -32,6 +34,8 @@ pub enum Retirement {
     Closed,
     Stopped,
     StopSenderDropped,
+    /// An opt-in processing limit stopped this acquisition.
+    Limit(Limit),
     Capacity,
     Binding,
     Admission,
@@ -74,6 +78,8 @@ struct State {
     outcome: Outcome,
     #[cfg(test)]
     hold: bool,
+    #[cfg(test)]
+    hold_reservation: bool,
     #[cfg(test)]
     manual: Option<u64>,
 }
@@ -122,6 +128,8 @@ impl Handoff {
                 },
                 #[cfg(test)]
                 hold: false,
+                #[cfg(test)]
+                hold_reservation: false,
                 #[cfg(test)]
                 manual: None,
             }),
@@ -351,7 +359,7 @@ async fn run_bound<const VARIABLE: bool>(
         identity,
         mode,
         stop,
-        (live_trades::Unobserved, |_, _: &[u8]| {}),
+        (live_trades::Unobserved, |_, _: &[u8]| {}, &mut ()),
     )
     .await?
     .outcome)
@@ -372,7 +380,11 @@ async fn run_session<const VARIABLE: bool>(
     identity: Identity,
     mode: Start,
     stop: impl Future<Output = Retirement>,
-    (confirmed, mut accepted): (impl live_trades::Confirmations<1>, impl FnMut(usize, &[u8])),
+    (confirmed, mut accepted, policy): (
+        impl live_trades::Confirmations<1>,
+        impl FnMut(usize, &[u8]),
+        &mut impl limits::Control,
+    ),
 ) -> io::Result<Completion> {
     let addr = peer
         .filter(|a| a.ip().is_loopback() && a.port() != 0)
@@ -392,6 +404,7 @@ async fn run_session<const VARIABLE: bool>(
     let mut reason = None;
     let mut task = None;
     let acquisition = async {
+        let deadline = policy.budget().map(|b| b.deadline);
         let owner = shared.clone();
         let path = root.to_owned();
         let writer_identity = identity.clone();
@@ -402,33 +415,54 @@ async fn run_session<const VARIABLE: bool>(
             if ready.is_closed() {
                 return Ok(WriterStatus::NotStarted);
             }
+            // The pool can free a slot before expiry wakes the async owner.
+            if deadline.is_some_and(|t| tokio::time::Instant::now() >= t) {
+                let _ = ready.send(Err(Limit::Deadline));
+                return Ok(WriterStatus::NotStarted);
+            }
             let writer = storage::Writer::new_with_reservation(
                 &path,
                 writer_identity,
                 owner.limits,
                 mode,
                 |epoch| {
-                    owner.state.lock().unwrap().outcome.epoch = Some(epoch);
+                    let mut state = owner.state.lock().unwrap();
+                    state.outcome.epoch = Some(epoch);
                     #[cfg(test)]
-                    owner.changed.notify_one();
+                    {
+                        owner.changed.notify_one();
+                        while state.hold_reservation && !state.closing {
+                            state = owner.wake.wait(state).unwrap();
+                        }
+                    }
                 },
             )?;
-            if ready.send(()).is_err() {
+            if ready.send(Ok(())).is_err() {
                 return Ok(WriterStatus::Finished);
             }
             let result = owner.write(writer);
             drop(active);
             result.map(|()| WriterStatus::Finished)
         }));
-        if start.await.is_err() {
+        match start.await {
+            Ok(Ok(())) => {}
+            Ok(Err(limit)) => {
+                reason = Some(Retirement::Limit(limit));
+                return;
+            }
+            Err(_) => return,
+        }
+        if !policy.active() {
+            reason = Some(Retirement::Limit(Limit::Deadline));
             return;
         }
         started = true;
-        let result = live_trades::run_observed::<Binance, _, _, 1>(
+        let result = live_trades::run_controlled::<Binance, _, _, 1>(
             config,
             [settings],
             &mut report,
             confirmed,
+            policy,
             |generation, index, batch| match shared
                 .admit::<VARIABLE>(&mut gate, &identity, generation, index, batch)
             {
@@ -449,9 +483,11 @@ async fn run_session<const VARIABLE: bool>(
         // observing its failure at admission) supplies no peer diagnosis.
         match result {
             Ok(()) => reason = Some(Retirement::Closed),
+            Err(live_trades::Error::Retired) => {
+                reason = policy.budget().and_then(|b| b.hit).map(Retirement::Limit);
+            }
             Err(
-                live_trades::Error::Retired
-                | live_trades::Error::Interrupted { retired: true, .. }
+                live_trades::Error::Interrupted { retired: true, .. }
                 | live_trades::Error::Backpressure,
             ) => {}
             Err(e) => reason = Some(Retirement::Protocol(e.to_string())),

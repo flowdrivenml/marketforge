@@ -214,6 +214,8 @@ mod acquisition_tests;
 #[cfg(test)]
 mod archive;
 #[cfg(test)]
+mod deadline;
+#[cfg(test)]
 mod oracle;
 #[cfg(test)]
 mod restart_tests;

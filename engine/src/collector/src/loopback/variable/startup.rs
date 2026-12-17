@@ -3,6 +3,18 @@ use crate::evidence::tests::bound;
 use std::net::TcpListener;
 use tokio::time::timeout;
 
+const LIMITED: AcquisitionLimits = AcquisitionLimits {
+    duration: Duration::from_secs(3),
+    messages: 10,
+    bytes: 4096,
+};
+
+async fn expire() {
+    tokio::time::pause();
+    tokio::time::advance(LIMITED.duration).await;
+    tokio::time::resume();
+}
+
 fn unopened(root: &Path, peer: &TcpListener, out: Outcome, expected: Retirement, mode: Start) {
     assert_eq!(out.epoch, None);
     assert_eq!(out.reason, expected);
@@ -62,6 +74,13 @@ fn stop_while_writer_queued_joins_without_initialization() {
     }
 }
 
+#[test]
+fn expiry_while_queued_joins_without_initialization() {
+    for mode in [Start::Fresh, Start::Restart] {
+        queued(Retirement::Limit(Limit::Deadline), mode, true);
+    }
+}
+
 fn initialize(root: &Path) {
     spool::Spool::open(root, Start::Fresh, &identity().binding().unwrap()).unwrap();
 }
@@ -81,11 +100,20 @@ async fn startup(
     stop: oneshot::Receiver<()>,
     mode: Start,
     observed: bool,
+    limited: bool,
 ) -> io::Result<Outcome> {
     if !observed {
         return capture(root, addr, identity(), h, stop, mode).await;
     }
-    let report = bound().observe(root, addr, stop, 32, mode, h).await?;
+    let report = if limited {
+        bound()
+            .observe_limited(root, addr, stop, 32, (mode, h), LIMITED)
+            .await?
+    } else {
+        bound().observe(root, addr, stop, 32, mode, h).await?
+    };
+    assert_eq!(report.limits, limited.then_some(LIMITED));
+    assert_eq!(report.usage, Usage::default());
     assert!(!report.started && !report.confirmed);
     assert_eq!(report.acquisition.as_ref(), Some(&report.outcome.reason));
     assert_eq!((report.delivered, report.messages().len()), (0, 0));
@@ -132,10 +160,30 @@ fn queued(reason: Retirement, mode: Start, observed: bool) {
             timeout(delay, started).await.unwrap().unwrap();
             let h = Arc::new(Handoff::new(8, 8192));
             let (tx, stop) = oneshot::channel();
-            let run = startup(&root, addr, h.clone(), stop, mode, observed);
+            let limited = reason == Retirement::Limit(Limit::Deadline);
+            let run = startup(&root, addr, h.clone(), stop, mode, observed, limited);
             tokio::pin!(run);
             assert!(futures_util::poll!(run.as_mut()).is_pending());
-            retire(tx, &reason);
+            if limited {
+                expire().await;
+                // Allow the runtime to deliver the timer wakeup without
+                // releasing the blocking pool or signalling stop.
+                timeout(
+                    delay,
+                    std::future::poll_fn(|cx| {
+                        assert!(run.as_mut().poll(cx).is_pending());
+                        if h.state.lock().unwrap().closing {
+                            std::task::Poll::Ready(())
+                        } else {
+                            std::task::Poll::Pending
+                        }
+                    }),
+                )
+                .await
+                .unwrap();
+            } else {
+                retire(tx, &reason);
+            }
             // The producer closes immediately, but the join waits for the pool.
             assert!(futures_util::poll!(run.as_mut()).is_pending());
             assert!(h.state.lock().unwrap().closing);
@@ -143,6 +191,13 @@ fn queued(reason: Retirement, mode: Start, observed: bool) {
             blocker.await.unwrap();
             let out = timeout(delay, run).await.unwrap().unwrap();
             unopened(&root, &peer, out, reason, mode);
+            if limited {
+                let spool = spool::Spool::open(&root, mode, &bound().0.binding().unwrap()).unwrap();
+                assert_eq!(
+                    spool.epoch,
+                    if matches!(mode, Start::Fresh) { 1 } else { 2 }
+                );
+            }
         });
 }
 
@@ -160,10 +215,24 @@ async fn after_reservation(observed: bool) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let addr = Some(listener.local_addr().unwrap());
-    for (epoch, reason) in [(2, Retirement::Stopped), (3, Retirement::StopSenderDropped)] {
+    let cases = observed
+        .then_some(Retirement::Limit(Limit::Deadline))
+        .into_iter()
+        .chain([Retirement::Stopped, Retirement::StopSenderDropped]);
+    for (epoch, reason) in (2..).zip(cases) {
         let h = Arc::new(Handoff::new(8, 8192));
         let (tx, stop) = oneshot::channel();
-        let run = startup(root, addr, h.clone(), stop, Start::Restart, observed);
+        let limited = reason == Retirement::Limit(Limit::Deadline);
+        h.state.lock().unwrap().hold_reservation = limited;
+        let run = startup(
+            root,
+            addr,
+            h.clone(),
+            stop,
+            Start::Restart,
+            observed,
+            limited,
+        );
         tokio::pin!(run);
         // Block reservation through the first poll. Then keep readiness
         // unpolled until both the reservation and stop are observable.
@@ -174,12 +243,19 @@ async fn after_reservation(observed: bool) {
         timeout(delay, h.until(|s| s.outcome.epoch.is_some()))
             .await
             .unwrap();
-        retire(tx, &reason);
+        if limited {
+            // Hold the writer inside reservation, before staging or readiness.
+            assert!(!root.join(format!("staging/{epoch}")).exists());
+            expire().await;
+        } else {
+            retire(tx, &reason);
+        }
         let out = timeout(delay, run).await.unwrap().unwrap();
         assert_eq!(out.reason, reason);
         assert_eq!(out.epoch, Some(epoch));
         assert_eq!((out.accepted, out.committed), (0, 0));
         assert_eq!(spool::last_epoch(root).unwrap(), epoch);
+        assert!(root.join(format!("staging/{epoch}")).is_dir());
         spool::existing_lock(&root.join("writer.lock"))
             .unwrap()
             .try_lock()
