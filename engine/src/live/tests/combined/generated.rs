@@ -288,3 +288,12 @@ mod pair;
 async fn dedicated() {
     pair::compare_allocations().await;
 }
+
+#[path = "hybrid.rs"]
+mod mixed;
+
+#[tokio::test]
+#[ignore = "requires a C06 hybrid allocation, exercised by workshop/builder/test_artifact.py"]
+async fn hybrid() {
+    mixed::compare_allocations().await;
+}

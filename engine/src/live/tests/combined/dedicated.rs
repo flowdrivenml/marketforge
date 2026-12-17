@@ -3,7 +3,7 @@ use super::*;
 use std::{io::Read, process::Child};
 
 type Socket = WebSocketStream<TcpStream>;
-type Trace = [Vec<String>; 2];
+pub(super) type Trace = [Vec<String>; 2];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Case {
@@ -37,27 +37,31 @@ impl Case {
     }
 }
 
-async fn socket(listener: &TcpListener, symbols: [&str; 2]) -> (usize, Socket) {
+async fn socket(listener: &TcpListener, requests: &[Value; 2]) -> (usize, Socket) {
     let mut ws = accept_async(listener.accept().await.unwrap().0)
         .await
         .unwrap();
     let request = ws.next().await.unwrap().unwrap();
     assert!(request.is_text());
     let request = serde_json::from_slice::<Value>(&request.into_data()).unwrap();
-    let index = symbols
+    let index = requests
         .iter()
-        .position(|symbol| request == json!({"op":"subscribe","args":[arg(symbol)]}))
-        .expect("one known Bitget symbol per socket");
+        .position(|v| v == &request)
+        .unwrap_or_else(|| panic!("unexpected subscription {request}"));
     (index, ws)
 }
 
-async fn sockets(listener: TcpListener, symbols: [&str; 2]) -> [Socket; 2] {
-    let (a, b) = tokio::join!(socket(&listener, symbols), socket(&listener, symbols));
+pub(super) async fn sockets(listener: TcpListener, groups: [&[&str]; 2]) -> [Socket; 2] {
+    let requests = groups.map(|symbols| {
+        let args: Vec<_> = symbols.iter().map(|s| arg(s)).collect();
+        json!({"op":"subscribe","args":args})
+    });
+    let (a, b) = tokio::join!(socket(&listener, &requests), socket(&listener, &requests));
     assert_ne!(a.0, b.0);
     if a.0 == 0 { [a.1, b.1] } else { [b.1, a.1] }
 }
 
-async fn ping(ws: &mut Socket, byte: u8) {
+pub(super) async fn ping(ws: &mut Socket, byte: u8) {
     ws.send(Message::Ping(vec![byte].into())).await.unwrap();
     assert_eq!(
         ws.next().await.unwrap().unwrap(),
@@ -65,29 +69,32 @@ async fn ping(ws: &mut Socket, byte: u8) {
     );
 }
 
-async fn finish(ws: &mut Socket) {
+pub(super) async fn finish(ws: &mut Socket) {
     assert!(ws.next().await.unwrap().unwrap().is_close());
     ws.flush().await.unwrap();
 }
 
-async fn burst(ws: &mut Socket, symbol: &str, encoding: Encoding) {
-    ws.send(trade(symbol, encoding)).await.unwrap();
-    // Distinguish frame order using the native send time, 16 then 17 ms.
+pub(super) fn timed_trade(symbol: &str, encoding: Encoding, sent_ms: u64) -> Message {
     let msg = trade(symbol, encoding);
-    let next = if encoding == SBE {
+    if encoding == SBE {
         let mut bytes = msg.into_data().to_vec();
-        bytes[10..18].copy_from_slice(&17000u64.to_le_bytes());
+        bytes[10..18].copy_from_slice(&(sent_ms * 1000).to_le_bytes());
         Message::binary(bytes)
     } else {
         let mut body: Value = serde_json::from_slice(&msg.into_data()).unwrap();
-        body["ts"] = json!(17);
+        body["ts"] = json!(sent_ms);
         Message::text(body.to_string())
-    };
-    ws.send(next).await.unwrap();
+    }
+}
+
+pub(super) async fn burst(ws: &mut Socket, symbol: &str, encoding: Encoding) {
+    // Distinguish frame order using the native send time, 16 then 17 ms.
+    ws.send(trade(symbol, encoding)).await.unwrap();
+    ws.send(timed_trade(symbol, encoding, 17)).await.unwrap();
 }
 
 async fn serve_pair(listener: TcpListener, symbols: [&str; 2], encoding: Encoding, case: Case) {
-    let [mut left, mut right] = sockets(listener, symbols).await;
+    let [mut left, mut right] = sockets(listener, [&symbols[..1], &symbols[1..]]).await;
     let [a, b] = symbols;
     match case {
         Case::Early => {
@@ -199,13 +206,13 @@ fn drain(stream: impl Read + Send + 'static) -> tokio::task::JoinHandle<String> 
 }
 
 #[derive(Clone, Copy)]
-enum Pipe {
+pub(super) enum Pipe {
     Read,
     Closed,
     Stalled,
 }
 
-async fn launch(
+pub(super) async fn launch(
     exe: &Path,
     peer: std::net::SocketAddr,
     ack: u64,
@@ -300,13 +307,19 @@ where
     (trace, error)
 }
 
-fn check_output(stdout: &str, start: u128, expected: &Trace, summaries: &[String]) {
+pub(super) fn check_output(
+    stdout: &str,
+    start: u128,
+    expected: &Trace,
+    summaries: &[String],
+    owner: impl Fn(usize) -> usize,
+) {
     let mut lines = stdout.lines();
     let mut actual = Trace::default();
     for _ in 0..expected.iter().map(Vec::len).sum::<usize>() {
         let line = lines.next().expect("missing frame");
         let index: usize = line.split_whitespace().nth(1).unwrap().parse().unwrap();
-        actual[index].push(check_receipt(line, start));
+        actual[owner(index)].push(check_receipt(line, start));
     }
     assert_eq!(&actual, expected);
     for prefix in summaries {
@@ -356,6 +369,7 @@ async fn shared(exe: &Path, encoding: Encoding, expected: &Trace, cap: usize) {
         start,
         &trace,
         &[format!("frames={cap} rows={} early=0 ns=", 2 * cap)],
+        |i| i,
     );
 }
 
@@ -391,7 +405,7 @@ async fn compare_pair<D: Field + Debug>(
             assert_eq!(ok, error.is_none(), "{case:?} {stderr}");
             if let Some(reason) = error {
                 assert_eq!(stderr.trim(), format!("Error: {reason:?}"));
-                check_output(&stdout, start, &trace, &[]);
+                check_output(&stdout, start, &trace, &[], |i| i);
             } else {
                 let early = if case == Case::Early { 2 } else { 0 };
                 let summaries = std::array::from_fn::<_, 2, _>(|i| {
@@ -401,7 +415,7 @@ async fn compare_pair<D: Field + Debug>(
                         2 * n
                     )
                 });
-                check_output(&stdout, start, &trace, &summaries);
+                check_output(&stdout, start, &trace, &summaries, |i| i);
             }
             if case == Case::Burst && symbols == [A, B] {
                 shared(shared_exe, encoding, &trace, 4).await;
@@ -413,12 +427,20 @@ async fn compare_pair<D: Field + Debug>(
     }
 }
 
-async fn failed_writer(exe: &Path, pipe: Pipe) {
+pub(super) async fn failed_writer(
+    exe: &Path,
+    pipe: Pipe,
+    idle: &str,
+    busy: &[&str],
+    refusal: &str,
+) {
     let (peer, config) = listener(Encoding::Json).await;
     let server = async {
-        let [mut left, mut right] = sockets(peer, [A, B]).await;
-        left.send(confirm(A)).await.unwrap();
-        right.send(confirm(B)).await.unwrap();
+        let [mut left, mut right] = sockets(peer, [&[idle], busy]).await;
+        left.send(confirm(idle)).await.unwrap();
+        for symbol in busy {
+            right.send(confirm(symbol)).await.unwrap();
+        }
         ping(&mut left, 3).await;
         let count = if matches!(pipe, Pipe::Closed) {
             1
@@ -426,7 +448,7 @@ async fn failed_writer(exe: &Path, pipe: Pipe) {
             1024
         };
         for _ in 0..count {
-            if right.send(trade(B, Encoding::Json)).await.is_err() {
+            if right.send(trade(busy[0], Encoding::Json)).await.is_err() {
                 break;
             }
         }
@@ -440,7 +462,7 @@ async fn failed_writer(exe: &Path, pipe: Pipe) {
     let reason = if matches!(pipe, Pipe::Closed) {
         "BrokenPipe"
     } else {
-        "subscription 1: Backpressure"
+        refusal
     };
     assert!(stderr.contains(reason), "{stderr}");
 }
@@ -462,7 +484,12 @@ pub(super) async fn compare_allocations() {
             compare_pair(&exe, &shared, encoding, symbols.map(decimal)).await;
             if encoding == Encoding::Json {
                 for pipe in [Pipe::Closed, Pipe::Stalled] {
-                    timeout(LIMIT, failed_writer(&exe, pipe)).await.unwrap();
+                    timeout(
+                        LIMIT,
+                        failed_writer(&exe, pipe, A, &[B], "subscription 1: Backpressure"),
+                    )
+                    .await
+                    .unwrap();
                 }
             }
         }
