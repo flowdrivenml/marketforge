@@ -17,11 +17,11 @@ from forge.lab import projects
 from forge.shared.paths import ProjectPaths
 
 
-class _Request(BaseModel):
+class Request(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, revalidate_instances="always")
 
 
-class RegisteredSource(_Request):
+class RegisteredSource(Request):
     registry: UUID
     environment: Literal["testing", "production"]
     file_id: StrictInt | None = Field(default=None, gt=0, lt=2**63)
@@ -35,7 +35,7 @@ class RegisteredSource(_Request):
         return self
 
 
-class StreamRequest(_Request):
+class StreamRequest(Request):
     stream_id: str = Field(min_length=1)
     kind: Literal["trades", "depth"]
     instrument_id: StrictInt | None = None
@@ -91,7 +91,7 @@ class ResearchRows:
         )
 
 
-def _select(
+def select_rows(
     dataset: Dataset, request: StreamRequest, ref: RegisteredSource | None = None
 ) -> ResearchRows:
     if (
@@ -180,27 +180,31 @@ class Research:
 
     def select(self, path: str | Path, request: StreamRequest) -> ResearchRows:
         scope = StreamRequest.model_validate(request)
-        return _select(self.market.open(path, strict=True), scope)
+        return select_rows(self.market.open(path, strict=True), scope)
 
     async def select_registered(
         self, source: RegisteredSource, request: StreamRequest
     ) -> ResearchRows:
-        from forge.shared.database.connection import pinned_registry
-
         ref = RegisteredSource.model_validate(source)
         scope = StreamRequest.model_validate(request)
-        with pinned_registry(str(ref.registry)):
-            dataset = await self.market.open_registered(
-                testing=ref.environment == "testing",
-                file_id=ref.file_id,
-                publication_id=ref.publication_id,
-                output_ref=ref.output_ref,
-            )
-        if (
-            dataset.registry_context != f"{ref.environment}:{ref.registry}"
-            or (ref.file_id is not None and dataset.dataset_id != ref.file_id)
-            or (ref.publication_id is not None and dataset.publication_id != ref.publication_id)
-            or (ref.output_ref is not None and dataset.output_ref != ref.output_ref)
-        ):
-            raise ValueError("Registry identity or source mismatch.")
-        return _select(dataset, scope, ref)
+        return select_rows(await open_source(self.market, ref), scope, ref)
+
+
+async def open_source(market: MarketData, ref: RegisteredSource) -> Dataset:
+    from forge.shared.database.connection import pinned_registry
+
+    with pinned_registry(str(ref.registry)):
+        dataset = await market.open_registered(
+            testing=ref.environment == "testing",
+            file_id=ref.file_id,
+            publication_id=ref.publication_id,
+            output_ref=ref.output_ref,
+        )
+    if (
+        dataset.registry_context != f"{ref.environment}:{ref.registry}"
+        or (ref.file_id is not None and dataset.dataset_id != ref.file_id)
+        or (ref.publication_id is not None and dataset.publication_id != ref.publication_id)
+        or (ref.output_ref is not None and dataset.output_ref != ref.output_ref)
+    ):
+        raise ValueError("Registry identity or source mismatch.")
+    return dataset
