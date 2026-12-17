@@ -3,11 +3,12 @@
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import ConfigDict, Field, StrictInt, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.compile import Profile
 from workshop.builder.depth import Depth, DepthPair
+from workshop.builder.depth import Store as Store
 from workshop.builder.plan import Plan, resolve
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
@@ -15,33 +16,33 @@ from workshop.registry.catalog import Record
 from workshop.registry.store import Connection
 
 
-class Store(Record):
-    """An explicit permission, including the dense coordinate domain where applicable."""
+class StorePair(Record):
+    """One indivisible permission in ordinary, RPI order."""
 
     model_config = ConfigDict(revalidate_instances="always")
-    storage: Literal["btree", "vec-linear", "vec-binary", "dense-linear", "dense-bitmap"]
-    capacity: StrictInt = Field(gt=0)
-    grid: tuple[StrictInt, StrictInt, StrictInt] | None = None
+    ordinary: Store
+    rpi: Store
 
-    def single(self, original: Depth) -> Depth:
-        return Depth.model_validate(
-            original.model_copy(
-                update={
-                    "storage": self.storage,
-                    "capacity": self.capacity,
-                    "grid": self.grid,
-                }
-            ),
-            strict=True,
+    def apply(self, base: Depth | DepthPair) -> DepthPair:
+        if not isinstance(base, DepthPair):
+            raise ValueError("Ordered stores require a depth pair")
+        return DepthPair(
+            ordinary=self.ordinary.single(base.ordinary), rpi_store=self.rpi, limits=base.limits
         )
 
-    def apply(self, base: Depth | DepthPair) -> Depth | DepthPair:
-        member = self.single(base.members[0])
-        return (
-            DepthPair(ordinary=member, limits=base.limits)
-            if isinstance(base, DepthPair)
-            else member
-        )
+
+class PairRequest(Record):
+    """Only listed ordered pairs may be chosen."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    base: DepthPair
+    options: tuple[StorePair, ...] = Field(min_length=1)
+    preference: tuple[StorePair, ...] = ()
+
+    @model_validator(mode="after")
+    def consistent(self) -> Self:
+        _validate(self)
+        return self
 
 
 class BookRequest(Record):
@@ -56,19 +57,23 @@ class BookRequest(Record):
     def consistent(self) -> Self:
         if self.base.members[0].storage == "none":
             raise ValueError("Expected a reconstructed book")
-        if len(set(self.options)) != len(self.options):
-            raise ValueError("Duplicate store")
-        if len(set(self.preference)) != len(self.preference) or not set(self.preference) <= set(
-            self.options
-        ):
-            raise ValueError("Preferences must be distinct permitted stores")
-        for option in self.options:
-            option.apply(self.base)
+        _validate(self)
         return self
 
 
+def _validate(request: BookRequest | PairRequest) -> None:
+    if len(set(request.options)) != len(request.options):
+        raise ValueError("Duplicate store")
+    if len(set(request.preference)) != len(request.preference) or not set(
+        request.preference
+    ) <= set(request.options):
+        raise ValueError("Preferences must be distinct permitted stores")
+    for option in request.options:
+        option.apply(request.base)
+
+
 class Alternative(Record):
-    option: Store
+    option: Store | StorePair
     plan: Plan
 
 
@@ -87,9 +92,9 @@ def select[T](eligible: list[T], preference: tuple[T, ...]) -> tuple[T | None, R
 
 
 class Decision(Record):
-    request: BookRequest
+    request: BookRequest | PairRequest
     alternatives: tuple[Alternative, ...]
-    selected: Store | None
+    selected: Store | StorePair | None
     reason: Reason
 
     @property
@@ -104,17 +109,21 @@ class Decision(Record):
 
 
 async def choose(
-    request: BookRequest,
+    request: BookRequest | PairRequest,
     *,
     db: Connection | None = None,
     catalog: CatalogVerification | None = None,
     imported: str | None = None,
 ) -> Decision:
-    request = BookRequest.model_validate(request, strict=True)
+    request = (
+        PairRequest.model_validate(request, strict=True)
+        if isinstance(request, PairRequest)
+        else BookRequest.model_validate(request, strict=True)
+    )
     ordered = tuple(sorted(request.options, key=lambda o: canonical(o.model_dump())))
     request = request.model_copy(update={"options": ordered})
     alternatives: list[Alternative] = []
-    eligible: list[Store] = []
+    eligible: list[Store | StorePair] = []
     for option in ordered:
         # A discovery failure invalidates the comparison. Only a completed
         # resolution can say the requirements of this option were not met.

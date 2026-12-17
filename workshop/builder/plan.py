@@ -516,9 +516,11 @@ def _compatibility(
             if (
                 selected["catalog"] != catalog.configuration
                 or selected["feed"] != member.feed
-                or selected["capacity"] != member.capacity
+                or canonical(selected["capacity"]) != canonical(member.capacity)
+                or selected["storage"] != member.storage
+                or canonical(selected["grid"]) != canonical(member.grid)
             ):
-                raise ValueError(f"{session}: mismatched stream or capacity")
+                raise ValueError(f"{session}: mismatched stream or store")
             contributions.append(Contribution(role=socket, sockets=1))
             if member.capacity is not None:
                 contributions.append(Contribution(role=session, book_slots=2 * member.capacity))
@@ -617,13 +619,22 @@ async def resolve(
                 )
         wiring = tuple(links)
         rejected = _compatibility(spec, nodes, wiring).rejected
+        dispatch = f"{first.venue} {first.storage} {first.analytics}"
+        if isinstance(spec, DepthPair):
+            if spec.rpi_store is None:
+                dispatch += " ordinary and RPI"
+            else:
+                stores = " and ".join(
+                    f"{m.feed} {m.storage} {m.capacity}" + (f" grid {m.grid}" if m.grid else "")
+                    for m in spec.members
+                )
+                dispatch = f"{first.venue} {stores} {first.analytics}"
         plan = Plan(
             specification=spec,
             inputs=inputs,
             nodes=nodes,
             wiring=wiring,
-            dispatch=f"{first.venue} {first.storage} {first.analytics}"
-            + (" ordinary and RPI" if paired else ""),
+            dispatch=dispatch,
             entry="live_depth::observe" if first.storage == "none" else "live_depth::run",
             execution="two loopback Tokio owners, inline callbacks, generation 1"
             if paired

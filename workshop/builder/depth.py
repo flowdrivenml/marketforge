@@ -117,11 +117,43 @@ class Depth(_DepthInput):
         return self
 
 
+class Store(Record):
+    """An explicit permission, including the dense coordinate domain where applicable."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    storage: Literal["btree", "vec-linear", "vec-binary", "dense-linear", "dense-bitmap"]
+    capacity: StrictInt = Field(gt=0)
+    grid: tuple[StrictInt, StrictInt, StrictInt] | None = None
+
+    def single(self, original: Depth) -> Depth:
+        return Depth.model_validate(
+            original.model_copy(
+                update={
+                    "storage": self.storage,
+                    "capacity": self.capacity,
+                    "grid": self.grid,
+                }
+            ),
+            strict=True,
+        )
+
+    def apply(self, base: "Depth | DepthPair") -> "Depth | DepthPair":
+        if isinstance(base, DepthPair) and base.rpi_store is not None:
+            raise ValueError("Uniform choice cannot discard the RPI store")
+        member = self.single(base.members[0])
+        return (
+            DepthPair(ordinary=member, limits=base.limits)
+            if isinstance(base, DepthPair)
+            else member
+        )
+
+
 class DepthPair(_DepthInput):
     """Two independent OKX books sharing instrument terms and operational limits."""
 
     limits: Limits = Field(default=Limits(), exclude_if=Limits.unconstrained)
     ordinary: Depth
+    rpi_store: Store | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def compatible(self) -> Self:
@@ -142,6 +174,9 @@ class DepthPair(_DepthInput):
             raise ValueError("Expected OKX spot books, JSON, depth 400 at 100 ms, native base")
         if d.storage == "none" or d.snapshot is not None:
             raise ValueError("Paired depth requires reconstructed books without REST")
+        if self.rpi_store is not None and self.rpi_store.single(d) == d:
+            # Normalize redundant overrides before hashing this frozen record.
+            object.__setattr__(self, "rpi_store", None)
         return self
 
     @property
@@ -150,7 +185,8 @@ class DepthPair(_DepthInput):
 
     @property
     def members(self) -> tuple[Depth, Depth]:
-        return self.ordinary, self.ordinary.model_copy(update={"feed": "books-rpi"})
+        rpi = self.ordinary.model_copy(update={"feed": "books-rpi"})
+        return self.ordinary, self.rpi_store.single(rpi) if self.rpi_store else rpi
 
 
 def _select(spec: Depth) -> dict[str, Binding]:

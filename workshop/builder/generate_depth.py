@@ -159,43 +159,12 @@ def _queued(selection: Depth | DepthPair) -> str:
     spec = selection.members[0]
     p, price = _field(spec.price)
     q, quantity = _field(spec.quantity)
-    setup, session = _session(
-        spec, "Okx", f"marketforge_integrity::Binding<'a,{p},{q}>", queued=True
-    )
-    title = "ordinary"
-    prepare = f"let ordinary = prepare(0, {rust_literal(spec.feed)})?;"
-    execute = "ordinary"
-    if isinstance(selection, DepthPair):
-        title += " and RPI"
-        prepare += f"\n    let rpi = prepare(1, {rust_literal(selection.members[1].feed)})?;"
-        execute = "async { tokio::try_join!(ordinary, rpi) }"
-    return f"""// Generated {title} depth diagnostic
-mod diagnostics;
-pub mod live_depth;
-use live_depth::{{Config, Event}};
-use marketforge_depth::{{Context,Denomination,StreamId}};
-use marketforge_depth_decoding::*;
-use marketforge_subscription::Okx;
-use std::time::Duration;
 
-fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
-    let args: Vec<_> = std::env::args_os().skip(1)
-        .map(|s| s.into_string().map_err(|_| "non UTF-8 argument"))
-        .collect::<std::result::Result<_,_>>()?;
-    let [peer, ack, limit] = args.as_slice() else {{
-        return Err("expected PEER ACK_MS FRAME_LIMIT".into());
-    }};
-    let addr: std::net::SocketAddr = peer.parse()?;
-    let ack_timeout = Duration::from_millis(ack.parse()?);
-    let limit: usize = limit.parse()?;
-    if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%')
-        || ack_timeout.is_zero() || limit == 0 {{
-        return Err("expected loopback peer and positive timeout and limit".into());
-    }}
-    let catalog = Catalog::load().map_err(|_| "invalid catalog")?;
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let mut output = diagnostics::Diagnostics::start()?;
-    let prepare = |subscription, name: &'static str| -> std::result::Result<_,Box<dyn std::error::Error>> {{
+    def owner(member: Depth, name: str) -> str:
+        setup, session = _session(
+            member, "Okx", f"marketforge_integrity::Binding<'a,{p},{q}>", queued=True
+        )
+        return f"""    let {name} = |subscription, name: &'static str| -> std::result::Result<_,Box<dyn std::error::Error>> {{
         let config = Config {{
             id: StreamId {{ subscription, generation: 1 }},
             peer: Some(addr), ack_timeout, publication_limit: Some(limit),
@@ -230,7 +199,48 @@ fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
             Ok(())
         }})
     }};
-    {prepare}
+"""
+
+    owners = owner(spec, "prepare")
+    title = "ordinary"
+    prepare = f"let ordinary = prepare(0, {rust_literal(spec.feed)})?;"
+    execute = "ordinary"
+    if isinstance(selection, DepthPair):
+        title += " and RPI"
+        rpi = selection.members[1]
+        constructor = "prepare"
+        if selection.rpi_store is not None:
+            constructor = "prepare_rpi"
+            owners += owner(rpi, constructor)
+        prepare += f"\n    let rpi = {constructor}(1, {rust_literal(rpi.feed)})?;"
+        execute = "async { tokio::try_join!(ordinary, rpi) }"
+    return f"""// Generated {title} depth diagnostic
+mod diagnostics;
+pub mod live_depth;
+use live_depth::{{Config, Event}};
+use marketforge_depth::{{Context,Denomination,StreamId}};
+use marketforge_depth_decoding::*;
+use marketforge_subscription::Okx;
+use std::time::Duration;
+
+fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
+    let args: Vec<_> = std::env::args_os().skip(1)
+        .map(|s| s.into_string().map_err(|_| "non UTF-8 argument"))
+        .collect::<std::result::Result<_,_>>()?;
+    let [peer, ack, limit] = args.as_slice() else {{
+        return Err("expected PEER ACK_MS FRAME_LIMIT".into());
+    }};
+    let addr: std::net::SocketAddr = peer.parse()?;
+    let ack_timeout = Duration::from_millis(ack.parse()?);
+    let limit: usize = limit.parse()?;
+    if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%')
+        || ack_timeout.is_zero() || limit == 0 {{
+        return Err("expected loopback peer and positive timeout and limit".into());
+    }}
+    let catalog = Catalog::load().map_err(|_| "invalid catalog")?;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let mut output = diagnostics::Diagnostics::start()?;
+{owners}    {prepare}
     runtime.block_on(async move {{
         let result = tokio::select! {{
             biased;
