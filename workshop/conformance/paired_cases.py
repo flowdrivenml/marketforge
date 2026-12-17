@@ -1,10 +1,12 @@
 """Process-local observations for exact paired depth cases."""
 
+import asyncio
 import platform
 import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from threading import Event
 
 from workshop.builder import depth_peers
 from workshop.builder.artifact import Artifact
@@ -67,12 +69,16 @@ def _cases(
     )
 
 
-def _observe(case: Case, pair: Artifact, controls: tuple[Artifact, ...]) -> Result:
+def _observe(
+    case: Case, pair: Artifact, controls: tuple[Artifact, ...], cancelled: Event
+) -> Result:
     try:
         actual = paired_depth.run(pair, case.name)
         if case.controls:
             reference: paired_depth.Trace = {}
             for owner, control in enumerate(controls):
+                if cancelled.is_set():
+                    raise asyncio.CancelledError
                 reference.update(paired_depth.run(control, "single", members=(owner,)))
             if actual != reference:
                 raise AssertionError("Paired trace differs from controls")
@@ -102,5 +108,8 @@ class Session(Ledger[Case]):
             return _cases(pair, controls, profile, names, driver)
 
         return await self._check(
-            scopes, lambda case: _observe(case, pair, controls), reuse=reuse, recheck=recheck
+            scopes,
+            lambda case, cancelled: _observe(case, pair, controls, cancelled),
+            reuse=reuse,
+            recheck=recheck,
         )
