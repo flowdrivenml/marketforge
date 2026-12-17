@@ -7,6 +7,7 @@ GROUPS = (
     ("GETTING STARTED", ("tui", "init", "doctor")),
     ("DATA ENGINEERING", ("acquisition", "normalize", "merge", "convert", "pipeline")),
     ("DATA & MARKETS", ("datasets", "storage", "markets", "catalog")),
+    ("RESEARCH", ("research",)),
     ("OPERATIONS & SYSTEM", ("runs", "engine", "database", "config")),
 )
 
@@ -156,6 +157,11 @@ for entity, label in (
     )
 
 EXAMPLES = {
+    "research": (
+        "mf research init liquidity",
+        "mf research notebook liquidity exploration",
+        "mf research open liquidity",
+    ),
     "": ("mf tui", "mf doctor", "mf acquisition list", "mf datasets list", "mf pipeline --help"),
     "engine": (
         "mf engine status",
