@@ -43,7 +43,11 @@ async def inspect(
     catalog: CatalogVerification | None = None,
 ) -> Inspection:
     """Compare exact cases in suite order, preserving receipt order within each case."""
-    if len(receipts) > MAX_RECEIPTS or len({r.id for r in receipts}) != len(receipts):
+    if (
+        type(receipts) is not tuple
+        or len(receipts) > MAX_RECEIPTS
+        or len({r.id for r in receipts}) != len(receipts)
+    ):
         raise ValueError(f"Expected at most {MAX_RECEIPTS} distinct receipts")
 
     async def current() -> tuple[shared_trio_cases.Case, ...]:

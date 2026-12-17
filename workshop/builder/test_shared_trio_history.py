@@ -40,7 +40,10 @@ async def test_history_boundaries() -> None:
     outside = await session.archive_next(store.connection)
     inputs = (*receipts, *outside)
     with patch.object(shared, "verify", return_value=current) as lookup:
-        for bad in ((inputs[0], replace(inputs[0], sha256="other")), (inputs[0],) * 257):
+        for bad in (
+            (inputs[0], replace(inputs[0], sha256="other")),
+            tuple(replace(inputs[0], id=uuid4()) for _ in range(257)),
+        ):
             with pytest.raises(ValueError, match="distinct"):
                 await inspection.inspect(plan, store.connection, bad)
         lookup.assert_not_called()
