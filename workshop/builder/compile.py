@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Literal
 
 import tomlkit
+from pydantic import Field
 
+from workshop.builder import cpu as host_cpu
 from workshop.builder.depth import Depth, DepthPair
 from workshop.builder.generate import emit
 from workshop.builder.generate_depth import emit_depth
@@ -17,11 +19,11 @@ from workshop.builder.inputs import ROOT, file_digest
 from workshop.builder.plan import Trades
 from workshop.registry.catalog import Record, digest
 
-Profile = Literal["release", "thin-lto"]
+Profile = Literal["release", "thin-lto", "x86-64-v2"]
 
 
 def _settings(profile: Profile) -> dict[str, dict[str, str]]:
-    if profile == "release":
+    if profile in ("release", "x86-64-v2"):
         return {}
     if profile == "thin-lto":
         return {"release": {"lto": "thin"}}
@@ -214,11 +216,18 @@ class Compiler(Record):
     environment: str
     profile: Profile = "release"
 
+    cpu: host_cpu.Cpu | None = Field(default=None, exclude_if=lambda value: value is None)
+
     @classmethod
     def host(cls, root: Path, profile: Profile = "release") -> "Compiler":
         rustc = _output(root, "rustc", "-Vv")
         (target,) = (s.removeprefix("host: ") for s in rustc.splitlines() if s.startswith("host: "))
         env = _environment(root)
+        requirement = None
+        if profile == "x86-64-v2":
+            cfg = _output(root, "rustc", "--print", "cfg", "--target", target, host_cpu.FLAG)
+            requirement = host_cpu.requirements(target, cfg)
+            host_cpu.preflight(requirement)
         tools = {name: file_digest(env[name.upper()]) for name in ("cargo", "rustc")}
         for tool in ("cc", "g++", "ld", "ar", "as", "cmake", "make"):
             tools[tool] = file_digest(Path("/usr/bin") / tool)
@@ -236,6 +245,7 @@ class Compiler(Record):
             tools=tools,
             environment=digest(env),
             profile=profile,
+            cpu=requirement,
         )
 
 
@@ -312,10 +322,18 @@ def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
     ):
         raise ValueError("Manifest conflicts with compiler profile")
     target = recipe.compiler.target
+    flags: tuple[str, ...] = ()
+    if recipe.compiler.profile == "x86-64-v2":
+        if recipe.compiler.cpu is None or recipe.compiler != Compiler.host(root, "x86-64-v2"):
+            raise ValueError("CPU compiler contract changed before compilation")
+        flags = ("--config", f'target.{target}.rustflags=["{recipe.compiler.cpu.flag}"]')
+    elif recipe.compiler.cpu is not None:
+        raise ValueError("Portable compiler profile conflicts with CPU contract")
     _output(
         root,
         "cargo",
         "build",
+        *flags,
         *(("--verbose",) if logging.getLogger(__name__).isEnabledFor(logging.DEBUG) else ()),
         "--offline",
         "--locked",
