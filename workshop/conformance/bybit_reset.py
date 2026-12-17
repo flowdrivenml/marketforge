@@ -29,6 +29,12 @@ SCRIPTS = {
 }
 
 
+HANDOFF = {
+    "incremental_handoff": Reset((2, 34), (2, 34), None),
+    "replacement_close": Reset(None, None, "Transport(Closed)"),
+}
+
+
 def fixture(mode: Literal["direct", "prefix"], weight: int = 2) -> Depth:
     return Depth(
         venue="bybit",
@@ -52,12 +58,17 @@ def fixture(mode: Literal["direct", "prefix"], weight: int = 2) -> Depth:
     )
 
 
+def handoff_fixture(mode: Literal["direct", "prefix"]) -> Depth:
+    return fixture(mode, 2).model_copy(update={"frame_limit": 3})
+
+
 def supported(direct: Plan, prefix: Plan, weight: int) -> tuple[str, ...]:
     if weight not in (1, 2):
         raise ValueError("Expected Bybit recovery weight 1 or 2")
+    handoff = isinstance(direct.specification, Depth) and direct.specification.frame_limit == 3
     for plan, expected in (
-        (direct, fixture("direct", weight)),
-        (prefix, fixture("prefix", weight)),
+        (direct, handoff_fixture("direct") if handoff else fixture("direct", weight)),
+        (prefix, handoff_fixture("prefix") if handoff else fixture("prefix", weight)),
     ):
         actual = plan.specification
         if not isinstance(actual, Depth) or actual != expected.model_copy(
@@ -67,10 +78,12 @@ def supported(direct: Plan, prefix: Plan, weight: int) -> tuple[str, ...]:
         config = plan.nodes["session"].candidate.binding.configuration
         if config.get("policy") != "BybitFull" or config.get("request_weight") != 1:
             raise ValueError("Expected BybitFull recovery at one unit per image")
+    if handoff:
+        return tuple(HANDOFF)
     return tuple(n for n, s in SCRIPTS.items() if (s.image is None) == (weight == 1))
 
 
-def delta(position: Position) -> bytes:
+def delta(position: Position, *, bid: str | None = None) -> bytes:
     update, seq = position
     return frame(
         json.dumps(
@@ -78,7 +91,13 @@ def delta(position: Position) -> bytes:
                 "topic": "orderbook.full.X",
                 "type": "delta",
                 "ts": 71,
-                "data": {"s": "X", "u": update, "seq": seq, "b": [], "a": []},
+                "data": {
+                    "s": "X",
+                    "u": update,
+                    "seq": seq,
+                    "b": [["10", bid]] if bid is not None else [],
+                    "a": [],
+                },
             }
         )
     )

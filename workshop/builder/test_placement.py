@@ -2,18 +2,21 @@
 
 import json
 import time
+from unittest.mock import patch
 
 import pytest
 
 from workshop.builder import choice, joint
+from workshop.builder import placement as staged_placement
 from workshop.builder.artifact import build
 from workshop.builder.compatibility import Limits
 from workshop.builder.compile import sources
 from workshop.builder.depth import DepthPair
 from workshop.builder.depth_peers import frame
 from workshop.builder.placement import OutputRequest, construct, place
-from workshop.builder.plan import resolve
+from workshop.builder.plan import Plan, resolve
 from workshop.builder.test_choice import DENSE, TREE
+from workshop.conformance.bybit_reset import fixture
 from workshop.conformance.paired_depth import (
     WAIT,
     ack,
@@ -222,3 +225,67 @@ async def test_stricter_output_limit(queue_lines: int, max_lines: int) -> None:
         assert next(a.rejected for a in staged.alternatives if a.placement == "writer")
         assert next(a.rejected for a in combined.alternatives if a.option == options[1])
     assert (await place(book, OutputRequest(options=("writer",), max_lines=max_lines))).plan is None
+
+
+@pytest.mark.asyncio
+async def test_inline_only_store() -> None:
+    store = choice.Store(storage="vec-binary", capacity=400)
+    book = await choice.choose(choice.BookRequest(base=BASE, options=(store,)))
+    permitted = OutputRequest(options=BOTH.options, preference=("writer",))
+    decision = await place(book, permitted)
+    assert decision.selected == "inline" and decision.reason == "unique"
+    _, writer = decision.alternatives
+    assert (writer.threads, writer.lines, writer.rejected) == (
+        1,
+        4,
+        ("writer unsupported for this store",),
+    )
+    for req in (
+        OutputRequest(options=("writer",)),
+        permitted.model_copy(update={"nonwaiting": True}),
+    ):
+        assert (await place(book, req)).reason == "incompatible"
+    staged = await construct(decision)
+    direct = await build(await resolve(store.single(BASE)))
+    both = await joint.choose(
+        joint.JointRequest(
+            base=BASE, options=tuple(joint.Pair(store=store, placement=p) for p in BOTH.options)
+        )
+    )
+    assert (await joint.construct(both)).assessment == staged.assessment == direct.assessment
+
+
+@pytest.mark.asyncio
+async def test_recovery_writer_evidence() -> None:
+    base = fixture("prefix").model_copy(
+        update={"limits": Limits(book_slots=20000, writer_threads=1, queue_lines=4)}
+    )
+    tree = choice.Store(storage="btree", capacity=10000)
+    book = await choice.choose(choice.BookRequest(base=base, options=(tree,)))
+    request = OutputRequest(options=BOTH.options, nonwaiting=True, max_threads=1, max_lines=4)
+    writer = await place(book, request)
+    assert writer.selected == "writer" and writer.plan is not None
+    warmed = await construct(writer)
+    assert (
+        warmed.assessment
+        == (await build(await resolve(base.model_copy(update={"placement": "writer"})))).assessment
+    )
+    assert (await place(book, request.model_copy(update={"max_lines": 3}))).selected is None
+    tight = base.model_copy(update={"limits": Limits(queue_lines=3)})
+    limited = await choice.choose(choice.BookRequest(base=tight, options=(tree,)))
+    assert (await place(limited, request)).selected is None
+    changed = writer.plan.model_copy(deep=True)
+    config = changed.nodes["session"].candidate.binding.configuration
+    assert config["request_weight"] == 1
+    config["request_weight"] = True
+    inconsistent = Plan.model_validate(changed.model_dump())
+    for bad in (book.plan, inconsistent, writer.plan.model_copy(update={"status": "incompatible"})):
+        with (
+            patch.object(staged_placement, "resolve", return_value=bad),
+            patch.object(staged_placement, "build") as cached,
+        ):
+            with pytest.raises(ValueError, match="Book evidence changed"):
+                await place(book, request)
+            with pytest.raises(ValueError, match="Book evidence changed"):
+                await construct(writer)
+            cached.assert_not_called()
