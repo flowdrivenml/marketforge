@@ -22,6 +22,9 @@ Binance trade messages and pages must agree with the selected instrument.
 Where present, `symbol`, `s`, `ps` and `st` must match the applicable symbol,
 pair and market. Omit optional fields instead of sending null. A single
 conflict rejects the whole message or page before publication.
+Recent and historical pages contain individual trades. An aggregate ID
+(`a`) or either aggregate range endpoint (`f`, `l`) in any row rejects the
+entire page, even when the field is null.
 
 Cover the applicable spot, linear and inverse [B06 routes](../../../fixtures/ROUTES.md)
 with independent [C01 settings](../../numerical/README.md) for price and size.

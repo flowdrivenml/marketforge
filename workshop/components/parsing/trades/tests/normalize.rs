@@ -300,6 +300,59 @@ fn contradictory_binance_rest_hints_reject_the_whole_page() {
 }
 
 #[test]
+fn binance_individual_pages_reject_aggregate_fields_in_the_last_row() {
+    let fields = r#""price":"42","qty":"2","time":7,"isBuyerMaker":false"#;
+    let page = |extra: &str| format!(r#"[{{"id":1,{fields}}},{{"id":2,{fields},{extra}}}]"#);
+    for feed in [Feed::BinanceHistorical, Feed::BinanceRecent] {
+        let route = Route {
+            feed,
+            market: Market::Spot,
+            symbol: "BTCUSDT",
+        };
+        let settings = Settings::new(
+            route,
+            Instrument {
+                exchange: Exchange::Binance,
+                market: route.market,
+                symbol: route.symbol,
+                revision: 1,
+                native: Base,
+                contract: None,
+            },
+            exact(),
+            Native(exact()),
+        )
+        .unwrap();
+        let valid = page(r#""isBestMatch":true"#);
+        assert_eq!(
+            settings
+                .json(valid.as_bytes(), None)
+                .unwrap()
+                .frame()
+                .trades
+                .len(),
+            2
+        );
+        for extra in [r#""a":9"#, r#""f":2"#, r#""l":3"#, r#""a":null"#] {
+            let wire = page(extra);
+            let bytes = wire.as_bytes();
+            assert!(
+                matches!(json(route, bytes, &exact(), &exact()), Err(Error::Json(_))),
+                "{feed:?} {extra}"
+            );
+            assert!(
+                matches!(settings.native_json(bytes, None), Err(Error::Json(_))),
+                "{feed:?} {extra}"
+            );
+            assert!(
+                matches!(settings.json(bytes, None), Err(Error::Json(_))),
+                "{feed:?} {extra}"
+            );
+        }
+    }
+}
+
+#[test]
 fn positional_trade_shapes_reject_before_normalization() {
     let spot = r#"["BTC","USDT",0,null,12,"4",0,"10","BTC_USDT",null,"buy","1",null,null,null]"#;
     let gate =
