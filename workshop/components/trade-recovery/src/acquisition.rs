@@ -63,6 +63,8 @@ pub enum Coverage {
 #[derive(Debug)]
 pub struct NativePage<'d> {
     pub request: Cost<'d>,
+    /// Loopback response completion time in Unix nanoseconds, even for an empty page.
+    pub received_ns: i128,
     pub rows: Vec<Observation>,
     pub pagination: Pagination,
     pub coverage: Coverage,
@@ -160,6 +162,7 @@ impl<'d> Recovery<'d> {
         exchange.drain(source)?;
         Ok(NativePage {
             request,
+            received_ns: receipt,
             rows,
             pagination: Pagination::Unproven,
             coverage: Coverage::Unknown,
