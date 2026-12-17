@@ -278,7 +278,7 @@ a second view. Preserve the initiating failure through writer cleanup.
 
 ### 11.4 Composition-wide writer budgets
 
-**Proposed for Batch 30.** Extend [aggregate limits](COMPATIBILITY.md#12-aggregate-limits-and-identity)
+**Implemented H04.3.** Extend [aggregate limits](COMPATIBILITY.md#12-aggregate-limits-and-identity)
 with optional strict nonnegative integer ceilings `writer_threads` and
 `queue_lines`. Count only diagnostic writer threads and reserved channel
 entries. A queued executable owns one writer and four entries even for

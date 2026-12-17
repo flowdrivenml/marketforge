@@ -207,10 +207,12 @@ The [paired example](#paired-okx-depth) can check both books together.
 ```python
 from workshop.builder.plan import Limits
 
-bounded = DepthPair(ordinary=ordinary, limits=Limits(sockets=2, book_slots=1600))
+ceilings = Limits(sockets=2, book_slots=1600, writer_threads=1, queue_lines=4)
+bounded = DepthPair(ordinary=ordinary, limits=ceilings)
 plan = asyncio.run(resolve(bounded))
 report = plan.compatibility
 print(report.sockets, report.book_slots, report.contributions)
+print(report.writer_threads, report.queue_lines)
 print(report.rejected)
 ```
 
@@ -219,6 +221,13 @@ rejects the pair. A three-symbol hybrid trade selection uses two sockets
 and zero book slots. Omit a ceiling to leave it unconstrained. Zero permits
 no use of that resource. These counts describe configured capacity. They
 cannot establish resident memory, depth coverage or venue quotas.
+
+All generated trade diagnostics, paired books and queued single books
+use **one writer thread and four queue entries per executable**. Inline
+single books use zero of each. A three-line ceiling excludes queued
+layouts regardless of the number of sockets. Builder checks both the
+aggregate limits and any placement request before choosing. It never
+resizes a channel to fit a smaller limit.
 
 Inspect `report.occurrences` for ownership and per-role findings and
 `report.edges` for typed relationships. A shared consumer can receive
@@ -279,6 +288,11 @@ chosen = asyncio.run(choose(request))
 assert chosen.selected == mixed
 mixed_output = asyncio.run(construct(chosen))
 ```
+
+Builder checks every permitted option against the requested stores.
+If two options report different evidence for the same binding, the
+entire comparison fails, even when one option exceeds its budget.
+Resolve the decision again on consistent inputs before constructing it.
 
 The pair needs 1,602 slots. A ceiling of 1,601 rejects it even if two
 trees would fit. Only list another combination when both owners can
@@ -409,7 +423,7 @@ for profile in ("release", "thin-lto"):
 ```
 
 Both modes revalidate selection and construct the applicable artifacts.
-Only `reuse=False` runs loopback peers. A lookup without an exact
+Of these two calls, only `reuse=False` runs loopback peers. A lookup without an exact
 observation reports missing coverage. The scope includes the assessment,
 profile, bytes, test inputs, implementation and any required controls.
 A contradictory failure blocks a previous pass. Historical success files
@@ -842,3 +856,30 @@ A successful stale-image check means both releases revoked the old
 book and refused the replacement. The unseen delta mismatch has no
 evidence. Set `weight=1` on both fixtures to exercise `reset_refused`
 before a second HTTP request. All cases stay within one generation.
+
+### Complete missing verification cases
+
+Continue with the Bybit session above to run just the missing direct
+and prefix comparison. Repeat on the same inputs to check a warm suite.
+
+```python
+from workshop.builder.recovery_verification import complete
+
+coverage = await complete(direct, prefix, checks)
+assert coverage.complete and coverage.passed == coverage.required == 3
+assert [item.reused for item in coverage.results] == [True, True, False]
+warm = await complete(direct, prefix, checks)
+assert warm.complete and all(item.reused for item in warm.results)
+```
+
+The paired, hybrid, dedicated trio and recovery verification modules
+each expose `complete` for their supported fixtures. The operation
+derives the full case list. It runs only missing cases and rechecks
+inputs even on a warm session. Use `verify(..., reuse=False)` to retry
+an execution error. A recorded failure still vetoes a later pass in
+that scope. A complete result covers only the named diagnostic suite.
+
+On cancellation, await the verification task through peer cleanup.
+The active observation may take until its existing timeout to retire.
+No later control or case starts once cancellation reaches the worker.
+A cancelled call publishes none of its pending results.

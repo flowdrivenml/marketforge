@@ -55,7 +55,7 @@ The actual CLI plan in §1 still requires a read-only probe.
 
 ### 1.2 Requirements from a pinned local build
 
-**Proposed for Batch 30.** Bind §1.1 to bounded canonical Builder
+**Implemented L01.2.** Bind §1.1 to bounded canonical Builder
 manifest bytes and independently retained build and executable SHA-256
 values. Check the exact envelope, recomputed recipe identity and both
 pins before using compiler fields. The manifest cannot supply its own

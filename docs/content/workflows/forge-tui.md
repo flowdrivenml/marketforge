@@ -144,6 +144,11 @@ ordinary and RPI books have independent publication limits. Keep their
 liquidity and publication order separate. Check the capacity and price grid
 under each owner. Configured slots count both sides of each book.
 
+When comparing builds, read `writer_threads` and `queue_lines` as
+ceilings for the entire executable. A queued diagnostic uses one writer
+thread and four queue entries even when it serves several sockets.
+Zero rules out that resource. An omitted ceiling leaves it unconstrained.
+
 Follow a wire by role name, even when two roles have the same component
 identity. A callback can have no registry node. Check each requirement’s
 recorded status and any case or result references. A verification gap

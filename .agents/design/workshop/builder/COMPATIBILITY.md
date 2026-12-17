@@ -77,7 +77,9 @@ no conformance evidence. Report every contribution in stable role order.
 
 ### 1.2 Aggregate limits and identity
 
-Use two independent optional ceilings per diagnostic. Count configured
+Apply independent optional ceilings per diagnostic. For output, see
+[writer budgets](execution-topology.md#114-composition-wide-writer-budgets).
+For connection and storage budgets, count configured
 WebSocket owners and the sum of configured per-side level capacities
 over both sides of every reconstructed book. These quantities describe
 configured limits. Actual occupancy, guaranteed coverage, resident bytes,
@@ -238,7 +240,7 @@ for identity and lifetime. This extension supplies no ranking evidence.
 
 ## 6. Consistency across book alternatives
 
-**Proposed for Batch 30.** A decision is one observation of its inputs.
+**Implemented H01.5 and H02.5.** A decision is one observation of its inputs.
 For every explicitly permitted option, require the returned concrete
 specification to equal the option applied to the base. Compare input
 snapshots across the whole decision. For each repeated binding identity,

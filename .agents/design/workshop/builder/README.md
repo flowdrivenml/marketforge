@@ -118,7 +118,7 @@ The [implementation guide](../../../../workshop/builder/README.md)
 describes the supported experimental plan schemas, compatibility checks,
 static generation, local construction and diagnostic verification.
 The wider topology, optimization and complete instance designs remain
-partially implemented. Proposed extensions include [book evidence
+partially implemented. Implemented controls include [book evidence
 consistency](COMPATIBILITY.md#6-consistency-across-book-alternatives),
 [writer budgets](execution-topology.md#114-composition-wide-writer-budgets)
 and [local suite completion](../conformance/DESIGN.md#92-completing-an-existing-local-suite).

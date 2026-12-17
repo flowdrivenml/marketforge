@@ -171,7 +171,7 @@ Builder owns final composition validation.
 
 ### 9.1 Ownership of local verification peers
 
-**Proposed for Batch 30.** A verification call owns its scheduled
+**Implemented H05.4.** A verification call owns its scheduled
 observations through retirement. Cancelling an await does not stop a
 blocking worker. Signal cancellation per call, prevent subsequent cases
 and controls from starting and drain the active worker through repeated
@@ -186,7 +186,7 @@ drift. Completed adverse observations remain part of history.
 
 ### 9.2 Completing an existing local suite
 
-**Proposed for Batch 30.** An explicit completion request derives the
+**Implemented H05.5 and H08.4.** An explicit completion request derives the
 whole ordered obligation set from the supported concrete subjects and
 the existing fixture selectors. Reject unsupported combinations before
 construction. Never infer coverage from a caller-selected subset, a
