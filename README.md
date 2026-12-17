@@ -2,7 +2,7 @@
 
 **[Documentation](https://flowdrivenml.github.io/marketforge/)** · **[Quick Start](https://flowdrivenml.github.io/marketforge/getting-started/quickstart/)** · **[Roadmap](ROADMAP.md)** · **[Releases](https://github.com/flowdrivenml/marketforge/releases)**
 
-<img src="docs/content/assets/branding/logo.png" alt="MarketForge — From first line to first fill" width="95%">
+<img src="docs/content/assets/branding/logo.png" alt="MarketForge — Overengineering the art of losing money efficiently" width="95%">
 
 **An open-source workshop for building, testing, and deploying trading robots.**
 
