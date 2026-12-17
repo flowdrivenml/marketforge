@@ -153,11 +153,12 @@ Use §4.1 above for continuity across runs.
 
 ### 4.3 Verifying a capture
 
-**Proposed for finite v2 verification runs.** A scripted peer can supply
-the expected trace in advance. For a variable stream the collector can
-also retain the original accepted messages for comparison after shutdown.
-This allows a verifier to check the projection and storage path when the
-trade values were unknown before acquisition.
+**Implemented for finite v2 verification runs.** An observed
+[capture](../../../../engine/src/collector/src/loopback/capture.rs)
+can retain original accepted messages in memory. The
+[test oracle](../../../../engine/src/collector/src/loopback/variable/oracle.rs)
+can then check the projection and storage path after shutdown even if
+the trade values were unknown before acquisition.
 
 Use the [original message bytes](../../../../workshop/components/parsing/trades/src/lib.rs)
 and receipt from the same [C04 callback](../../../../engine/src/live/live_trades.rs).
@@ -168,6 +169,13 @@ both retained messages and bytes up front. If a complete message cannot
 be retained, identify the first missing position and stop extending the
 evidence prefix. Leave admission, duplicate handling and publication
 unchanged. Ordinary captures need no such copies.
+
+The caller supplies the byte capacity of a single payload buffer,
+including unused space. Reserve it before submitting the writer. A
+fixed table holds up to 32 message ends. The same positions index
+the existing C04 receipt vector. Copy after releasing the handoff lock
+without extending either the queue or its byte allowance. Keep raw
+inputs out of logs, manifests and Parquet.
 
 After writer exit, compare the reported committed prefix with the exact
 epoch in the original spool under the independently resolved source.

@@ -102,15 +102,13 @@ On orderly shutdown, stop admission, drain accepted batches, and commit the fina
 
 ### 2.1 Evidence from one capture
 
-**Proposed for the v2 loopback fixture.** A reserved epoch can contain
-zero rows whether acquisition stopped before confirmation or the confirmed
-stream was quiet. The current [collector outcome](../../../../engine/src/collector/src/loopback.rs)
-cannot distinguish those cases. A writer failure also replaces the
-acquisition reason in the final outcome.
-
-For an explicitly observed run, keep a caller-owned account of the
-resolved source, acquisition generation and writer epoch when reserved.
-Keep the following facts separate through shutdown.
+**Implemented for the v2 loopback fixture.** Await
+[`Source::run_observed` or `Source::restart_observed`](../../../../engine/src/collector/src/loopback/capture.rs)
+to obtain a `Capture` for the original spool, independently resolved source,
+generation and optional writer epoch. An empty reservation can belong to
+a quiet confirmed connection, a pending subscription or a run that never
+entered C04. The [ordinary outcome](../../../../engine/src/collector/src/loopback.rs)
+retains its existing precedence. Keep the following facts separate through shutdown.
 
 | Question | Authority |
 |---|---|
@@ -120,12 +118,13 @@ Keep the following facts separate through shutdown.
 | Why did the run end? | Retain the observed acquisition or stop reason separately from the writer result. Preserve the specific callback refusal behind C04 backpressure. A sink failure still takes precedence in the final outcome. |
 | What became visible? | Successful publication advances the committed position. Readback requires an independent observation under pins as specified in [recording §4.3](recording-bootstrap.md#43-verifying-a-capture). |
 
-Use the existing serialized admission and shutdown paths. After closing
-the producer, await any submitted writer before reporting its result.
-Leave unobserved facts unavailable. In particular, failed initialization
-does not imply peer Close, and losing a writer does not establish an
-independent protocol failure. A caller that abandons the run or a process
-that dies may leave no final report.
+The shared shutdown path closes the producer and joins any submitted
+writer. A join error propagates to the caller. `started` records entry
+to C04. `WriterStatus` distinguishes skipped initialization, successful
+exit and sink failure. A stop can be observed before startup. A failed
+initializer or loss of the writer's generation sender alone leaves
+`acquisition` absent. A caller that abandons the run or a process that
+dies may leave no final report.
 
 For this route, with exact counters, delivered rows equal accepted plus
 suppressed rows. The committed position cannot exceed the accepted

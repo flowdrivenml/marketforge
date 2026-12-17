@@ -111,17 +111,18 @@ checks the active acquisition generation and the input boundary of the
 matched request. The plan checks its own generation and expiry. These
 generations need not have the same value.
 
-**Proposed for collector verification.** Observe the selected binding
-entering `State::Accepted` in that loop after the correlated reply has
-been applied. Preserve the observation even when the stream stays quiet
-or subsequently fails. No observed acceptance means only that the local
-session has no such confirmation. Distinguish an explicit rejection from
-a stop while waiting for a reply. Start each connection unconfirmed.
-Never transfer an observation to a replacement connection.
+**Implemented in C04.** `run_observed` calls the observer synchronously
+with each newly accepted binding index after applying a correlated reply.
+The callback policy checks `State::Accepted` and remembers which indices
+it has reported on this connection. The owner can retain this evidence
+through cancellation of a pending read, a quiet stream or a later error.
+A missing callback leaves acceptance unconfirmed. Distinguish an explicit
+rejection from a stop while waiting for a reply. Start each connection
+unconfirmed, including a replacement with the same generation.
 
-Keep observation optional and statically selected. Use the existing
-protocol decision without reparsing messages or changing the dispatch,
-heartbeat or expiry rules. See [collector §2.1](../infrastructure/collector-implementation.md#21-evidence-from-one-capture).
+The ordinary `run` and `run_with` paths statically select an empty observer.
+Both policies use the existing protocol decision without reparsing messages
+or changing the dispatch, heartbeat or expiry rules. See [collector §2.1](../infrastructure/collector-implementation.md#21-evidence-from-one-capture).
 
 ## 7. SDK Contract and Implementation Compatibility
 

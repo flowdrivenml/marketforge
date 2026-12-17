@@ -75,6 +75,15 @@ Pass an instance of `Metrics` in place of the unit policy to choose
 individual points. Protocol deadlines, generation checks, receipt wall
 times and the delivery limit apply with every selection.
 
+To observe subscription acceptance even when no trades arrive, call
+`run_observed(config, settings, metrics, confirmed, consume)` with the
+same explicit types. The synchronous `confirmed` callback receives each
+newly accepted zero-based settings index once per connection. Keep its
+state outside the future if a stop can cancel a pending read. Start with
+fresh state on every connection, even if the generation is unchanged.
+An outstanding or rejected binding contributes no confirmation. The
+ordinary entry points disable this observation.
+
 ## Delivery and failure
 
 [Subscriptions](../../../workshop/components/connectivity/subscription/README.md)

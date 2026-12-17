@@ -253,6 +253,43 @@ generation agree. The canonical Parquet layout and resource limits are
 unchanged. Neither format establishes native authority, verified coverage
 or crash durability.
 
+### Observing one v2 capture
+
+Use `source.run_observed(root, peer, stop, byte_limit)` for a fresh spool
+or `source.restart_observed` for a new epoch. Await the
+[`Capture`](src/loopback/capture.rs) and keep the original private spool
+available until comparison finishes. Restart resets every observation.
+Dropping the future or losing the process can forfeit the report.
+
+- `started` records entry to C04. `confirmed` records acceptance on this
+  connection, including a quiet subscription. `outcome.epoch` identifies
+  the reservation, if any.
+- `delivered` counts accepted trades and suppressed duplicates. C04 counts
+  early rows separately. A callback refusal contributes to neither count.
+- `acquisition` retains a stop, Close, protocol error or callback refusal.
+  Initialization failure or writer loss alone leaves it empty. `writer`
+  reports whether initialization was skipped, the writer finished or it
+  failed. A sink error takes precedence in `outcome.reason`. A worker join
+  error returns an I/O error.
+- Subtract `outcome.committed` from `outcome.accepted` to count unpublished
+  admissions. Only published positions contribute to maximum commit lag.
+
+Choose a separate in-memory budget for original JSON. The collector
+reserves the entire payload capacity before submitting the writer and
+uses 32 fixed end offsets. Zero disables copies. The handoff still shares
+eight events and 8,192 bytes including in-flight work. `messages()` yields
+whole accepted inputs in receipt order. `retained_bytes()` measures their
+total length. At the first message that cannot fit, `first_missing()`
+records its one-based position and copying stops for this run. Admission
+and publication continue. Ordinary captures allocate no message buffer.
+
+The [verification tests](src/loopback/variable/tests/observed.rs) resolve
+the source independently, require every committed position in the same
+epoch and compare pinned Lab rows with the original JSON and receipts.
+Missing input for an unpublished trade leaves all committed rows
+comparable. Missing input inside the committed prefix makes the comparison
+incomplete. Replay of surviving segments still works independently.
+
 ## Independent variable replay
 
 Construct a [variable::Reader](src/loopback/variable/reader.rs) with the
