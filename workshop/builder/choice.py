@@ -124,12 +124,20 @@ async def choose(
     request = request.model_copy(update={"options": ordered})
     alternatives: list[Alternative] = []
     eligible: list[Store | StorePair] = []
+    findings: dict[str, str] = {}
     for option in ordered:
         # A discovery failure invalidates the comparison. Only a completed
         # resolution can say the requirements of this option were not met.
-        plan = await resolve(option.apply(request.base), db=db, catalog=catalog)
+        spec = option.apply(request.base)
+        plan = await resolve(spec, db=db, catalog=catalog)
+        if plan.specification != spec:
+            raise ValueError("Unexpected depth specification during discovery")
         if alternatives and plan.inputs != alternatives[0].plan.inputs:
             raise ValueError("Depth inputs changed across alternatives")
+        for node in plan.nodes.values():
+            report = canonical(node.model_dump(mode="json"))
+            if findings.setdefault(node.identity, report) != report:
+                raise ValueError("Conflicting depth evidence across alternatives")
         alternatives.append(Alternative(option=option, plan=plan))
         if plan.status == "experimental" and not plan.rejected:
             eligible.append(option)

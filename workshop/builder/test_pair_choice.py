@@ -6,13 +6,14 @@ from unittest.mock import patch
 
 import pytest
 
+from workshop.builder import choice
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.choice import BookRequest, PairRequest, StorePair, choose, construct
 from workshop.builder.compatibility import Limits
 from workshop.builder.depth import DepthPair
 from workshop.builder.depth_peers import frame
 from workshop.builder.generate_depth import emit_depth
-from workshop.builder.plan import resolve
+from workshop.builder.plan import Plan, resolve
 from workshop.builder.test_choice import DENSE, STORES, TREE
 from workshop.builder.verification import verify
 from workshop.conformance.paired_cases import Session
@@ -57,6 +58,23 @@ async def test_ordered_choice() -> None:
     pair = await construct(selected)
     pinned = await build(plan)
     assert pinned.reused and pinned.assessment == pair.assessment
+    # The warm winner cannot excuse contradictory evidence on the rejected pair.
+    winner, loser = (a.plan for a in selected.alternatives)
+    assert winner == plan and loser.rejected
+    altered = loser.model_copy(deep=True)
+    altered.nodes["0.session"].candidate.binding.capabilities["extra"] = True
+    inconsistent = Plan.model_validate(altered.model_dump())
+    assert inconsistent.identity == loser.identity
+    assert inconsistent.compatibility.rejected == loser.rejected
+    with (
+        patch.object(choice, "resolve", side_effect=[winner, inconsistent] * 2),
+        patch.object(choice, "build") as construction,
+    ):
+        with pytest.raises(ValueError, match="Conflicting depth evidence"):
+            await choose(q, imported=selected.snapshot())
+        with pytest.raises(ValueError, match="Conflicting depth evidence"):
+            await construct(selected)
+        construction.assert_not_called()
     expected: dict[int, list[str]] = {}
     for i, member in enumerate(direct.members):
         single = await resolve(member)
@@ -106,6 +124,10 @@ async def test_wrong_role_and_stale_loser() -> None:
     q = request(1602)
     result = await choose(q)
     assert result.plan is not None
+    swapped = await resolve(SWAPPED.apply(q.base))
+    with patch.object(choice, "resolve", return_value=swapped):
+        with pytest.raises(ValueError, match="Unexpected depth specification"):
+            await choose(q)
     changed = DENSE.model_copy(update={"grid": (901, 1301, 1)})
     for other in (
         SWAPPED,
