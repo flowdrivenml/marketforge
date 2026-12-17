@@ -161,3 +161,54 @@ variables from an earlier successful run.
 Reserve the cell ID `forge-data` and parameter names `research_project`
 and `research_inputs` for this workflow. The optional `forge-inputs`
 parameter cell follows the setup cell. Raw archives are unsupported.
+
+## Compare study definitions offline
+
+Use `forge.lab.optimization` to check a proposed change before opening
+study storage. This example declares a synthetic trades selection and a
+held-out interval for the existing `liquidity` project. Generate the
+study UUID once and keep the exported definition for later comparisons.
+
+```python
+from uuid import UUID, uuid4
+from forge.lab import Research, StreamRequest
+from forge.lab.optimization import Input, Objective, Partition, StudyDefinition, compare
+
+project = Research.open("liquidity")
+start = 1793059200000000001
+selection = StreamRequest(
+    stream_id="example.spot.X.trades", kind="trades",
+    start=start, end=start + 1000,
+)
+study = StudyDefinition(
+    schema_version=1, project_id=UUID(project.project.id), study_id=uuid4(), revision=1,
+    objectives=(Objective(name="error", revision="1", meaning="Mean absolute price error",
+                          unit="USD", direction="minimize"),),
+    inputs=(Input(name="trades", dataset="synthetic@1", selection=selection),),
+    partitions=(Partition(name="holdout", start_ns=start + 800, end_ns=start + 1000),),
+    workload="forecast@1", implementation="baseline@1", evaluation="held-out@1",
+    environment="research@3", search_space="windows@2", constraints=None,
+    sampler="random@1", pruner=None, seed=7, concurrency=1, storage="sequential@1",
+    trial_ceiling=20,
+)
+saved = StudyDefinition.load(study.export())
+requested = study.model_copy(update={"trial_ceiling": 30})
+print(compare(saved, requested))
+```
+
+The expected outcome is `extension` with only `trial_ceiling` changed.
+The ceiling counts total trials. Versioned references use `name@revision`
+with letters, digits, dots, underscores or hyphens on each side.
+Supply new references whenever the underlying definitions change.
+Include software versions and policy settings in those referenced
+definitions. The comparison reads no referenced files or backend.
+Use exact integer nanoseconds and half-open intervals. Keep objectives,
+inputs and partitions in order. The SHA-256 `digest` covers the entire
+export, including the budget.
+
+A different project or study gives `foreign`, a new definition revision
+gives `revision`, and an identical declaration gives `equal`. Other
+changes give `incompatible`, including a smaller budget. The
+`differences` tuple lists changed fields. Invalid declarations raise
+validation errors. This check provides no evidence of trial history,
+optimizer state, scientific validity or deterministic continuation.
