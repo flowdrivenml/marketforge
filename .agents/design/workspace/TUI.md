@@ -581,7 +581,7 @@ this historical view.
 
 ### 16.4 Recorded topology and evidence
 
-**Proposed T06.2.** Extend the [build details](../../../forge/tui/build_views.py)
+**Implemented T06.2.** Extend the [build details](../../../forge/tui/build_views.py)
 under §§16.2–16.3. Show what the assessment records and label what follows
 from a recognized specification. [Plan](../../../workshop/builder/plan.py)
 serializes nodes, wiring, execution and dispatch. Its computed compatibility

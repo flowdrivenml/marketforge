@@ -254,7 +254,7 @@ the coverage of each requested scenario separately.
 
 ## 3. Three independent trade allowances
 
-**Proposed H03.5.** With three subscriptions, isolating two positions
+**Implemented H03.5.** With three subscriptions, isolating two positions
 leaves the third alone. No hybrid satisfies that requirement. Where the
 caller permits three sockets, add `dedicated_trio` as a distinct explicit
 allocation for the same three Bitget spot base subscriptions as §1.3.

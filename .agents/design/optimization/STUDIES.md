@@ -1,6 +1,6 @@
 # Optimization Studies
 
-Status: Planned architecture.
+The [offline definition check](#9-offline-comparison-of-declared-definitions) is implemented. Storage integration and study execution remain planned.
 
 ## 1. Study Model
 
@@ -171,7 +171,7 @@ Verify:
 
 ## 9. Offline comparison of declared definitions
 
-**Proposed O01.1.** Before storage integration, let a researcher compare
+**Implemented O01.1.** Before storage integration, let a researcher compare
 two declared definitions of the same study in a fresh Python process.
 This is the definition check in §5. A matching declaration cannot prove
 that a backend contains the expected history or authorize a resume.

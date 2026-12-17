@@ -1,6 +1,6 @@
 # MarketForge Research — Implementation Plan
 
-R01 is implemented in [Forge](../../../forge/lab/projects/__init__.py). R02 is available through the [notebook API](../../../forge/lab/research.py). R03.1 publishes [local unregistered snapshots](../../../forge/lab/tracking/__init__.py). Database registration and comparison remain planned.
+R01 is implemented in [Forge](../../../forge/lab/projects/__init__.py). R02 is available through the [notebook API](../../../forge/lab/research.py). R03.1 and R03.2 publish, discover and verify [local unregistered snapshots](../../../forge/lab/tracking/__init__.py). Database registration and comparison remain planned.
 
 ## 1. Development Contract
 
@@ -222,7 +222,7 @@ does not establish reproducibility or financial correctness.
 
 ### 6.3 Finding local snapshots
 
-**Proposed R03.2.** A user who retained the project UUID but lost a
+**Implemented R03.2.** A user who retained the project UUID but lost a
 notebook session needs a way to find the run UUID required by
 [inspection](../../../forge/lab/tracking/__init__.py). Resolve a unique
 current project before reading its §6.1 run directory. Treat a missing

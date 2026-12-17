@@ -196,7 +196,7 @@ plan or imply verified production eligibility.
 
 ## 8. Generated same-socket recovery validation
 
-**Proposed H08.1.** Compare direct and prefix analytics on the
+**Implemented H08.1.** Compare direct and prefix analytics on the
 [generated Binance differential book](../../../../workshop/builder/test_depth.py).
 Use the same explicit invocation for both. Bind the WebSocket and HTTP
 addresses to local scripts through [Artifact.command](../../../../workshop/builder/artifact.py).

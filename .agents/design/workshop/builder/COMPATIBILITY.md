@@ -159,8 +159,8 @@ Validate positions strictly. Preserve the distinction between an invalid
 request and a well-formed option that fails admission.
 
 For two Bitget spot base subscriptions compare one shared socket with
-two dedicated sockets. For three compare the three existing choices of
-isolated position. Never silently add a candidate or permute logical
+two dedicated sockets. For three compare the three choices of
+isolated position and the [dedicated trio](dispatch-specialization.md#3-three-independent-trade-allowances) when authorized. Never silently add a candidate or permute logical
 positions. Inspect actual [groups](../../../../workshop/builder/plan.py)
 for isolation, including the shared group on a hybrid. Isolation of
 two positions in a three-symbol request can be unsatisfiable. Check
@@ -179,7 +179,7 @@ subsequently support an exact verification lookup.
 
 ## 4. Joint book and output selection
 
-**Proposed H01.3 and H02.3.** A preferred dense store can win §2 and
+**Implemented H01.3 and H02.3.** A preferred dense store can win §2 and
 then fail the [single writer restriction](execution-topology.md#11-diagnostic-output-placement).
 A tie can also stop selection before output constraints are considered.
 For callers permitting a trade-off, compare complete alternatives before

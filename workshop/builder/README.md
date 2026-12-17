@@ -586,7 +586,7 @@ if the executable is cached.
 Authorize only acceptable layouts. Each connection owns its own frame
 limit and acknowledgment deadline. With two symbols, use
 `("one_connection", "dedicated")` to consider shared and separate sockets.
-For three symbols, name the allowed singleton positions explicitly.
+For three symbols, list the permitted hybrids or the dedicated trio below.
 Positions are zero-based in the original subscription order.
 
 ```python
@@ -620,3 +620,92 @@ in the same session can be reused. The independent Rust comparison
 requires an exact synthetic fixture and a portable release or Thin LTO
 profile. Neither layout selection nor these checks rank performance or
 establish production eligibility.
+
+### Choosing the book and output together
+
+When storage is still open, supply complete allowed combinations. Run
+these examples in an async Python session from the checkout root with
+the Forge dev group. They use local synthetic fixtures.
+
+```python
+from workshop.builder import choice, joint
+from workshop.builder.plan import Limits
+from workshop.conformance.paired_depth import paired
+
+base = paired("prefix").ordinary.model_copy(update={"limits": Limits(book_slots=802)})
+dense = joint.Pair(
+    store=choice.Store(storage="dense-bitmap", capacity=401, grid=(900, 1300, 1)),
+    placement="inline",
+)
+queued = joint.Pair(store=choice.Store(storage="btree", capacity=400), placement="writer")
+request = joint.JointRequest(
+    base=base, options=(dense, queued), preference=(dense,),
+    nonwaiting=True, max_threads=1, max_lines=4,
+)
+book = await joint.choose(request)
+assert book.selected == queued
+depth_output = await joint.construct(book)
+```
+
+The dense option assumes every price lies on the declared grid.
+Both stores fit the slot ceiling. The nonwaiting requirement rules out
+the preferred inline pair. Only the ordinary BTree 400 fixture supports
+the writer. Inspect each alternative's `rejected` reasons. Store evidence
+for an unsupported writer never grants permission to use inline output.
+
+### Three independent trade allowances
+
+Two required isolations in a three-symbol set rule out every hybrid.
+Authorize `dedicated_trio` explicitly when three sockets fit.
+
+```python
+from workshop.builder import trade_choice
+from workshop.builder.plan import Hybrid, Limits
+from workshop.conformance.trade_driver import selection
+
+base = selection("sbe", True, 3, isolated=1).model_copy(update={"limits": Limits(sockets=3)})
+trade = trade_choice.TradeRequest(
+    base=base, options=(Hybrid(isolated=1), "dedicated_trio"), require_isolated=(0, 2),
+)
+trio = await trade_choice.choose(trade)
+assert trio.selected == "dedicated_trio"
+trade_output = await trade_choice.construct(trio)
+```
+
+Pass one literal loopback listener address to `trade_output.command`.
+The peer must accept three connections and identify each by its request.
+Each subscription has local index zero, its own confirmation deadline
+and a separate two-frame allowance here. Frames retain logical labels.
+Only the successful summaries have a fixed order across sockets.
+A session failure cancels unfinished peers. Drain the shared writer
+and check process status. The [trio comparison](../../engine/src/live/tests/combined/trio.rs)
+runs through `test_trade_choice.py`. The two-symbol `dedicated` option
+and hybrid-only verification keep their original scope.
+
+### Checking same-socket depth recovery
+
+Compare direct and prefix analytics on the same Binance spot fixture.
+This runs generated releases against scripted WebSocket and HTTP peers.
+
+```python
+from workshop.builder.plan import resolve
+from workshop.builder.recovery_verification import verify
+from workshop.conformance.recovery_cases import Session, fixture
+from workshop.conformance.evidence import Outcome
+
+direct = await resolve(fixture("direct"))
+prefix = await resolve(fixture("prefix"))
+session = Session()
+observed = await verify(direct, prefix, session, reuse=False)
+assert all(item.outcome == Outcome.PASSED for item in observed)
+hits = await verify(direct, prefix, session, cases=("fresh", "behind_gap"), reuse=True)
+assert all(item.reused for item in hits)
+```
+
+The first publication reaches 11. After gap 15, a replacement reaching
+13 must fail even though it advanced past 11. Only the fresh case
+publishes a second view at 17. Expected refusals pass when both the
+trace and cause agree with the script. Weight 10 exercises fresh,
+stale, behind-gap and malformed replay. Pass `weight=5` to both fixtures
+for the budget refusal. Coverage applies only to the exact comparison
+in this session. Lookup can build artifacts but starts no peers.
