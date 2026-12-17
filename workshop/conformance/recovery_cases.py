@@ -1,4 +1,4 @@
-"""Session-local coverage for paired generated Binance recovery runs."""
+"""Session-local coverage for paired generated Binance and Bybit recovery runs."""
 
 import asyncio
 import platform
@@ -14,7 +14,7 @@ from workshop.builder.artifact import Artifact
 from workshop.builder.depth import Depth, Units
 from workshop.builder.inputs import file_digest
 from workshop.builder.plan import Plan
-from workshop.conformance import observations, recovery_peer
+from workshop.conformance import bybit_reset, observations, recovery_peer
 from workshop.conformance.evidence import Outcome
 from workshop.conformance.observations import Ledger, Observation, Subject
 from workshop.registry.catalog import digest
@@ -43,12 +43,27 @@ def fixture(mode: Literal["direct", "prefix"], weight: int = 10) -> Depth:
     )
 
 
+bybit_fixture = bybit_reset.fixture
+
+
 def initial_fixture(mode: Literal["direct", "prefix"]) -> Depth:
     """One HTTP acquisition and one publication, with the same acknowledgment deadline."""
     return fixture(mode, 5).model_copy(update={"frame_limit": 1})
 
 
 def select(direct: Plan, prefix: Plan, cases: tuple[str, ...] | None) -> tuple[str, ...]:
+    spec = direct.specification
+    if isinstance(spec, Depth) and spec.venue == "bybit":
+        supported = bybit_reset.supported(direct, prefix, spec.weight)
+    else:
+        supported = _binance(direct, prefix)
+    names = supported if cases is None else cases
+    if not names or len(set(names)) != len(names) or not set(names) <= set(supported):
+        raise ValueError("Expected distinct supported recovery cases")
+    return names
+
+
+def _binance(direct: Plan, prefix: Plan) -> tuple[str, ...]:
     spec = direct.specification
     if not isinstance(spec, Depth) or spec.weight not in (5, 10):
         raise ValueError("Expected recovery weight 5 or 10")
@@ -62,23 +77,19 @@ def select(direct: Plan, prefix: Plan, cases: tuple[str, ...] | None) -> tuple[s
             update={"limits": actual.limits, "require_verified": actual.require_verified}
         ):
             raise ValueError("Expected matching direct and prefix recovery fixtures")
-    supported = (
+    return (
         tuple(recovery_peer.INITIAL)
         if initial
         else tuple(
             n for n, s in recovery_peer.SCRIPTS.items() if (s.image is None) == (spec.weight == 5)
         )
     )
-    names = supported if cases is None else cases
-    if not names or len(set(names)) != len(names) or not set(names) <= set(supported):
-        raise ValueError("Expected distinct supported recovery cases")
-    return names
 
 
 @dataclass(frozen=True)
 class Case:
     name: str
-    script: recovery_peer.Script | recovery_peer.Initial
+    script: recovery_peer.Scenario
     direct: Subject
     prefix: Subject
     harness: str
@@ -128,6 +139,7 @@ class Session(Ledger[Case]):
                         observations.__file__,
                         artifact.__file__,
                         recovery_peer.__file__,
+                        bybit_reset.__file__,
                         depth_peers.__file__,
                     )
                 )

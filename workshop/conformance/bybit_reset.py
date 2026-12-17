@@ -1,0 +1,102 @@
+"""One-generation Bybit full recovery scripts. Positions are (update ID, engine sequence)."""
+
+import json
+from dataclasses import dataclass
+from typing import Literal
+
+from workshop.builder.depth import Depth, Units
+from workshop.builder.depth_peers import frame
+from workshop.builder.plan import Plan
+
+Position = tuple[int, int]
+INITIAL = (12, 30)
+RESET = (1, 34)
+ROUTE = "/v5/market/full_orderbook?category=spot&symbol=X"
+
+
+@dataclass(frozen=True)
+class Reset:
+    image: Position | None
+    delta: Position | None
+    error: str | None
+
+
+SCRIPTS = {
+    "reset": Reset((2, 34), (2, 34), None),
+    "stale_reset": Reset((20, 33), (20, 33), "Integrity(Unmatched)"),
+    "mismatched_delta": Reset((2, 34), (3, 34), "Integrity(Unmatched)"),
+    "reset_refused": Reset(None, None, "Budget"),
+}
+
+
+def fixture(mode: Literal["direct", "prefix"], weight: int = 2) -> Depth:
+    return Depth(
+        venue="bybit",
+        market="spot",
+        feed="orderbook.full",
+        interval_ms=200,
+        symbol="X",
+        revision=7,
+        native="base",
+        price=Units(scale=2),
+        quantity=Units(scale=2),
+        storage="btree",
+        capacity=10000,
+        snapshot=10000,
+        weight=weight,
+        changes=True,
+        analytics=mode,
+        quote_scale=2,
+        ack_ms=3000,
+        frame_limit=2,
+    )
+
+
+def supported(direct: Plan, prefix: Plan, weight: int) -> tuple[str, ...]:
+    if weight not in (1, 2):
+        raise ValueError("Expected Bybit recovery weight 1 or 2")
+    for plan, expected in (
+        (direct, fixture("direct", weight)),
+        (prefix, fixture("prefix", weight)),
+    ):
+        actual = plan.specification
+        if not isinstance(actual, Depth) or actual != expected.model_copy(
+            update={"limits": actual.limits, "require_verified": actual.require_verified}
+        ):
+            raise ValueError("Expected matching direct and prefix Bybit fixtures")
+        config = plan.nodes["session"].candidate.binding.configuration
+        if config.get("policy") != "BybitFull" or config.get("request_weight") != 1:
+            raise ValueError("Expected BybitFull recovery at one unit per image")
+    return tuple(n for n, s in SCRIPTS.items() if (s.image is None) == (weight == 1))
+
+
+def delta(position: Position) -> bytes:
+    update, seq = position
+    return frame(
+        json.dumps(
+            {
+                "topic": "orderbook.full.X",
+                "type": "delta",
+                "ts": 71,
+                "data": {"s": "X", "u": update, "seq": seq, "b": [], "a": []},
+            }
+        )
+    )
+
+
+def image(position: Position) -> bytes:
+    update, seq = position
+    size = "2" if position == INITIAL else "5"
+    return json.dumps(
+        {
+            "retCode": 0,
+            "result": {
+                "s": "X",
+                "ts": 70,
+                "u": update,
+                "seq": seq,
+                "b": [["10", size]],
+                "a": [["12", "4"]],
+            },
+        }
+    ).encode()

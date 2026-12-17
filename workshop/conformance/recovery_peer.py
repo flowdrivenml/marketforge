@@ -1,4 +1,4 @@
-"""One loopback Binance subscription, fenced REST bridges and exact D10 observations."""
+"""One loopback Binance or Bybit subscription, fenced REST bridges and exact D10 observations."""
 
 import json
 import re
@@ -14,6 +14,7 @@ from typing import BinaryIO
 
 from workshop.builder.artifact import Artifact
 from workshop.builder.depth_peers import frame, receive, upgrade
+from workshop.conformance import bybit_reset
 
 WAIT = 5
 STREAM = "StreamId { subscription: 0, generation: 1 }"
@@ -55,7 +56,12 @@ INITIAL = {
 }
 
 
-def script(name: str) -> Script | Initial:
+type Scenario = Script | Initial | bybit_reset.Reset
+
+
+def script(name: str) -> Scenario:
+    if name in bybit_reset.SCRIPTS:
+        return bybit_reset.SCRIPTS[name]
     if name in INITIAL:
         return INITIAL[name]
     if name not in SCRIPTS:
@@ -63,10 +69,10 @@ def script(name: str) -> Script | Initial:
     return SCRIPTS[name]
 
 
-def _request(peer: socket.socket) -> None:
+def _request(peer: socket.socket, route: str = "/api/v3/depth?symbol=X&limit=50") -> None:
     peer.settimeout(WAIT)
     with peer.makefile("rb") as request:
-        assert request.readline(1024) == b"GET /api/v3/depth?symbol=X&limit=50 HTTP/1.1\r\n"
+        assert request.readline(1024) == f"GET {route} HTTP/1.1\r\n".encode()
         for _ in range(32):
             header = request.readline(1024)
             assert header.endswith(b"\r\n")
@@ -80,6 +86,10 @@ def _reply(peer: socket.socket, image: int) -> None:
     body = json.dumps(
         {"lastUpdateId": image, "bids": [["10", "2"]], "asks": [["12", "4"]]}
     ).encode()
+    _respond(peer, body)
+
+
+def _respond(peer: socket.socket, body: bytes) -> None:
     peer.sendall(
         f"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {len(body)}\r\n\r\n".encode()
         + body
@@ -115,6 +125,41 @@ def _bridge(
         update = _update(9, 11, 3) if image == 10 else _update(image, image + 1, 5)
         _fence(ws, stream, update + (frame("{") if malformed else b""))
         _reply(peer, image)
+
+
+def _reset(
+    scenario: bybit_reset.Reset,
+    ws: socket.socket,
+    stream: BinaryIO,
+    http: socket.socket,
+    lines: Queue[str],
+    start: int,
+) -> str:
+    def bridge(image: bybit_reset.Position, delta: bybit_reset.Position) -> None:
+        assert lines.get(timeout=WAIT) == f"recovering {STREAM}"
+        with http.accept()[0] as peer:
+            _request(peer, bybit_reset.ROUTE)
+            _fence(ws, stream, bybit_reset.delta(delta))
+            _respond(peer, bybit_reset.image(image))
+
+    assert json.loads(receive(stream, 1)) == {
+        "op": "subscribe",
+        "args": ["orderbook.full.X"],
+        "req_id": "1",
+    }
+    _fence(ws, stream, b"")
+    assert not select.select([http], [], [], 0)[0] and lines.empty()
+    ws.sendall(frame('{"success":true,"ret_msg":"subscribe","op":"subscribe","req_id":"1"}'))
+    bridge(bybit_reset.INITIAL, bybit_reset.INITIAL)
+    first = _publication(lines.get(timeout=WAIT), 1, start, bybit=True)
+    ws.sendall(bybit_reset.delta(bybit_reset.RESET))
+    assert lines.get(timeout=WAIT) == f"invalidated {STREAM}"
+    if scenario.image is None:
+        assert lines.get(timeout=WAIT) == f"recovering {STREAM}"
+    else:
+        assert scenario.delta is not None
+        bridge(scenario.image, scenario.delta)
+    return first
 
 
 def _initial(
@@ -157,18 +202,30 @@ def _initial(
         assert peer.recv(1) == b""
 
 
-def _publication(line: str, ordinal: int, start: int, *, capacity: bool = False) -> str:
+def _publication(
+    line: str, ordinal: int, start: int, *, capacity: bool = False, bybit: bool = False
+) -> str:
     """Check both sides independently of direct/prefix agreement, ignoring only receipt jitter."""
-    first, last, bid = (9, 11, 300) if ordinal == 1 else (16, 17, 500)
-    if capacity:
-        first, last, bid = 138, 138, 700
     assert line.startswith(f"published {STREAM} recovered=true header=Some(Header {{ ")
-    assert 'exchange: Binance, market: Spot, name: "depth", symbol: "X"' in line
+    if bybit:
+        assert 'exchange: Bybit, market: Spot, name: "orderbook.full", symbol: "X"' in line, line
+        # Engine sequence constrains the bridge but is absent from the published header.
+        last, bid = (12, 200) if ordinal == 1 else (2, 500)
+        assert (
+            f"sequence: Sequence {{ first: None, last: Some({last}), previous: None }}" in line
+        ), line
+        assert "source_ns: Some(70000000)" in line
+    else:
+        first, last, bid = (9, 11, 300) if ordinal == 1 else (16, 17, 500)
+        if capacity:
+            first, last, bid = 138, 138, 700
+        assert 'exchange: Binance, market: Spot, name: "depth", symbol: "X"' in line
+        assert (
+            f"sequence: Sequence {{ first: Some({first}), last: Some({last}), previous: None }}"
+            in line
+        )
     assert "revision: 7, native: Base" in line
     assert "coverage: Bounded { bid_floor: Some(1000), ask_ceiling: Some(1200) }" in line
-    assert (
-        f"sequence: Sequence {{ first: Some({first}), last: Some({last}), previous: None }}" in line
-    )
     receipt = re.search(r"received_ns: Some\((\d+)\)", line)
     assert receipt and start <= int(receipt[1]) <= time.time_ns()
 
@@ -194,7 +251,7 @@ def _drain(source: Iterable[bytes], lines: Queue[str]) -> None:
         lines.put(line.decode().removesuffix("\n"))
 
 
-def check_termination(script: Script | Initial, status: int, stderr: bytes) -> None:
+def check_termination(script: Scenario, status: int, stderr: bytes) -> None:
     if script.error is None:
         assert (status, stderr) == (0, b""), (status, stderr)
         return
@@ -207,6 +264,35 @@ def check_termination(script: Script | Initial, status: int, stderr: bytes) -> N
         f"number: 1 }}, error: {script.error}, transmission: {transmission} }})\n"
     )
     assert status == 1 and stderr == expected.encode(), (status, stderr)
+
+
+def _binance(
+    name: str,
+    scenario: Script | Initial,
+    ws: socket.socket,
+    stream: BinaryIO,
+    http: socket.socket,
+    lines: Queue[str],
+    start: int,
+) -> list[str]:
+    assert json.loads(receive(stream, 1)) == {
+        "id": 1,
+        "method": "SUBSCRIBE",
+        "params": ["x@depth@100ms"],
+    }
+    if isinstance(scenario, Initial):
+        _initial(name, ws, stream, http, lines)
+        return []
+    ws.sendall(frame('{"id":1,"result":null}'))
+    assert lines.get(timeout=WAIT) == f"recovering {STREAM}"
+    _bridge(ws, stream, http, 10)
+    trace = [_publication(lines.get(timeout=WAIT), 1, start)]
+    ws.sendall(frame('{"s":"X","e":"depthUpdate","E":10,"U":15,"u":15,"b":[],"a":[]}'))
+    assert lines.get(timeout=WAIT) == f"invalidated {STREAM}"
+    assert lines.get(timeout=WAIT) == f"recovering {STREAM}"
+    if scenario.image is not None:
+        _bridge(ws, stream, http, scenario.image, malformed=scenario.malformed)
+    return trace
 
 
 def run(artifact: Artifact, name: str) -> tuple[str, ...]:
@@ -237,26 +323,10 @@ def run(artifact: Artifact, name: str) -> tuple[str, ...]:
                 with listener.accept()[0] as ws, ws.makefile("rb") as stream:
                     ws.settimeout(WAIT)
                     upgrade(ws, stream)
-                    assert json.loads(receive(stream, 1)) == {
-                        "id": 1,
-                        "method": "SUBSCRIBE",
-                        "params": ["x@depth@100ms"],
-                    }
-                    trace: list[str] = []
-                    if isinstance(scenario, Initial):
-                        _initial(name, ws, stream, http, lines)
+                    if isinstance(scenario, bybit_reset.Reset):
+                        trace = [_reset(scenario, ws, stream, http, lines, start)]
                     else:
-                        ws.sendall(frame('{"id":1,"result":null}'))
-                        assert lines.get(timeout=WAIT) == f"recovering {STREAM}"
-                        _bridge(ws, stream, http, 10)
-                        trace = [_publication(lines.get(timeout=WAIT), 1, start)]
-                        ws.sendall(
-                            frame('{"s":"X","e":"depthUpdate","E":10,"U":15,"u":15,"b":[],"a":[]}')
-                        )
-                        assert lines.get(timeout=WAIT) == f"invalidated {STREAM}"
-                        assert lines.get(timeout=WAIT) == f"recovering {STREAM}"
-                        if scenario.image is not None:
-                            _bridge(ws, stream, http, scenario.image, malformed=scenario.malformed)
+                        trace = _binance(name, scenario, ws, stream, http, lines, start)
                     status = child.wait(timeout=WAIT)
                     output.result(timeout=WAIT)
                     check_termination(scenario, status, errors.result(timeout=WAIT))
@@ -267,6 +337,7 @@ def run(artifact: Artifact, name: str) -> tuple[str, ...]:
                                 len(trace) + 1,
                                 start,
                                 capacity=name == "capacity",
+                                bybit=isinstance(scenario, bybit_reset.Reset),
                             )
                         )
                     assert lines.get_nowait() == f"invalidated {STREAM}"
