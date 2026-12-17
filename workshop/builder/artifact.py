@@ -32,7 +32,7 @@ from workshop.registry.store import Connection
 
 
 def _check_loopback(peer: str) -> None:
-    """Match the dedicated executable's literal IPv4 or bracketed IPv6 peer."""
+    """Match the two-connection executable's literal IPv4 or bracketed IPv6 peer."""
     host, _, port = peer.rpartition(":")
     if not (port.isascii() and port.isdecimal() and 0 < int(port) <= 65535):
         raise ValueError("Expected a nonzero loopback port")
@@ -61,7 +61,7 @@ class Artifact:
             raise ValueError("Executable changed after validation")
         if (isinstance(spec, Depth) and spec.snapshot is not None) != (http is not None):
             raise ValueError("HTTP peer must match the selected recovery mode")
-        if isinstance(spec, Trades) and spec.allocation == "dedicated":
+        if isinstance(spec, Trades) and len(spec.groups) > 1:
             _check_loopback(peer)
         return (str(self.executable), peer, str(spec.ack_ms), limit, *([http] if http else []))
 

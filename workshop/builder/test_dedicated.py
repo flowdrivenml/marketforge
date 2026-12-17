@@ -11,15 +11,23 @@ import pytest
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.generate import emit, validate
 from workshop.builder.inputs import file_digest
-from workshop.builder.plan import resolve
+from workshop.builder.plan import Hybrid, Subscription, Trades, resolve
 from workshop.builder.test_artifact import selection
 
 PAIR = selection("json", False, 2).model_copy(update={"allocation": "dedicated"})
+HYBRID = Trades(
+    feed="bitget",
+    market="spot",
+    encoding="json",
+    subscriptions=(*PAIR.subscriptions, Subscription(symbol="SOLUSDT", revision=9, native="base")),
+    allocation=Hybrid(isolated=1),
+    frame_limit=2,
+)
 
 
-@pytest.fixture(scope="module")
-def pair() -> Artifact:
-    return asyncio.run(build(asyncio.run(resolve(PAIR))))
+@pytest.fixture(scope="module", params=[PAIR, HYBRID], ids=["dedicated", "hybrid"])
+def pair(request: pytest.FixtureRequest) -> Artifact:
+    return asyncio.run(build(asyncio.run(resolve(request.param))))
 
 
 def test_command_boundaries(pair: Artifact) -> None:
@@ -31,6 +39,7 @@ def test_command_boundaries(pair: Artifact) -> None:
         "localhost:8080",
         "192.0.2.1:80",
         "[::]:123",
+        "[::1%1]:123",
         "::1:123",
         "127.0.0.1:0",
         "127.0.0.1:65536",
@@ -57,6 +66,7 @@ def test_command_boundaries(pair: Artifact) -> None:
             [local, "bad", "none"],
             [local, "100", "-1"],
             ["127.0.0.1:0", "100", "1"],
+            ["[::1%1]:123", "100", "1"],
             ["localhost:1", "100", "1"],
         ):
             result = subprocess.run(
@@ -68,14 +78,16 @@ def test_command_boundaries(pair: Artifact) -> None:
 
 
 def test_paired_eligibility_and_reuse(pair: Artifact, tmp_path: Path) -> None:
-    revision = PAIR.model_copy(update={"ack_ms": 2000, "frame_limit": None})
+    spec = pair.plan.specification
+    assert isinstance(spec, Trades)
+    revision = spec.model_copy(update={"ack_ms": 2000, "frame_limit": None})
     adjusted = asyncio.run(build(asyncio.run(resolve(revision))))
     assert adjusted.reused and adjusted.executable == pair.executable
     assert adjusted.assessment != pair.assessment
     assert adjusted.command("[::1]:123")[1:] == ("[::1]:123", "2000", "none")
-    assert emit(revision) == emit(PAIR)
+    assert emit(revision) == emit(spec)
 
-    mandatory = PAIR.model_copy(update={"require_verified": ("B03.1",)})
+    mandatory = spec.model_copy(update={"require_verified": ("B03.1",)})
     with pytest.raises(ValueError, match="unsatisfied"):
         asyncio.run(build(asyncio.run(resolve(mandatory))))
     plan = pair.plan
@@ -96,11 +108,32 @@ def test_paired_eligibility_and_reuse(pair: Artifact, tmp_path: Path) -> None:
     assert file_digest(pair.executable) == pair.sha256
 
 
-def test_second_owner_role_validation(pair: Artifact) -> None:
+@pytest.mark.parametrize("role", ["0.requests", "1.heartbeat"])
+def test_owner_role_validation(pair: Artifact, role: str) -> None:
     nodes = dict(pair.plan.nodes)
-    del nodes["1.heartbeat"]
+    del nodes[role]
     with pytest.raises(ValueError, match="Unsupported static composition"):
         validate(pair.plan.model_copy(update={"nodes": nodes}))
-    nodes["1.heartbeat"] = nodes["1.socket"]
-    with pytest.raises(ValueError, match="1.heartbeat"):
+    nodes[role] = nodes["1.socket"]
+    with pytest.raises(ValueError, match=role):
         validate(pair.plan.model_copy(update={"nodes": nodes}))
+
+
+def test_repartition_same_instruments() -> None:
+    moved = HYBRID.model_copy(update={"allocation": Hybrid(isolated=0)})
+    middle = asyncio.run(build(asyncio.run(resolve(HYBRID))))
+    first = asyncio.run(build(asyncio.run(resolve(moved))))
+    assert middle.plan.identity != first.plan.identity
+    assert middle.build != first.build
+    assert middle.assessment != first.assessment
+    assert middle.sha256 != first.sha256
+    for artifact, shared, single in ((middle, (0, 2), 1), (first, (1, 2), 0)):
+        source = (artifact.executable.parent / "source/src/main.rs").read_text()
+        assert f"config(), [settings[{shared[0]}], settings[{shared[1]}]]" in source
+        assert f"config(), [settings[{single}]]" in source
+        assert file_digest(artifact.executable) == artifact.sha256
+
+    # Even a re-serialized plan cannot use old wiring with a fresh allocation.
+    stale = middle.plan.model_copy(update={"specification": moved})
+    with pytest.raises(ValueError, match="differs"):
+        asyncio.run(build(type(stale).model_validate_json(stale.model_dump_json())))

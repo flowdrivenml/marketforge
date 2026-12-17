@@ -80,8 +80,8 @@ def _decoder(scale: int | None, signed: bool) -> str:
     return f"marketforge_numerical::FixedPointDecoder::new({scale}, {domain})?"
 
 
-def _configuration(encoding: str, dedicated: bool) -> str:
-    if dedicated:
+def _configuration(encoding: str, multiple_connections: bool) -> str:
+    if multiple_connections:
         return f"""    let addr: std::net::SocketAddr = peer.parse()?;
     if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%') {{
         return Err("expected a loopback peer with nonzero port".into());
@@ -107,6 +107,17 @@ def _configuration(encoding: str, dedicated: bool) -> str:
     }};"""
 
 
+_HYBRID_FAILURE = """                fn failure(owner: usize, members: &[usize], error: live_trades::Error) -> String {
+                    use live_trades::Error::{Expired, Rejected};
+                    let scope = format!("connection {owner} subscriptions {members:?}");
+                    match error {
+                        Rejected(i) | Expired(i) => format!("{scope}: subscription {}: {error:?}", members[i]),
+                        _ => format!("{scope}: {error:?}"),
+                    }
+                }
+"""
+
+
 def _session(venue: str, groups: tuple[tuple[int, ...], ...]) -> str:
     if len(groups) == 1:
         return f"""run::<{venue}, _, _, {len(groups[0])}>(
@@ -114,27 +125,50 @@ def _session(venue: str, groups: tuple[tuple[int, ...], ...]) -> str:
                     output.frames.try_send(format!("{{generation}} {{index}} {{batch:?}}")).is_ok()
                 }},
             )"""
-    # Only the owning socket knows which logical binding its local index zero denotes.
+    hybrid = any(len(group) > 1 for group in groups)
     calls: list[str] = []
-    for (index,) in groups:
+    for owner, group in enumerate(groups):
+        settings = ", ".join(f"settings[{i}]" for i in group)
+        # A singleton has a constant destination. The shared session already
+        # supplies the local index, including for its native SBE header.
+        if len(group) == 1:
+            local = "_"
+            frame = f'format!("{{generation}} {group[0]} {{batch:?}}")'
+        else:
+            local = "index"
+            frame = f'format!("{{generation}} {{}} {{batch:?}}", {list(group)}[index])'
+        error = (
+            f"failure({owner}, &{list(group)}, error)"
+            if hybrid
+            else f'format!("subscription {group[0]}: {{error:?}}")'
+        )
         calls.append(f"""                    async {{
-                        run::<{venue}, _, _, 1>(
-                            config(), [settings[{index}]], |generation, _, batch| {{
-                                output.frames.try_send(format!("{{generation}} {index} {{batch:?}}")).is_ok()
+                        run::<{venue}, _, _, {len(group)}>(
+                            config(), [{settings}], |generation, {local}, batch| {{
+                                output.frames.try_send({frame}).is_ok()
                             }},
-                        ).await.map_err(|error| format!("subscription {index}: {{error:?}}"))
+                        ).await.map_err(|error| {error})
                     }},""")
     return f"""async {{
-                tokio::try_join!(
+{_HYBRID_FAILURE if hybrid else ""}                tokio::try_join!(
 {chr(10).join(calls)}
                 )
             }}"""
 
 
-def _summary(dedicated: bool) -> str:
-    if dedicated:
-        return r"""|(first, second)| format!(
-            "subscription=0 frames={} rows={} early={} ns={}\nsubscription=1 frames={} rows={} early={} ns={}",
+def _summary(groups: tuple[tuple[int, ...], ...]) -> str:
+    if len(groups) == 2:
+        # C04 aggregates early rows and processing time per connection.
+        hybrid = any(len(group) > 1 for group in groups)
+        labels = [
+            f"connection={owner} subscriptions={list(group)}"
+            if hybrid
+            else f"subscription={group[0]}"
+            for owner, group in enumerate(groups)
+        ]
+        lines = r"\n".join(label + " frames={} rows={} early={} ns={}" for label in labels)
+        return f"""|(first, second)| format!(
+            "{lines}",
             first.frames, first.rows, first.early_rows, first.processing.as_nanos(),
             second.frames, second.rows, second.early_rows, second.processing.as_nanos())"""
     return """|report| format!(
@@ -146,7 +180,6 @@ def emit(spec: Trades) -> str:
     """Called only after fresh C05 discovery, which checks all types and ranges."""
     venue, feed = _FEEDS[spec.feed]
     groups = spec.groups
-    dedicated = len(groups) == 2
     encoding = "Encoding::Json"
     if spec.encoding == "sbe":
         version = {"bitget": 5, "bitget-usdc": 5, "gate": 1}[spec.feed]
@@ -184,7 +217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {{
     let [peer, ack, limit] = args.as_slice() else {{
         return Err("expected PEER ACK_MS FRAME_LIMIT".into());
     }};
-{_configuration(encoding, dedicated)}
+{_configuration(encoding, len(groups) > 1)}
     let market = Market::{spec.market.title()};
     let settings = [
 {chr(10).join(settings)}
@@ -200,7 +233,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {{
             }}
             r = {_session(venue, groups)} => r,
         }};
-        let summary = result.as_ref().ok().map({_summary(dedicated)});
+        let summary = result.as_ref().ok().map({_summary(groups)});
         if let Err(e) = output.drain(summary).await {{
             if e.kind() == io::ErrorKind::TimedOut {{
                 result?;
