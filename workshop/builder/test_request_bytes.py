@@ -114,6 +114,8 @@ async def test_native_payloads(monkeypatch: pytest.MonkeyPatch) -> None:
                 del config["requests_at_epoch"]
             else:
                 config["requests_at_epoch"] = [t for t in texts]
+            node = plan.nodes[role]
+            plan.nodes[role] = node.model_copy(update={"identity": node.candidate.identity})
         return Plan.model_validate(plan.model_dump())
 
     for invalid in (None, [], [True], ["x", 2]):
@@ -142,6 +144,8 @@ async def test_losing_payload_drift(monkeypatch: pytest.MonkeyPatch) -> None:
         texts = configuration["requests_at_epoch"]
         assert isinstance(texts, list) and isinstance(texts[0], str)
         configuration["requests_at_epoch"] = [texts[0] + " "]
+        node = losing.nodes[role]
+        losing.nodes[role] = node.model_copy(update={"identity": node.candidate.identity})
     changed = Plan.model_validate(losing.model_dump())
     monkeypatch.setattr(trade_choice, "resolve", AsyncMock(side_effect=[selected.plan, changed]))
     cached = AsyncMock()

@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import ConfigDict, Field, StrictInt, model_validator
+from pydantic import ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.compile import Profile
@@ -12,6 +12,8 @@ from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
 from workshop.registry.catalog import Record
 from workshop.registry.store import Connection
+
+type PositionPairs = tuple[tuple[StrictInt, StrictInt], ...]
 
 
 class TradeRequest(Record):
@@ -22,7 +24,17 @@ class TradeRequest(Record):
     options: tuple[Layout, ...] = Field(min_length=1)
     max_request_bytes: StrictInt | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
     require_isolated: tuple[StrictInt, ...] = ()
+    same_owner: PositionPairs = Field(default=(), exclude_if=lambda pairs: not pairs)
+    different_owner: PositionPairs = Field(default=(), exclude_if=lambda pairs: not pairs)
     preference: tuple[Layout, ...] = ()
+
+    @field_validator("same_owner", "different_owner")
+    @classmethod
+    def normalize_pairs(cls, pairs: PositionPairs) -> PositionPairs:
+        ordered = tuple(sorted((min(a, b), max(a, b)) for a, b in pairs))
+        if len(set(ordered)) != len(ordered):
+            raise ValueError("Duplicate owner relation")
+        return ordered
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -45,6 +57,10 @@ class TradeRequest(Record):
         positions = self.require_isolated
         if len(set(positions)) != len(positions) or any(not 0 <= i < len(subs) for i in positions):
             raise ValueError("Expected distinct logical subscription positions")
+        if any(not 0 <= a < b < len(subs) for a, b in (*self.same_owner, *self.different_owner)):
+            raise ValueError("Owner relations require two distinct logical subscription positions")
+        if set(self.same_owner).intersection(self.different_owner):
+            raise ValueError("Conflicting owner relations")
         for layout in self.options:
             if (isinstance(layout, Hybrid) or layout in ("dedicated_trio", "shared_trio")) != (
                 len(subs) == 3
@@ -147,8 +163,19 @@ async def choose(
             for group in spec.groups
         )
         isolated = tuple(group[0] for group in spec.groups if len(group) == 1)
+        owner_index = {i: owner for owner, group in enumerate(spec.groups) for i in group}
         rejected = (
             plan.rejected
+            + tuple(
+                f"subscriptions {a}, {b}: require the same owner"
+                for a, b in request.same_owner
+                if owner_index[a] != owner_index[b]
+            )
+            + tuple(
+                f"subscriptions {a}, {b}: require different owners"
+                for a, b in request.different_owner
+                if owner_index[a] == owner_index[b]
+            )
             + _payload_refusals(plan, spec, request.max_request_bytes)
             + tuple(
                 f"subscription {i}: requires an isolated socket"
