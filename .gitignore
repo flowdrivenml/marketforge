@@ -10,7 +10,12 @@ env/
 /.recordings/
 /.planning/
 /examples/
-/.github/
+
+# Track only the Pages workflow under .github.
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/docs.yml
 
 # Python cache / compiled files
 __pycache__/
