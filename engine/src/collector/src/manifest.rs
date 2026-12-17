@@ -24,7 +24,7 @@ pub(crate) struct Manifest {
     version: u64,
     pub epoch: u64,
     ordinal: u64,
-    identity: crate::Identity,
+    pub(crate) identity: crate::Identity,
     feed: String,
     symbol: String,
     granularity: String,

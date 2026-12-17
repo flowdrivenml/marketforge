@@ -1,5 +1,6 @@
 //! Structural checks for the bounded synthetic Binance spot prefix.
-use super::{MAX_ROWS, SYNTHETIC};
+use super::MAX_ROWS;
+use crate::Identity;
 use arrow_array::{Array, Decimal256Array, Int64Array, RecordBatch, StringArray};
 use marketforge_engine::storage::parquet::i256_to_decimal;
 use marketforge_numerical::Decimal;
@@ -15,7 +16,7 @@ fn column<T: Array + 'static>(batch: &RecordBatch, i: usize) -> io::Result<&T> {
 
 /// The reader has checked trade_schema(). Add IDs only if the entire batch
 /// is valid. Position follows file order, independent of ID and clock order.
-pub(super) fn check(batch: &RecordBatch, seen: &mut Vec<u64>) -> io::Result<()> {
+pub(super) fn check(batch: &RecordBatch, seen: &mut Vec<u64>, source: &Identity) -> io::Result<()> {
     let n = batch.num_rows();
     if n == 0 || n > MAX_ROWS.saturating_sub(seen.len()) || batch.num_columns() != 18 {
         return Err(io::Error::other("invalid spot batch dimensions"));
@@ -43,9 +44,9 @@ pub(super) fn check(batch: &RecordBatch, seen: &mut Vec<u64>) -> io::Result<()> 
     let mut pending = [0; MAX_ROWS];
     for i in 0..n {
         if exchange.value(i) != "binance"
-            || instrument.value(i) != SYNTHETIC.instrument_id
+            || instrument.value(i) != source.instrument_id
             || symbol.value(i) != crate::ROUTE.symbol
-            || stream.value(i) != SYNTHETIC.stream_id
+            || stream.value(i) != source.stream_id
             || !matches!(side.value(i), "buy" | "sell")
         {
             return Err(io::Error::other("unexpected spot identity or side"));
@@ -54,6 +55,9 @@ pub(super) fn check(batch: &RecordBatch, seen: &mut Vec<u64>) -> io::Result<()> 
         // since the Unix epoch, with no cross-clock ordering guarantee.
         if event.value(i) < 0 || event.value(i) % 1_000_000 != 0 || receipt.value(i) < 0 {
             return Err(io::Error::other("invalid spot timestamp"));
+        }
+        if !source.allows_event(event.value(i)) {
+            return Err(io::Error::other("execution outside bound spot interval"));
         }
         for value in [price.value(i), quantity.value(i)] {
             if i256_to_decimal(value).map_err(io::Error::other)? <= Decimal::ZERO {
@@ -78,6 +82,10 @@ pub(super) fn check(batch: &RecordBatch, seen: &mut Vec<u64>) -> io::Result<()> 
 mod tests {
     use super::*;
     use marketforge_engine::{canonical::Trade, storage::parquet::TradeBatchBuilder};
+
+    fn check(batch: &RecordBatch, seen: &mut Vec<u64>) -> io::Result<()> {
+        super::check(batch, seen, &super::super::identity())
+    }
 
     fn row(id: u64) -> Trade {
         let source = super::super::identity();

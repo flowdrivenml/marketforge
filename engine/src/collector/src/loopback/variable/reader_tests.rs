@@ -1,4 +1,5 @@
 //! Independent variable-spool replay. Only a spool path crosses the process boundary.
+mod evidence;
 use super::tests::{Case, catalog, exercise, variable_reader};
 use super::*;
 use arrow_array::{Array, StringArray};
