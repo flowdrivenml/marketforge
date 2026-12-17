@@ -47,6 +47,7 @@ struct Input {
     quote_scale: Option<u32>,
     snapshot: Option<u16>,
     weight: u16,
+    v2_publication_cap: Option<usize>,
 }
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -150,19 +151,45 @@ fn describe<V: Venue>(input: &Input, mut configuration: Value) -> Result<Value> 
     configuration["catalog"] = d.configuration;
     configuration["policy"] = json!(format!("{policy:?}"));
     configuration["product"] = json!(route.product);
+    let v2 = input.v2_publication_cap.is_some();
+    if let Some(cap) = input.v2_publication_cap {
+        if cap == 0
+            || input.venue != "okx"
+            || input.market != "spot"
+            || input.encoding != "json"
+            || !matches!(input.feed.as_str(), "books" | "books-rpi")
+            || input.depth != Some(400)
+            || input.interval_ms != Some(100)
+            || input.storage == "none"
+            || input.snapshot.is_some()
+            || input.native != "base"
+        {
+            return Err("unsupported v2 reconstructed depth owner".into());
+        }
+        configuration["reconnects"] = json!(usize::from(input.feed == "books"));
+        configuration["backoff_ms"] = json!(1);
+    }
     let declaration = Declaration {
         implementation: "marketforge-live.depth",
-        version: "1",
+        version: if v2 { "2" } else { "1" },
         contract: "depth.session",
-        revision: "1",
+        revision: if v2 { "2" } else { "1" },
         requirements: &["D13.1"],
         representation: "exact_i64",
         configuration,
-        constraints: &[
-            "one loopback generation",
-            "current checksum policy",
-            "native quantities",
-        ],
+        constraints: if v2 {
+            &[
+                "bounded native reconnect v2",
+                "current checksum policy",
+                "native quantities",
+            ]
+        } else {
+            &[
+                "one loopback generation",
+                "current checksum policy",
+                "native quantities",
+            ]
+        },
         capabilities: json!({"reconstruction":policy!=Policy::Observation,"analytics":input.analytics,
         "text_controls":true,"snapshot":input.snapshot.is_some()}),
     };
