@@ -21,7 +21,13 @@ fn coefficient(value: Decimal) -> String {
     digits
 }
 
-fn matches_row(batch: &RecordBatch, i: usize, row: &Expected, receipt: i64) -> bool {
+fn matches_row(
+    batch: &RecordBatch,
+    i: usize,
+    row: &Expected,
+    receipt: i64,
+    instrument_id: i64,
+) -> bool {
     assert_eq!(batch.schema().as_ref(), &schema());
     for (j, column) in batch.columns().iter().enumerate() {
         assert_eq!(column.is_null(i), matches!(j, 7 | 11..=17), "column {j}");
@@ -51,9 +57,8 @@ fn matches_row(batch: &RecordBatch, i: usize, row: &Expected, receipt: i64) -> b
             .value(i)
             .to_string()
     };
-    assert_eq!(int(3), 4);
     assert_eq!((text(2), text(4), text(5)), ("binance", "BTCUSDT", STREAM));
-    (int(0), int(1)) == (row.event_ns, receipt)
+    (int(0), int(1), int(3)) == (row.event_ns, receipt, instrument_id)
         && text(6) == row.id.to_string()
         && text(8) == if row.sell { "sell" } else { "buy" }
         && raw(9) == coefficient(row.price)
@@ -66,6 +71,15 @@ pub(super) fn check_epochs(
     held: &crate::Pinned,
     selection: &[crate::Selection],
     runs: &[(u64, &[Expected], &[i64])],
+) -> Result<usize, (u64, u64)> {
+    check_source(held, selection, runs, 4)
+}
+
+pub(super) fn check_source(
+    held: &crate::Pinned,
+    selection: &[crate::Selection],
+    runs: &[(u64, &[Expected], &[i64])],
+    instrument_id: i64,
 ) -> Result<usize, (u64, u64)> {
     let lab = CanonicalParquetReader::new(3).unwrap();
     let mut paths = held.paths().iter();
@@ -80,7 +94,7 @@ pub(super) fn check_epochs(
                 for i in 0..batch.num_rows() {
                     let position = positions.next().unwrap();
                     let j = position as usize - 1;
-                    if !matches_row(&batch, i, &expected[j], receipts[j]) {
+                    if !matches_row(&batch, i, &expected[j], receipts[j], instrument_id) {
                         return Err((segment.epoch, position));
                     }
                     count += 1;
@@ -155,7 +169,7 @@ pub(super) fn verify(
         for batch in lab.read_range(path, 0, count as u64).unwrap() {
             for i in 0..batch.num_rows() {
                 assert!(
-                    matches_row(&batch, i, &expected[index], receipts[index]),
+                    matches_row(&batch, i, &expected[index], receipts[index], 4),
                     "unexpected trade at index {index}"
                 );
                 index += 1;

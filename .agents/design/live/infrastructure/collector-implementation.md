@@ -19,7 +19,7 @@ Preserve the native trade identity, relevant sequence, event and receive timesta
 ### 1.1 Offline source authority
 
 The [collector package](../../../../engine/src/collector/README.md) shares
-the typed Live loop under its optional `loopback` feature. The variable
+the typed Live loop under its optional `loopback` feature. The v1 variable
 fixture uses Binance spot BTCUSDT individual JSON trades. Writer and reader
 each resolve the trusted declaration independently of the spool. The
 [spot resolver](../../../../engine/src/live/collector/spot.rs) checks the
@@ -35,7 +35,7 @@ separate access approval. The source of that authority remains open.
 
 ### 1.2 Instrument and specification evidence
 
-**Proposed for offline acquisition.** Before admitting a trade, the collector
+**Implemented for the v2 loopback fixture.** Before admitting a trade, the collector
 must establish which instrument the canonical ID denotes and which
 specification governs the execution. The current
 [projection](../../../../engine/src/live/collector/projection.rs) checks
@@ -53,9 +53,10 @@ generation all have different scopes. None supplies the missing revision.
 An observation records what was seen at one time. A historical declaration
 or an inferred interval does not establish present applicability.
 
-For each offline run, the composition supplies one independently reviewed
-fixture binding outside the spool. Resolve the requested source against it
-and the Shared catalogue before submitting writer work. Reuse the resolver,
+For each v2 run, the composition supplies one independently reviewed
+fixture definition outside the spool. [`Source::resolve`](../../../../engine/src/collector/src/evidence.rs)
+checks the requested definition against it and the Shared catalogue before
+the caller can submit writer work. Reuse the resolver,
 typed settings and canonical projection at the collector boundary. Keep
 Forge, database lookups and evidence parsing out of the acquisition callback.
 
@@ -69,9 +70,9 @@ Forge, database lookups and evidence parsing out of the acquisition callback.
   for spot, including a positive decimal tick size. Preserve the observed
   price and quantity exactly. This check grants no authority to round
   trades or apply order-entry filters.
-- Compare the complete definition with the independent expectation. If
-  using a fingerprint, verify it against the definition as well. A
-  replacement definition and its own matching digest establish no trust.
+- Compare the complete typed definition with the independent expectation.
+  The caller owns the provenance of that expectation. The collector
+  cannot authenticate a reference copied from the candidate itself.
 - Require the specification to cover the entire requested, nonempty
   execution-time interval. Use half-open bounds in checked Unix nanoseconds
   for the fixture. Refuse missing, conflicting or ambiguous evidence.
@@ -85,7 +86,8 @@ Drain only the accepted prefix under §2. Never switch terms mid-run or
 infer coverage from interval membership. Recheck stored execution times
 on pinned replay against the original binding, independent of replay time.
 
-This proposal exercises the evidence checks on loopback. A native issuer,
+The [process scenario](../../../../engine/src/collector/src/loopback/variable/tests/sources.rs)
+exercises these checks on loopback. A native issuer,
 the rule assigning Live revisions and the basis for trusting terms over a
 real capture remain open. No fixture value or evidence flag selects a
 public endpoint.
@@ -158,19 +160,19 @@ Live stream remains governed by [integrity §8](../integrity/trade-liquidation-i
 
 ### 3.2 Preserving source evidence
 
-**Proposed for the binding in §1.2.** The [v1 writer binding](../../../../engine/src/collector/src/lib.rs)
+The [v1 writer binding](../../../../engine/src/collector/src/lib.rs)
 contains stream, instrument ID, revision and generation. Two different
 namespaces can produce the same four values. The [v1 parser](../../../../engine/src/collector/src/manifest.rs)
-also rejects unknown fields. Preserve that format and its strict readers.
-Use a distinct, explicitly selected spool and manifest version for the
-additional evidence. Keep the canonical trade schema unchanged.
+also rejects unknown fields. The [v2 writer](../../../../engine/src/collector/src/storage.rs)
+uses a separate `marketforge.spot-fixture/2` root and manifest version 2.
+Both versions use the same canonical trade schema.
 
-Bind the root and every immutable segment to the same resolved source,
-specification and requested interval. Use one bounded representation and
-one comparison rule for publication and reuse. A compact reference must
-identify the complete binding unambiguously and be verifiable from the
-independently supplied evidence. Keep that evidence available for as long
-as the segments need to be interpreted.
+The v2 root and every immutable segment carry the same resolved identity.
+Its required `evidence` object records namespace, instrument key, currencies,
+exact tick size as normalized decimal text, kind, provenance, validity and
+requested execution bounds. The format fixes individual spot JSON, BTC
+base quantity and absence of contract sizing. Preserve the independent
+reference for as long as the recordings need to be interpreted.
 
 Apply [recording §4.2](recording-bootstrap.md#42-source-evidence-on-reuse).
 Check the writer binding under the lease before detaching staging or
@@ -192,7 +194,8 @@ Retention takes the inventory lock and attempts an exclusive pin lock on each ca
 The [variable reader](../../../../engine/src/collector/src/loopback/variable/reader.rs)
 offers `Reader::multi_epoch` for discovery, pinning and retirement.
 `Reader::new` and the complete-prefix oracle still refuse an extra empty
-epoch. Both modes use the same v1 manifest and canonical Parquet schema.
+epoch. Both modes use v1. `Reader::for_source` selects v2 across epochs
+using an independently resolved source, as described in §3.2.
 Pair each selection's `file_rows()` with the next entries in `Pinned::paths()`.
 
 Apply [recording §4.1](recording-bootstrap.md#41-reading-across-writer-epochs).

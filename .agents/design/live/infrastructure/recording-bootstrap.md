@@ -122,13 +122,13 @@ in a shared identity domain preclude an exact join.
 
 ### 4.2 Source evidence on reuse
 
-**Proposed for recordings with explicit specification evidence.**
+**Implemented for v2 loopback recordings.**
 The [canonical trade](../../../../engine/src/shared/domain/canonical/trade.rs)
 carries the instrument ID through its envelope. Interpreting that ID
 requires the namespace and mapping used at acquisition. Interpreting the
 values requires the applicable terms. Keep both associations with the
 publication across rotation, restart, selection and retention. The
-[collector proposal](collector-implementation.md#12-instrument-and-specification-evidence)
+[collector contract](collector-implementation.md#12-instrument-and-specification-evidence)
 defines the evidence for one spot stream.
 
 The reader selects the expected source independently of the files it is

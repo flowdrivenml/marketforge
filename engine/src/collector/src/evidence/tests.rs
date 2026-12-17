@@ -45,7 +45,36 @@ pub(crate) fn resolve(reference: &Definition<'_>, window: Range<i128>) -> Source
 }
 
 pub(crate) fn bound() -> Source {
-    resolve(&definition(), WINDOW)
+    // Independent capture request. The reviewed fixture above is the
+    // expectation even if a caller changes a field here.
+    let request = Definition {
+        namespace: "fixture:spot:a",
+        instrument_id: 57,
+        instrument_key: "binance/spot/spot/BTCUSDT",
+        stream_id: "binance.spot.spot.BTCUSDT.trades",
+        feed: Feed::BinanceTrade,
+        base: "BTC",
+        quote: "USDT",
+        quantity: Denomination::Base,
+        revision: 31,
+        terms: InstrumentSpec {
+            instrument_kind: InstrumentKind::Spot,
+            contract_kind: None,
+            tick_size: Decimal::new(10, 3),
+            contract_value: None,
+            contract_value_asset: None,
+        },
+        kind: "fixture",
+        provenance: "reviewed spot fixture",
+        validity: 1_699_999_999_999_000_000..1_700_000_000_010_000_000,
+    };
+    Source::resolve(
+        &catalog("collector-spot.json"),
+        &definition(),
+        &request,
+        WINDOW,
+    )
+    .unwrap()
 }
 
 pub(crate) fn controls() -> [Source; 3] {
@@ -174,10 +203,25 @@ fn every_segment_and_restart_require_the_same_source() {
     write_epoch(root, &source, Start::Fresh, &[&[1], &[2, 3]]);
     let root_bytes = fs::read(root.join("writer.lock")).unwrap();
     let binding: Value = serde_json::from_slice(&root_bytes).unwrap();
-    assert_eq!(binding[0], "marketforge.spot-fixture/2");
-    assert_eq!(binding[1]["instrument_id"], 57);
-    assert_eq!(binding[1]["revision"], 31);
-    assert_eq!(binding[1]["evidence"]["tick_size"], "0.01");
+    // Independent wire values catch fields lost or swapped by the resolver,
+    // even if the same mistake is made on both sides of a restart.
+    assert_eq!(
+        binding,
+        json!(["marketforge.spot-fixture/2", {
+            "stream_id": "binance.spot.spot.BTCUSDT.trades",
+            "instrument_id": 57, "revision": 31, "generation": 7,
+            "evidence": {
+                "namespace": "fixture:spot:a",
+                "instrument_key": "binance/spot/spot/BTCUSDT",
+                "base": "BTC", "quote": "USDT", "tick_size": "0.01",
+                "kind": "fixture", "provenance": "reviewed spot fixture",
+                "valid_from_ns": 1_699_999_999_999_000_000_i64,
+                "valid_to_ns": 1_700_000_000_010_000_000_i64,
+                "start_ns": 1_700_000_000_000_000_000_i64,
+                "end_ns": 1_700_000_000_005_000_000_i64
+            }
+        }])
+    );
     for i in [1, 2] {
         let segment = root.join(format!("committed/1/{i}"));
         let doc: Value =

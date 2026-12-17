@@ -5,6 +5,7 @@ use std::fs;
 use tokio::{net::TcpListener, time::timeout};
 
 mod epochs;
+mod sources;
 
 pub(super) fn catalog(name: &str) -> InstrumentCatalog {
     InstrumentCatalog::load(
@@ -130,10 +131,16 @@ pub(super) enum Case<'a> {
     Idle,
     SenderDropped,
     Failure,
+    EndOfWindow,
     Interrupt(&'a Path),
 }
 
 async fn drive(root: &Path, case: Case<'_>, start: Start) -> Outcome {
+    let source = resolve(Some(&catalog("collector-spot.json")), Some(SYNTHETIC)).unwrap();
+    drive_source(root, case, start, source).await
+}
+
+async fn drive_source(root: &Path, case: Case<'_>, start: Start, source: Identity) -> Outcome {
     let peer_data = trace();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -151,7 +158,6 @@ async fn drive(root: &Path, case: Case<'_>, start: Start) -> Outcome {
         s.hold = held;
         s.manual = Some(0);
     }
-    let source = resolve(Some(&catalog("collector-spot.json")), Some(SYNTHETIC)).unwrap();
     let (tx, stop) = oneshot::channel();
     let peer = async {
         let mut ws = subscribed(&listener).await;
@@ -198,7 +204,11 @@ async fn drive(root: &Path, case: Case<'_>, start: Start) -> Outcome {
                 fs::write(evidence, serde_json::to_vec(&receipts).unwrap()).unwrap();
                 std::process::exit(86);
             }
-            if case == Case::Failure {
+            if case == Case::EndOfWindow {
+                let mut excluded = peer_data[6].clone();
+                excluded.event_ns = 1_700_000_000_005_000_000;
+                ws.send(frame(&excluded)).await.unwrap();
+            } else if case == Case::Failure {
                 let epoch = h.state.lock().unwrap().outcome.epoch.unwrap();
                 fs::create_dir(root.join(format!("staging/{epoch}/2/manifest.json"))).unwrap();
             } else {
@@ -219,7 +229,9 @@ async fn drive(root: &Path, case: Case<'_>, start: Start) -> Outcome {
                 }
                 h.until(|s| s.outcome.accepted == 10).await;
             }
-            tx.send(()).unwrap();
+            if case != Case::EndOfWindow {
+                tx.send(()).unwrap();
+            }
         }
         assert!(matches!(
             ws.next().await,
@@ -250,6 +262,7 @@ async fn drive(root: &Path, case: Case<'_>, start: Start) -> Outcome {
         match case {
             Case::Complete | Case::Uninterrupted => (10, 10),
             Case::Failure => (6, 5),
+            Case::EndOfWindow => (6, 6),
             Case::Idle | Case::SenderDropped | Case::Conflict => (1, 1),
             _ => (2, 2),
         }
@@ -261,6 +274,7 @@ async fn drive(root: &Path, case: Case<'_>, start: Start) -> Outcome {
     match case {
         Case::Events | Case::Bytes => assert_eq!(out.reason, Retirement::Capacity),
         Case::Conflict => assert_eq!(out.reason, Retirement::Admission),
+        Case::EndOfWindow => assert_eq!(out.reason, Retirement::Binding),
         Case::SenderDropped => assert_eq!(out.reason, Retirement::StopSenderDropped),
         Case::Failure => {
             assert!(matches!(out.reason, Retirement::Sink(_)));

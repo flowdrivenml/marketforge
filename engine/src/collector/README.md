@@ -207,16 +207,63 @@ together to identify a stored observation. The same trade ID can occur
 in multiple runs, even with different content. Storage order across runs
 provides no evidence of financial continuity.
 
+## Recording with explicit source evidence
+
+The optional `loopback` feature also supports v2 recordings. Use this
+format to associate each segment with the instrument namespace, exact
+terms and time interval of one reviewed spot fixture. Keep the fixture
+reference independently of both the request and the recording. The
+collector checks agreement with that reference. The caller is responsible
+for its origin.
+
+1. Supply the Shared catalogue, reference and requested
+   [`evidence::Definition`](src/evidence.rs) to `Source::resolve`, along
+   with the requested execution interval. Use half-open ranges in Unix
+   nanoseconds. Both endpoints must fit nonnegative `i64` and the
+   specification must cover the entire nonempty request.
+2. Use `source.run` on a fresh spool or `source.restart` for another
+   independent epoch. Supply a literal loopback socket with a nonzero port
+   and a stop receiver. Await completion and inspect the retirement reason
+   and committed count as for v1.
+3. In the reader, resolve the same source independently. Use
+   `variable::Reader::for_source(&source)` for discovery, pinning and
+   retirement. Keep the source and selections with the pinned paths during
+   Lab reads. Replay checks each execution against the original interval
+   even after the terms have expired.
+
+The only supported evidence kind is `fixture`. The namespace and provenance
+each take 1–256 UTF-8 bytes with no control characters or surrounding
+whitespace. Bind a positive canonical ID and nonzero revision to
+`binance/spot/spot/BTCUSDT`, stream `binance.spot.spot.BTCUSDT.trades`,
+individual JSON trades, BTC base quantity, USDT quote and spot terms with
+a positive decimal tick and no contract sizing. Generation remains 7.
+Exact prices and quantities are preserved without order-entry rounding.
+
+Execution time `T` determines interval membership. An out-of-range
+confirmed row retires acquisition with `Retirement::Binding` before C07
+admission. The writer drains the accepted prefix. A sink failure takes
+precedence. The [process test](src/loopback/variable/tests/sources.rs)
+exercises the excluded upper bound, a matching restart and pinned replay
+of both runs.
+
+The v2 root and segment manifests carry the full binding. Use a different
+spool for a different namespace, specification or requested interval.
+The two formats refuse each other even when ID, stream, revision and
+generation agree. The canonical Parquet layout and resource limits are
+unchanged. Neither format establishes native authority, verified coverage
+or crash durability.
+
 ## Independent variable replay
 
-Construct a [variable::Reader](src/loopback/variable/reader.rs) with
-the same trusted catalogue and synthetic declaration. Choose the policy
-before discovery.
+Construct a [variable::Reader](src/loopback/variable/reader.rs) with the
+trusted catalogue and synthetic declaration for v1 or the resolved source
+for v2. Choose the policy before discovery.
 
 | Constructor | Accepted inventory |
 |---|---|
 | `Reader::new` | Epoch 1 only. Like `variable::pin_prefix`, this refuses even an empty second epoch. |
 | `Reader::multi_epoch` | One or more contiguous reservations, including empty ones. Positions are bounded at 32 in each epoch. |
+| `Reader::for_source` | V2 only. The same multi-epoch rules apply under the full source binding. |
 
 A fresh process can call `discover(root)`, select a nonempty ordered
 subset and call `pin(root, &selection)` without the peer trace or a receipt
