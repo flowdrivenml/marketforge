@@ -1,5 +1,7 @@
 //! Single-stream offline E04 collector. No catalogue or network authority.
 #[cfg(feature = "loopback")]
+pub mod evidence;
+#[cfg(feature = "loopback")]
 pub mod loopback;
 mod manifest;
 #[path = "../../live/collector/projection.rs"]
@@ -35,6 +37,9 @@ struct Identity {
     instrument_id: i64,
     revision: u64,
     generation: u64,
+    #[cfg(feature = "loopback")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence: Option<Box<evidence::Evidence>>,
 }
 
 #[derive(Clone, Copy)]
@@ -101,8 +106,17 @@ impl Identity {
         Ok(gate)
     }
 
+    fn version(&self) -> u64 {
+        #[cfg(feature = "loopback")]
+        if self.evidence.is_some() {
+            return 2;
+        }
+        1
+    }
+
     fn binding(&self) -> io::Result<Vec<u8>> {
-        Ok(serde_json::to_vec(&("marketforge.spot-fixture/1", self))?)
+        let tag = format!("marketforge.spot-fixture/{}", self.version());
+        Ok(serde_json::to_vec(&(tag, self))?)
     }
     fn settings(&self) -> io::Result<SpotSettings> {
         let instrument = Instrument {
@@ -247,6 +261,8 @@ fn source() -> Identity {
         instrument_id: 41,
         revision: 7,
         generation: 1,
+        #[cfg(feature = "loopback")]
+        evidence: None,
     }
 }
 const LIMITS: Limits = Limits {

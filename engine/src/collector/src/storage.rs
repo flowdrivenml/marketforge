@@ -137,6 +137,16 @@ impl Writer {
         bytes: usize,
         now_ns: u64,
     ) -> io::Result<()> {
+        #[cfg(feature = "loopback")]
+        if self.identity.evidence.is_some()
+            && (trade.envelope.instrument_id != self.identity.instrument_id
+                || trade.envelope.stream_id != self.identity.stream_id
+                || !self
+                    .identity
+                    .allows_event(trade.envelope.event_timestamp_ns))
+        {
+            return Err(io::Error::other("trade outside bound spot source"));
+        }
         self.tick(now_ns)?;
         let previous = self.segment.as_ref().map_or(self.committed, |s| s.last);
         if previous.checked_add(1) != Some(position) || bytes == 0 {
@@ -198,7 +208,7 @@ impl Writer {
             return Err(io::Error::other("incorrect finalized segment count"));
         }
         let manifest = serde_json::json!({
-            "version":1,"epoch":self.spool.epoch,"ordinal":self.ordinal,
+            "version":self.identity.version(),"epoch":self.spool.epoch,"ordinal":self.ordinal,
             "identity":self.identity,"feed":"BinanceTrade","symbol":"BTCUSDT",
             "granularity":"individual","schema":"trade/1","normalization":"spot-json/1",
             "integrity":"TradeGate/1","coverage":"unknown","durable":false,
@@ -230,6 +240,8 @@ mod tests {
                 instrument_id: 1,
                 revision: 1,
                 generation: 1,
+                #[cfg(feature = "loopback")]
+                evidence: None,
             },
             Limits {
                 events: 8,

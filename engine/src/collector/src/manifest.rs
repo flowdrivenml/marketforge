@@ -78,7 +78,7 @@ impl Manifest {
     }
 
     fn check(&self, identity: &crate::Identity, epoch: u64, ordinal: u64) -> io::Result<()> {
-        if self.version != 1
+        if self.version != identity.version()
             || epoch == 0
             || ordinal == 0
             || self.epoch != epoch
@@ -148,7 +148,10 @@ pub(crate) fn validate_for(
     // Derived structs also accept positional arrays. Check shape separately,
     // then decode typed fields from original bytes to catch repeated keys.
     let shape: Value = serde_json::from_slice(&bytes)?;
+    // An explicit null would otherwise deserialize as absent in v1.
+    let evidence = shape["identity"].get("evidence");
     if !shape["identity"].is_object()
+        || evidence.map(Value::is_object) != (identity.version() == 2).then_some(true)
         || !shape["files"]
             .as_array()
             .is_some_and(|files| files.iter().all(Value::is_object))

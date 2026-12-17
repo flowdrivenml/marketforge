@@ -31,7 +31,7 @@ pub const SYNTHETIC: Declaration<'static> = Declaration {
     stream_id: "binance.spot.spot.BTCUSDT.trades",
     revision: 23,
 };
-const GENERATION: u64 = 7;
+pub(crate) const GENERATION: u64 = 7;
 
 fn identity() -> Identity {
     Identity {
@@ -39,6 +39,7 @@ fn identity() -> Identity {
         stream_id: SYNTHETIC.stream_id.into(),
         revision: SYNTHETIC.revision,
         generation: GENERATION,
+        evidence: None,
     }
 }
 
