@@ -39,12 +39,23 @@ def _ownership(record: Build) -> list[str]:
         f"{unit} limit per owner  {topology.limit or 'Not recorded'}",
         f"Acknowledgment timeout per owner (ms)  {topology.ack_ms or 'Not recorded'}",
     ]
+    if topology.stores and all(store.capacity for store in topology.stores):
+        slots = sum(2 * store.capacity for store in topology.stores if store.capacity)
+        lines.append(f"Configured book slots  {slots}")
     for owner, group in enumerate(topology.groups):
         allowance = "shared" if len(group) > 1 else "independent"
         lines.append(f"Owner {owner}  {allowance} allowance")
+        if topology.stores:
+            store = topology.stores[owner]
+            lines.append(f"  {store.storage} capacity {store.capacity or 'unavailable'}")
+            if store.grid:
+                lo, hi, step = store.grid
+                lines.append(f"  Grid {lo}–{hi} step {step}")
         for local, logical in enumerate(group):
             position = f"Logical {logical} → local {local}" if trades else f"Stream {logical}"
-            lines.append(f"  {position}  {topology.symbols[logical]}")
+            revision = topology.revisions[logical] if topology.revisions else None
+            suffix = f"@{revision}" if revision is not None else ""
+            lines.append(f"  {position}  {topology.symbols[logical]}{suffix}")
     if len(topology.groups) > 1:
         lines.append(
             "No ordering across owners."
@@ -102,3 +113,67 @@ def describe(record: Build) -> str:
             "Historical metadata only. Executable bytes and current eligibility have not been checked.",
         )
     )
+
+
+def _difference(left: object, right: object) -> str:
+    if not left or not right:
+        return "Unavailable"
+    return "Same" if left == right else "Changed"
+
+
+def comparison(baseline: Build, selected: Build) -> str:
+    """Summarize differences without interpreting runtime descriptions or raw receipts."""
+    left, right = baseline.topology, selected.topology
+    lines = ["Historical metadata · baseline → selected", ""]
+    for label, before, after in (
+        ("Assessment", baseline.key.digest, selected.key.digest),
+        ("Selection", baseline.selection, selected.selection),
+        ("Build recipe", baseline.build, selected.build),
+        ("Executable digest", baseline.executable, selected.executable),
+        ("Compiler profile", baseline.profile, selected.profile),
+        ("Target", baseline.target, selected.target),
+        ("Composition", baseline.composition, selected.composition),
+        ("Plan status", baseline.status, selected.status),
+        ("Limits", baseline.limits, selected.limits),
+        ("Wiring", baseline.wiring, selected.wiring),
+        ("Execution", baseline.execution, selected.execution),
+        ("Dispatch", baseline.dispatch, selected.dispatch),
+    ):
+        lines.append(f"{label}  {_difference(before, after)}")
+    if left and right:
+        for label, a, b in (
+            ("Layout", left.layout, right.layout),
+            ("Ordered symbols", left.symbols, right.symbols),
+            (
+                "Instrument revisions",
+                left.revisions if None not in left.revisions else None,
+                right.revisions if None not in right.revisions else None,
+            ),
+            ("Owner groups", left.groups, right.groups),
+            ("Output", left.output, right.output),
+            ("Per-owner limit", left.limit, right.limit),
+            ("Acknowledgment timeout", left.ack_ms, right.ack_ms),
+        ):
+            lines.append(f"{label}  {_difference(a, b)}")
+        if left.stores or right.stores:
+            known = all(s.capacity for s in (*left.stores, *right.stores))
+            result = _difference(left.stores, right.stores) if known else "Unavailable"
+            lines.append(f"Book stores  {result}")
+    else:
+        lines.append("Topology  Unavailable")
+
+    lines.extend(("", "Role changes"))
+    old = {role.name: role for role in baseline.occurrences}
+    new = {role.name: role for role in selected.occurrences}
+    for name in sorted(old.keys() | new.keys()):
+        if name not in old:
+            lines.append(f"{name}  Added")
+        elif name not in new:
+            lines.append(f"{name}  Removed")
+        else:
+            identity = _difference(old[name].identity, new[name].identity)
+            findings = _difference(old[name].findings, new[name].findings)
+            lines.append(f"{name}  Identity {identity} · Findings {findings}")
+
+    lines.extend(("", "Baseline", describe(baseline), "", "Selected", describe(selected)))
+    return "\n".join(lines)

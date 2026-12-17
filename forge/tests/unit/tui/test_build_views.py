@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -218,3 +219,96 @@ async def test_stale_inspection(
         await pilot.pause()
         assert isinstance(app.screen, Detail)
         assert newer.profile in app.screen.value_text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (138, 40)])
+async def test_compare_navigation(tmp_path: Path, size: tuple[int, int]) -> None:
+    for i in range(51):
+        publish(tmp_path, selection=f"{i:064x}")
+    before = await asyncio.to_thread(snapshot, tmp_path)
+    app = workspace(tmp_path)
+    async with app.run_test(size=size) as pilot:
+        await settled(app)
+        first = next(iter(app.state.rows.values())).value
+        assert isinstance(first, Build)
+        app.resource_table().focus()
+        await pilot.press("f2", "down", "enter")
+        await pilot.pause()
+        assert app.build_baseline == first.key
+        field = app.query_one("#filter", Input)
+        field.value = first.key.digest
+        await pilot.pause()
+        await settled(app)
+        assert len(app.state.rows) == 1
+        field.value = ""
+        await pilot.pause()
+        await settled(app)
+        app.resource_table().focus()
+        await pilot.press("pagedown")
+        await settled(app)
+        assert app.build_baseline == first.key and len(app.state.rows) == 1
+        last = next(iter(app.state.rows.values())).value
+        assert isinstance(last, Build)
+        await pilot.press("f2")
+        await pilot.click("#menu-2")
+        await pilot.pause()
+        assert isinstance(app.screen, Detail)
+        area = app.screen.query_one("#detail-text", TextArea)
+        assert first.key.digest in area.text and last.key.digest in area.text
+        assert "Selection  Changed" in area.text
+        area.focus()
+        await pilot.press("pagedown")
+        await pilot.pause()
+        assert area.scroll_y > 0
+        await pilot.click("#back")
+        await pilot.pause()
+        assert app.focused == app.resource_table()
+        await pilot.press("f2")
+        await pilot.click("#menu-3")
+        await pilot.pause()
+        assert app.build_baseline is None
+    assert before == await asyncio.to_thread(snapshot, tmp_path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["repin", "navigate", "root", "selection"])
+async def test_stale_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str) -> None:
+    publish(tmp_path)
+    publish(tmp_path, profile="thin-lto")
+    started, release = threading.Event(), threading.Event()
+    real = build_inventory.compare
+
+    def compare(root: Path, a: Key, b: Key) -> tuple[Build, Build]:
+        result = real(root, a, b)
+        started.set()
+        assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(build_inventory, "compare", compare)
+    app = workspace(tmp_path)
+    async with app.run_test() as pilot:
+        await settled(app)
+        first, second = app.state.rows.values()
+        app.pin_build(first)
+        app.resource_table().focus()
+        await pilot.press("down")
+        worker = app.compare_build(second)
+        assert await asyncio.to_thread(started.wait, 3)
+        if change == "repin":
+            app.pin_build(second)
+        elif change == "navigate":
+            await app.switch("Runs", "Owned")
+            await app.switch("Instances")
+        elif change == "root":
+            new_root = tmp_path / "other"
+            app.context = replace(app.context, paths=ProjectPaths(new_root, new_root / "data"))
+            app.action_reload()
+            await settled(app)
+            assert app.build_baseline is None
+        else:
+            await pilot.press("up", "down")
+        release.set()
+        await worker.wait()
+        await pilot.pause()
+        assert app.screen == app.root_screen
