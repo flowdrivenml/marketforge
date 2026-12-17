@@ -6,7 +6,8 @@ from workshop.builder.compile import Profile
 from workshop.builder.plan import Plan
 from workshop.builder.trade_verification import check
 from workshop.conformance.catalog import CatalogVerification
-from workshop.conformance.trio_cases import SUITE, Result, Session
+from workshop.conformance.observations import Coverage
+from workshop.conformance.trio_cases import SUITE, Case, Result, Session
 from workshop.registry.store import Connection
 
 
@@ -32,4 +33,29 @@ async def verify(
         store=store,
         db=db,
         catalog=catalog,
+    )
+
+
+async def complete(
+    plan: Plan,
+    session: Session,
+    *,
+    profile: Profile = "release",
+    store: Path | None = None,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+) -> Coverage[Case]:
+    return Coverage(
+        await check(
+            plan,
+            session,
+            SUITE,
+            __file__,
+            reuse=False,
+            fill=True,
+            profile=profile,
+            store=store,
+            db=db,
+            catalog=catalog,
+        )
     )

@@ -8,7 +8,8 @@ from workshop.builder.compile import Profile
 from workshop.builder.depth import DepthPair
 from workshop.builder.plan import resolve
 from workshop.conformance.catalog import CatalogVerification
-from workshop.conformance.paired_cases import CASES, SUCCESS, Result, Session
+from workshop.conformance.observations import Coverage
+from workshop.conformance.paired_cases import CASES, SUCCESS, Case, Result, Session
 from workshop.conformance.paired_depth import paired
 from workshop.registry.store import Connection
 
@@ -18,6 +19,53 @@ async def verify(
     session: Session,
     *,
     reuse: bool,
+    profile: Profile = "release",
+    store: Path | None = None,
+    cases: tuple[str, ...] = CASES,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+) -> tuple[Result, ...]:
+    return await _check(
+        decision,
+        session,
+        profile=profile,
+        reuse=reuse,
+        cases=cases,
+        store=store,
+        db=db,
+        catalog=catalog,
+    )
+
+
+async def complete(
+    decision: Decision,
+    session: Session,
+    *,
+    profile: Profile = "release",
+    store: Path | None = None,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+) -> Coverage[Case]:
+    return Coverage(
+        await _check(
+            decision,
+            session,
+            profile=profile,
+            reuse=False,
+            fill=True,
+            store=store,
+            db=db,
+            catalog=catalog,
+        )
+    )
+
+
+async def _check(
+    decision: Decision,
+    session: Session,
+    *,
+    reuse: bool,
+    fill: bool = False,
     profile: Profile = "release",
     store: Path | None = None,
     cases: tuple[str, ...] = CASES,
@@ -66,5 +114,12 @@ async def verify(
                 raise ValueError("Verification artifacts changed")
 
     return await session.evaluate(
-        artifacts[0], artifacts[1:], profile, cases, __file__, reuse=reuse, recheck=recheck
+        artifacts[0],
+        artifacts[1:],
+        profile,
+        cases,
+        __file__,
+        reuse=reuse,
+        fill=fill,
+        recheck=recheck,
     )

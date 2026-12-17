@@ -49,6 +49,25 @@ class Observation[T]:
     reused: bool = False
 
 
+@dataclass(frozen=True)
+class Coverage[T]:
+    """Ordered results for the full supported suite of a concrete selection."""
+
+    results: tuple[Observation[T], ...]
+
+    @property
+    def required(self) -> int:
+        return len(self.results)
+
+    @property
+    def passed(self) -> int:
+        return sum(item.outcome == Outcome.PASSED for item in self.results)
+
+    @property
+    def complete(self) -> bool:
+        return self.required > 0 and self.required == self.passed
+
+
 async def run_peer[T](observe: Callable[[T, Event], Observation[T]], case: T) -> Observation[T]:
     cancelled = Event()
 
@@ -74,6 +93,11 @@ async def run_peer[T](observe: Callable[[T, Event], Observation[T]], case: T) ->
         raise
 
 
+def validate_mode(*, reuse: bool, fill: bool) -> None:
+    if type(reuse) is not bool or type(fill) is not bool or (reuse and fill):
+        raise ValueError("Expected distinct boolean lookup and completion modes")
+
+
 class Ledger[T: Hashable]:
     """Only completed, rechecked observations in this session can supply a pass."""
 
@@ -95,18 +119,27 @@ class Ledger[T: Hashable]:
         observe: Callable[[T, Event], Observation[T]],
         *,
         reuse: bool,
+        fill: bool = False,
         recheck: Callable[[], Awaitable[None]],
     ) -> tuple[Observation[T], ...]:
+        validate_mode(reuse=reuse, fill=fill)
         before = await asyncio.to_thread(scopes)
-        pending: list[Observation[T]] = []
+        pending: dict[T, Observation[T]] = {}
         if not reuse:
             for case in before:
-                pending.append(await run_peer(observe, case))
+                if fill and self._lookup(case, reuse=False).outcome != Outcome.NOT_VERIFIED:
+                    continue
+                item = await run_peer(observe, case)
+                if item.scope != case:
+                    raise ValueError("Observation does not match verification scope")
+                pending[case] = item
             if before != await asyncio.to_thread(scopes):
                 raise ValueError("Verification scope changed")
         await recheck()
         if before != await asyncio.to_thread(scopes):
             raise ValueError("Verification scope changed")
-        for item in pending:
+        for item in pending.values():
             self._history.setdefault(item.scope, []).append(item)
-        return tuple(self._lookup(case, reuse=reuse) for case in before)
+        return tuple(
+            self._lookup(case, reuse=reuse or (fill and case not in pending)) for case in before
+        )

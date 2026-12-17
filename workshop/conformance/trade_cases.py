@@ -185,6 +185,7 @@ class Session(Ledger[Case]):
         helper: str = __file__,
         *,
         reuse: bool,
+        fill: bool = False,
         recheck: Callable[[], Awaitable[None]],
     ) -> tuple[Result, ...]:
         if not __debug__:
@@ -193,5 +194,6 @@ class Session(Ledger[Case]):
             lambda: self.suite.scopes(a, profile, names, driver, adapter, helper),
             lambda case, _: observe(case, driver, a.executable),
             reuse=reuse,
+            fill=fill,
             recheck=recheck,
         )
