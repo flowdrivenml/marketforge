@@ -249,10 +249,10 @@ class ForgeApp(App[str]):
         self.view = VIEWS[self.area][0]
         self.states: dict[tuple[str, str, bool], ViewState] = {}
         self.version = 0
-        self.build_detail_version = 0
-        self.build_page_version = 0
+        self.local_detail_version = 0
+        self.local_page_version = 0
         self.lab_project: str | None = None
-        self.lab_root = context.paths.root
+        self.lab_paths = context.paths
         self.root_screen = self.screen_stack[0] if self.screen_stack else None
         self.editor_sessions: dict[Path, EditorSession] = {}
         self.inspection_sessions: set[Path | int] = set()
@@ -578,7 +578,7 @@ class ForgeApp(App[str]):
         self, area: str, view: str | None = None, *, raw_complete: bool = False
     ) -> None:
         destination = NAVIGATION.resolve(area, view, raw_complete=raw_complete)
-        if self.lab_root != self.context.paths.root:
+        if self.lab_paths != self.context.paths:
             self.select_lab(None)
             self.states.pop(("Lab", "Projects", False), None)
         was_configs = self.area == "Configs"
@@ -630,7 +630,9 @@ class ForgeApp(App[str]):
         new.display = area in {"Workflows", "Catalogue"} or self.view == "Policies"
         new.label = f"New {catalogue_ui.LABELS[self.view]}" if area == "Catalogue" else "New recipe"
         if area == "Lab":
-            new.display = True
+            new.display = self.view != "Snapshots"
+            if self.view == "Snapshots":
+                field.placeholder = "Filter this page by run or status"
             new.label = "New project" if self.view == "Projects" else "New notebook"
         self.query_one("#browse-filters", Button).display = bool(
             self.filter_fields() or self.sort_fields()
@@ -726,7 +728,9 @@ class ForgeApp(App[str]):
     ) -> None:
         if version != self.version:
             return
-        root = self.context.paths.root
+        paths = self.context.paths
+        root = paths.root
+        selected = self.lab_project
         issues: tuple[str, ...] = ()
         state = (self.root_screen or self.screen).query_one("#query-state", Static)
         state.remove_class("-error").add_class("-loading")
@@ -739,14 +743,18 @@ class ForgeApp(App[str]):
             if area == "Lab":
                 local = await disk(
                     lab.page,
-                    self.context.paths,
+                    paths,
                     view,
-                    self.lab_project,
+                    selected,
                     search,
                     offset,
                     self.page_size(),
                 )
-                if version != self.version or root != self.context.paths.root:
+                if (
+                    version != self.version
+                    or paths != self.context.paths
+                    or selected != self.lab_project
+                ):
                     return
                 if local.project is None:
                     self.select_lab(None)
@@ -768,6 +776,8 @@ class ForgeApp(App[str]):
         except Exception as error:
             if version == self.version:
                 if area == "Lab":
+                    if paths != self.context.paths or selected != self.lab_project:
+                        return
                     self.select_lab(None)
                     self.state.rows.clear()
                     self.render_rows()
@@ -791,7 +801,7 @@ class ForgeApp(App[str]):
         page.rows = {row.id: row for row in rows}
         page.more = more
         if area in {"Instances", "Lab"}:
-            self.build_page_version = version
+            self.local_page_version = version
             if page.selection not in page.rows:
                 page.selection = None
             page.basket = {key: page.rows[key] for key in page.basket if key in page.rows}
@@ -1161,13 +1171,16 @@ class ForgeApp(App[str]):
             self.open_managed_run(row.id)
 
     def select_lab(self, identity: str | None) -> None:
-        if identity != self.lab_project or self.lab_root != self.context.paths.root:
+        if identity != self.lab_project or self.lab_paths != self.context.paths:
             self.states.pop(("Lab", "Notebooks", False), None)
+            self.states.pop(("Lab", "Snapshots", False), None)
             self.lab_project = identity
-            self.lab_root = self.context.paths.root
+            self.lab_paths = self.context.paths
 
     def search_scope(self) -> str:
         if self.area == "Lab":
+            if self.view == "Snapshots":
+                return f"Local snapshots · page filter · {self.lab_project or 'no project'}"
             return (
                 f"Notebooks · {self.lab_project}"
                 if self.view == "Notebooks" and self.lab_project
@@ -1288,7 +1301,8 @@ class ForgeApp(App[str]):
     def filter_changed(self, event: Input.Changed) -> None:
         if self.state.filter != event.value:
             self.state.filter = event.value
-            self.state.offset = 0
+            if self.view != "Snapshots":
+                self.state.offset = 0
             self.request_query()
 
     async def load_rows(
@@ -1368,8 +1382,8 @@ class ForgeApp(App[str]):
             return
         if event.row_key.value in self.state.rows:
             old = self.state.selection
-            if self.area == "Instances" and old != event.row_key.value:
-                self.build_detail_version += 1
+            if self.area in {"Lab", "Instances"} and old != event.row_key.value:
+                self.local_detail_version += 1
             self.state.selection = event.row_key.value
             if self.area != "Overview":
                 self.resource_table().mark(old, self.state.selection, set(self.state.basket))
@@ -1385,14 +1399,14 @@ class ForgeApp(App[str]):
                 self.open_row(row)
 
     async def inspect_build(self, row: Row, record: build_inventory.Build) -> None:
-        if self.build_page_version != self.version:
+        if self.local_page_version != self.version:
             return
-        self.build_detail_version += 1
-        request = self.build_detail_version
+        self.local_detail_version += 1
+        request = self.local_detail_version
         root, version = self.context.paths.root, self.version
         fresh = await disk(build_inventory.detail, root, record.key)
         if (
-            request != self.build_detail_version
+            request != self.local_detail_version
             or version != self.version
             or root != self.context.paths.root
             or self.screen != self.root_screen
@@ -3970,6 +3984,15 @@ class ForgeApp(App[str]):
         anchor: tuple[int, int] | None = None,
     ) -> None:
         if self.area == "Lab":
+            if self.view == "Snapshots":
+                if row:
+                    label = "Verify snapshot" if row.kind == "Snapshot" else "Inspect issue"
+                    self.show_data_actions(
+                        self.view, {label: partial(self.open_row, row)}, anchor=anchor
+                    )
+                else:
+                    self.notify("Choose a snapshot first.")
+                return
             menu: dict[str, Callable[[], object]] = {
                 "New project" if self.view == "Projects" else "New notebook": lambda: (
                     self.run_worker(lab.create(self))

@@ -1,5 +1,6 @@
 """Local project browsing and explicit notebook actions."""
 
+import json
 from dataclasses import dataclass
 from shlex import join
 from typing import TYPE_CHECKING
@@ -7,12 +8,13 @@ from typing import TYPE_CHECKING
 from textual.widgets import Input
 
 from forge.historical.archives.storage.files import disk
-from forge.lab import projects
+from forge.lab import Research, projects, tracking
 from forge.shared.errors import MarketForgeError
 from forge.shared.ownership import WorkspaceOwnership
 from forge.shared.paths import ProjectPaths
 from forge.shared.terminal.window import GhosttyWindow
 from forge.tui.actions import Action, Field
+from forge.tui.clipboard import safe_text, sensitive_field
 from forge.tui.presentation import Cell
 from forge.tui.resources import Row
 from forge.tui.screens import Confirm, Detail, Form
@@ -42,6 +44,8 @@ def page(
             Row(f"issue:{i.directory.name}", i.directory.name, "Issue", i.reason, i)
             for i in inventory.issues
         )
+    elif project and view == "Snapshots":
+        return snapshots(paths, project, query, offset, size)
     elif project:
         rows = [
             Row(f"{project.id}:{name}", name, "Notebook", project.name, project)
@@ -53,7 +57,50 @@ def page(
     return Page(matches[offset : offset + size], len(matches) > offset + size, project)
 
 
+def snapshots(
+    paths: ProjectPaths, project: projects.Project, query: str, offset: int, size: int
+) -> Page:
+    current_project = Research.open(project.id, root=paths.root, data_root=paths.data_root)
+    found = tracking.discover(current_project, offset=offset, limit=size)
+    rows = [
+        Row(f"{project.id}:{s.run_id}", str(s.run_id), "Snapshot", s.status, s)
+        for s in found.summaries
+    ]
+    rows.extend(
+        Row(
+            f"{project.id}:issue:{issue.entry!r}",
+            safe_text(ascii(issue.entry)),
+            "Run issue",
+            issue.reason,
+            issue,
+        )
+        for issue in found.issues
+    )
+    matches = [r for r in rows if query.casefold() in f"{r.name} {r.state}".casefold()]
+    warnings = ("Partial scan · some entries omitted",) if found.truncated else ()
+    return Page(matches, found.next_offset is not None, current_project.project, warnings)
+
+
 def columns(row: Row) -> tuple[Cell, ...]:
+    if isinstance(row.value, (tracking.Summary, tracking.Issue)):
+        summary = row.value
+        return (
+            Cell("Run UUID / issue", row.name, 36),
+            Cell("Status", row.state, 25),
+            Cell(
+                "Metrics",
+                str(summary.metrics) if isinstance(summary, tracking.Summary) else "—",
+                8,
+                priority=1,
+            ),
+            Cell(
+                "Artifacts",
+                str(summary.artifacts) if isinstance(summary, tracking.Summary) else "—",
+                9,
+                priority=1,
+            ),
+        )
+
     return (
         Cell(row.kind if row.kind == "Notebook" else "Project", row.name, 28),
         Cell("Status / project", row.state, 28),
@@ -77,6 +124,8 @@ def publish(paths: ProjectPaths, project: projects.Project | None, name: str) ->
 
 
 async def create(app: "ForgeApp") -> None:
+    if app.area != "Lab" or app.view not in {"Projects", "Notebooks"}:
+        return
     version, paths = app.version, app.context.paths
     notebook = app.view == "Notebooks"
     title = "New notebook" if notebook else "New project"
@@ -124,8 +173,78 @@ async def create(app: "ForgeApp") -> None:
             app.push_screen(Detail(title, str(exc), raw=True, error=True))
 
 
+def verify(paths: ProjectPaths, identity: str, summary: tracking.Summary) -> str:
+    research = Research.open(identity, root=paths.root, data_root=paths.data_root)
+    snapshot = tracking.inspect(research, summary.run_id)
+    if snapshot.manifest["sha256"] != summary.digest:
+        raise ValueError("The snapshot changed since listing. Refresh before continuing.")
+    result = snapshot.manifest["result"]
+    lines = [
+        f"Project  {identity}",
+        f"Run  {summary.run_id}",
+        f"Manifest  {summary.digest}",
+        f"Created (ns)  {summary.created_ns}",
+        "Local integrity verified · unregistered",
+        "",
+        "External evidence",
+        *(snapshot.changes or ("No changes detected",)),
+    ]
+    for section in ("parameters", "metrics", "inputs", "artifacts", "evidence_at_preparation"):
+        entries = result[section]
+        if section in ("parameters", "metrics"):
+            entries = {
+                name: "[redacted]" if sensitive_field(name) else value
+                for name, value in entries.items()
+            }
+        lines.extend(
+            (
+                "",
+                section.replace("_", " ").capitalize(),
+                json.dumps(entries, indent=2, ensure_ascii=False),
+            )
+        )
+    return "\n".join(lines)
+
+
+async def inspect_snapshot(app: "ForgeApp", row: Row) -> None:
+    version, paths, identity = app.version, app.context.paths, app.lab_project
+    if (
+        not identity
+        or paths != app.lab_paths
+        or version != app.local_page_version
+        or app.state.rows.get(row.id) is not row
+    ):
+        return
+    if isinstance(row.value, tracking.Issue):
+        app.push_screen(Detail("Snapshot issue", f"{row.name}\n{row.state}", raw=True, error=True))
+        return
+    if not isinstance(row.value, tracking.Summary):
+        return
+    app.local_detail_version += 1
+    request = app.local_detail_version
+    try:
+        message = await disk(verify, paths, identity, row.value)
+        failed = False
+    except (MarketForgeError, OSError, ValueError) as error:
+        message = f"Cannot verify snapshot {row.name}\n{error}\nRefresh with Ctrl+R."
+        failed = True
+    if (
+        version == app.version
+        and paths == app.context.paths
+        and identity == app.lab_project
+        and request == app.local_detail_version
+        and app.state.selection == row.id
+        and app.state.rows.get(row.id) is row
+        and app.screen == app.root_screen
+    ):
+        app.push_screen(Detail("Local snapshot", message, raw=True, error=failed))
+
+
 async def inspect(app: "ForgeApp", row: Row, *, details: bool = False) -> None:
     version, paths = app.version, app.context.paths
+    if app.view == "Snapshots":
+        await inspect_snapshot(app, row)
+        return
     project = row.value
     if isinstance(project, projects.Issue):
         app.push_screen(
@@ -166,6 +285,8 @@ async def inspect(app: "ForgeApp", row: Row, *, details: bool = False) -> None:
 
 
 async def launch(app: "ForgeApp", project: projects.Project) -> None:
+    if app.area != "Lab" or app.view not in {"Projects", "Notebooks"}:
+        return
     version, paths = app.version, app.context.paths
     if not await app.push_screen_wait(
         Confirm(
