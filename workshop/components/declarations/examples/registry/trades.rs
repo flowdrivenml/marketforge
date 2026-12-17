@@ -283,6 +283,13 @@ pub fn bindings() -> Result<Vec<Value>> {
         "binance-trade" => launch!(Binance, Feed::BinanceTrade),
         "binance-aggregate" => launch!(Binance, Feed::BinanceAggregate),
         "bybit" => launch!(Bybit, Feed::BybitTrade),
+        "bitget"
+            if market == Market::Spot
+                && input.subscriptions.len() == 3
+                && input.subscriptions.iter().all(|s| s.native == "base") =>
+        {
+            choose::<Bitget, 3>(&input, market, Feed::BitgetTrade, config)
+        }
         "bitget" => launch!(Bitget, Feed::BitgetTrade),
         "bitget-usdc" => launch!(Bitget, Feed::BitgetUsdcTrade),
         "okx" => launch!(Okx, Feed::OkxTrades),
