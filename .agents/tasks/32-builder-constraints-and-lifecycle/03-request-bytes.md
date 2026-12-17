@@ -1,5 +1,7 @@
 # 03 — H03 · Bound the native subscribe message for each owner
 
+**Status: verified on local main.** See the [execution result](RESULT.md).
+
 ## Scope and ownership
 
 B04, C06 and the existing Bitget/OKX finite trade choices are on main.
@@ -14,7 +16,7 @@ native protocol fixtures and a differential control.
 
 ## Acceptance
 
-- [ ] Add an optional strict nonnegative caller ceiling on bytes in a
+- [x] Add an optional strict nonnegative caller ceiling on bytes in a
   single outbound subscribe payload. On supported fixed routes use
   each actual UTF-8 string in the owner's exported `requests_at_epoch`
   list. Check the largest individual payload against the ceiling.
@@ -22,19 +24,19 @@ native protocol fixtures and a differential control.
   Preserve local positions and record actual size, ceiling and owner
   on refusal. Frame overhead, acknowledgments, total connection traffic
   and venue quotas are outside this unit.
-- [ ] Use BTC-USDT/ETH-USDT from `test_okx_pair.py`. Derive the
+- [x] Use BTC-USDT/ETH-USDT from `test_okx_pair.py`. Derive the
   singleton maximum and shared size from actual exports and compare
   to the independent native request envelopes. Below the singleton
   maximum neither fits. At that maximum only dedicated fits. At the
   shared size both fit absent other restrictions. Combine with one
   socket, isolation, three queue lines, preference and zero budget.
   Reject booleans and negative ceilings.
-- [ ] Cover multi-position Bitget shared and hybrid groups so the charge
+- [x] Cover multi-position Bitget shared and hybrid groups so the charge
   follows the physical request. Detect changed losing-owner evidence
   before warm construction. Preserve old decision snapshots with the
   field omitted. An explicit loose ceiling binds the decision while
   the winning concrete plan keeps its normal C06 identity and release.
-- [ ] Run targeted `workshop/builder/test_{trade_choice,okx_pair}.py`
+- [x] Run targeted `workshop/builder/test_{trade_choice,okx_pair}.py`
   cases, including `test_releases`, and new request-boundary tests.
   No exporter, wire format, generator, receipt schema or Forge changes.
   Supply A.

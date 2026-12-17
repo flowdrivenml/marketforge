@@ -1,5 +1,7 @@
 # Batch 32 — Builder constraints and lifecycle
 
+**Status: verified on local main.** See the [execution result](RESULT.md).
+
 **Proposed against local main `77f4a34214c463536eb7c35e3f9abdd6a98ba733`.**
 The [Batch 31 result](../31-builder-selection-and-conformance/RESULT.md)
 verified implementation `cccb5c88` with 426 distinct targeted tests,
@@ -58,14 +60,14 @@ check when its producers have integrated. No global barrier precedes A–D.
 
 ## Integrated regression controls
 
-- [ ] **A · 01 + 03.** Resolve real OKX shared and dedicated options
+- [x] **A · 01 + 03.** Resolve real OKX shared and dedicated options
   at the singleton and shared byte boundaries. Check group-local
   requests, acknowledgment/decoder bindings, socket count and one
   writer/four lines. Cross a decoder on a losing owner and refuse
   selection/import/warm build. Match a winner's ordinary receipt.
   Run the existing OKX differential and one indexed Bitget control
   with the same settled driver.
-- [ ] **B · 02 + 04.** Use synthetic generated-arm evidence that favors
+- [x] **B · 02 + 04.** Use synthetic generated-arm evidence that favors
   prefix at both rates. Compare selection, links, recipe and assessment
   with the pinned E08 plan. Change only the second rate to be inconclusive
   and verify baseline selection and stale import refusal. The measured
@@ -73,13 +75,13 @@ check when its producers have integrated. No global barrier precedes A–D.
   On the actual writer fixture match staged and joint selection to direct
   construction, including nonwaiting/over-budget refusals. Keep campaign
   workload, explicit runtime overrides and terminal errors distinct.
-- [ ] **C · 04 + 07.** Run the cap-two Bybit queued and inline reset
+- [x] **C · 04 + 07.** Run the cap-two Bybit queued and inline reset
   controls and the cap-three inline handoff on fresh plans. Check cap
   and placement in assessments, same-generation version continuity,
   final revocation, strict exact-suite separation and no additional
   HTTP request after retirement. Check the original weight-two session's
   two-then-one-then-zero attempts, and that cancelled fills publish none.
-- [ ] **D · 05 + 06.** On the same shared SBE fixed plan, use a recording session per profile. Collect the
+- [x] **D · 05 + 06.** On the same shared SBE fixed plan, use a recording session per profile. Collect the
   six ordinary release attempts once, including `Exhausted`, then use
   the two Thin-LTO controls from 06. Archive each newly checked set through B09 and inspect the receipts against
   each current profile. Expect six release matches and two candidate

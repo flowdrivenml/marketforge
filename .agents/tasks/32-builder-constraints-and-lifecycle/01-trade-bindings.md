@@ -1,5 +1,7 @@
 # 01 — H01 · Check the providers of each trade callback
 
+**Status: verified on local main.** See the [execution result](RESULT.md).
+
 ## Scope and ownership
 
 C05, C04 and the Batch 31 OKX exporter are available. Own trade binding
@@ -19,24 +21,24 @@ checks a narrower set of obligations than discovery.
 
 ## Acceptance
 
-- [ ] Apply consistent typed checks at discovery and on derived report
+- [x] Apply consistent typed checks at discovery and on derived report
   access. Match each owner's ordered native selections, local count,
   endpoint, acknowledgment configuration and deadline, optional SBE
   classifier, frame requirement and borrowed atomic projection. Check
   each instrument's native unit, revision, signedness and decoder scale
   against its actual providers. Identify the owner/role and failed field.
   Use canonical typed configuration and existing bindings.
-- [ ] On the Batch 31 OKX pair with different scales, exchange two
+- [x] On the Batch 31 OKX pair with different scales, exchange two
   singleton decoders or acknowledgment contexts. On a Bitget fixture
   change count or revision from integer one to true, change a scale
   or lose an atomic/borrowed capability. Include a freshly rehydrated
   inconsistent plan and inconsistent discovery before import or warm
   construction. Assert refusal before compilation. A well-formed
   rejected alternative still participates in evidence consistency.
-- [ ] Preserve independent owner findings, optional unresolved proof,
+- [x] Preserve independent owner findings, optional unresolved proof,
   mandatory proof refusals, shared SBE local index two and hybrid
   ownership. Compare valid old/new snapshots and C06 receipts on the
   same inputs. Keep generated source and the shared trade case shape.
-- [ ] Run affected cases in `test_plan.py`, `test_allocation.py`,
+- [x] Run affected cases in `test_plan.py`, `test_allocation.py`,
   `test_compatibility.py` and `test_trade_choice.py` under
   `workshop/builder/`, plus the new mutation cases. Supply A.

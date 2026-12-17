@@ -1,5 +1,7 @@
 # 07 — H08 · Validate steady state after replacement and bound reconnect
 
+**Status: verified on local main.** See the [execution result](RESULT.md).
+
 ## Scope and ownership
 
 D09–D10, D13 and the H08.3 Bybit full recovery controls are on main.
@@ -20,7 +22,7 @@ and retirement checks. See [depth integrity](../../design/workshop/builder/depth
 
 ## Acceptance
 
-- [ ] Derive a distinct direct/prefix inline Bybit fixture with limit
+- [x] Derive a distinct direct/prefix inline Bybit fixture with limit
   three and weight two. Keep the existing 3,000 ms acknowledgment
   deadline and local WebSocket/HTTP route. Fence the initial image
   (12,30), reset (1,34) and replacement (2,34) as in H08.3. After
@@ -32,19 +34,19 @@ and retirement checks. See [depth integrity](../../design/workshop/builder/depth
   to independently derived quote totals 7,000 and 4,800 at scale two,
   incomplete bounded coverage and final invalidation. Check connection
   and request counts.
-- [ ] On a second named case close the WebSocket while the replacement
+- [x] On a second named case close the WebSocket while the replacement
   HTTP request is outstanding. Observe the initiating native cause and
   lifecycle trace, no replacement or later publication, no retry and
   retirement of both peers. Bound waits and clean up children on failure.
   A timeout or truncated trace cannot satisfy expected refusal.
-- [ ] Bind each case to its actual invocation and subjects. Show that
+- [x] Bind each case to its actual invocation and subjects. Show that
   cap-two passes do not cover cap-three cases. Preserve legacy case
   decoding, the existing three weight-two obligations and weight-one
   budget refusal. Limit changes require fresh assessments even when a
   recipe is reusable. Retain the cap-two writer boundary. Run the new
   cases and affected `test_{bybit_reset,recovery_verification,completion}.py`
   and history case-shape controls. Supply C.
-- [ ] Produce a decision note contrasting supervisor-owned fresh runs
+- [x] Produce a decision note contrasting supervisor-owned fresh runs
   with a separately versioned reconstructed-depth retry contract.
   Trace current defaults (generation one, zero reconnects), the active
   generation watch, the native retry loop, observation-only restrictions

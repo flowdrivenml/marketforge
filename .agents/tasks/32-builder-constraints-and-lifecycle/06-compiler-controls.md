@@ -1,5 +1,7 @@
 # 06 — H06/H07 · Compare portable profile controls and assess PGO readiness
 
+**Status: verified on local main.** See the [execution result](RESULT.md).
+
 ## Scope and ownership
 
 C06, B10, H06.1–2 and the Batch 31 shared-trio oracle exist. The earlier
@@ -22,14 +24,14 @@ and [Benchmarking](../../design/workshop/benchmarking/DESIGN.md) §§5–10.
 
 ## Acceptance
 
-- [ ] Fix one current plan, toolchain, target, dependency graph,
+- [x] Fix one current plan, toolchain, target, dependency graph,
   release semantics, driver, harness, environment and invocation.
   Compare ordinary release and portable Thin LTO only. Pin the
   actual manifest compiler settings, recipe, executable digest and byte
   length, assessment, exact case identities and outcomes per arm.
   Reuse the established effective-rustc controls. A profile label by
   itself cannot identify the compiled subject.
-- [ ] Use the same handwritten C04 oracle for `Accepted` and
+- [x] Use the same handwritten C04 oracle for `Accepted` and
   `Exhausted` on both artifacts at limit three and 10,000 ms. Require
   the expected native refusal in the latter. Verify both releases
   through separate fresh assessments. Permit identical executable bytes
@@ -37,12 +39,12 @@ and [Benchmarking](../../design/workshop/benchmarking/DESIGN.md) §§5–10.
   executable, wrong profile/driver or input drift. Preserve failures
   and missing observations in the report. Record byte sizes without
   ranking latency or selecting a default.
-- [ ] Reuse at most two generated subjects and one driver for the new
+- [x] Reuse at most two generated subjects and one driver for the new
   comparison. Run relevant `test_profiles.py::test_profile_inputs`,
   `test_profile_publication`, and the exact shared fixture from
   `test_shared_trio_verification.py`. Use cheap fixtures for mismatches.
   Never substitute a portable fallback for an ineligible CPU request.
-- [ ] Supply D and a readiness table for H07. Identify the selected
+- [x] Supply D and a readiness table for H07. Identify the selected
   static release and controls that exist. For a future trial identify
   workload provenance and representativeness, nonoverlapping training
   and holdout identities, coverage of the actual code paths, compatible
