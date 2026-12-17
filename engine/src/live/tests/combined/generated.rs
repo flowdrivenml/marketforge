@@ -295,5 +295,12 @@ mod mixed;
 #[tokio::test]
 #[ignore = "requires a C06 hybrid allocation, exercised by workshop/builder/test_artifact.py"]
 async fn hybrid() {
-    mixed::compare_allocations().await;
+    mixed::compare_allocations(None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an exact C06 hybrid scenario and binary"]
+async fn hybrid_case() {
+    let name = env::var("C06_SCENARIO").unwrap();
+    mixed::compare_allocations(Some(&name)).await;
 }
