@@ -231,3 +231,19 @@ recorded requirements from live compatibility in any diagnostic output.
 An [Artifact command](../../../../workshop/builder/artifact.py) is a
 local preflight. It cannot authorize execution after migration, guarantee
 future affinity or establish compatibility for a deployment target.
+
+## 3. Shared-trio portable controls
+
+The [comparison](../../../../workshop/builder/profile_comparison.py)
+accepts the fixed SBE shared-trio plan, one local session for each profile
+and an explicit reuse choice. With `reuse=False`, it exercises Accepted
+and Exhausted on both executables through the ordinary shared adapter.
+With `reuse=True`, it inspects the exact observations available in those
+sessions. Missing or adverse cases retain their respective outcomes.
+
+Each arm reports the validated manifest recipe, executable length and
+both observations with subject, arguments, driver, environment and
+harness pins. Only the portable release profile varies between the arms.
+An expected shared allowance refusal passes its own behavioral control.
+File lengths describe the exact bytes under comparison. Timing and
+default-profile decisions require separate evidence.
