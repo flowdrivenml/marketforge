@@ -33,6 +33,63 @@ applicable terms. Public capture still requires a trusted namespace and ID,
 an instrument specification with a revision valid for the capture, and
 separate access approval. The source of that authority remains open.
 
+### 1.2 Instrument and specification evidence
+
+**Proposed for offline acquisition.** Before admitting a trade, the collector
+must establish which instrument the canonical ID denotes and which
+specification governs the execution. The current
+[projection](../../../../engine/src/live/collector/projection.rs) checks
+agreement with the supplied instrument. It relies on the caller to resolve
+the identity and terms.
+
+| Existing source | What it establishes | What remains to be supplied |
+|---|---|---|
+| [Shared catalogue](../../../../engine/src/shared/domain/instrument/catalog.rs) and [spot resolver](../../../../engine/src/live/collector/spot.rs) | Exact exchange, symbol, instrument and contract kinds, base and quote currencies | Namespace, canonical ID, applicable specification and revision |
+| [Forge identity mapping](../../../../forge/historical/metadata/service.py) and [historical policy](../../../../forge/historical/metadata/policy.py) | A canonical ID scoped to a namespace and a key such as `binance/spot/spot/BTCUSDT` | Authority to use that mapping for the chosen acquisition. The existing namespace is `marketforge:testing:historical:v1`. |
+| [Specification registration](../../../../forge/catalog/service.py) and [resolution](../../../../forge/historical/metadata/resolution.py) | Evidence kind, definition, fingerprint and historical applicability under the selected policy | A trusted mapping from the exact terms to the [normalizer's revision](../../../../workshop/components/parsing/trades/src/normalize.rs) for this source and interval |
+
+A catalogue row number, evidence row number, schema version and acquisition
+generation all have different scopes. None supplies the missing revision.
+An observation records what was seen at one time. A historical declaration
+or an inferred interval does not establish present applicability.
+
+For each offline run, the composition supplies one independently reviewed
+fixture binding outside the spool. Resolve the requested source against it
+and the Shared catalogue before submitting writer work. Reuse the resolver,
+typed settings and canonical projection at the collector boundary. Keep
+Forge, database lookups and evidence parsing out of the acquisition callback.
+
+- Bind the namespace and positive canonical ID to the full instrument key,
+  the stream `binance.spot.spot.BTCUSDT.trades` and the individual Binance
+  spot JSON feed. Require BTC base quantity, USDT quote and no contract
+  sizing.
+- Bind a nonzero revision to one exact specification, including its
+  provenance, evidence kind and validity bounds. Reuse the applicable
+  [Shared terms](../../../../engine/src/shared/domain/instrument/spec.rs)
+  for spot, including a positive decimal tick size. Preserve the observed
+  price and quantity exactly. This check grants no authority to round
+  trades or apply order-entry filters.
+- Compare the complete definition with the independent expectation. If
+  using a fingerprint, verify it against the definition as well. A
+  replacement definition and its own matching digest establish no trust.
+- Require the specification to cover the entire requested, nonempty
+  execution-time interval. Use half-open bounds in checked Unix nanoseconds
+  for the fixture. Refuse missing, conflicting or ambiguous evidence.
+  Keep the resolved binding immutable for the run.
+
+Check each confirmed trade's execution time `T` against the requested
+interval before mutating admission, even for an ID already seen. Exchange
+transmit time `E`, the C04 receipt and the monotonic rotation clock serve
+different purposes. A row outside the interval retires the acquisition.
+Drain only the accepted prefix under §2. Never switch terms mid-run or
+infer coverage from interval membership. Recheck stored execution times
+on pinned replay against the original binding, independent of replay time.
+
+This proposal exercises the evidence checks on loopback. A native issuer,
+the rule assigning Live revisions and the basis for trusting terms over a
+real capture remain open. No fixture value or evidence flag selects a
+public endpoint.
+
 ## 2. Bound acquisition and persistence
 
 Give one writer exclusive ownership of the open segment. Keep blocking encoding and filesystem operations off acquisition if they can delay protocol progress. Use one bounded handoff in that topology, with event and byte limits accounting for queued batches and the writer's in-flight batch. Keep the queue specific to the collector composition.
@@ -99,6 +156,31 @@ Its repetition cannot authorize callbacks from another run. This fixture
 has no shared admission state across runs. Reconnection of a continuing
 Live stream remains governed by [integrity §8](../integrity/trade-liquidation-integrity.md#8-state-and-lifecycle).
 
+### 3.2 Preserving source evidence
+
+**Proposed for the binding in §1.2.** The [v1 writer binding](../../../../engine/src/collector/src/lib.rs)
+contains stream, instrument ID, revision and generation. Two different
+namespaces can produce the same four values. The [v1 parser](../../../../engine/src/collector/src/manifest.rs)
+also rejects unknown fields. Preserve that format and its strict readers.
+Use a distinct, explicitly selected spool and manifest version for the
+additional evidence. Keep the canonical trade schema unchanged.
+
+Bind the root and every immutable segment to the same resolved source,
+specification and requested interval. Use one bounded representation and
+one comparison rule for publication and reuse. A compact reference must
+identify the complete binding unambiguously and be verifiable from the
+independently supplied evidence. Keep that evidence available for as long
+as the segments need to be interpreted.
+
+Apply [recording §4.2](recording-bootstrap.md#42-source-evidence-on-reuse).
+Check the writer binding under the lease before detaching staging or
+reserving another epoch. Publish segment evidence atomically with the
+payloads. Keep lock identities, reservation order, pin lifetimes and
+retirement preflight as in §§3.1 and 4.1. A change of namespace, terms,
+revision or interval requires a separate spool in this composition.
+Never infer the mode from disk, upgrade a v1 spool in place or fall back
+to a less specific check after a mismatch.
+
 ## 4. Expose a pinned replay reader
 
 Provide `discover → select and pin → read → release` operations. Revalidate the selected committed paths under the inventory lock and acquire shared process-held locks on their exact segment pin files before releasing the inventory lock. Keep the pins until replay readers close. Validate manifest version, stream, paths, schema, and row counts. Read in manifest order.
@@ -151,3 +233,20 @@ reader needs neither those expectations nor a receipt sidecar. Retain
 3. Run one real public trade capture through existing acquisition. Report accepted, committed, and read-back counts, queue high-water marks, and commit lag. Exercise an interrupted or retired generation and verify that the manifest reflects the resulting coverage uncertainty.
 
 The milestone is a collector that publishes independently replayable trade segments with honest coverage evidence. Exact Bootstrap activation requires a later demonstration of continuity across independent collector and Live connections. Defer that splice, depth recording, Derived outputs, checkpoints, and remote deployment from this implementation.
+
+### 5.1 Public capture prerequisites
+
+Step 3 remains pending. Before selecting a real source, establish the
+authority described in §1.2 for the intended capture and confirm the
+current endpoint, subscription, instrument eligibility, units, timing and
+shared limits. Obtain separate authorization for the exact route, duration,
+request and storage budgets and destination. An absent loopback peer must
+remain an error in offline entry points. In [C04](../../../../engine/src/live/live_trades.rs)
+an absent peer selects the configured venue.
+
+Keep the evidence for source selection, actual subscription acceptance,
+admission, publication and readback distinguishable. Account for early
+rows, suppressed duplicates, the retirement reason and any unpublished
+tail alongside the step 3 measurements. A valid specification explains
+how to interpret an observation. Financial continuity still requires
+independent feed evidence.

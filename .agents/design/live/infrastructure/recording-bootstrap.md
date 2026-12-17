@@ -120,6 +120,37 @@ inside the recorder input. Apply [trade integrity](../integrity/trade-liquidatio
 collapsing overlap or advancing a verified frontier. Conflicting observations
 in a shared identity domain preclude an exact join.
 
+### 4.2 Source evidence on reuse
+
+**Proposed for recordings with explicit specification evidence.**
+The [canonical trade](../../../../engine/src/shared/domain/canonical/trade.rs)
+carries the instrument ID through its envelope. Interpreting that ID
+requires the namespace and mapping used at acquisition. Interpreting the
+values requires the applicable terms. Keep both associations with the
+publication across rotation, restart, selection and retention. The
+[collector proposal](collector-implementation.md#12-instrument-and-specification-evidence)
+defines the evidence for one spot stream.
+
+The reader selects the expected source independently of the files it is
+about to inspect. Compare the root binding on each inventory operation.
+Check segment evidence at discovery and revalidate every selected snapshot
+under inventory protection before use. A matching root alone cannot detect
+a foreign segment with the same numeric instrument ID and revision.
+
+| Operation | Response to incompatible evidence |
+|---|---|
+| Restart | Refuse a different root binding before changing the spool. Leave earlier reservations and publications intact. |
+| Discovery and pinning | Reject an incompatible manifest. Check the selected rows against the resolved instrument, units and event-time bounds under pins. Release the entire selection on failure. |
+| Retention | Recheck the binding and candidate snapshots before moving any segment. A foreign or stale candidate invalidates the request. A valid segment with a busy pin remains protected. |
+
+Preserve the association between each pinned file, its segment and the
+resolved evidence when handing rows to Lab. Apply the original terms even
+when replay occurs after their validity interval. A newer observation of
+the instrument cannot reinterpret stored rows. Successful validation
+establishes compatibility with the expected source. Exact row equality
+still requires the independent trace in [collector §4.1](collector-implementation.md#41-variable-replay-across-epochs).
+Use §4.1 above for continuity across runs.
+
 ## 5. Historical-to-Live Initialization
 
 Support the following input composition:
