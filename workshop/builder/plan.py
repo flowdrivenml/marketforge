@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import ConfigDict, Field, StrictBool, StrictInt, TypeAdapter, model_validator
 
-from workshop.builder.depth import Depth, inspect_depth
+from workshop.builder.depth import Depth, DepthPair, inspect_depth
 from workshop.builder.inputs import Inputs, current
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import Outcome, Scope, canonical
@@ -135,7 +135,7 @@ class Wire(Record):
 
 
 class Plan(Record):
-    specification: Trades | Depth
+    specification: Trades | Depth | DepthPair
     inputs: Inputs
     nodes: dict[str, Node]
     wiring: tuple[Wire, ...]
@@ -148,6 +148,7 @@ class Plan(Record):
     execution: Literal[
         "one Tokio connection owner, inline borrowed frames, generation 0",
         "one loopback Tokio owner, inline callback, generation 1",
+        "two loopback Tokio owners, inline callbacks, generation 1",
         "two loopback Tokio connection owners, inline borrowed frames, generation 0",
     ] = "one Tokio connection owner, inline borrowed frames, generation 0"
     consumer: Literal[
@@ -431,7 +432,7 @@ async def _findings(
 
 
 async def resolve(
-    spec: Trades | Depth,
+    spec: Trades | Depth | DepthPair,
     *,
     db: Connection | None = None,
     catalog: CatalogVerification | None = None,
@@ -440,8 +441,12 @@ async def resolve(
     """Reconstruct every binding and scope. Only explicitly verified facts can meet proof requirements."""
     if catalog is not None and type(catalog) is not CatalogVerification:
         raise ValueError("Expected the independent B03.1 verification suite")
-    if isinstance(spec, Depth):
-        spec = Depth.model_validate_json(spec.model_dump_json(), strict=True)
+    if isinstance(spec, (Depth, DepthPair)):
+        spec = (
+            DepthPair.model_validate(spec, strict=True)
+            if isinstance(spec, DepthPair)
+            else Depth.model_validate(spec, strict=True)
+        )
         inputs, bindings = await asyncio.to_thread(inspect_depth, spec)
     else:
         spec = Trades.model_validate(spec, strict=True)
@@ -475,30 +480,50 @@ async def resolve(
             ):
                 rejected.append(f"{role} {requirement}: {finding.reason}")
     rejected.extend(f"{k}: no selected provider" for k in sorted(required - seen))
-    if isinstance(spec, Depth):
-        links = [
-            Wire(provider="0.feed", consumer="session", value="catalog-bound route and schema"),
-            Wire(provider="socket", consumer="session", value="text controls, data and receipt ns"),
-            Wire(
-                provider="session",
-                consumer="consumer",
-                value="borrowed observation"
-                if spec.storage == "none"
-                else "committed view and synchronous revocation",
-            ),
-        ]
-        if spec.snapshot:
-            links.append(
-                Wire(provider="snapshot", consumer="session", value="bounded D09 recovery")
+    if isinstance(spec, (Depth, DepthPair)):
+        paired = isinstance(spec, DepthPair)
+        members = spec.members
+        first = members[0]
+        links: list[Wire] = []
+        for stream, member in enumerate(members):
+            prefix = f"{stream}." if paired else ""
+            session = prefix + "session"
+            links.extend(
+                [
+                    Wire(
+                        provider=f"{stream}.feed",
+                        consumer=session,
+                        value="catalog-bound route and schema",
+                    ),
+                    Wire(
+                        provider=prefix + "socket",
+                        consumer=session,
+                        value="text controls, data and receipt ns",
+                    ),
+                    Wire(
+                        provider=session,
+                        consumer=prefix + "consumer",
+                        value="borrowed observation"
+                        if member.storage == "none"
+                        else "committed view and synchronous revocation",
+                    ),
+                ]
             )
+            if member.snapshot:
+                links.append(
+                    Wire(provider="snapshot", consumer=session, value="bounded D09 recovery")
+                )
         plan = Plan(
             specification=spec,
             inputs=inputs,
             nodes=nodes,
             wiring=tuple(links),
-            dispatch=f"{spec.venue} {spec.storage} {spec.analytics}",
-            entry="live_depth::observe" if spec.storage == "none" else "live_depth::run",
-            execution="one loopback Tokio owner, inline callback, generation 1",
+            dispatch=f"{first.venue} {first.storage} {first.analytics}"
+            + (" ordinary and RPI" if paired else ""),
+            entry="live_depth::observe" if first.storage == "none" else "live_depth::run",
+            execution="two loopback Tokio owners, inline callbacks, generation 1"
+            if paired
+            else "one loopback Tokio owner, inline callback, generation 1",
             consumer="FnMut(Event) -> bool",
             admission="D08 current, invalidate on exit",
             status="incompatible" if rejected else "experimental",

@@ -1,21 +1,26 @@
-"""One loopback D10 subscription with an exact native i64 representation."""
+"""Loopback D10 subscriptions with exact native i64 representations."""
 
 import subprocess
 from typing import Literal, Self
 
-from pydantic import Field, StrictBool, StrictInt, model_validator
+from pydantic import ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from workshop.builder.inputs import Inputs, current
 from workshop.registry.catalog import Binding, Inventory, Record
 
 
-class Units(Record):
+class _DepthInput(Record):
+    # Validate nested copies before JSON serialization can coerce invalid values.
+    model_config = ConfigDict(revalidate_instances="always")
+
+
+class Units(_DepthInput):
     scale: StrictInt = Field(ge=0, le=28)
     # A missing coefficient selects fixed point. Otherwise quantum = coefficient * 10^-scale.
     tick: StrictInt | None = Field(default=None, gt=0, le=2**63 - 1)
 
 
-class Depth(Record):
+class Depth(_DepthInput):
     venue: Literal["bitget", "bitget-usdc", "binance", "bybit", "gate", "okx"]
     market: Literal["spot", "linear", "inverse"]
     feed: str
@@ -39,6 +44,10 @@ class Depth(Record):
     ack_ms: StrictInt = Field(default=10000, gt=0, le=2**64 - 1)
     frame_limit: StrictInt = Field(default=1, gt=0, le=2**64 - 1)
     require_verified: tuple[str, ...] = ()
+
+    @property
+    def members(self) -> tuple[Self]:
+        return (self,)
 
     @property
     def features(self) -> str:
@@ -76,31 +85,89 @@ class Depth(Record):
         return self
 
 
-def inspect_depth(spec: Depth) -> tuple[Inputs, dict[str, Binding]]:
-    before = current(spec.features, analytics=spec.analytics != "none")
+class DepthPair(_DepthInput):
+    """Two independent OKX books sharing instrument terms and operational limits."""
+
+    ordinary: Depth
+
+    @model_validator(mode="after")
+    def compatible(self) -> Self:
+        d = self.ordinary
+        if (
+            d.venue != "okx"
+            or d.market != "spot"
+            or d.feed != "books"
+            or d.encoding != "json"
+            or d.depth != 400
+            or d.interval_ms != 100
+            or d.native != "base"
+        ):
+            raise ValueError("Expected OKX spot books, JSON, depth 400 at 100 ms, native base")
+        if d.storage == "none" or d.snapshot is not None:
+            raise ValueError("Paired depth requires reconstructed books without REST")
+        return self
+
+    @property
+    def require_verified(self) -> tuple[str, ...]:
+        return self.ordinary.require_verified
+
+    @property
+    def members(self) -> tuple[Depth, Depth]:
+        return self.ordinary, self.ordinary.model_copy(update={"feed": "books-rpi"})
+
+
+def _select(spec: Depth) -> dict[str, Binding]:
     try:
-        rows = list(
-            Inventory(depth=spec.model_dump_json(exclude={"require_verified", "frame_limit"}))
+        inventory = Inventory(
+            depth=spec.model_dump_json(exclude={"require_verified", "frame_limit"})
         )
     except subprocess.CalledProcessError as e:
         if e.stderr.strip().startswith("Error:"):
             raise ValueError(f"incompatible D10 settings: {e.stderr.strip()}") from e
         raise
-    if before != current(spec.features, analytics=spec.analytics != "none"):
-        raise ValueError("D10 inputs changed during discovery")
+    rows = list(inventory)
 
-    def one(contract: str) -> Binding:
-        (binding,) = (b for b in rows if b.declaration.contract == contract)
-        return binding
+    def one(contract: str, *, catalog: object = None) -> Binding:
+        matches = [
+            b
+            for b in rows
+            if b.declaration.contract == contract
+            and (catalog is None or b.configuration == catalog)
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"{contract} requires one exact binding, found {len(matches)}")
+        return inventory.validate(matches[0])
 
     session = one("depth.session")
-    (feed,) = (
-        b
-        for b in rows
-        if b.declaration.contract == "exchanges.websocket"
-        and b.configuration == session.configuration["catalog"]
-    )
-    selected = {"0.feed": feed, "socket": one("websocket.transport"), "session": session}
+    feed = one("exchanges.websocket", catalog=session.configuration.get("catalog"))
+    selected = {"feed": feed, "socket": one("websocket.transport"), "session": session}
     if spec.snapshot:
         selected["snapshot"] = one("http.transport")
-    return before, selected
+    return selected
+
+
+def inspect_depth(spec: Depth | DepthPair) -> tuple[Inputs, dict[str, Binding]]:
+    paired = isinstance(spec, DepthPair)
+    members = spec.members
+    first = members[0]
+    analytics = first.analytics != "none"
+    before = current(first.features, analytics=analytics)
+    bindings: dict[str, Binding] = {}
+    for stream, member in enumerate(members):
+        try:
+            local = _select(member)
+            if paired and (
+                local["feed"].configuration.get("name") != member.feed
+                or local["session"].configuration.get("feed") != member.feed
+                or local["session"].configuration.get("policy") != "OkxChain"
+                or local["session"].capabilities.get("reconstruction") is not True
+            ):
+                raise ValueError("inconsistent OKX book binding")
+            if before != current(member.features, analytics=analytics):
+                raise ValueError("D10 inputs changed during discovery")
+        except ValueError as exc:
+            raise ValueError(f"depth stream {stream}: {exc}") from exc
+        for role, binding in local.items():
+            name = f"{stream}.{role}" if paired or role == "feed" else role
+            bindings[name] = binding
+    return before, bindings
