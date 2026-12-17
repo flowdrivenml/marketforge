@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable, Hashable
 from dataclasses import dataclass, replace
 from threading import Event
 from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
 
 if TYPE_CHECKING:
     from workshop.conformance.history import Receipt
@@ -110,7 +111,9 @@ class Ledger[T: Hashable]:
     def __init__(self, *, recording: bool = False) -> None:
         if type(recording) is not bool:
             raise ValueError("Expected boolean recording mode")
-        self._pending: deque[tuple[Observation[T], ...]] | None = deque() if recording else None
+        self._pending: deque[tuple[UUID, tuple[Observation[T], ...]]] | None = (
+            deque() if recording else None
+        )
         self._archive_lock = asyncio.Lock()
         self._history: dict[T, list[Observation[T]]] = {}
 
@@ -124,12 +127,22 @@ class Ledger[T: Hashable]:
         self, write: Callable[[tuple[Observation[T], ...]], Awaitable[tuple[R, ...]]]
     ) -> tuple[R, ...]:
         """Deliver the oldest checked set and consume it only after successful delivery."""
+
+        async def deliver(_batch: UUID, items: tuple[Observation[T], ...]) -> tuple[R, ...]:
+            return await write(items)
+
+        return await self.deliver_checked(deliver)
+
+    async def deliver_checked[R](
+        self, write: Callable[[UUID, tuple[Observation[T], ...]], Awaitable[tuple[R, ...]]]
+    ) -> tuple[R, ...]:
+        """Retain the checked set and its delivery identity across uncertain writes."""
         async with self._archive_lock:
             if self._pending is None:
                 raise ValueError("Session recording was not requested")
             if not self._pending:
                 return ()
-            receipts = await write(self._pending[0])
+            receipts = await write(*self._pending[0])
             self._pending.popleft()
             return receipts
 
@@ -170,7 +183,7 @@ class Ledger[T: Hashable]:
         for item in pending.values():
             self._history.setdefault(item.scope, []).append(item)
         if self._pending is not None and pending:
-            self._pending.append(tuple(pending.values()))
+            self._pending.append((uuid4(), tuple(pending.values())))
         return tuple(
             self._lookup(case, reuse=reuse or (fill and case not in pending)) for case in before
         )

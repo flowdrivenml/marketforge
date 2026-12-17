@@ -48,6 +48,7 @@ class Store:
         self.rows: dict[UUID, tuple[str, str, str]] = {}
         self.fail_at: int | None = None
         self.cancel = False
+        self.lose_ack = False
 
     @property
     def connection(self) -> Connection:
@@ -64,14 +65,18 @@ class Store:
             self.rows = before
             raise
 
+        if self.lose_ack:
+            self.lose_ack = False
+            raise OSError("lost commit acknowledgement")
+
     async def execute(self, query: str, params: tuple[UUID, str, str, str] | tuple[UUID]) -> Cursor:
         if len(params) == 4:
             assert query.startswith("INSERT INTO workshop_conformance.results")
             if self.fail_at == len(self.rows):
                 raise OSError("injected insert failure")
             key, scope, outcome, detail = params
-            assert key not in self.rows
-            self.rows[key] = (scope, outcome, detail)
+            assert "ON CONFLICT (id) DO NOTHING" in query
+            self.rows.setdefault(key, (scope, outcome, detail))
             return Cursor()
         assert query.startswith("SELECT scope::text, outcome, detail")
         return Cursor(self.rows.get(params[0]))
@@ -208,6 +213,33 @@ async def test_attempts_independent_of_verdict() -> None:
     assert not warm and len(store.rows) == 6
     with pytest.raises(ValueError, match="recording"):
         await Session().archive_next(store.connection)
+
+
+@pytest.mark.asyncio
+async def test_uncertain_commit() -> None:
+    store, session = Store(), Session(recording=True)
+    observed = await session.issue(CASES[:2], Outcome.PASSED)
+    store.lose_ack = True
+    with pytest.raises(OSError, match="lost commit"):
+        await session.archive_next(store.connection)
+    original = store.rows.copy()
+    first, second = original
+    scope, _, detail = original[second]
+    del store.rows[first]
+    store.rows[second] = (scope, Outcome.FAILED.value, detail)
+    with pytest.raises(ValueError, match="receipt"):
+        await session.archive_next(store.connection)
+    assert list(store.rows) == [second]
+    store.rows = original.copy()
+    receipts, empty = await asyncio.gather(
+        session.archive_next(store.connection), session.archive_next(store.connection)
+    )
+    assert not empty and store.rows == original
+    assert [r.id for r in receipts] == [first, second]
+    assert tuple([await read_attempt(store.connection, r) for r in receipts]) == observed
+    await session.issue(CASES[:2], Outcome.PASSED)
+    assert set(receipts).isdisjoint(await session.archive_next(store.connection))
+    assert len(store.rows) == 4
 
 
 @pytest.mark.asyncio

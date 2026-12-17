@@ -2,7 +2,7 @@
 
 from collections.abc import Hashable
 from dataclasses import asdict, dataclass
-from uuid import UUID, uuid4
+from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
 
@@ -88,8 +88,7 @@ async def read_attempt(connection: Connection, receipt: Receipt) -> Observation[
 async def archive_next[T: Hashable](
     connection: Connection, session: Ledger[T]
 ) -> tuple[Receipt, ...]:
-    async def write(items: tuple[Observation[T], ...]) -> tuple[Receipt, ...]:
-        batch = uuid4()
+    async def write(batch: UUID, items: tuple[Observation[T], ...]) -> tuple[Receipt, ...]:
         receipts: list[Receipt] = []
         async with connection.transaction():
             for position, item in enumerate(items):
@@ -107,10 +106,15 @@ async def archive_next[T: Hashable](
                     observed_ns=item.observed_ns,
                     detail=item.detail,
                 ).model_dump_json()
-                key = await evidence.record(connection, scope, item.outcome, detail)
+                key = uuid5(batch, str(position))
+                await connection.execute(
+                    """INSERT INTO workshop_conformance.results(id, scope, outcome, detail)
+                       VALUES (%s, %s::jsonb, %s, %s) ON CONFLICT (id) DO NOTHING""",
+                    (key, scope.canonical(), item.outcome.value, detail),
+                )
                 receipt = Receipt(key, _checksum(key, scope, item.outcome, detail))
                 await read_attempt(connection, receipt)
                 receipts.append(receipt)
         return tuple(receipts)
 
-    return await session.consume_checked(write)
+    return await session.deliver_checked(write)

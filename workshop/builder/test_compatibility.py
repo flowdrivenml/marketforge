@@ -215,3 +215,48 @@ async def test_inline_zero_budget() -> None:
     report = (await resolve(spec)).compatibility
     assert (report.writer_threads, report.queue_lines) == (0, 0)
     assert not report.rejected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("spec", "role"), [(PAIR, "1.feed"), (BOOKS, "1.session")])
+async def test_occurrence_findings(spec: Trades | DepthPair, role: str) -> None:
+    plan = await resolve(spec)
+    for fault in ("missing", "extra", "revision", "identity"):
+        imported = Plan.model_validate_json(plan.snapshot())
+        node = imported.nodes[role]
+        requirement = next(iter(node.requirements))
+        if fault == "missing":
+            del node.requirements[requirement]
+            message = requirement
+        elif fault == "extra":
+            node.requirements["foreign"] = node.requirements[requirement]
+            message = "foreign"
+        else:
+            imported.nodes[role] = node.model_copy(update={fault: "obsolete"})
+            message = fault
+        with pytest.raises(ValueError, match=rf"{role}: .*{message}"):
+            _ = Plan.model_validate(imported.model_dump()).compatibility
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("spec", "role"), [(BOOK, "session"), (BOOKS, "1.session")])
+async def test_generation_declaration(spec: Depth | DepthPair, role: str) -> None:
+    plan = await resolve(spec)
+    for replacement in ((), ("two loopback generations",)):
+        imported = Plan.model_validate_json(plan.snapshot())
+        declaration = imported.nodes[role].candidate.binding.declaration
+        constraints = tuple(c for c in declaration.constraints if c != "one loopback generation")
+        binding = imported.nodes[role].candidate.binding
+        updated = declaration.model_copy(update={"constraints": constraints + replacement})
+        candidate = imported.nodes[role].candidate.model_copy(
+            update={"binding": binding.model_copy(update={"declaration": updated})}
+        )
+        imported.nodes[role] = imported.nodes[role].model_copy(
+            update={
+                "candidate": candidate,
+                "identity": candidate.identity,
+                "revision": candidate.revision,
+            }
+        )
+        with pytest.raises(ValueError, match=rf"{role} -> .*one loopback generation"):
+            _ = Plan.model_validate(imported.model_dump()).compatibility

@@ -534,6 +534,8 @@ def _depth_uses(
     check("feed.encoding", data.get("format") if isinstance(data, dict) else None, member.encoding)
     check("representation", binding.declaration.representation, "exact_i64")
     check("constructor", binding.declaration.constructor, "run" if book else "observe")
+    if book and "one loopback generation" not in binding.declaration.constraints:
+        raise ValueError(f"{session} -> {sink}: expected one loopback generation")
     # Compare every native input also used by generation. Operational and
     # Builder-only fields are omitted by the D13 inventory adapter.
     for field, expected in member.model_dump(
