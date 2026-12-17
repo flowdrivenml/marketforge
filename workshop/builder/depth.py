@@ -60,33 +60,53 @@ class Depth(_DepthInput):
         return "live-depth" if self.snapshot else "live-depth-ws"
 
     @property
-    def supports_writer(self) -> bool:
-        # Only the ordinary synthetic OKX prefix fixture has single-owner controls.
-        return (
-            self.venue == "okx"
-            and self.market == "spot"
-            and self.feed == "books"
+    def writer_fixture(self) -> bool:
+        common = (
+            self.market == "spot"
             and self.encoding == "json"
-            and self.depth == 400
-            and self.interval_ms == 100
             and self.symbol == "X"
             and self.revision == 7
             and self.native == "base"
             and self.price == self.quantity == Units(scale=2)
-            and (
-                (self.storage == "btree" and self.capacity == 400)
-                or self.storage in ("dense-linear", "dense-bitmap")
-            )
             and self.changes
             and self.analytics == "prefix"
             and self.quote_scale == 2
-            and self.snapshot is None
+        )
+        return common and (
+            (
+                self.venue == "okx"
+                and self.feed == "books"
+                and self.depth == 400
+                and self.interval_ms == 100
+                and self.snapshot is None
+            )
+            or (
+                self.venue == "bybit"
+                and self.feed == "orderbook.full"
+                and self.depth is None
+                and self.interval_ms == 200
+                and self.snapshot == 10000
+                and self.weight in (1, 2)
+                and self.frame_limit == 2
+                and self.ack_ms == 3000
+            )
+        )
+
+    @property
+    def supports_writer(self) -> bool:
+        if not self.writer_fixture:
+            return False
+        if self.venue == "bybit":
+            return self.storage == "btree" and self.capacity == 10000
+        return (self.storage == "btree" and self.capacity == 400) or self.storage in (
+            "dense-linear",
+            "dense-bitmap",
         )
 
     @model_validator(mode="after")
     def compatible(self) -> Self:
         if self.placement == "writer" and not self.supports_writer:
-            raise ValueError("Dedicated writer requires the ordinary OKX prefix fixture")
+            raise ValueError("Dedicated writer requires a supported prefix fixture")
         if self.storage == "none":
             if self.changes or self.analytics != "none" or self.capacity is not None:
                 raise ValueError("observation cannot supply book capabilities")

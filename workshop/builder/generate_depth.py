@@ -96,6 +96,15 @@ def _session(spec: Depth, venue: str, context: str, *, queued: bool) -> tuple[st
     return initialization, call
 
 
+def _recovery(spec: Depth) -> str:
+    return f"""
+    use marketforge_recovery::{{Recovery,Endpoint,Limits}};
+    let mut owner=Recovery::new(Endpoint::Loopback(http.parse()?),Default::default(),Limits{{
+        depth:{spec.snapshot},frames:128,bytes:8<<20,attempts:1,backoff:Duration::ZERO,total:Duration::from_secs(10),
+    }})?;
+    let mut allowance=allowance::Allowance({spec.weight});"""
+
+
 def emit_depth(spec: Depth | DepthPair) -> str:
     if isinstance(spec, DepthPair) or spec.placement == "writer":
         return _queued(spec)
@@ -111,12 +120,7 @@ def emit_depth(spec: Depth | DepthPair) -> str:
     modules = ""
     if spec.snapshot:
         modules = "mod allowance;"
-        recovery = f"""
-    use marketforge_recovery::{{Recovery,Endpoint,Limits}};
-    let mut owner=Recovery::new(Endpoint::Loopback(http.parse()?),Default::default(),Limits{{
-        depth:{spec.snapshot},frames:128,bytes:8<<20,attempts:1,backoff:Duration::ZERO,total:Duration::from_secs(10),
-    }})?;
-    let mut allowance=allowance::Allowance({spec.weight});"""
+        recovery = _recovery(spec)
     contract = "None"
     if spec.contract:
         unit = "Base" if spec.market == "linear" else "Quote"
@@ -160,9 +164,25 @@ def _queued(selection: Depth | DepthPair) -> str:
     p, price = _field(spec.price)
     q, quantity = _field(spec.quantity)
 
+    venue = spec.venue.title()
+    depth = f"Some({spec.depth})" if spec.depth is not None else "None"
+    recovery = _recovery(spec) if spec.snapshot else ""
+    error = "" if spec.snapshot else '.map_err(|e| format!("stream {subscription}: {e:?}"))'
+    terminal = ".into()" if spec.snapshot else ""
+    typed = "::<(), Box<dyn std::error::Error>>" if spec.snapshot else ""
+    http_guard = (
+        """
+    let address: std::net::SocketAddr = http.parse()?;
+    if !address.ip().is_loopback() || address.port() == 0 || http.contains('%') {
+        return Err("expected loopback HTTP address".into());
+    }"""
+        if spec.snapshot
+        else ""
+    )
+
     def owner(member: Depth, name: str) -> str:
         setup, session = _session(
-            member, "Okx", f"marketforge_integrity::Binding<'a,{p},{q}>", queued=True
+            member, venue, f"marketforge_integrity::Binding<'a,{p},{q}>", queued=True
         )
         return f"""    let {name} = |subscription, name: &'static str| -> std::result::Result<_,Box<dyn std::error::Error>> {{
         let config = Config {{
@@ -171,16 +191,16 @@ def _queued(selection: Depth | DepthPair) -> str:
             ..Default::default()
         }};
         let selection = Selection {{
-            name, symbol: {rust_literal(spec.symbol)}, depth: Some({spec.depth}),
+            name, symbol: {rust_literal(spec.symbol)}, depth: {depth},
             interval_ms: Some({spec.interval_ms}), product: None, encoding: Encoding::Json
         }};
-        let route = Decoder::websocket(&catalog, Exchange::Okx, Market::Spot, selection)?.route();
+        let route = Decoder::websocket(&catalog, Exchange::{venue}, Market::Spot, selection)?.route();
         let native = Denomination::Base;
         let context = Context {{
             instrument: Instrument {{ route, revision: {spec.revision}, native, contract: None }},
             price: {price}, quantity: {quantity}, denomination: native
         }};
-        let out = output.frames.clone();
+        let out = output.frames.clone();{recovery}
         {setup}
         Ok(async move {{
             // Delivery::close ignores the callback result during drop.
@@ -192,11 +212,11 @@ def _queued(selection: Depth | DepthPair) -> str:
                     sent
                 }}}};
             }}
-            {session}.await.map_err(|e| format!("stream {{subscription}}: {{e:?}}"))?;
+            {session}.await{error}?;
             if refused {{
-                return Err(format!("stream {{subscription}}: terminal diagnostic refused"));
+                return Err(format!("stream {{subscription}}: terminal diagnostic refused"){terminal});
             }}
-            Ok(())
+            Ok{typed}(())
         }})
     }};
 """
@@ -215,20 +235,20 @@ def _queued(selection: Depth | DepthPair) -> str:
         prepare += f"\n    let rpi = {constructor}(1, {rust_literal(rpi.feed)})?;"
         execute = "async { tokio::try_join!(ordinary, rpi) }"
     return f"""// Generated {title} depth diagnostic
-mod diagnostics;
+mod diagnostics;{"\nmod allowance;" if spec.snapshot else ""}
 pub mod live_depth;
 use live_depth::{{Config, Event}};
 use marketforge_depth::{{Context,Denomination,StreamId}};
 use marketforge_depth_decoding::*;
-use marketforge_subscription::Okx;
+use marketforge_subscription::{venue};
 use std::time::Duration;
 
 fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
     let args: Vec<_> = std::env::args_os().skip(1)
         .map(|s| s.into_string().map_err(|_| "non UTF-8 argument"))
         .collect::<std::result::Result<_,_>>()?;
-    let [peer, ack, limit] = args.as_slice() else {{
-        return Err("expected PEER ACK_MS FRAME_LIMIT".into());
+    let [peer, ack, limit{", http" if spec.snapshot else ""}] = args.as_slice() else {{
+        return Err("expected PEER ACK_MS FRAME_LIMIT{" HTTP" if spec.snapshot else ""}".into());
     }};
     let addr: std::net::SocketAddr = peer.parse()?;
     let ack_timeout = Duration::from_millis(ack.parse()?);
@@ -236,7 +256,7 @@ fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
     if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%')
         || ack_timeout.is_zero() || limit == 0 {{
         return Err("expected loopback peer and positive timeout and limit".into());
-    }}
+    }}{http_guard}
     let catalog = Catalog::load().map_err(|_| "invalid catalog")?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let mut output = diagnostics::Diagnostics::start()?;
