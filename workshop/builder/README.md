@@ -302,8 +302,9 @@ They roll back every change.
 
 ## Depth selections
 
-Generate a single loopback [Live depth](../../engine/src/live/DEPTH.md)
+Generate a single-session [Live depth](../../engine/src/live/DEPTH.md)
 executable from the same directory and environment as the trade example.
+For two independent books see [paired OKX depth](#paired-okx-depth).
 
 ```python
 import asyncio
@@ -370,3 +371,62 @@ for registration. Depth builds default to `target/workshop/depth`.
 
 Run `python -m pytest -c forge/pyproject.toml workshop/builder/test_depth.py`
 for the [scripted peers](depth_peers.py) and normal/build graph checks.
+
+### Paired OKX depth
+
+Use `DepthPair` to inspect ordinary and retail price improvement (RPI)
+depth for one synthetic instrument. The example builds an experimental
+release and prints its command without opening a connection.
+
+```python
+import asyncio
+from workshop.builder.artifact import build
+from workshop.builder.depth import Depth, DepthPair, Units
+from workshop.builder.plan import resolve
+
+ordinary = Depth(
+    venue="okx", market="spot", feed="books", symbol="X", revision=7,
+    depth=400, interval_ms=100, native="base",
+    price=Units(scale=2), quantity=Units(scale=2),
+    storage="btree", capacity=400, changes=True,
+    analytics="prefix", quote_scale=2, frame_limit=2,
+)
+pair = DepthPair(ordinary=ordinary)
+plan = asyncio.run(resolve(pair))
+print([member.feed for member in pair.members])
+artifact = asyncio.run(build(plan))
+print(artifact.command("127.0.0.1:8080"))
+```
+
+The pair requires OKX spot JSON at 400 levels and 100 ms. Start with
+`books` and a bounded store. Builder derives `books-rpi` with the same
+terms. Each member has a separate catalog binding, subscription, store
+and optional analytics index. A single assessment covers both. Existing
+single-depth plans keep their shape. Pairing changes the selection and
+build. Changing only timeout or limit requires reassessment and can reuse
+the executable.
+
+Supply one literal IPv4 or bracketed IPv6 loopback address with a nonzero
+port. The listener must accept two WebSocket connections. The command
+also takes a positive acknowledgment timeout in milliseconds and a
+positive publication limit. Each applies separately per connection.
+The pair excludes catalog dialing, REST snapshots and reconnection.
+
+Read each line by stream ID. Ordinary is 0 and RPI is 1, both at
+generation 1. Each book keeps its own sequence and publication ordinals.
+The RPI size already includes the organic quantity. Adding the two
+books can double count liquidity. Equal sequence numbers or adjacent
+lines give no cross-stream ordering guarantee.
+
+At its limit a stream emits `invalidated` and the other can keep publishing.
+A premature Close, gap or other terminal session failure stops both.
+Drain stdout promptly. Both streams share a four-line queue and a
+one-second shutdown drain. Revocation is synchronous even when output
+fails. A refused terminal line fails the process. Output can be lost
+on failure. Only exit zero establishes successful completion of both
+sessions and output drain.
+
+The [loopback comparisons](test_depth_pair.py) run both retirement orders
+against individual releases and check failure attribution. Run them with
+`python -m pytest -c forge/pyproject.toml -q -s workshop/builder/test_depth_pair.py`.
+The printed case records refer to local artifacts in `target/workshop/depth/`.

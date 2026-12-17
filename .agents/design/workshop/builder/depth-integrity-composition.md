@@ -66,17 +66,18 @@ See [Order Book Composition](order-book-composition.md).
 
 ## 6. Paired ordinary and RPI authority
 
-**Proposed for generated loopback diagnostics.** The [handwritten D10
-pair](../../../../engine/src/live/tests/live_depth.rs) runs independent
-books. The [D13 generator](../../../../workshop/builder/generate_depth.py)
-currently constructs one depth session. A pair lets the caller inspect
-two views of one instrument with distinct liquidity definitions.
+**Implemented for [experimental loopback diagnostics](../../../../workshop/builder/README.md#paired-okx-depth).**
+The [D13 generator](../../../../workshop/builder/generate_depth.py)
+can run independent books as in the [handwritten D10 pair](../../../../engine/src/live/tests/live_depth.rs).
+This lets the caller inspect two views of one instrument with distinct
+liquidity definitions. The generated pair runs one generation per stream.
 
 ### 6.1 Selection and identity
 
-Wrap a validated ordinary `Depth` in an explicit pair selection. Derive
-its second binding by changing only the channel. Preserve existing
-[single selections](../../../../workshop/builder/depth.py). Use the
+`DepthPair(ordinary=spec)` wraps a validated ordinary `Depth`.
+The [selection](../../../../workshop/builder/depth.py) exposes the ordered
+pair through `members`, changing only the channel for the second member.
+Single selections keep their existing shape. The pair uses the
 [OKX catalog](../../../../workshop/components/connectivity/exchanges/src/okx.rs)
 spot JSON routes at 400 levels and 100 ms, native base size and WebSocket
 initialization. Share revision, units, bounded storage configuration,
@@ -104,9 +105,10 @@ cannot establish runtime identity. Bind analytics to the actual stream.
 
 ### 6.2 Independent publication and retirement
 
-Generate two direct [D10](../../../../engine/src/live/live_depth.rs)
-calls on one current-thread runtime. Both connect to one nonzero literal
-loopback listener. Each starts at generation 1 with its own subscription,
+The generator drives two direct [D10](../../../../engine/src/live/live_depth.rs)
+calls with `tokio::try_join!` on one current-thread runtime. Both connect
+to one literal loopback listener on a nonzero port. Each starts at
+generation 1 with its own subscription,
 heartbeat, acknowledgment deadline, empty store, integrity state, optional
 changes and optional analytics. Apply the same positive publication cap
 separately. A confirmed book can publish and retire while its peer awaits
@@ -143,9 +145,12 @@ failure observation and a one-second drain after releasing session senders.
 The queue limits line count. Publication size depends on the selected data.
 
 Ordinary callback refusal reaches D10 as backpressure. Terminal `close`
-ignores the callback result. Record failed terminal admission independently
-so it stops a pending sibling and precludes successful exit even when
-both calls return success. Preserve the initiating error through cleanup.
+ignores the callback result. Each generated future remembers refusal
+and checks it after a successful D10 return, before reporting success to
+the join. This stops a pending sibling and precludes successful exit.
+The [terminal refusal case](../../../../workshop/builder/test_depth_terminal.py)
+holds a publication in a single-slot queue and checks that revocation
+precedes the failed write. Preserve the initiating error through cleanup.
 Require both limits, successful terminal reporting and successful drain
 for exit zero. Output can be lost on failure. Printed records are historical
 diagnostics and never confer query authority.
