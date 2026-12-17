@@ -1,5 +1,6 @@
 """One real release exercises the three exact v2 scripts and same-session coverage."""
 
+import asyncio
 from unittest.mock import patch
 
 import pytest
@@ -11,6 +12,7 @@ from workshop.conformance import history, paired_cases, reconnect_cases
 from workshop.conformance.evidence import Outcome
 from workshop.conformance.paired_depth import paired
 from workshop.conformance.test_history import Store
+from workshop.conformance.test_retirement import Gate
 
 
 @pytest.mark.asyncio
@@ -48,3 +50,18 @@ async def test_exact_reconnect() -> None:
     rows = [await history.read_attempt(store.connection, r) for r in receipts]
     assert [r.scope for r in rows] == [r.scope for r in report.results]
     assert all(r.outcome == Outcome.PASSED for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_reconnect_cancellation() -> None:
+    plan = await resolve(paired("prefix").model_copy(update={"reconnect": "native-v2"}))
+    session = reconnect_cases.Session(recording=True)
+    gate = Gate()
+    with patch.object(reconnect_cases, "run", side_effect=gate.hold) as run:
+        await gate.cancel(asyncio.create_task(verifier.complete(plan, session)))
+        run.assert_called_once()
+        assert all(
+            r.outcome == Outcome.NOT_VERIFIED
+            for r in await verifier.verify(plan, session, reuse=True)
+        )
+        assert not await session.archive_next(Store().connection)
