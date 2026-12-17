@@ -234,3 +234,36 @@ Apply §7 to each comparison. Bind both assessed binaries, actual settings,
 script, oracle and case, including expected failure. Keep coverage local
 to that session. These checks cover one generation and cannot establish
 reconnect, production readiness or historical continuity.
+
+## 9. Authority before the first publication
+
+**Proposed H08.2.** The [gap control](../../../../workshop/conformance/recovery_peer.py)
+in §8 starts with a confirmed subscription. Verify the preceding boundary
+separately. Keep its Binance fixture with one change to the weight-5
+configuration, a publication limit of one. Bind the actual acknowledgment
+deadline and limit. Keep the existing two-publication cases and defaults
+distinct. This check establishes when a book can first be consumed.
+It supplies no deployment readiness signal.
+
+[Live depth](../../../../engine/src/live/live_depth.rs) retains one early
+frame during confirmation. Fence an early update covering 9 through 11
+with a transport Ping and observe its Pong before the matching reply.
+No HTTP acquisition or book is allowed yet. After confirmation require
+one request for image 10 on the §8 route. The early update alone must
+supply the bridge. Expect recovering, exactly one recovered publication
+at 11 with ordinal one, then terminal invalidation. Check generation,
+absence of incremental changes and both analytics as in §8. A second
+early update, incorrect correlation or expired confirmation must fail
+before acquisition. Check the distinct native causes and a single
+terminal revocation.
+
+Exercise the [generated limits](../../../../workshop/builder/generate_depth.py)
+separately after normal confirmation. Hold the HTTP response open.
+Send small valid continuous updates within the byte budget. At 128
+frames fence the complete tail with Pong before returning image 10.
+Change the final quantity and require the complete final version in the
+only publication. An additional frame must exhaust the replay bound.
+A peer Close during the wait also precludes publication. For both
+failures require recovering then invalidation, the corresponding cause,
+cancellation of the request and no retry. Avoid waiting for a Pong after
+a terminal event. Use bounded observations and cleanup on every path.

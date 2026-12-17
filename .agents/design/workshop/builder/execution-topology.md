@@ -249,3 +249,29 @@ existing bounded drain. Success requires successful session termination,
 drain and flush. Preserve the initiating error through cleanup. A slow
 reader can cause explicit failure and lost diagnostics. This contract
 does not guarantee lossless delivery or bound a silent peer's lifetime.
+
+### 11.3 Dense stores with isolated output
+
+**Proposed H04.2.** A caller with a declared grid may also require
+nonwaiting output. [Admission](../../../../workshop/builder/depth.py)
+currently restricts the single writer to BTree 400. The [generator](../../../../workshop/builder/generate_depth.py)
+already separates book construction from the diagnostic sink. Permit
+dense-linear and dense-bitmap under the same ordinary OKX prefix fixture
+and §§11.1–11.2. Keep the remaining fixture guards. Require a valid
+explicit grid, its exact inclusive capacity per side and sufficient
+capacity for the declared depth. A compatible sample cannot establish
+the price domain.
+
+Apply this boundary consistently to direct construction, fixed-store
+placement and [joint selection](COMPATIBILITY.md#4-joint-book-and-output-selection).
+A newly supported writer can change a sole survivor into a tie. Recheck
+old refusals as well as winners. The placement cannot relax a store
+limit, authorize a different pair or change the native export. Preserve
+existing inline and paired behavior.
+
+For an integrity control, use scale two and a grid from 800 to 1600
+with step two. After a valid 10.00 bid and 12.00 ask, a continuous
+update inserting a better bid at 10.01 is representable but off grid.
+It cannot be discarded as an irrelevant deep level. Both output paths
+must revoke authority without rounding, switching stores or publishing
+a second view. Preserve the initiating failure through writer cleanup.

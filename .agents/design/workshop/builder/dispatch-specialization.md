@@ -280,3 +280,32 @@ all sessions succeed. A session failure cancels both unfinished siblings,
 identifies the failing logical subscription and retains the native cause.
 Writer failure precludes process success even if partial output escaped.
 No venue capacity, throughput or cross-stream ordering follows.
+
+### 3.1 Evidence for individual trio scenarios
+
+**Proposed H05.3.** The [trio comparison](../../../../engine/src/live/tests/combined/trio.rs)
+runs a matrix as a unit. A caller investigating expiry of one owner
+needs evidence for that position and invocation. Keep the aggregate
+control and expose individual cases through the same independent C04
+comparisons. Apply §2 to the explicit trio with its own driver entry
+and scenario set. Neither an aggregate success nor hybrid coverage
+can populate those entries.
+
+Keep the exact three symbols and order, JSON or SBE, Decimal or the
+three distinct fixed scales and the singleton groups of §3. Bind each
+case to the actual arguments. Expiry uses 500 ms, other cases 10000 ms.
+Use two frames except for closed and stalled output, which run uncapped
+only for JSON Decimal. Preserve rejection at positions 0 and 2 and
+expiry at 1 and 2 as four distinct cases. Check logical attribution even
+when the native index is zero. Retain burst, short completion, foreign
+reply, foreign trade and malformed tail. A requested failure is covered
+only when the expected cause, output and sibling termination agree.
+
+Use the [session ledger](../../../../workshop/conformance/observations.py)
+and current assessed subject. Bind the driver binary, scenario, expected
+outcome, harness sources including shared Rust helpers, effective settings,
+environment and portable profile. Require positive evidence that exactly
+the intended ignored test ran for this invocation. Zero matches, an
+unknown selector, a missing completion record or a stale binary cannot
+supply a pass. Recheck before returning reused evidence. Lookup may
+resolve and build but must never start a peer.

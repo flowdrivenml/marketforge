@@ -199,3 +199,32 @@ total trial ceiling with all other terms fixed qualifies as an extension.
 Retain the full budget in the record. A larger ceiling cannot mask a
 change in objective, data split or sampler. Comparison never mutates
 either side, suggests parameters or claims deterministic continuation.
+
+## 10. Reopening an offline declaration
+
+**Proposed O01.2.** A second notebook session needs the original
+declaration to perform §9 without relying on live Python variables.
+Keep an immutable baseline under the [project study directory](../lab/OPTIMIZATION.md#4-study-persistence)
+at `workspace/experiments/<project-id>/studies/<study-id>/definition.json`.
+Both path identities are canonical UUIDs. The file contains the exact
+[versioned export](../../../forge/lab/optimization/__init__.py). Return
+its digest for the caller to retain independently. A digest computed
+only from the current file cannot detect substitution of a valid
+declaration under the same IDs.
+
+Use an explicit create operation and [exclusive publication](../workspace/STORAGE.md#9-artifact-publication).
+Resolve the current unique project, validate the declaration and bind
+both identities before staging. Publish a complete new study directory
+without replacing an occupied destination. A retry succeeds only for
+identical committed content. Preserve incomplete, unknown or conflicting
+destinations. Never adopt a pre-existing backend or erase a failed
+competitor's files. Reuse safe directory and publication primitives,
+without coupling study state to result registration.
+
+Opening and checking are read-only. Verify a bounded regular file,
+canonical bytes, identities and the independently supplied digest for
+a pinned comparison. Reject unsafe paths and stale projects. Use §9
+for all differences. An increased ceiling leaves the baseline unchanged.
+No automatic revision, budget mutation, optimizer database creation,
+trial accounting or authorization to resume follows. Future backend
+files remain owned by Optuna.

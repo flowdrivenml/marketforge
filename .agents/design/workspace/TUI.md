@@ -637,6 +637,31 @@ If no window is available, show the matching CLI invocation. Preserve
 the notebook and allow retry. Navigation, emergency stop and workspace
 shutdown must not wait for or kill a handed-off user session.
 
+### 17.2 Local snapshots
+
+**Proposed T04.1.** Expose a read-only Snapshots view for the selected
+Lab project. Reserve Results in §4 for registered results. Keep local
+snapshots separate from managed Runs, notebook actions and study
+history. Use the same [discovery and inspection](../lab/IMPLEMENTATION.md#63-finding-local-snapshots)
+as the CLI. Keep project entry to Notebooks unchanged and provide an
+explicit route to snapshots. Disable creation and launch actions on
+every input route while inspecting snapshots.
+
+Resolve the project anew by UUID on the selected roots. Page through
+the service cursor, counting issues as well as summaries. An empty
+summary list can still have a continuation. Display truncation separately
+from ordinary pagination and state the scope of any filter. Never
+trigger artifact hashing on focus, refresh or paging.
+
+An explicit detail action verifies the run again. Bind selection to
+roots, project and run UUIDs and the listed manifest digest. Refuse a
+different digest even for a newly valid result at the same path.
+Invalidate replies after navigation, project switch, refresh or selection
+change. Keep filesystem work off the UI loop. Distinguish invalid contents,
+changed or unavailable external files and unchecked registered inputs.
+Render names and tagged values literally. No local action may initialize
+storage, connect to a registry or change the experiment tree.
+
 ## 18. Data to Research
 
 **Implemented T03.** Use the same [row action](../../../forge/tui/data_actions.py)

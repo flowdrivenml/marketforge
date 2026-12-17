@@ -252,6 +252,41 @@ Reserve the registered results and comparison commands in
 without database access, scientific extras, a notebook or a running
 kernel.
 
+### 6.4 Validating saved declarations
+
+**Proposed R03.3.** A self-consistent manifest digest detects accidental
+changes but cannot establish that the nested declarations describe a
+possible result. The [v1 reader](../../../forge/lab/tracking/__init__.py)
+checks the envelope while allowing open dictionaries inside metrics
+and inputs. Apply one semantic contract to preparation, publication
+including supplied prepared bytes, retry, discovery and inspection.
+Keep the existing canonical representation for valid v1 data.
+
+Require exact tagged scalar fields and the spelling produced by the
+writer. Integer, Boolean, string, finite float and finite Decimal are
+distinct even when ordinary equality would equate their values. Preserve
+Decimal exponents and signed zeros. Reject malformed, nonfinite or
+noncanonical conversions without evaluating expressions or expanding
+exponents into fixed-point strings. Metric values admit only the numeric
+tags supported by Metric and require meaning and unit. Preserve the
+existing name, byte and file constraints.
+
+Each ordered input carries a complete [stream request](../../../forge/lab/research.py),
+one local or registered source and its recorded [membership](../../../forge/datasets/dataset.py).
+Validate exact serialized types including optional fields, source
+exclusivity, safe rooted relative names and consistency with the
+selected stream wherever recorded. Respect the actual membership
+variants, including nullable observations and depth reconstruction
+counts. Observed file coverage need not coincide with a requested
+half-open window. Do not infer omitted identities or derive a count
+for that window from whole-stream evidence.
+
+Check structure without opening referenced datasets or contacting a
+registry. A malformed entry is an inventory issue and fails explicit
+detail. External drift on a structurally valid result remains a separate
+finding. Reject invalid prepared content before exposing a destination.
+No repair, migration or claim of provenance authenticity follows.
+
 ## 7. R04 — Optuna Integration
 
 Add Optuna through an appropriate optional research dependency group.
