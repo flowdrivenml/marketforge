@@ -228,7 +228,7 @@ async fn writer_failure(exe: &Path, pipe: Pipe) {
     assert!(stderr.contains(cause), "{stderr}");
 }
 
-pub(super) async fn compare_allocations() {
+pub(super) async fn compare_allocations(selected: Option<&str>) {
     let binary = env::var("MARKETFORGE_GENERATED_TRADES").unwrap();
     let exe = Path::new(&binary);
     let encoding = match env::var("C06_ENCODING").unwrap().as_str() {
@@ -237,17 +237,20 @@ pub(super) async fn compare_allocations() {
         _ => panic!(),
     };
     let binding = env::var("C06_BINDING").unwrap();
-    for case in [
-        Case::Burst,
-        Case::Short,
-        Case::Reject(0),
-        Case::Reject(2),
-        Case::Expire(1),
-        Case::Expire(2),
-        Case::ForeignReply,
-        Case::ForeignTrade,
-        Case::BadTail,
+    for (name, case) in [
+        ("Burst", Case::Burst),
+        ("Short", Case::Short),
+        ("Reject0", Case::Reject(0)),
+        ("Reject2", Case::Reject(2)),
+        ("Expire1", Case::Expire(1)),
+        ("Expire2", Case::Expire(2)),
+        ("ForeignReply", Case::ForeignReply),
+        ("ForeignTrade", Case::ForeignTrade),
+        ("BadTail", Case::BadTail),
     ] {
+        if selected.is_some_and(|s| s != name) {
+            continue;
+        }
         timeout(LIMIT, async {
             match binding.as_str() {
                 "decimal3" => compare(exe, encoding, SYMBOLS.map(decimal), case).await,
@@ -265,10 +268,22 @@ pub(super) async fn compare_allocations() {
         })
         .await
         .unwrap_or_else(|_| panic!("stalled {case:?}"));
-    }
-    if encoding == Encoding::Json && binding == "decimal3" {
-        for pipe in [Pipe::Closed, Pipe::Stalled] {
-            timeout(LIMIT, writer_failure(exe, pipe)).await.unwrap();
+        if selected.is_some() {
+            println!("verified {name} {} 2", case.ack_ms());
+            return;
         }
     }
+    if encoding == Encoding::Json && binding == "decimal3" {
+        for (name, pipe) in [("Closed", Pipe::Closed), ("Stalled", Pipe::Stalled)] {
+            if selected.is_some_and(|s| s != name) {
+                continue;
+            }
+            timeout(LIMIT, writer_failure(exe, pipe)).await.unwrap();
+            if selected.is_some() {
+                println!("verified {name} 10000 none");
+                return;
+            }
+        }
+    }
+    assert!(selected.is_none(), "unsupported trio case {selected:?}");
 }
