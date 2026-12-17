@@ -143,7 +143,7 @@ fn decimal(v: &Value) -> io::Result<Decimal> {
     Ok(d)
 }
 
-fn trade(v: &Value) -> io::Result<Expected> {
+pub(super) fn trade(v: &Value) -> io::Result<Expected> {
     if v["e"] != "trade" || v["s"] != "BTCUSDT" || !v["E"].is_u64() {
         return Err(invalid());
     }
