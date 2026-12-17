@@ -311,5 +311,12 @@ mod trio;
 #[tokio::test]
 #[ignore = "requires a C06 dedicated trio, exercised by workshop/builder/test_trade_choice.py"]
 async fn dedicated_trio() {
-    trio::compare_allocations().await;
+    trio::compare_allocations(None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an exact C06 dedicated trio scenario and binary"]
+async fn trio_case() {
+    let name = env::var("C06_SCENARIO").unwrap();
+    trio::compare_allocations(Some(&name)).await;
 }
