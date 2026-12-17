@@ -1,5 +1,64 @@
 # Batch 14 — Collector review
 
+## E04.6 independent review
+
+**ACCEPTABLE for offline replay.** Two independent read-only reviewers
+inspected the supplied implementation against `135deb4a` and rechecked
+tree `98f88d00b9708f76bb03208aa06d6458cc093ab3` before final verification.
+That tree is the implementation in `7f44fc76785d7f0534981ff901fb2ce36d3a977e`.
+The coordinator ran the regressions and [full verification](RESULT.md).
+No outstanding blocking or required corrections.
+
+### Findings and resolution
+
+- **E046-R1, resolved.** The row reviewer found that a complete read could
+  accept a shifted row-group boundary. Lab uses group lengths for range
+  offsets. A [regression](../../../engine/src/collector/src/loopback/variable/oracle.rs)
+  changed 2/2/1 to 3/1/1 in the footer while preserving five rows, data
+  pages and ID endpoints. The original candidate returned paths.
+  [Replay](../../../engine/src/collector/src/replay.rs) now checks each flat
+  column count and each group's decoded count against the footer, bounding
+  both by the remaining manifest rows. It reuses the loaded Arrow metadata.
+- **E046-R2, resolved.** The process reviewer flagged that shared retention
+  accepted reversed variable candidates. The coordinator reproduced the
+  removal in a private spool. The [variable reader](../../../engine/src/collector/src/loopback/variable/reader.rs)
+  now validates discovery order before retirement. The test checks that
+  rejection leaves the inventory intact. The fixed API is unchanged.
+- **Process and failure evidence.** The fresh reader receives pristine
+  writer output. Corruption now runs only in its dedicated test.
+  [Lock checks](../../../engine/src/collector/src/loopback/variable/reader_tests.rs)
+  acquired inventory exclusively at the first decoder callback and
+  observed contention on all three original pins. Injecting an error
+  released all three. Discovery, pin and retirement rejected a changed
+  writer binding and an extra epoch. The child deadline and explicit
+  success code prevent a zero-test child from counting as a pass.
+- **Financial evidence.** The row reviewer checked the schema, exact
+  conversion, nulls, units, side, clocks, IDs and dependency scope.
+  Added direct rejection cases for invalid stored strings, unsigned
+  overflow, a negative receipt, zero quantity and an unrepresentable
+  positive Decimal256. Independent Lab readback uses the same paths
+  verified by the peer oracle, retaining the structural reader's pins.
+
+The supplied candidate passed 15 selected variable tests in debug with
+B04 ignored. With the new reproductions,
+`cargo test --frozen -p marketforge-collector --features loopback --lib -- reject_inconsistent_row_groups variable_selection_is_revalidated`
+exited 101 with both assertions failing. After correction it exited 0
+with two passed. A first invocation placed both filters before `--` and
+exited 1 without running tests. It contributes no test evidence.
+
+### References and limits
+
+Used tasks (architecture, execution, review, revision and artifacts),
+standard testing (Rust, design, integration, lifecycle, replay and resource
+checks), local Git (branching and commits) and documentation (authoring,
+Development and Zensical). Applied the [collector design](../../design/live/infrastructure/collector-implementation.md)
+§§1, 3–5, [recording contract](../../design/live/infrastructure/recording-bootstrap.md)
+§§3–4, 8 and [normalization](../../design/live/normalization/trade-normalization.md)
+§§3, 6, with [spool lifecycle](02-spool-lifecycle.md),
+[variable capture](04-variable-loopback.md) and [archive replay](05-archive-replay.md).
+The [assignment](06-independent-replay.md) covers private cooperating
+spools. These checks do not establish native coverage or crash durability.
+
 ## E04.5 independent review
 
 **Accepted for offline replay.** Reviewed implementation `1db3aaab0f690410a6edea0124c1b489d7aa9f5b`.

@@ -1,5 +1,127 @@
 # Batch 14 — Offline collector results
 
+## E04.6 independent variable replay
+
+**Verified offline on local main.** [Assignment](06-independent-replay.md) ·
+[Independent review](REVIEW.md) · [Reader contract](../../../engine/src/collector/README.md#independent-variable-replay)
+
+- Collector baseline `3d8a14adec00df0a6681b7f69a64ef0d3d08fe45`.
+  Session baseline `96cce48be4add3671c4c6302d7ae8387936e6a81`.
+  The separate [mf-dev recovery](../dev-orchestrator/RESULT.md) and its
+  evidence left the collector unchanged through `135deb4a7689eae8320f00a916e0497fae3ece91`.
+- Supplied E04.6 patch SHA-256 `bb3ba6f83a751a5bf1cf4071a55054c0f6d0c9f807e12670ca3e28f47c05c315`.
+  Tested and integrated implementation `7f44fc76785d7f0534981ff901fb2ce36d3a977e`,
+  reviewed tree `98f88d00b9708f76bb03208aa06d6458cc093ab3`.
+  The full checks below supersede the supplied reduced harness.
+
+### Replay and retention
+
+A fresh reader process received only the spool path and resolved its own
+catalogue and synthetic declaration. After the writer and peer exited,
+Lab read IDs `905, 22, 44, 31, 9, 18446744073709551615, 19, 88, 112, 3`
+in physical order across segments of 5, 3 and 2 rows. The first file
+contained row groups of 2, 2 and 1. No receipt sidecar was present.
+A separate retention test blocked all three candidates while pinned.
+After release it removed segment 2 and read exactly seven rows at
+positions 1–5 and 9–10. An interrupted writer admitted six and left
+only the first five visible.
+
+The reader checks the epoch, positions, snapshot identity, ordered file
+membership, row-group counts, spot fields, exact decimals and ID endpoints.
+An interior copy of ID 905 passed in isolation and failed across segments.
+The E04.5 peer oracle still checks the exact rows and C04 receipts. Both
+readers selected the same paths before Lab read through the independent
+pins. Plausible substitutions can pass structural checks alone.
+
+### Local archive and loopback observations
+
+The original B04 index, matrix and selected `b04-19d8a39d/0005` matched
+the [pinned evidence](../04-fixtures-registry-and-depth/RESULT.md#native-evidence).
+The index, matrix, manifest, sidecar and 12 record files had the same
+SHA-256 hashes before and after the runs. A separate local JSON and Decimal
+check confirmed IDs 7028094634–7028094643, eight buys and two sells totaling
+0.06538000 BTC. The archive used fresh loopback receipt timestamps.
+
+All four examples stopped cooperatively. Peaks are charged events/bytes.
+Lag is the observed maximum milliseconds from admission to publication,
+rounded to three decimals. These single runs establish no performance target.
+
+| Input | Early / suppressed | Accepted / committed / Lab | Debug peak | Release peak | Debug / release lag |
+| --- | --- | --- | --- | --- | --- |
+| B04 | 0 / 0 | 10 / 10 / 10 | 1/385 | 1/385 | 2.948 / 1.341 |
+| Portable archive | 1 / 0 | 1 / 1 / 1 | 1/376 | 1/376 | 1.744 / 0.673 |
+| Idle seal 5/3/2 | 1 / 1 | 10 / 10 / 10 | 5/1902 | 5/1902 | 3.243 / 1.108 |
+| Uninterrupted 5/5 | 1 / 0 | 10 / 10 / 10 | 5/1902 | 6/2280 | 3.734 / 1.431 |
+
+### Verification on the reviewed tree
+
+Rust 1.94.1, Linux, cached dependencies and serialized Cargo commands.
+The following checks exited 0. Counts are per profile, debug and
+`--release`. Suites overlap. No failed tests in the final runs.
+
+| Command or selection | Passed | Ignored |
+| --- | ---: | ---: |
+| `bash scripts/engine/testing/check_components.sh` before / after E04.6 | 162 / 170 | 1 each |
+| `cargo test --frozen -p marketforge-collector` | 22 library + 6 integration | 0 |
+| Same with `--features loopback` | 49 library + 6 integration | 1 B04 |
+| [Explicit B04 commands](../../../engine/src/collector/README.md#archived-spot-replay) with existing files | 1 | 0 |
+| `cargo test --frozen -p marketforge-engine --no-default-features --features parquet --no-fail-fast` | 278 including 42 in seven Parquet targets | 0 |
+| Same with `--features historical` for Lab | 1,433 including 244 convert, 322 merge and 165 normalize | 10 |
+| `cargo test --frozen -p marketforge-fixtures --lib` | 9 | 0 |
+| `cargo test --frozen -p marketforge-live --no-default-features --features live-trades --test live_trades` | 22 | 1 |
+
+The component script also passed 60 G08 Python controls per invocation.
+B04 ran explicitly with 49 other library tests filtered. The three
+non-B04 observations used `cargo test --frozen -p marketforge-collector --features loopback --lib -- portable_archive_round_trip tests::variable_prefix tests::ten_rows_without_idle_seal --nocapture --test-threads=1`.
+The historical suite left eight opt-in publication checks, one cursor
+benchmark and one dashboard export ignored. Live's generated C06
+differential was ignored. The separate recorded historical features
+were outside this offline assignment.
+
+- `cargo fmt --all -- --check` and `git diff --cached --check` passed.
+  `cargo clippy --frozen -p marketforge-collector --all-targets --no-deps -- -D warnings`
+  and `RUSTDOCFLAGS="-D warnings" cargo doc --frozen -p marketforge-collector --no-deps`
+  passed with default features and with `--features loopback`. Scoped Clippy
+  also passed for `-p marketforge-live --no-default-features --features collector-projection --test collector_projection`.
+  Existing Engine warnings concern unused reference helpers and the unused
+  `temp` binding in Lab's normalization tests.
+- `cargo build --frozen -p marketforge-collector` passed with both feature
+  configurations in both profiles. `cargo run --frozen -p marketforge-collector`
+  drained five accepted and committed rows. `cargo run --frozen -p marketforge-live`
+  confirmed offline startup in both profiles.
+- `cargo metadata --frozen --no-deps --format-version 1` confirmed that
+  the shared batch visitor now uses `arrow-array` directly. Direct
+  `arrow-schema`, fixtures, SHA-256 and Engine historical remain test-only.
+  `cargo tree --frozen -e normal,build,features` showed unchanged resolved
+  package/version and feature sets in default and loopback collector builds.
+  Only loopback includes WebSocket. Default Live, live-trades and live-depth
+  exclude collector, Engine, Arrow and Parquet. The lockfile is unchanged.
+- `(cd docs && .venv/bin/zensical build --strict)`, `python3 docs/check_links.py`
+  (158 pages), and local Markdown links and fragments passed.
+- `./mf-dev run --task E04.6 --dry-run --config .agents/orchestrator/example.toml`
+  and `./mf-dev run --batch 14 --dry-run` resolved the assignment, all
+  three design references and dependencies C04, C07 and E04.5. Batch 14
+  included E04.1 through E04.6. Preview requires ownership, verification
+  configuration and prerequisite attestations for dispatch. No providers ran.
+
+### Scope and local attachments
+
+The 32-row, single-epoch synthetic scope remains in force. Coverage remains
+unknown and durability false. Variable restart, cross-connection continuity
+and collector §5 step 3 remain open. No external acquisition, database,
+deployment, remote push or documentation publication.
+
+Generated with Git full-index diffs and five lines of context. Both passed
+reverse checks against the index and working tree. Reports, unrelated
+workflow changes, drafts, mf-dev and local archive files are excluded.
+
+- `CHANGES.diff` covers the 47 Batch 14 implementation and assignment paths
+  from `1576847a884539213edfa996834a8926abd1c0c3` through `7f44fc76`.
+  SHA-256 `b8d99f1a0c38ae126714a9aeba7348722bcbc6c4940ee4dd2dfd362e8dbce6f4`.
+- `REVISION.diff` covers E04.6 alone from `3d8a14ad`. It matches the scoped
+  comparison from `96cce48b` and the staged diff reviewed before commit.
+  SHA-256 `8880fe84d9f81063ac475c47fb178269d7764a4e7930fdecea591f949c53b233`.
+
 ## E04.5 archived spot replay
 
 **Completed offline.** [Assignment](05-archive-replay.md) · [Independent review](REVIEW.md)
