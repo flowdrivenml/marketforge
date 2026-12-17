@@ -273,6 +273,8 @@ def generate(
     reference: str,
     inputs: dict[str, object],
     confirm: str | None = None,
+    *,
+    selection: str | None = None,
 ) -> Preview:
     validate_name(name)
     project = resolve(paths, selector)
@@ -294,6 +296,26 @@ def generate(
                 "metadata": {},
                 "id": "forge-inputs",
                 "source": "".join(f"{key} = {value!r}\n" for key, value in params.items()),
+                "outputs": [],
+                "execution_count": None,
+            },
+        )
+    if selection is not None:
+        kernel = cast(dict[str, object], meta.get("kernelspec", {}))
+        if kernel.get("language") != "python" or any(c["id"] == "forge-data" for c in cells):
+            raise MarketForgeError("Expected a Python notebook with a free forge-data cell ID.")
+        if {"research_project", "research_inputs"} & item.descriptor.parameters.keys():
+            raise MarketForgeError("Reserved research parameter name.")
+        cells.insert(
+            0,
+            {
+                "cell_type": "code",
+                "metadata": {},
+                "id": "forge-data",
+                "source": (
+                    "from forge.lab.handoff import reopen as _forge_reopen\n"
+                    f"research_project, research_inputs = await _forge_reopen({selection!r})\n"
+                ),
                 "outputs": [],
                 "execution_count": None,
             },
