@@ -294,6 +294,14 @@ struct BinanceRest<'a> {
     maker: bool,
     #[serde(rename = "isRPITrade")]
     rpi: Option<bool>,
+    #[serde(
+        default,
+        rename = "a",
+        alias = "f",
+        alias = "l",
+        deserialize_with = "reject_control"
+    )]
+    _aggregate: (),
 }
 
 #[derive(Deserialize)]
