@@ -11,3 +11,23 @@ Launch JupyterLab from the [research environment](getting-started.md). Download 
 If you prefer an example with tiny synthetic files, use the existing [dataset inspection notebook](../examples/notebooks/dataset_inspection.ipynb) and save the adjacent [fixture builder](../examples/notebooks/dataset_fixtures.py) in the same directory. That notebook creates temporary fixtures. The three notebooks above read existing MarketForge datasets.
 
 For integer nanosecond bounds, Decimal256, and projected scans, see [Arrow and Polars](arrow-polars.md). For the available selectors and reader options, see the [Python API reference](python-api.md).
+
+## Open a project
+
+After [creating a project](getting-started.md#start-a-local-research-project),
+run the interactive command with the locked Lab group from the checkout.
+
+```bash
+uv run --project forge --locked --no-default-groups --group lab mf research open liquidity
+```
+
+This launches JupyterLab on loopback with the selected directory as its
+server root. Use the normal Jupyter authentication flow and keep access
+URLs private. Open `notebooks/exploration.ipynb` and choose the Python 3
+kernel. The generated notebook starts with a Markdown prompt and an
+empty code cell. Creation runs no code. If launch fails, the notebook
+remains available to retry in an environment with JupyterLab installed.
+
+The interactive command uses the terminal for the server session.
+Use the global `--json` option only with `research init`, `list`, `show`
+or `notebook`.
