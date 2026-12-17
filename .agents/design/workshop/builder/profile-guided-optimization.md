@@ -181,3 +181,22 @@ PGO can become an optional final optimization pass rather than requiring full pr
 ## Reference
 
 [Rust Profile-Guided Optimization](https://doc.rust-lang.org/rustc/profile-guided-optimization.html)
+
+## 10. Readiness for a generated trade trial
+
+The [portable control](compiler-tuning.md#3-shared-trio-portable-controls)
+supplies an ordinary release comparator for a fixed Bitget SBE trio.
+The following prerequisites apply to a future trial on this subject.
+
+| Prerequisite | Evidence available or still required |
+|---|---|
+| Baseline and behavioral oracle | C06 recipe, compiler, graph, executable and assessment identities; C04 controls check reverse confirmation and allowance exhaustion at the actual invocation settings. |
+| Representative training population | Missing. Identify historical source, venue and symbol coverage, burst and event mix, acquisition provenance, and concrete replay through the generated components under study. |
+| Independent evaluation population | Missing. Pin training and held-out event identities, boundaries and hashes; demonstrate disjoint observations before training. |
+| Profile compatibility | Unverified. Bind the exact rustc/LLVM versions, compatible merge tool, target, instrumented source and flags, raw-profile set, merged profile digest and consuming recipe. |
+| Correctness and metric | Apply the same behavioral controls to baseline and candidate and compare financial outputs on holdout. Select an objective, host, acceptance threshold and run budget with user approval. |
+| Resource authorization | No approved capture, training, profile merge or timing campaign. Ordinary construction remains independent of this work. |
+
+E08's instrumented financial sink measures another workload. Neither
+its synthetic comparisons nor the loopback C04 scripts establish
+representative PGO training or held-out gains.
