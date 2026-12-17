@@ -1,7 +1,9 @@
 # Batch 29 — Advanced Builder and offline workflows
 
-**Proposed against local main at `d456b84e0687599fde59c96717578b8fc1948161`.**
-Execution requires separate authorization. Verification below is prospective.
+**Verified on local main.** See the [execution result](RESULT.md).
+
+Planned against local main at `d456b84e0687599fde59c96717578b8fc1948161`.
+The original plan and verification strategy follow.
 
 ## Objective
 
@@ -69,19 +71,19 @@ shared cache locks.
 
 ## Combined acceptance
 
-- [ ] Open a mixed pair and a uniform control in Forge with only manifests
+- [x] Open a mixed pair and a uniform control in Forge with only manifests
   and assessments present. Compare role domains, slots and findings
   against the plans. Repeat for the shared trio versus hybrid and
   dedicated controls. Check owner maps, frame allowances and identities.
-- [ ] Run the successful reset and stale replacement on both releases.
+- [x] Run the successful reset and stale replacement on both releases.
   Reuse one exact subset without peers. Confirm an unobserved mismatch
   misses. Repeat initial and post-gap Binance controls and existing
   exact paired and trade coverage. Mixed pairs cannot reuse uniform proof.
-- [ ] In a disposable project publish a local snapshot with a selected
+- [x] In a disposable project publish a local snapshot with a selected
   helper, a synthetic selection and a pinned study digest. Relocate,
   edit the helper and compare inspection through Python, CLI and headless
   Forge. Preserve run bytes and reopen the same study baseline.
-- [ ] Pass [H06 Linux flags](../../../workshop/builder/cpu.py) and target
+- [x] Pass [H06 Linux flags](../../../workshop/builder/cpu.py) and target
   with explicit fixture ABI requirements to the offline evaluator.
   Compare complete synthetic facts with one processor missing a flag.
   Verify no probe, build or configuration mutation by the service.

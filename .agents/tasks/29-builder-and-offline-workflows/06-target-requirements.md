@@ -32,14 +32,14 @@ registration, host discovery, SSH, credentials, packaging and activation.
 
 ## Acceptance criteria
 
-- [ ] Load a named temporary profile. Reject invalid names, paths,
+- [x] Load a named temporary profile. Reject invalid names, paths,
   aliases, malformed or oversized files, links, unsupported fields and
   booleans as byte counts. No sensitive value appears in errors.
-- [ ] Exercise glibc 2.9 versus 2.10, wrong OS, architecture, ABI
+- [x] Exercise glibc 2.9 versus 2.10, wrong OS, architecture, ABI
   and triple, incomplete CPU observations, a flag missing on one CPU,
   wrong layout, unwritable storage and exact and one-byte-short space.
   Never relax a stricter artifact requirement.
-- [ ] Demonstrate deterministic reasons across ordering changes.
+- [x] Demonstrate deterministic reasons across ordering changes.
   Distinguish missing facts from known mismatches. Reevaluate changed
   observations without changing declared requirements. Run with process,
   network, database and write operations forbidden. Repeat Forge help

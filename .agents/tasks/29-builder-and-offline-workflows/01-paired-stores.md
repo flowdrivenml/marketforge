@@ -33,13 +33,13 @@ placement choices, inferred grids, cross-products and mixed H05 evidence.
 
 ## Acceptance criteria
 
-- [ ] Exercise the §5 budget example including equality, one socket,
+- [x] Exercise the §5 budget example including equality, one socket,
   warm-cache refusal and a swapped tie with and without preference.
   Reject duplicate, invalid and unlisted choices. Check both dense variants.
-- [ ] Compare direct and chosen bindings, roles, dispatch, cost, sources
+- [x] Compare direct and chosen bindings, roles, dispatch, cost, sources
   and assessment. Reject swapped owners, wrong equal-sized grids and
   stale losing evidence. Preserve homogeneous identities on equal inputs.
-- [ ] Compare each generated stream with its matching single under
+- [x] Compare each generated stream with its matching single under
   interleaving. Exercise a price outside the grid on each owner separately.
   Verify revocation, unaffected tree behavior up to shutdown and bounded
   writer retirement. Repeat paired, placement, joint and verifier controls.

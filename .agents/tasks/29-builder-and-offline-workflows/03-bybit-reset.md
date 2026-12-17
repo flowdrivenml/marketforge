@@ -33,12 +33,12 @@ Exclude new runtime knobs, reconnects and external observations.
 
 ## Acceptance criteria
 
-- [ ] Exercise all §10 scripts against each binary. Check exact HTTP
+- [x] Exercise all §10 scripts against each binary. Check exact HTTP
   requests, acknowledgment, Pong barriers, publication order, generation,
   ordinal, changed totals and terminal causes against independent values.
-- [ ] Check no extra HTTP or publication on failure. Bound peer waits,
+- [x] Check no extra HTTP or publication on failure. Bound peer waits,
   cancellation, output drain and child cleanup. Harness errors cannot
   establish a negative case.
-- [ ] Check subset reuse without peers and misses on changed settings,
+- [x] Check subset reuse without peers and misses on changed settings,
   scripts, binaries or assessments. Repeat Binance controls and the
   [native reset case](../../../workshop/components/recovery/tests/bridges.rs).

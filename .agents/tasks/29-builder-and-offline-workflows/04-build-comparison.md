@@ -31,13 +31,13 @@ database queries, live verification and recommendations.
 
 ## Acceptance criteria
 
-- [ ] Show assessment-only changes separately from changed artifacts.
+- [x] Show assessment-only changes separately from changed artifacts.
   Exercise shared, hybrid and dedicated groups, uniform and mixed pairs,
   output limits, repeated node identities, changed findings and older
   summaries. Distinguish missing detail from removed roles.
-- [ ] Reject identical keys, mixed kinds, swapped roots, malformed
+- [x] Reject identical keys, mixed kinds, swapped roots, malformed
   overrides and contradictory counts. Exercise replacement, disappearance,
   damaged manifests and late replies after navigation or repinning.
-- [ ] Check keyboard and mouse at 80×24 and wide layout, including
+- [x] Check keyboard and mouse at 80×24 and wide layout, including
   paging, back navigation and focus. Assert read-only behavior with
   metadata alone. Repeat inventory, detail and navigation regressions.

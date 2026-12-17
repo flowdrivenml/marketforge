@@ -28,13 +28,13 @@ resolution and automatic project edits.
 
 ## Acceptance criteria
 
-- [ ] Demonstrate legacy byte equality, stable ordering and relocation
+- [x] Demonstrate legacy byte equality, stable ordering and relocation
   with nested files. Verify multiple sources, zero-byte files, changed
   selection and unchanged behavior for edits to unselected siblings.
-- [ ] Reject noncanonical paths, directory and leaf links, hard links,
+- [x] Reject noncanonical paths, directory and leaf links, hard links,
   special files, mid-read changes, missing helpers at preparation and
   stale or duplicate project identities. Show no partial publication.
-- [ ] Change or remove a helper after preparation and after publication.
+- [x] Change or remove a helper after preparation and after publication.
   Check stored fingerprints, identical retries, conflicting new preparation
   under the same ID and explicit drift on inspection. Listing must avoid
   source reads. Repeat snapshot and research CLI controls with and

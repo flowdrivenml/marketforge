@@ -32,14 +32,14 @@ venue access, new H05 evidence and throughput claims.
 
 ## Acceptance criteria
 
-- [ ] One socket admits only explicit sharing among trio choices. Any
+- [x] One socket admits only explicit sharing among trio choices. Any
   isolation excludes it. Verify ties, preferences, stale alternatives,
   registry count and unsupported markets, units, duplicate symbols,
   mixed decoder types and unchanged one- and two-symbol choices.
-- [ ] Match direct and selected plan, source and assessment. Check one
+- [x] Match direct and selected plan, source and assessment. Check one
   owner and one report. Refuse non-loopback endpoints before connecting
   through launcher and direct binary, using a local no-network guard.
-- [ ] Compare generated output with handwritten C04 controls for JSON
+- [x] Compare generated output with handwritten C04 controls for JSON
   and SBE with supported Decimal and fixed settings. Include position
   two, reversed confirmations, early traffic, exhaustion before final
   confirmation, completion at cap and Close. Reject a malformed late row
