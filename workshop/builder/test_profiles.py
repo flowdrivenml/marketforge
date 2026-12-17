@@ -9,12 +9,13 @@ from typing import cast
 
 import pytest
 
+from forge.tui.build_inventory import detail, scan
 from workshop.benchmarking.composition.build import projected_recipe
 from workshop.builder import artifact
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.compile import Profile, Recipe, compile_release, prepare
 from workshop.builder.inputs import ROOT, file_digest
-from workshop.builder.plan import resolve
+from workshop.builder.plan import Limits, resolve
 from workshop.builder.test_artifact import peer, selection
 from workshop.builder.test_depth_pair import Trace, evidence, paired, run
 
@@ -31,8 +32,12 @@ def recipe(a: Artifact) -> Recipe:
 
 @pytest.mark.parametrize("depth", [False, True])
 def test_profiles(tmp_path: Path, depth: bool, caplog: pytest.LogCaptureFixture) -> None:
-    store = tmp_path / "store"
-    spec = paired("prefix") if depth else TRADE
+    store = tmp_path / "target/workshop" / ("depth" if depth else "trades")
+    spec = (
+        paired("prefix").model_copy(update={"limits": Limits(sockets=2, book_slots=1600)})
+        if depth
+        else TRADE
+    )
     plan = asyncio.run(resolve(spec))
     profiles: tuple[Profile, ...] = ("release", "thin-lto")
     results: dict[Profile, Recipe] = {}
@@ -72,8 +77,39 @@ def test_profiles(tmp_path: Path, depth: bool, caplog: pytest.LogCaptureFixture)
             evidence(a, scenarios)
         else:
             peer(a, "fixed1")
+    selections = {plan.identity}
     if depth:
         assert traces[0] == traces[1]
+        # Exercise admission against both populated caches. A tighter refusal
+        # must leave no receipt. A looser ceiling can reuse both executables.
+        for slots in (1599, 1601):
+            changed = paired("prefix").model_copy(
+                update={"limits": Limits(sockets=2, book_slots=slots)}
+            )
+            other = asyncio.run(resolve(changed))
+            assert other.identity != plan.identity
+            for profile in profiles:
+                if slots == 1599:
+                    with pytest.raises(ValueError, match="book_slots"):
+                        asyncio.run(build(other, store=store, profile=profile))
+                else:
+                    reused = asyncio.run(build(other, store=store, profile=profile))
+                    selections.add(other.identity)
+                    assert reused.reused and reused.build == results[profile].identity
+    before = {p: p.stat().st_mtime_ns for p in store.rglob("*")}
+    page = scan(tmp_path)
+    assert not page.issues and page.total == (4 if depth else 2)
+    assert {row.profile for row in page.rows} == set(profiles)
+    assert {row.selection for row in page.rows} == selections
+    for row in page.rows:
+        assert detail(tmp_path, row.key) == row and not row.error
+        assert row.build == results[cast(Profile, row.profile)].identity
+        assert row.roles == tuple(sorted(plan.nodes))
+        if depth:
+            assert (
+                "book_slots=1600" if row.selection == plan.identity else "book_slots=1601"
+            ) in row.limits
+    assert before == {p: p.stat().st_mtime_ns for p in store.rglob("*")}
     baseline, candidate = results["release"], results["thin-lto"]
     assert baseline.identity != candidate.identity
     assert baseline.graph == candidate.graph
