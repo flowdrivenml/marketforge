@@ -245,3 +245,187 @@ async fn idle_writer_failure_has_no_independent_source_reason() {
     assert_eq!(report.outcome.max_commit_lag, None);
     assert_eq!(compare(&report), Ok(0));
 }
+
+/// Identical peer script for the ordinary, complete and truncated evidence runs.
+/// Neither the expected trades nor the seal fault depends on captured messages.
+async fn paced(
+    root: &Path,
+    epoch: u64,
+    rows: &[Expected],
+    fail: bool,
+    budget: Option<usize>,
+) -> (Outcome, Option<Capture>) {
+    let source = bound();
+    let mode = if epoch == 1 {
+        Start::Fresh
+    } else {
+        Start::Restart
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = Some(listener.local_addr().unwrap());
+    let (_tx, stop) = oneshot::channel();
+    let h = handoff();
+    h.state.lock().unwrap().manual = Some(0);
+    let peer = async {
+        let mut ws = subscribed(&listener).await;
+        let mut early = rows[0].clone();
+        early.price = Decimal::new(1, 0);
+        ws.send(frame(&early)).await.unwrap();
+        ws.send(ack()).await.unwrap();
+        for row in &rows[..6] {
+            ws.send(frame(row)).await.unwrap();
+        }
+        h.until(|s| s.outcome.accepted == 6 && s.charged == 0).await;
+        assert_eq!(h.state.lock().unwrap().outcome.committed, 5);
+        if fail {
+            fs::create_dir(root.join(format!("staging/{epoch}/2/manifest.json"))).unwrap();
+        }
+        ws.send(frame(&rows[0])).await.unwrap();
+        let mut refused = rows[6].clone();
+        refused.event_ns = crate::evidence::tests::WINDOW.end as i64;
+        ws.send(frame(&refused)).await.unwrap();
+        assert!(matches!(
+            ws.next().await,
+            None | Some(Err(_)) | Some(Ok(Message::Close(_)))
+        ));
+    };
+    let run = async {
+        if let Some(limit) = budget {
+            let report = source
+                .observe(root, addr, stop, limit, mode, h.clone())
+                .await
+                .unwrap();
+            (report.outcome.clone(), Some(report))
+        } else {
+            let out = capture(root, addr, source.0, h.clone(), stop, mode)
+                .await
+                .unwrap();
+            (out, None)
+        }
+    };
+    let (_, result) = timeout(LIMIT, async { tokio::join!(peer, run) })
+        .await
+        .unwrap();
+    result
+}
+
+#[tokio::test]
+async fn readback_requires_the_entire_publication_even_after_seal_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let rows = trace();
+    let inputs: Vec<_> = rows[..6].iter().map(|row| frame(row).into_data()).collect();
+    let bytes = |n: usize| inputs[..n].iter().map(|m| m.len()).sum::<usize>();
+    // A fifth message would fit the remaining space after skipping the fourth.
+    assert!(inputs[4].len() < inputs[3].len());
+    let reader = Reader::for_source(&bound());
+    let mut first = None;
+    for (epoch, fail, budget, retained) in [
+        (1, false, Some(bytes(6)), 6),
+        (2, true, Some(bytes(6)), 6),
+        (3, false, None, 0),
+        (4, true, None, 0),
+        (5, false, Some(bytes(4) - 1), 3),
+        (6, true, Some(bytes(6) - 1), 5),
+    ] {
+        let (out, report) = paced(root, epoch, &rows, fail, budget).await;
+        let n = if fail { 5 } else { 6 };
+        assert_eq!(out.epoch, Some(epoch));
+        assert_eq!((out.early_rows, out.suppressed, out.accepted), (1, 1, 6));
+        assert_eq!((out.receipts.len(), out.committed), (6, n as u64));
+        assert!((1..=8).contains(&out.peak_events) && (1..=8192).contains(&out.peak_bytes));
+        assert!(out.max_commit_lag.is_some());
+        if fail {
+            assert!(matches!(out.reason, Retirement::Sink(_)));
+        } else {
+            assert_eq!(out.reason, Retirement::Binding);
+        }
+        // Check admission and ordinary replay independently of the copies.
+        let mut selected = reader.discover(root).unwrap();
+        selected.retain(|segment| segment.epoch == epoch);
+        let held = reader.pin(root, &selected).unwrap();
+        assert_eq!(
+            oracle::check_source(
+                &held,
+                &selected,
+                &[(epoch, &rows[..n], &out.receipts[..n])],
+                57
+            ),
+            Ok(n)
+        );
+        drop(held);
+        eprintln!(
+            "capture epoch={epoch} limit={budget:?} final={:?} accepted={} published={n} peak={}/{} lag_ns={} peer_lab={n}",
+            out.reason,
+            out.accepted,
+            out.peak_events,
+            out.peak_bytes,
+            out.max_commit_lag.unwrap().as_nanos()
+        );
+        let Some(report) = report else {
+            assert_eq!(budget, None);
+            continue;
+        };
+        assert_eq!(report.root(), root);
+        assert!(report.started && report.confirmed);
+        assert_eq!(report.delivered, 7);
+        assert_eq!(report.acquisition, Some(Retirement::Binding));
+        assert_eq!(
+            report.writer,
+            if fail {
+                WriterStatus::Failed
+            } else {
+                WriterStatus::Finished
+            }
+        );
+        assert_eq!(Some(report.byte_limit()), budget);
+        assert_eq!(report.retained_bytes(), bytes(retained));
+        assert_eq!(
+            report.first_missing(),
+            (retained < 6).then_some(retained + 1)
+        );
+        assert_eq!(report.messages().len(), retained);
+        assert!(
+            report
+                .messages()
+                .eq(inputs[..retained].iter().map(AsRef::as_ref))
+        );
+        let lab = compare(&report);
+        eprintln!(
+            "evidence epoch={epoch} confirmed={} early={} delivered={} suppressed={} acquisition={:?} writer={:?} bytes={} missing={:?} lab={lab:?}",
+            report.confirmed,
+            out.early_rows,
+            report.delivered,
+            out.suppressed,
+            report.acquisition,
+            report.writer,
+            report.retained_bytes(),
+            report.first_missing()
+        );
+        if retained < n {
+            assert_eq!(lab, Err(ComparisonError::MissingEvidence(4)));
+        } else {
+            assert_eq!(lab, Ok(n));
+        }
+        if epoch == 1 {
+            first = Some(report);
+        } else if epoch == 2 {
+            // Same IDs after restart. A report for the first epoch cannot be
+            // moved to the shorter second publication or use its receipts.
+            let previous = first.take().unwrap();
+            assert_eq!(compare(&previous), Ok(6));
+            let mut changed = previous.outcome.clone();
+            changed.epoch = Some(2);
+            assert_eq!(
+                oracle::verify_run(root, &bound(), &changed, previous.messages()),
+                Err(ComparisonError::MissingPublication(6))
+            );
+            changed.epoch = Some(1);
+            changed.receipts = out.receipts;
+            assert!(matches!(
+                oracle::verify_run(root, &bound(), &changed, previous.messages()),
+                Err(ComparisonError::Mismatch(_))
+            ));
+        }
+    }
+}
