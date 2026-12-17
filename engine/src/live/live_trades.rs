@@ -244,6 +244,45 @@ pub async fn run_with<V: Profile, P: Field, Q: Quantity, const N: usize>(
     metrics: &mut impl FrameMetrics,
     consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
 ) -> Result<()> {
+    run_observed::<V, P, Q, N>(config, settings, metrics, Unobserved, consume).await
+}
+
+/// A callback receives each newly accepted binding index once per connection.
+pub trait Confirmations<const N: usize> {
+    fn observer<V: Profile>(self) -> impl FnMut(&Plan<V, N>);
+}
+
+pub(crate) struct Unobserved;
+
+impl<const N: usize> Confirmations<N> for Unobserved {
+    fn observer<V: Profile>(self) -> impl FnMut(&Plan<V, N>) {
+        |_| {}
+    }
+}
+
+impl<F: FnMut(usize), const N: usize> Confirmations<N> for F {
+    fn observer<V: Profile>(mut self) -> impl FnMut(&Plan<V, N>) {
+        let mut observed = [false; N];
+        move |plan| {
+            for (index, seen) in observed.iter_mut().enumerate() {
+                if !*seen && plan.state(index) == Some(State::Accepted) {
+                    *seen = true;
+                    self(index);
+                }
+            }
+        }
+    }
+}
+
+/// Observe confirmations synchronously, including on quiet streams. Keep
+/// evidence in caller-owned state to retain it across cancellation or errors.
+pub async fn run_observed<V: Profile, P: Field, Q: Quantity, const N: usize>(
+    config: Config,
+    settings: [Settings<'_, P, Q>; N],
+    metrics: &mut impl FrameMetrics,
+    confirmed: impl Confirmations<N>,
+    consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
+) -> Result<()> {
     struct Session<'a, M: FrameMetrics>(&'a mut M);
     impl<M: FrameMetrics> Drop for Session<'_, M> {
         fn drop(&mut self) {
@@ -251,7 +290,14 @@ pub async fn run_with<V: Profile, P: Field, Q: Quantity, const N: usize>(
         }
     }
     let session = Session(metrics);
-    let result = execute::<V, P, Q, N>(config, settings, session.0, consume).await;
+    let result = execute::<V, P, Q, N>(
+        config,
+        settings,
+        session.0,
+        confirmed.observer::<V>(),
+        consume,
+    )
+    .await;
     if let Err(error) = &result
         && let Some(signal) = error.signal()
     {
@@ -345,6 +391,7 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
     mut config: Config,
     settings: [Settings<'_, P, Q>; N],
     metrics: &mut impl FrameMetrics,
+    mut observe: impl FnMut(&Plan<V, N>),
     mut consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
 ) -> Result<()> {
     let Prepared {
@@ -472,6 +519,7 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
                 if let Some(i) = (0..N).find(|i| protocol.plan.state(*i) == Some(State::Rejected)) {
                     return Err(Error::Rejected(i));
                 }
+                observe(&protocol.plan);
                 protocol.heart.observe(now, Input::Activity)?;
             }
             Packet::Data(index, batch) => {

@@ -3,7 +3,7 @@
 mod live_trades;
 
 use futures_util::{SinkExt, StreamExt};
-use live_trades::{Config, Error, run};
+use live_trades::{Config, Error, Report, run, run_observed};
 use marketforge_exchanges::{Encoding, Exchange, Market};
 use marketforge_numerical::{Domain, FixedPointDecoder};
 use marketforge_subscription::{Bitget, GateIo};
@@ -58,6 +58,43 @@ async fn accept(peer: TcpListener, symbols: &[&str]) -> WebSocketStream<TcpStrea
 }
 
 #[tokio::test]
+async fn quiet_confirmation_survives_cancellation_only_for_this_connection() {
+    timeout(LIMIT, async {
+        for reply in [true, false] {
+            let (peer, mut config) = listener(Encoding::Json).await;
+            config.generation = 7;
+            let server = async {
+                let mut ws = accept(peer, &[A]).await;
+                if reply {
+                    ws.send(confirm(A)).await.unwrap();
+                }
+                // A Pong proves the loop passed any preceding reply. Hold
+                // the socket open while cancelling the client's pending read.
+                ws.send(Message::Ping(vec![7].into())).await.unwrap();
+                assert_eq!(
+                    ws.next().await.unwrap().unwrap(),
+                    Message::Pong(vec![7].into())
+                );
+                ws
+            };
+            let mut confirmed = vec![];
+            let mut report = Report::default();
+            let _socket = tokio::select! {
+                socket = server => socket,
+                result = run_observed::<Bitget, _, _, 1>(
+                    config, [setting(A, 2)], &mut report,
+                    |index| confirmed.push(index), |_, _, _| panic!()
+                ) => panic!("unexpected completion: {result:?}"),
+            };
+            assert_eq!(confirmed, if reply { vec![0] } else { vec![] });
+            assert_eq!((report.early_rows, report.frames, report.rows), (0, 0, 0));
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
 async fn per_subscription_fields_order_early_data_and_control_frames() {
     timeout(LIMIT, async {
         for encoding in [Encoding::Json, SBE] {
@@ -82,9 +119,13 @@ async fn per_subscription_fields_order_early_data_and_control_frames() {
                 assert!(ws.next().await.unwrap().unwrap().is_close());
             };
             let mut seen = vec![];
-            let client = run::<Bitget, _, _, 2>(
+            let mut report = Report::default();
+            let mut confirmed = vec![];
+            let client = run_observed::<Bitget, _, _, 2>(
                 config,
                 [setting(A, 2), setting(B, 4)],
+                &mut report,
+                |index| confirmed.push(index),
                 |generation, index, batch| {
                     let scale = if index == 0 { 1 } else { 100 };
                     assert_eq!(generation, 0);
@@ -116,7 +157,8 @@ async fn per_subscription_fields_order_early_data_and_control_frames() {
                 },
             );
             let ((), result) = tokio::join!(server, client);
-            let report = result.unwrap();
+            result.unwrap();
+            assert_eq!(confirmed, [1, 0]);
             assert!(report.processing < LIMIT);
             assert_eq!(seen, [1, 0]);
             assert_eq!((report.early_rows, report.rows, report.frames), (2, 4, 2));
@@ -180,6 +222,7 @@ async fn failed(
     frames: Vec<Message>,
     limit: Option<usize>,
     capacity: bool,
+    expected: &[usize],
 ) -> (Error, usize) {
     timeout(LIMIT, async {
         let (peer, mut config) = listener(encoding).await;
@@ -192,17 +235,53 @@ async fn failed(
             let _ = ws.next().await;
         };
         let mut published = 0;
-        let client = run::<Bitget, _, _, 2>(config, [setting(A, 2), setting(B, 4)], |_, _, _| {
-            if capacity {
-                published += 1
-            }
-            capacity
-        });
+        let mut confirmed = vec![];
+        let mut off = ();
+        let client = run_observed::<Bitget, _, _, 2>(
+            config,
+            [setting(A, 2), setting(B, 4)],
+            &mut off,
+            |index| confirmed.push(index),
+            |_, _, _| {
+                if capacity {
+                    published += 1
+                }
+                capacity
+            },
+        );
         let ((), result) = tokio::join!(server, client);
+        assert_eq!(confirmed, expected);
         (result.unwrap_err(), published)
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn pending_binding_requires_its_own_timely_acceptance() {
+    let reject = Message::text(json!({"event":"error", "arg":arg(A)}).to_string());
+    let failure = |frames| failed(Encoding::Json, frames, None, true, &[]);
+    let (error, _) = failure(vec![reject]).await;
+    assert!(matches!(error, Error::Rejected(0)), "{error:?}");
+    let (error, _) = failure(vec![confirm("LTCUSDT")]).await;
+    assert!(
+        matches!(
+            error,
+            Error::Protocol(marketforge_subscription::Error::Correlation)
+        ),
+        "{error:?}"
+    );
+    let (error, rows) = failure(vec![
+        Message::Pong(vec![9].into()),
+        trade(A, Encoding::Json),
+        Message::Close(None),
+    ])
+    .await;
+    assert!(matches!(error, Error::Incomplete), "{error:?}");
+    assert_eq!(rows, 0);
+    live_trades::DECODE_DELAY.set(Duration::from_secs(11));
+    let (error, _) = failure(vec![confirm(A)]).await;
+    assert!(matches!(error, Error::Expired(0)), "{error:?}");
 }
 
 #[tokio::test]
@@ -234,7 +313,7 @@ async fn malformed_tails_rejections_and_mixed_controls_publish_nothing() {
             ),
         ),
     ] {
-        let (err, n) = failed(encoding, vec![confirm(A), msg], None, true).await;
+        let (err, n) = failed(encoding, vec![confirm(A), msg], None, true, &[0]).await;
         assert!(
             matches!(
                 err,
@@ -244,10 +323,17 @@ async fn malformed_tails_rejections_and_mixed_controls_publish_nothing() {
         );
         assert_eq!(n, 0)
     }
-    let (err, n) = failed(Encoding::Json, vec![confirm(A), t.clone()], None, false).await;
+    let (err, n) = failed(
+        Encoding::Json,
+        vec![confirm(A), t.clone()],
+        None,
+        false,
+        &[0],
+    )
+    .await;
     assert!(matches!(err, Error::Backpressure));
     assert_eq!(n, 0);
-    let (err, n) = failed(Encoding::Json, vec![confirm(A), t], Some(1), true).await;
+    let (err, n) = failed(Encoding::Json, vec![confirm(A), t], Some(1), true, &[0]).await;
     assert!(matches!(err, Error::Incomplete));
     assert_eq!(n, 1);
 }
@@ -282,7 +368,12 @@ async fn positional_arrays_cannot_confirm_or_publish_trades() {
         vec![confirm(A), Message::text(positional.to_string())],
         vec![confirm(A), Message::text(malformed.to_string())],
     ] {
-        let (error, published) = failed(Encoding::Json, messages, None, true).await;
+        let expected = if messages[0] == confirm(A) {
+            &[0][..]
+        } else {
+            &[]
+        };
+        let (error, published) = failed(Encoding::Json, messages, None, true, expected).await;
         assert!(matches!(error, Error::Decode(_)), "{error:?}");
         assert_eq!(published, 0);
     }

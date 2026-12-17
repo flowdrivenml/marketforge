@@ -106,7 +106,14 @@ async fn stale_later_trade_ack() {
             )
             .unwrap()
         });
-        let client = live_trades::run::<Bybit, _, _, 11>(config, settings, |_, _, _| panic!());
+        let mut off = ();
+        let client = live_trades::run_observed::<Bybit, _, _, 11>(
+            config,
+            settings,
+            &mut off,
+            |index| panic!("stale confirmation for {index}"),
+            |_, _, _| panic!(),
+        );
         let (_, result) = tokio::join!(upgrade(listener, &frames), client);
         assert!(
             matches!(result, Err(live_trades::Error::Protocol(Correlation))),
