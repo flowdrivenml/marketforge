@@ -115,9 +115,10 @@ price domain from a sample or widen the domain of allowed alternatives.
 ### 2.1 Joint admission
 
 Hold the feed, instrument revision, units, changes, analytics, valuation,
-recovery, lifetime, proof and limits fixed. Both paired owners use the
-same option. Test the complete option against both consumers and the
-aggregate. Never assemble the result from independently chosen members.
+recovery, lifetime, proof and limits fixed. For a uniform request both
+owners use the same option. See §5 for ordered alternatives. Test the
+complete option against both consumers and the aggregate.
+Never assemble the result from independently chosen members.
 Prune only on known constraints. Preserve a reason for every exclusion.
 Reconstruct remaining plans through the real resolver under consistent
 input identities. A drifted export or unavailable tool invalidates the
@@ -159,9 +160,11 @@ Validate positions strictly. Preserve the distinction between an invalid
 request and a well-formed option that fails admission.
 
 For two Bitget spot base subscriptions compare one shared socket with
-two dedicated sockets. For three compare the three choices of
-isolated position and the [dedicated trio](dispatch-specialization.md#3-three-independent-trade-allowances) when authorized. Never silently add a candidate or permute logical
-positions. Inspect actual [groups](../../../../workshop/builder/plan.py)
+two dedicated sockets. For three compare explicitly authorized hybrids,
+the [dedicated trio](dispatch-specialization.md#3-three-independent-trade-allowances)
+and the [shared trio](dispatch-specialization.md#4-explicit-shared-trio).
+Never silently add a candidate or permute logical positions.
+Inspect actual [groups](../../../../workshop/builder/plan.py)
 for isolation, including the shared group on a hybrid. Isolation of
 two positions in a three-symbol request can be unsatisfiable. Check
 actual per-owner preparation, requirements, edges and total socket
@@ -211,7 +214,7 @@ resolution of that concrete configuration on the same inputs.
 
 ## 5. Ordered store permissions for paired books
 
-**Proposed H01.4 and H02.4.** Extend §2.1 only for explicit ordered
+**Implemented H01.4 and H02.4.** Extend §2.1 only for explicit ordered
 permissions. A caller may guarantee a tick domain for ordinary liquidity
 without making that guarantee for RPI. Keep the existing uniform
 [store choice](../../../../workshop/builder/choice.py) intact. Offer

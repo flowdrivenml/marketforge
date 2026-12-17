@@ -609,7 +609,7 @@ or confuse absent evidence with a verified requirement.
 
 ### 16.5 Comparing recorded builds
 
-**Proposed T06.3.** Within Instances → Builds let the user pin a
+**Implemented T06.3.** Within Instances → Builds let the user pin a
 baseline, choose another assessment of the same kind and explicitly
 compare or clear. Bind the baseline to the inventory root and full
 [assessment key](../../../forge/tui/build_inventory.py). Preserve it

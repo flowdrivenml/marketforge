@@ -21,7 +21,8 @@ Use versioned TOML target profiles under Forge's existing configuration root. De
 
 ### 1.1 Offline target requirements and supplied facts
 
-**Proposed L01.1.** Separate configuration from observation before
+**Implemented L01.1.** The [offline example](../../../forge/deployment/README.md)
+uses the local Python service. Separate configuration from observation before
 adding transport. Read a named v1 TOML profile from `targets/<name>.toml`
 under [Forge configuration](../../../forge/shared/paths.py). Use a
 single validated identifier and bounded regular-file reads without

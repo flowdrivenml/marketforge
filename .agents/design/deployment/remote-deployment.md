@@ -1,6 +1,6 @@
 # Remote Linux Deployment
 
-Status — Proposed design. Implementation pending.
+Status — [Offline profile evaluation](remote-deployment-implementation.md#11-offline-target-requirements-and-supplied-facts) is implemented. Remote deployment remains proposed.
 
 ## Objective
 

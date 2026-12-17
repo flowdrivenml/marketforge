@@ -41,9 +41,9 @@ and wire unit for each real selection. Missing scales select Decimal. The
 [CLI](../../engine/src/live/trade_command.rs) uses Decimal with nonnegative
 price, signed size and a positive frame limit. The planner covers the
 diagnostic `live_trades::run` path, catalog endpoints, WebPKI defaults,
-one or two subscriptions per connection, generation zero and synchronous
-borrowed consumption. Full frame rejection retires the connection. Gate
-derivatives require signed sizes. All subscriptions share concrete decoder
+generation zero and synchronous borrowed consumption. The default admits
+one or two subscriptions per connection. Full frame rejection retires the
+connection. Gate derivatives require signed sizes. All subscriptions share concrete decoder
 types, while scales, domains and instruments stay per subscription.
 
 The [development exporter](../components/declarations/examples/registry/trades.rs)
@@ -191,7 +191,7 @@ have their own hashes. Imported snapshots must exactly match fresh
 canonical output, including evidence UUIDs. The identity and snapshot
 accessors reject nested edits to settings or findings after resolution.
 Resolve a fresh plan to change a selection.
-The two string allocations keep their snapshot shapes. Resolve again
+Existing allocations keep their snapshot shapes. Resolve again
 after a change to the participating Rust inputs, including Live test
 sources. Changing the allocation or moving the isolated symbol changes
 the generated source and build identity. Changing only the operational
@@ -257,6 +257,36 @@ Keep `decision.snapshot()` to compare with a fresh
 `choose(request, imported=snapshot)`. Construction rechecks the full
 decision, including the losing alternatives. An identical concrete
 winner retains its own plan and build identities.
+
+### Choose stores by owner
+
+If only ordinary liquidity has a guaranteed price domain, list complete
+ordered alternatives. Starting with the [OKX pair](#paired-okx-depth)
+below, give the dense store to ordinary and keep RPI on a bounded tree.
+
+```python
+from workshop.builder.choice import PairRequest, Store, StorePair, choose, construct
+from workshop.builder.plan import Limits
+
+tree = Store(storage="btree", capacity=400)
+bitmap = Store(storage="dense-bitmap", capacity=401, grid=(900, 1300, 1))
+mixed = StorePair(ordinary=bitmap, rpi=tree)
+request = PairRequest(
+    base=DepthPair(ordinary=ordinary, limits=Limits(sockets=2, book_slots=1602)),
+    options=(mixed,),
+)
+chosen = asyncio.run(choose(request))
+assert chosen.selected == mixed
+mixed_output = asyncio.run(construct(chosen))
+```
+
+The pair needs 1,602 slots. A ceiling of 1,601 rejects it even if two
+trees would fit. Only list another combination when both owners can
+honor its contracts. Swapping stores creates a distinct option. The
+concrete pair uses `rpi_store=tree` alongside the ordinary specification.
+Equal stores retain the original shape. The uniform prefix verifier
+below excludes mixed pairs. See the [per-owner controls](test_pair_choice.py)
+for the generated trace and off-grid checks.
 
 ## Build a standalone diagnostic executable
 
@@ -517,7 +547,8 @@ print(artifact.command("127.0.0.1:8080"))
 
 The pair requires OKX spot JSON at 400 levels and 100 ms. Start with
 `books` and a bounded store. Builder derives `books-rpi` with the same
-terms. Each member has a separate catalog binding, subscription, store
+terms. To override RPI storage, [choose stores by owner](#choose-stores-by-owner).
+Each member has a separate catalog binding, subscription, store
 and optional analytics index. A single assessment covers both. Existing
 single-depth plans keep their shape. Pairing changes the selection and
 build. Changing only timeout or limit requires reassessment and can reuse
@@ -586,7 +617,7 @@ if the executable is cached.
 Authorize only acceptable layouts. Each connection owns its own frame
 limit and acknowledgment deadline. With two symbols, use
 `("one_connection", "dedicated")` to consider shared and separate sockets.
-For three symbols, list the permitted hybrids or the dedicated trio below.
+For three symbols, list the permitted shared, hybrid or dedicated layouts.
 Positions are zero-based in the original subscription order.
 
 ```python
@@ -653,6 +684,34 @@ store. At 800 only BTree fits. The ordinary OKX prefix fixture supports
 a single writer with BTree 400, dense-linear or dense-bitmap. An off-grid
 update can invalidate a dense book. Inspect each alternative's `rejected`
 reasons. A refusal never grants permission to switch to inline output.
+
+### Share one allowance across three symbols
+
+For three distinct Bitget spot base symbols, explicitly allow
+`shared_trio` when no position requires isolation. Use a single literal
+loopback peer. This asynchronous example selects one socket under a
+budget and builds its diagnostic.
+
+```python
+from workshop.builder import trade_choice
+from workshop.builder.plan import Hybrid, Limits
+from workshop.conformance.trade_driver import selection
+
+base = selection("sbe", True, 3, isolated=1).model_copy(
+    update={"limits": Limits(sockets=1), "frame_limit": 3}
+)
+request = trade_choice.TradeRequest(
+    base=base, options=("shared_trio", Hybrid(isolated=1), "dedicated_trio"),
+)
+shared = await trade_choice.choose(request)
+assert shared.selected == "shared_trio"
+shared_output = await trade_choice.construct(shared)
+```
+
+All three positions share confirmation and frame limits. If the third
+symbol consumes the allowance before the first two confirm, the session
+ends incomplete. Use the [shared trio controls](test_shared_trio.py)
+for JSON and SBE. Hybrid and dedicated evidence covers other layouts.
 
 ### Three independent trade allowances
 
@@ -757,3 +816,29 @@ Omit `cases` on a fresh run for all seven checks. They include two
 early frames, a wrong or expired acknowledgment, the full 128-frame
 tail, overflow and Close during acquisition. This covers the first
 book in one generation. Deployment readiness remains separate.
+
+### Check a Bybit full-book reset
+
+In an asynchronous session, verify two replacement images on separate
+loopback scripts. The first lowers the update ID while meeting the reset
+sequence. The second advances the ID but falls short of that sequence.
+
+```python
+from workshop.builder.plan import resolve
+from workshop.builder.recovery_verification import verify
+from workshop.conformance.recovery_cases import Session, bybit_fixture
+from workshop.conformance.evidence import Outcome
+
+direct = await resolve(bybit_fixture("direct"))
+prefix = await resolve(bybit_fixture("prefix"))
+checks = Session()
+observed = await verify(direct, prefix, checks, cases=("reset", "stale_reset"), reuse=False)
+assert all(item.outcome == Outcome.PASSED for item in observed)
+hits = await verify(direct, prefix, checks, cases=("reset", "mismatched_delta"), reuse=True)
+assert hits[0].reused and hits[1].outcome == Outcome.NOT_VERIFIED
+```
+
+A successful stale-image check means both releases revoked the old
+book and refused the replacement. The unseen delta mismatch has no
+evidence. Set `weight=1` on both fixtures to exercise `reset_refused`
+before a second HTTP request. All cases stay within one generation.

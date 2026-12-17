@@ -313,7 +313,7 @@ resolve and build but must never start a peer.
 
 ## 4. Explicit shared trio
 
-**Proposed H03.6.** Extend [allocation choice](COMPATIBILITY.md#3-choosing-a-trade-allocation)
+**Implemented H03.6.** Extend [allocation choice](COMPATIBILITY.md#3-choosing-a-trade-allocation)
 with `shared_trio` for exactly three distinct Bitget spot publicTrade
 native-base symbols in one encoding with compatible decoder types.
 Preserve `one_connection` for one or two. Require explicit permission

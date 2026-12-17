@@ -76,11 +76,11 @@ liquidity definitions. The generated pair runs one generation per stream.
 
 `DepthPair(ordinary=spec)` wraps a validated ordinary `Depth`.
 The [selection](../../../../workshop/builder/depth.py) exposes the ordered
-pair through `members`, changing only the channel for the second member.
+pair through `members`. By default only the channel changes for RPI.
 Single selections keep their existing shape. The pair uses the
 [OKX catalog](../../../../workshop/components/connectivity/exchanges/src/okx.rs)
 spot JSON routes at 400 levels and 100 ms, native base size and WebSocket
-initialization. Share revision, units, bounded storage configuration,
+initialization. Share revision, units, storage unless overridden under §6.4,
 change and analytics options, proof requirements and operational settings.
 Instantiate mutable state twice.
 
@@ -157,7 +157,7 @@ diagnostics and never confer query authority.
 
 ### 6.4 Role-specific stores
 
-**Proposed H01.4 and H02.4.** Permit a narrow exception to §6.1
+**Implemented H01.4 and H02.4.** Permit a narrow exception to §6.1
 under [explicit permissions](COMPATIBILITY.md#5-ordered-store-permissions-for-paired-books).
 In the concrete paired specification keep `ordinary` unchanged.
 An optional sibling `rpi_store` contains exactly `storage`, `capacity`
@@ -290,7 +290,7 @@ a terminal event. Use bounded observations and cleanup on every path.
 
 ## 10. Bybit full recovery after an update ID reset
 
-**Proposed H08.3.** Use the [native bridge control](../../../../workshop/components/recovery/tests/bridges.rs)
+**Implemented H08.3.** Use the [native bridge control](../../../../workshop/components/recovery/tests/bridges.rs)
 and [integrity rules](../../../../workshop/components/integrity/src/bridge.rs)
 independently of generated output. For spot `orderbook.full` at 200 ms
 with no WebSocket depth, request the 10,000-level image from

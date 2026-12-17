@@ -289,7 +289,7 @@ No repair, migration or claim of provenance authenticity follows.
 
 ### 6.5 Selected project source evidence
 
-**Proposed R03.4.** A notebook can depend on helpers outside the
+**Implemented R03.4.** A notebook can depend on helpers outside the
 notebook file. Allow the caller of [prepare](../../../forge/lab/tracking/__init__.py)
 to name an explicit set of source files relative to the project,
 strictly beneath `src/`. Accept canonical relative slash-separated
