@@ -5,6 +5,7 @@ use std::fs;
 use tokio::{net::TcpListener, time::timeout};
 
 mod epochs;
+mod observed;
 mod sources;
 
 pub(super) fn catalog(name: &str) -> InstrumentCatalog {

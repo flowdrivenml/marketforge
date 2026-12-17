@@ -119,6 +119,10 @@ impl crate::evidence::Source {
     }
 }
 
+pub(super) fn handoff() -> Arc<Handoff> {
+    Arc::new(Handoff::new(8, 8192))
+}
+
 async fn start_capture(
     root: &Path,
     peer: Option<SocketAddr>,
@@ -126,15 +130,7 @@ async fn start_capture(
     stop: oneshot::Receiver<()>,
     start: Start,
 ) -> io::Result<Outcome> {
-    capture(
-        root,
-        peer,
-        source,
-        Arc::new(Handoff::new(8, 8192)),
-        stop,
-        start,
-    )
-    .await
+    capture(root, peer, source, handoff(), stop, start).await
 }
 
 async fn capture(
@@ -145,13 +141,14 @@ async fn capture(
     stop: oneshot::Receiver<()>,
     start: Start,
 ) -> io::Result<Outcome> {
-    run_bound::<true>(root, peer, shared, source, start, async move {
-        match stop.await {
-            Ok(()) => Retirement::Stopped,
-            Err(_) => Retirement::StopSenderDropped,
-        }
-    })
-    .await
+    run_bound::<true>(root, peer, shared, source, start, retirement(stop)).await
+}
+
+pub(super) async fn retirement(stop: oneshot::Receiver<()>) -> Retirement {
+    match stop.await {
+        Ok(()) => Retirement::Stopped,
+        Err(_) => Retirement::StopSenderDropped,
+    }
 }
 
 /// Peer-side expectation, independent of stored bytes and collector output.

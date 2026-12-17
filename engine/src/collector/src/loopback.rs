@@ -1,12 +1,14 @@
 //! Optional, bounded C04 composition for a single synthetic trace.
 #[expect(
     dead_code,
-    reason = "C04 stays private to enforce loopback. Only run_with preserves failure metrics."
+    reason = "C04 stays private to enforce loopback. Use its observed entry point."
 )]
 #[path = "../../live/live_trades.rs"]
 mod live_trades;
 
 use super::*;
+mod capture;
+pub use capture::{Capture, WriterStatus};
 pub mod variable;
 use std::{
     net::SocketAddr,
@@ -53,6 +55,13 @@ pub struct Outcome {
     pub max_commit_lag: Option<Duration>,
     /// C04 receipt evidence, in accepted order, independent of stored bytes.
     pub receipts: Vec<i64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Admission {
+    Accepted(usize),
+    Suppressed,
+    WriterFailed,
 }
 
 struct State {
@@ -128,7 +137,7 @@ impl Handoff {
         generation: u64,
         index: usize,
         batch: &projection::Batch<'_>,
-    ) -> Result<(), Retirement> {
+    ) -> Result<Admission, Retirement> {
         if generation != source.generation || index != 0 {
             return Err(Retirement::Binding);
         }
@@ -161,8 +170,10 @@ impl Handoff {
         // holds it across encoding, filesystem operations or publication.
         let mut s = self.state.lock().unwrap();
         let events = s.queue.len() + usize::from(s.flight);
+        if s.failed {
+            return Ok(Admission::WriterFailed);
+        }
         if s.closing
-            || s.failed
             || events >= self.limits.events
             || bytes > self.limits.bytes - s.charged
             || s.outcome.accepted
@@ -200,8 +211,8 @@ impl Handoff {
             .action;
         match decision {
             Action::Suppress => {
-                s.outcome.suppressed += 1;
-                return Ok(());
+                s.outcome.suppressed = s.outcome.suppressed.saturating_add(1);
+                return Ok(Admission::Suppressed);
             }
             Action::Accept => {}
             _ => return Err(Retirement::Admission),
@@ -221,7 +232,7 @@ impl Handoff {
         self.wake.notify_one();
         #[cfg(test)]
         self.changed.notify_one();
-        Ok(())
+        Ok(Admission::Accepted(s.outcome.accepted))
     }
 
     fn now(&self, _s: &State) -> u64 {
@@ -333,6 +344,36 @@ async fn run_bound<const VARIABLE: bool>(
     mode: Start,
     stop: impl Future<Output = Retirement>,
 ) -> io::Result<Outcome> {
+    Ok(run_session::<VARIABLE>(
+        root,
+        peer,
+        shared,
+        identity,
+        mode,
+        stop,
+        (live_trades::Unobserved, |_, _: &[u8]| {}),
+    )
+    .await?
+    .outcome)
+}
+
+struct Completion {
+    outcome: Outcome,
+    started: bool,
+    acquisition: Option<Retirement>,
+    delivered: usize,
+    writer: WriterStatus,
+}
+
+async fn run_session<const VARIABLE: bool>(
+    root: &Path,
+    peer: Option<SocketAddr>,
+    shared: Arc<Handoff>,
+    identity: Identity,
+    mode: Start,
+    stop: impl Future<Output = Retirement>,
+    (confirmed, mut accepted): (impl live_trades::Confirmations<1>, impl FnMut(usize, &[u8])),
+) -> io::Result<Completion> {
     let addr = peer
         .filter(|a| a.ip().is_loopback() && a.port() != 0)
         .ok_or_else(|| io::Error::other("explicit loopback socket required"))?;
@@ -347,7 +388,8 @@ async fn run_bound<const VARIABLE: bool>(
     };
     let producer = Producer(shared.clone());
     let mut report = live_trades::Report::default();
-    let mut reason = Retirement::Closed;
+    let mut started = false;
+    let mut reason = None;
     let mut task = None;
     let acquisition = async {
         let owner = shared.clone();
@@ -358,7 +400,7 @@ async fn run_bound<const VARIABLE: bool>(
             // Stop or cancellation can leave this closure queued. Once
             // initialization starts, never roll back a reserved epoch.
             if ready.is_closed() {
-                return Ok(());
+                return Ok(WriterStatus::NotStarted);
             }
             let writer = storage::Writer::new_with_reservation(
                 &path,
@@ -372,53 +414,82 @@ async fn run_bound<const VARIABLE: bool>(
                 },
             )?;
             if ready.send(()).is_err() {
-                return Ok(());
+                return Ok(WriterStatus::Finished);
             }
             let result = owner.write(writer);
             drop(active);
-            result
+            result.map(|()| WriterStatus::Finished)
         }));
         if start.await.is_err() {
             return;
         }
-        let result = live_trades::run_with::<Binance, _, _, 1>(
+        started = true;
+        let result = live_trades::run_observed::<Binance, _, _, 1>(
             config,
             [settings],
             &mut report,
+            confirmed,
             |generation, index, batch| match shared
                 .admit::<VARIABLE>(&mut gate, &identity, generation, index, batch)
             {
-                Ok(()) => true,
+                Ok(Admission::Accepted(position)) => {
+                    accepted(position, batch.frame().bytes);
+                    true
+                }
+                Ok(Admission::Suppressed) => true,
+                Ok(Admission::WriterFailed) => false,
                 Err(e) => {
-                    reason = e;
+                    reason = Some(e);
                     false
                 }
             },
         )
         .await;
-        if let Err(e) = result
-            && reason == Retirement::Closed
-        {
-            reason = Retirement::Protocol(e.to_string());
+        // Only this writer owns the generation sender. Its loss (or
+        // observing its failure at admission) supplies no peer diagnosis.
+        match result {
+            Ok(()) => reason = Some(Retirement::Closed),
+            Err(
+                live_trades::Error::Retired
+                | live_trades::Error::Interrupted { retired: true, .. }
+                | live_trades::Error::Backpressure,
+            ) => {}
+            Err(e) => reason = Some(Retirement::Protocol(e.to_string())),
         }
     };
     // Stop wins before spawn and drops the startup receiver or socket
     // before closing the producer. Always join a submitted writer.
     tokio::select! {
         biased;
-        stopped = stop => reason = stopped,
+        stopped = stop => reason = Some(stopped),
         () = acquisition => {}
     }
     drop(producer);
-    if let Some(task) = task
-        && let Err(e) = task.await.map_err(io::Error::other)?
-    {
-        reason = Retirement::Sink(e.to_string());
-    }
-    let mut state = shared.state.lock().unwrap();
-    state.outcome.reason = reason;
-    state.outcome.early_rows = report.early_rows;
-    Ok(state.outcome.clone())
+    let result = match task {
+        Some(task) => task.await.map_err(io::Error::other)?,
+        None => Ok(WriterStatus::NotStarted),
+    };
+    let mut outcome = shared.state.lock().unwrap().outcome.clone();
+    outcome.early_rows = report.early_rows;
+    let writer = match result {
+        Err(e) => {
+            outcome.reason = Retirement::Sink(e.to_string());
+            WriterStatus::Failed
+        }
+        Ok(status) => {
+            outcome.reason = reason
+                .clone()
+                .ok_or_else(|| io::Error::other("missing acquisition outcome"))?;
+            status
+        }
+    };
+    Ok(Completion {
+        outcome,
+        started,
+        acquisition: reason,
+        delivered: report.rows,
+        writer,
+    })
 }
 
 /// Pin the complete committed loopback prefix using original callback

@@ -1,4 +1,5 @@
 use super::*;
+use crate::evidence::tests::bound;
 use std::net::TcpListener;
 use tokio::time::timeout;
 
@@ -54,8 +55,10 @@ async fn retired_before_spawn_leaves_no_spool_or_connection() {
 #[test]
 fn stop_while_writer_queued_joins_without_initialization() {
     for reason in [Retirement::Stopped, Retirement::StopSenderDropped] {
-        queued(reason.clone(), Start::Fresh);
-        queued(reason, Start::Restart);
+        for observed in [false, true] {
+            queued(reason.clone(), Start::Fresh, observed);
+            queued(reason.clone(), Start::Restart, observed);
+        }
     }
 }
 
@@ -71,13 +74,47 @@ fn retire(tx: oneshot::Sender<()>, reason: &Retirement) {
     }
 }
 
-fn queued(reason: Retirement, mode: Start) {
+async fn startup(
+    root: &Path,
+    addr: Option<SocketAddr>,
+    h: Arc<Handoff>,
+    stop: oneshot::Receiver<()>,
+    mode: Start,
+    observed: bool,
+) -> io::Result<Outcome> {
+    if !observed {
+        return capture(root, addr, identity(), h, stop, mode).await;
+    }
+    let report = bound().observe(root, addr, stop, 32, mode, h).await?;
+    assert!(!report.started && !report.confirmed);
+    assert_eq!(report.acquisition.as_ref(), Some(&report.outcome.reason));
+    assert_eq!((report.delivered, report.messages().len()), (0, 0));
+    assert_eq!(
+        report.writer,
+        if report.outcome.epoch.is_some() {
+            WriterStatus::Finished
+        } else {
+            WriterStatus::NotStarted
+        }
+    );
+    Ok(report.outcome)
+}
+
+fn initialize_for(root: &Path, observed: bool) {
+    if observed {
+        spool::Spool::open(root, Start::Fresh, &bound().0.binding().unwrap()).unwrap();
+    } else {
+        initialize(root);
+    }
+}
+
+fn queued(reason: Retirement, mode: Start, observed: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("unopened");
     let peer = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = Some(peer.local_addr().unwrap());
     if matches!(mode, Start::Restart) {
-        initialize(&root);
+        initialize_for(&root, observed);
     }
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -95,7 +132,7 @@ fn queued(reason: Retirement, mode: Start) {
             timeout(delay, started).await.unwrap().unwrap();
             let h = Arc::new(Handoff::new(8, 8192));
             let (tx, stop) = oneshot::channel();
-            let run = capture(&root, addr, identity(), h.clone(), stop, mode);
+            let run = startup(&root, addr, h.clone(), stop, mode, observed);
             tokio::pin!(run);
             assert!(futures_util::poll!(run.as_mut()).is_pending());
             retire(tx, &reason);
@@ -111,16 +148,22 @@ fn queued(reason: Retirement, mode: Start) {
 
 #[tokio::test]
 async fn cancelled_after_reservation_joins_without_connecting_or_reusing_epoch() {
+    for observed in [false, true] {
+        after_reservation(observed).await;
+    }
+}
+
+async fn after_reservation(observed: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    initialize(root);
+    initialize_for(root, observed);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let addr = Some(listener.local_addr().unwrap());
     for (epoch, reason) in [(2, Retirement::Stopped), (3, Retirement::StopSenderDropped)] {
         let h = Arc::new(Handoff::new(8, 8192));
         let (tx, stop) = oneshot::channel();
-        let run = capture(root, addr, identity(), h.clone(), stop, Start::Restart);
+        let run = startup(root, addr, h.clone(), stop, Start::Restart, observed);
         tokio::pin!(run);
         // Block reservation through the first poll. Then keep readiness
         // unpolled until both the reservation and stop are observable.
