@@ -579,6 +579,34 @@ current metadata errors. No receipt is written for a rejected pre-build
 plan. Explaining those decisions needs an explicit plan source beyond
 this historical view.
 
+### 16.4 Recorded topology and evidence
+
+**Proposed T06.2.** Extend the [build details](../../../forge/tui/build_views.py)
+under §§16.2–16.3. Show what the assessment records and label what follows
+from a recognized specification. [Plan](../../../workshop/builder/plan.py)
+serializes nodes, wiring, execution and dispatch. Its computed compatibility
+report, rejected alternatives and process-local verification history are
+unavailable here. A compiled artifact can have unverified composition.
+
+For a recognized trade allocation map each logical position to an owner
+and local index using the [dispatch rules](../workshop/builder/dispatch-specialization.md).
+Distinguish a shared frame allowance from separate allowances.
+For depth distinguish single output placement from paired ownership.
+An omitted placement on a recognizable original single denotes inline.
+Derive the two feeds of a pair only from the known ordinary specification.
+Neither publication order nor liquidity can be combined across them.
+Show effective limits only where recorded or unambiguous in that format.
+
+Keep each role occurrence visible even when identities repeat. Relate
+recorded provider and consumer links to individual requirement statuses
+and available case references. A callback sink may lack a registry node.
+Treat wire descriptions as display text. Use bounded, validated fields.
+No raw configuration or unconstrained evidence payload belongs in the
+view. Preserve readable older summaries with unavailable optional details.
+Mark unsupported shapes, contradictory indices and invalid references
+explicitly without guessing a topology. Never weaken envelope checks
+or confuse absent evidence with a verified requirement.
+
 ## 17. Local Lab sessions
 
 **Implemented T02.** Append Lab after Instances with Projects and Notebooks.

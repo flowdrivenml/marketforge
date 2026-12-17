@@ -176,3 +176,35 @@ Apply §2.2 freshness and tie rules to the complete authorized set.
 Only the concrete winner enters ordinary construction. A changed
 preference requires fresh selection even when the same assessment can
 subsequently support an exact verification lookup.
+
+## 4. Joint book and output selection
+
+**Proposed H01.3 and H02.3.** A preferred dense store can win §2 and
+then fail the [single writer restriction](execution-topology.md#11-diagnostic-output-placement).
+A tie can also stop selection before output constraints are considered.
+For callers permitting a trade-off, compare complete alternatives before
+applying preference. Keep the existing sequential APIs for callers who
+want to hold a store decision fixed.
+
+Start with the ordinary synthetic OKX spot prefix single in §11 of
+[execution topology](execution-topology.md). Fix every property except
+storage, capacity, grid and output placement. Accept a finite nonempty
+set of explicit (store, placement) pairs and an optional ordered subset
+as preference. Separate permissions for two pairs grant no permission
+for their cross combinations. Apply one common set of slot, socket,
+additional writer thread and queue limits and the callback wait policy.
+A required nonwaiting callback excludes inline even on a warm cache.
+
+Validate each [store](../../../../workshop/builder/choice.py) independently
+of placement. Reject structurally invalid input, duplicates and foreign
+preferences. For a valid store with an unsupported writer, retain its
+base evidence and report the restriction against that pair. Never create
+a fictitious writer plan. Reuse [placement accounting](../../../../workshop/builder/placement.py)
+and §1 admission. A store resolved for evidence cannot become an
+unlisted inline fallback. Only fully admitted pairs compete under §2.2.
+
+Bind every alternative, refusal and preference to the decision. Require
+consistent discovery inputs and findings for repeated identical bindings
+across alternatives. Recheck even rejected stores before constructing
+the winner. Keep the chosen plan and assessment identical to direct
+resolution of that concrete configuration on the same inputs.

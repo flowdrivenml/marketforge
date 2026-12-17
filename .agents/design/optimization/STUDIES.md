@@ -168,3 +168,34 @@ Verify:
 - Interrupted trial reconciliation.
 - Multi-objective studies.
 - Reproducible selected-result snapshots.
+
+## 9. Offline comparison of declared definitions
+
+**Proposed O01.1.** Before storage integration, let a researcher compare
+two declared definitions of the same study in a fresh Python process.
+This is the definition check in §5. A matching declaration cannot prove
+that a backend contains the expected history or authorize a resume.
+
+Use an explicit schema version, stable study identity and definition
+revision. For research include the project UUID. Bind ordered objective
+identities, meanings, units and directions, workload and implementation
+revisions, input identities and selections, evaluation partitions and
+method, applicable environment, search space and constraints, sampler,
+pruner, versions, seeds, concurrency and storage policy. Use explicit
+absence where permitted. Reject incomplete declarations. Reference
+versioned domain definitions or content digests for complex policies.
+Keep distribution construction and trial state with Optuna. Do not
+derive scientific identity from a filename, callable representation,
+transient path or an ambient environment dump.
+
+Define deterministic, versioned serialization and comparison. Preserve
+exact scalar types, ordered sequences and objective priority. Reject
+duplicate keys, ambiguous values, nonfinite numbers and unknown versions.
+Compare validated content and report stable field differences without
+dumping private input data. Distinguish invalid input, a different
+study or revision, incompatible changes, equality and a compatible
+extension. For this first scope only an increase in the positive integer
+total trial ceiling with all other terms fixed qualifies as an extension.
+Retain the full budget in the record. A larger ceiling cannot mask a
+change in objective, data split or sampler. Comparison never mutates
+either side, suggests parameters or claims deterministic continuation.

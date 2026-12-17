@@ -193,3 +193,44 @@ comparison. An exact contradictory failure blocks reuse of a prior
 pass. Keep unrelated cases independent. Incomplete runs never establish
 a pass. Do not rewrite historical receipts, upgrade the experimental
 plan or imply verified production eligibility.
+
+## 8. Generated same-socket recovery validation
+
+**Proposed H08.1.** Compare direct and prefix analytics on the
+[generated Binance differential book](../../../../workshop/builder/test_depth.py).
+Use the same explicit invocation for both. Bind the WebSocket and HTTP
+addresses to local scripts through [Artifact.command](../../../../workshop/builder/artifact.py).
+The existing [peer](../../../../workshop/builder/depth_peers.py) also exercises
+raw argument overrides. An observation under those overrides cannot
+establish coverage of different plan defaults.
+
+Use the [handwritten gap control](../../../../engine/src/live/tests/live_depth.rs)
+and [Live delivery rules](../../../../engine/src/live/DEPTH.md#binding-and-delivery)
+as the independent lifecycle contract. On one subscription, withhold
+each HTTP response until a transport Pong proves receipt of the scripted
+tail. Bound waits and drain output concurrently. After snapshot 10 and
+tail through 11, wait for the first publication before sending gap 15.
+Change the bid quantity in the second replay so stale analytics cannot
+satisfy the oracle.
+Revoke the first view before reacquisition. Recovery must reach the gap,
+even when the proposed replacement advances beyond the last publication.
+
+| Second acquisition | Required observation |
+|---|---|
+| Image 16 and tail through 17 | Publish ordinal 2 in generation 1 with fresh quantities, then invalidate at the limit. |
+| Image 7 through 8 or image 12 through 13 | Fail integrity. Neither stale history nor partial progress restores authority. |
+| First request consumed the entire weight allowance | Fail budget admission without a second HTTP request. |
+| Malformed replay while the second response is withheld | Fail closed without exposing the replacement. |
+
+Both publications on success are recovered snapshots with no incremental
+change list. Check the book and analytics versions and exact scaled answers
+against independently computed expectations. Agreement between two paths
+sharing a decoder alone cannot prove correctness. Require the exact
+recovering, publication and invalidation sequence, including terminal
+revocation on unsuccessful reacquisition. Distinguish an expected refusal
+from a hung peer, truncated output or harness error.
+
+Apply §7 to each comparison. Bind both assessed binaries, actual settings,
+script, oracle and case, including expected failure. Keep coverage local
+to that session. These checks cover one generation and cannot establish
+reconnect, production readiness or historical continuity.

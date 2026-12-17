@@ -220,6 +220,38 @@ independently of the current notebook. Report missing or changed external
 evidence separately from corruption of the published files. Local integrity
 does not establish reproducibility or financial correctness.
 
+### 6.3 Finding local snapshots
+
+**Proposed R03.2.** A user who retained the project UUID but lost a
+notebook session needs a way to find the run UUID required by
+[inspection](../../../forge/lab/tracking/__init__.py). Resolve a unique
+current project before reading its §6.1 run directory. Treat a missing
+store as empty for enumeration. No read initializes it.
+
+Separate a bounded inventory from explicit verification. Enumerate
+canonical run UUID directories without following links. Ignore private
+staging and report unsafe, unreadable or damaged candidates individually.
+Order by stable identity within a scan. Bound directory work, manifest
+bytes and results, disclose partial coverage and provide continuation
+when paging. Never rely on modification time for identity or imply a
+transactionally stable directory across pages.
+
+For each summary validate the versioned envelope, content digest,
+project and run IDs and selected metadata. Preserve exact scalar tags.
+Do not read artifact contents or fingerprint datasets while listing.
+Summary integrity makes no claim about the corresponding files.
+On explicit selection reopen by project and run UUID and apply the full
+§6.2 checks even after a valid listing. Reject malformed or unknown
+evidence roots before path resolution. Distinguish invalid committed
+contents from changed, missing or unavailable external evidence and
+registered inputs that were never rechecked. Never silently substitute
+another run. Local results remain unregistered.
+
+Reserve the registered results and comparison commands in
+[Projects](PROJECTS.md) for later services. Local inspection must work
+without database access, scientific extras, a notebook or a running
+kernel.
+
 ## 7. R04 — Optuna Integration
 
 Add Optuna through an appropriate optional research dependency group.

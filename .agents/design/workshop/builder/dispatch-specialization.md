@@ -251,3 +251,32 @@ Keep observations in Conformance within the process. Preserve the
 existing coarse case files as historical reports. Incomplete runs and
 contradictory failures must never establish reusable success. Report
 the coverage of each requested scenario separately.
+
+## 3. Three independent trade allowances
+
+**Proposed H03.5.** With three subscriptions, isolating two positions
+leaves the third alone. No hybrid satisfies that requirement. Where the
+caller permits three sockets, add `dedicated_trio` as a distinct explicit
+allocation for the same three Bitget spot base subscriptions as §1.3.
+Keep `dedicated` restricted to two. Neither count nor available budget
+implicitly authorizes the new option. Extend the [allocation decision](COMPATIBILITY.md#3-choosing-a-trade-allocation)
+only for requests listing it.
+
+Use `Trades.groups` equal to `((0,), (1,), (2,))` throughout export,
+assessment and generation. Charge three physical sockets even when
+bindings repeat. Each owner has one request and its own acknowledgment
+clock, frame allowance, heartbeat and report. Local index zero maps to
+the owner's logical position. Preserve native SBE indices and per-symbol
+scales. Apply [the existing validation rules](DESIGN.md#622-one-isolated-subscription-in-a-set-of-three)
+to the full ordered specification and export each singleton through C04.
+
+Generate three static calls on the existing current-thread runtime.
+Use one literal loopback listener and the existing shared diagnostics
+writer. Apply §1.2 cancellation and drain rules to all three owners.
+Preserve each stream's order independently. Identify peers by request
+even when accepts, confirmations and completion occur in different orders.
+Emit the dedicated per-subscription summaries in logical order after
+all sessions succeed. A session failure cancels both unfinished siblings,
+identifies the failing logical subscription and retains the native cause.
+Writer failure precludes process success even if partial output escaped.
+No venue capacity, throughput or cross-stream ordering follows.
