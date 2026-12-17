@@ -136,6 +136,56 @@ refusal. A failed drain precludes successful exit. Diagnostics can lose
 accepted output on failure. This failure policy belongs to one diagnostic
 invocation and establishes no recovery or persistence contract for Live.
 
+### 1.3 Hybrid trade diagnostics
+
+**Proposed.** For the [three-symbol selection](DESIGN.md#622-one-isolated-subscription-in-a-set-of-three),
+generate one two-binding and one single-binding [C04 session](../../../../engine/src/live/live_trades.rs).
+Use the two-connection peer, runtime, cancellation and writer rules in
+§1.2. Both calls take the same positive acknowledgment timeout and the
+same optional frame limit. Each connection owns its protocol state and
+counts its own successful callbacks. Keep the two-binding request intact.
+Use its existing JSON projection or SBE classifier and the matching
+settings in local order.
+
+For logical symbols A, B and C with B isolated, the shared request carries
+A then C. C may confirm and deliver while A is pending. A frame for A
+during that interval contributes only to the shared early-row count.
+The [subscription plan](../../../../workshop/components/connectivity/subscription/src/control.rs)
+applies a Bitget reply to the matching argument. A reply for B on the
+shared socket fails correlation there and leaves B unconfirmed if still
+pending. The failure cancels unfinished work. Activity on either socket cannot
+extend a pending [acknowledgment deadline](../../../../engine/src/live/session.rs).
+
+Translate indices at the diagnostic boundary using the generated mapping.
+Keep generation and the native payload intact. In this example C's SBE
+header carries local index 1 and its diagnostic carries logical index 2.
+Preserve the entire callback sequence on each connection, including the
+relative order of A and C. Comparing separate per-symbol lists would miss
+a reversal on their shared socket. Interleaving with B remains unconstrained.
+
+### 1.4 Hybrid completion and failures
+
+**Proposed.** The shared allowance covers the sum of A and C callbacks.
+Once both have confirmed, A alone can exhaust it. B can still consume
+its own allowance. If C is pending when A reaches the limit, C04 has
+already delivered A's final complete frame before returning `Incomplete`.
+Preserve that frame on a successful drain. Cancel outstanding work and
+omit success summaries on any session failure.
+
+Use the information each C04 result actually carries.
+
+| Result | Diagnostic scope |
+|---|---|
+| Both sessions succeed | Print two summaries in owner order after the frames. Identify each owner and its ordered logical members. Keep frames, rows, early rows and processing time at connection scope, including a confirmed Close below the limit. |
+| `Rejected(i)` or `Expired(i)` | Retain the C04 cause and local index. Report the owner and corresponding logical position. |
+| `Incomplete`, correlation, decode, transport or consumer failure without an index | Report the cause, owner and membership. Avoid attributing a shared failure to a particular symbol without evidence. |
+| Output failure | Apply §1.2 to both sessions. Keep a writer error distinct from a session refusal. |
+
+The [C04 report](../../../../engine/src/live/live_trades.rs) aggregates
+across the connection. Its totals cannot establish per-symbol early rows,
+processing times or coverage. Keep the established summary and error
+formats of the single connection and dedicated pair unchanged.
+
 ## Verification
 
 Compare generated dispatch against equivalent handwritten implementations.

@@ -1008,6 +1008,51 @@ plan and evidence even on a cache hit. The [trade diagnostic policy](dispatch-sp
 defines the first two-connection case. It supplies no basis for automatic
 allocation, venue capacity or performance ranking.
 
+#### 6.2.2 One isolated subscription in a set of three
+
+**Proposed for loopback trade diagnostics.** A caller with two connections
+can reserve one frame allowance for a selected symbol and let the other
+two symbols share the second allowance. A single shared allowance can
+be exhausted by one busy symbol. Three dedicated connections exceed
+the caller's budget. This is an explicit hybrid allocation under §2.3.
+The budget describes this diagnostic, independent of any venue limit.
+
+Extend the existing allocation choice with a structured hybrid selection
+carrying one required zero-based logical position. Accept exactly three
+distinct Bitget spot `publicTrade` symbols with the common encoding,
+decoder types and native base quantities of the [dedicated pair](dispatch-specialization.md#1-trade-diagnostics).
+Check these conditions across the entire selection before partitioning.
+Keep the existing string choices, defaults and arities. An extra symbol
+alone never selects hybrid operation.
+
+Give owner 0 the remaining pair in specification order and owner 1 the
+selected singleton. Derive this partition once through the same mapping
+used by resolution and generation. For an isolated position of 1, the
+groups are `((0, 2), (1,))`. The two independent index spaces matter even
+when the numbers happen to agree.
+
+| Role | Index authority | Example |
+|---|---|---|
+| Feed, price and quantity | Logical position | `2.price` supplies the third instrument's decoder to `0.projection`. |
+| Socket, requests, acknowledgments, heartbeat, projection and any SBE classifier | Physical owner | `0.requests` binds two arguments. `1.requests` binds one. |
+| Callback and indexed session failure | Owner and local position | Owner 0 local 1 maps to logical 2. Owner 1 local 0 maps to logical 1. |
+
+Preserve the complete mapping in the plan and generated calls. A change
+of isolated position changes the composition and build even with the
+same ordered instruments. Retain the snapshot shape of the two existing
+choices. Fresh import and evidence checks still apply to every occurrence,
+including repeated uses of one candidate. A matching plan shape cannot
+override a change in [source inputs](../../../../workshop/builder/inputs.py).
+
+Keep the [trade export](../../../../workshop/components/declarations/examples/registry/trades.rs)
+strict. Use one projection of the specification to the exporter's inputs
+for discovery and any direct inventory construction. Send only the local
+subscriptions with the C04 feed, market, encoding and operational settings.
+Allocation, frame capacity requirements and proof requirements belong to
+Builder. Validate each actual group through C04, including the combined
+request and its limits. A successful export for each symbol in isolation
+cannot establish compatibility of the pair. See [hybrid dispatch](dispatch-specialization.md#13-hybrid-trade-diagnostics).
+
 ### 6.3 Networking Runtime Selection
 
 Resolve compatible networking implementations and runtime requirements.
