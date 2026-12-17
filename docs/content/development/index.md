@@ -20,4 +20,6 @@ Use [local development setup](setup.md) and the [first contribution walkthrough]
 
 Use the [testing guide](testing.md) to choose fixture and database coverage. For a failure, [trace retained evidence](debugging.md) before [measuring performance](performance.md). Review [compatibility and contribution checks](compatibility.md) before handing off a change.
 
+For an agent-assisted change, start with the [AI-assisted development](ai-development.md) preview. It shows which assignments are blocked before you select a provider or authorize edits.
+
 Maintainers can follow the [release procedure](releases.md) to coordinate package metadata, tags, and publication.
