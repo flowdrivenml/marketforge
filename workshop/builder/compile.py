@@ -66,8 +66,9 @@ def sources(spec: Trades | Depth | DepthPair) -> dict[str, bytes]:
     features: dict[str, list[str]] = {}
     if isinstance(spec, (Depth, DepthPair)):
         files = {"src/main.rs": emit_depth(spec).encode()}
-        if isinstance(spec, DepthPair):
+        if isinstance(spec, DepthPair) or spec.placement == "writer":
             files["src/diagnostics.rs"] = _local(Path("workshop/builder/diagnostics.rs"))
+        if isinstance(spec, DepthPair):
             spec = spec.ordinary
         modules = ["live_depth.rs", "session.rs"]
         del packages["marketforge-trades"]
