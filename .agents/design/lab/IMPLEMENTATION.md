@@ -1,6 +1,6 @@
 # MarketForge Research — Implementation Plan
 
-R01 is implemented in [Forge](../../../forge/lab/projects/__init__.py). R02 is available through the [notebook API](../../../forge/lab/research.py). R03.1 and R03.2 publish, discover and verify [local unregistered snapshots](../../../forge/lab/tracking/__init__.py). Database registration and comparison remain planned.
+R01 is implemented in [Forge](../../../forge/lab/projects/__init__.py). R02 is available through the [notebook API](../../../forge/lab/research.py). R03.1–R03.3 publish, discover, validate and verify [local unregistered snapshots](../../../forge/lab/tracking/__init__.py). Database registration and comparison remain planned.
 
 ## 1. Development Contract
 
@@ -254,11 +254,11 @@ kernel.
 
 ### 6.4 Validating saved declarations
 
-**Proposed R03.3.** A self-consistent manifest digest detects accidental
+**Implemented R03.3.** A self-consistent manifest digest detects accidental
 changes but cannot establish that the nested declarations describe a
 possible result. The [v1 reader](../../../forge/lab/tracking/__init__.py)
-checks the envelope while allowing open dictionaries inside metrics
-and inputs. Apply one semantic contract to preparation, publication
+checks the envelope, tagged scalars, metric fields and input membership.
+Apply one semantic contract to preparation, publication
 including supplied prepared bytes, retry, discovery and inspection.
 Keep the existing canonical representation for valid v1 data.
 

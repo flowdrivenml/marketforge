@@ -179,7 +179,7 @@ subsequently support an exact verification lookup.
 
 ## 4. Joint book and output selection
 
-**Implemented H01.3 and H02.3.** A preferred dense store can win §2 and
+**Implemented H01.3 and H02.3.** A preferred vector store can win §2 and
 then fail the [single writer restriction](execution-topology.md#11-diagnostic-output-placement).
 A tie can also stop selection before output constraints are considered.
 For callers permitting a trade-off, compare complete alternatives before

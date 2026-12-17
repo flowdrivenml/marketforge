@@ -1,6 +1,6 @@
 # Optimization Studies
 
-The [offline definition check](#9-offline-comparison-of-declared-definitions) is implemented. Storage integration and study execution remain planned.
+Offline [comparison](#9-offline-comparison-of-declared-definitions) and [pinned declarations](../../../forge/lab/optimization/baselines.py) are implemented. Trial storage and study execution remain planned.
 
 ## 1. Study Model
 
@@ -202,7 +202,7 @@ either side, suggests parameters or claims deterministic continuation.
 
 ## 10. Reopening an offline declaration
 
-**Proposed O01.2.** A second notebook session needs the original
+**Implemented O01.2.** A second notebook session needs the original
 declaration to perform §9 without relying on live Python variables.
 Keep an immutable baseline under the [project study directory](../lab/OPTIMIZATION.md#4-study-persistence)
 at `workspace/experiments/<project-id>/studies/<study-id>/definition.json`.

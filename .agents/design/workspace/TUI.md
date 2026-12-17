@@ -639,7 +639,7 @@ shutdown must not wait for or kill a handed-off user session.
 
 ### 17.2 Local snapshots
 
-**Proposed T04.1.** Expose a read-only Snapshots view for the selected
+**Implemented T04.1.** Expose a read-only Snapshots view for the selected
 Lab project. Reserve Results in §4 for registered results. Keep local
 snapshots separate from managed Runs, notebook actions and study
 history. Use the same [discovery and inspection](../lab/IMPLEMENTATION.md#63-finding-local-snapshots)

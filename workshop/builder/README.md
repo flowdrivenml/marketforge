@@ -635,7 +635,7 @@ from workshop.conformance.paired_depth import paired
 base = paired("prefix").ordinary.model_copy(update={"limits": Limits(book_slots=802)})
 dense = joint.Pair(
     store=choice.Store(storage="dense-bitmap", capacity=401, grid=(900, 1300, 1)),
-    placement="inline",
+    placement="writer",
 )
 queued = joint.Pair(store=choice.Store(storage="btree", capacity=400), placement="writer")
 request = joint.JointRequest(
@@ -643,15 +643,16 @@ request = joint.JointRequest(
     nonwaiting=True, max_threads=1, max_lines=4,
 )
 book = await joint.choose(request)
-assert book.selected == queued
+assert book.selected == dense
 depth_output = await joint.construct(book)
 ```
 
 The dense option assumes every price lies on the declared grid.
-Both stores fit the slot ceiling. The nonwaiting requirement rules out
-the preferred inline pair. Only the ordinary BTree 400 fixture supports
-the writer. Inspect each alternative's `rejected` reasons. Store evidence
-for an unsupported writer never grants permission to use inline output.
+At 802 slots both writers fit. The explicit preference selects the bitmap
+store. At 800 only BTree fits. The ordinary OKX prefix fixture supports
+a single writer with BTree 400, dense-linear or dense-bitmap. An off-grid
+update can invalidate a dense book. Inspect each alternative's `rejected`
+reasons. A refusal never grants permission to switch to inline output.
 
 ### Three independent trade allowances
 
@@ -682,6 +683,31 @@ and check process status. The [trio comparison](../../engine/src/live/tests/comb
 runs through `test_trade_choice.py`. The two-symbol `dedicated` option
 and hybrid-only verification keep their original scope.
 
+To check a specific owner, continue with the same plan. The exact
+trio comparison runs an independent Rust test against the generated
+release. This example checks expiry of owner 1 at 500 ms and rejection
+of owner 2 at the default deadline.
+
+```python
+from workshop.builder import trio_verification
+from workshop.conformance import trio_cases
+from workshop.conformance.evidence import Outcome
+
+checks = trio_cases.Session()
+results = await trio_verification.verify(
+    trade_output.plan, checks, reuse=False, cases=("Expire1", "Reject2"),
+)
+assert all(item.outcome == Outcome.PASSED for item in results)
+lookup = await trio_verification.verify(
+    trade_output.plan, checks, reuse=True, cases=("Reject2", "Expire2"),
+)
+assert lookup[0].reused and lookup[1].outcome == Outcome.NOT_VERIFIED
+```
+
+A successful comparison of an expected refusal covers only that
+scenario. The closed and stalled writer controls require JSON Decimal
+and run without a frame limit. Lookup starts no peers.
+
 ### Checking same-socket depth recovery
 
 Compare direct and prefix analytics on the same Binance spot fixture.
@@ -709,3 +735,25 @@ trace and cause agree with the script. Weight 10 exercises fresh,
 stale, behind-gap and malformed replay. Pass `weight=5` to both fixtures
 for the budget refusal. Coverage applies only to the exact comparison
 in this session. Lookup can build artifacts but starts no peers.
+
+### Checking initial book authority
+
+Continue with the recovery session above. The initial fixture allows
+one publication and one HTTP request. The early update must be retained
+through confirmation and applied to the first image.
+
+```python
+from workshop.conformance.recovery_cases import initial_fixture
+
+first = await resolve(initial_fixture("direct"))
+indexed = await resolve(initial_fixture("prefix"))
+initial = await verify(first, indexed, session, cases=("early",), reuse=False)
+assert initial[0].outcome == Outcome.PASSED
+cached = await verify(first, indexed, session, cases=("early", "overflow"), reuse=True)
+assert cached[0].reused and cached[1].outcome == Outcome.NOT_VERIFIED
+```
+
+Omit `cases` on a fresh run for all seven checks. They include two
+early frames, a wrong or expired acknowledgment, the full 128-frame
+tail, overflow and Close during acquisition. This covers the first
+book in one generation. Deployment readiness remains separate.

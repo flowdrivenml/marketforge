@@ -283,8 +283,9 @@ No venue capacity, throughput or cross-stream ordering follows.
 
 ### 3.1 Evidence for individual trio scenarios
 
-**Proposed H05.3.** The [trio comparison](../../../../engine/src/live/tests/combined/trio.rs)
-runs a matrix as a unit. A caller investigating expiry of one owner
+**Implemented H05.3.** The [trio comparison](../../../../engine/src/live/tests/combined/trio.rs)
+supports a complete matrix and [individual checks](../../../../workshop/builder/trio_verification.py).
+A caller investigating expiry of one owner
 needs evidence for that position and invocation. Keep the aggregate
 control and expose individual cases through the same independent C04
 comparisons. Apply §2 to the explicit trio with its own driver entry

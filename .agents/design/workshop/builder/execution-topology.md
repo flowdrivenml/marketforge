@@ -252,9 +252,9 @@ does not guarantee lossless delivery or bound a silent peer's lifetime.
 
 ### 11.3 Dense stores with isolated output
 
-**Proposed H04.2.** A caller with a declared grid may also require
+**Implemented H04.2.** A caller with a declared grid may also require
 nonwaiting output. [Admission](../../../../workshop/builder/depth.py)
-currently restricts the single writer to BTree 400. The [generator](../../../../workshop/builder/generate_depth.py)
+supports BTree 400 and both dense stores. The [generator](../../../../workshop/builder/generate_depth.py)
 already separates book construction from the diagnostic sink. Permit
 dense-linear and dense-bitmap under the same ordinary OKX prefix fixture
 and §§11.1–11.2. Keep the remaining fixture guards. Require a valid

@@ -237,7 +237,7 @@ reconnect, production readiness or historical continuity.
 
 ## 9. Authority before the first publication
 
-**Proposed H08.2.** The [gap control](../../../../workshop/conformance/recovery_peer.py)
+**Implemented H08.2.** The [gap control](../../../../workshop/conformance/recovery_peer.py)
 in §8 starts with a confirmed subscription. Verify the preceding boundary
 separately. Keep its Binance fixture with one change to the weight-5
 configuration, a publication limit of one. Bind the actual acknowledgment
