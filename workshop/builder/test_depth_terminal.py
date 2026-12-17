@@ -15,7 +15,7 @@ from workshop.builder.test_depth_pair import accept, ack, data, paired
 
 # Hold one accepted publication without reading it until both futures stop.
 # The terminal callback is then guaranteed to encounter a full queue.
-_HELD = b"""
+HELD_WRITER = b"""
 use tokio::sync::{mpsc, oneshot};
 use std::io;
 
@@ -51,7 +51,7 @@ def test_terminal_refusal(
     single = store is not None
     spec = store.single(pair.ordinary).model_copy(update={"placement": "writer"}) if store else pair
     files = compile.sources(spec)
-    files["src/diagnostics.rs"] = _HELD
+    files["src/diagnostics.rs"] = HELD_WRITER
     # Observe the actual Prefix on both sides of synchronous revocation.
     main = files["src/main.rs"]
     marker = b"Event::Invalidated(id)=>{prefix.invalidate();"

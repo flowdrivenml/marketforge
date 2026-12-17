@@ -69,7 +69,7 @@ def script(name: str) -> Scenario:
     return SCRIPTS[name]
 
 
-def _request(peer: socket.socket, route: str = "/api/v3/depth?symbol=X&limit=50") -> None:
+def expect_request(peer: socket.socket, route: str = "/api/v3/depth?symbol=X&limit=50") -> None:
     peer.settimeout(WAIT)
     with peer.makefile("rb") as request:
         assert request.readline(1024) == f"GET {route} HTTP/1.1\r\n".encode()
@@ -86,10 +86,10 @@ def _reply(peer: socket.socket, image: int) -> None:
     body = json.dumps(
         {"lastUpdateId": image, "bids": [["10", "2"]], "asks": [["12", "4"]]}
     ).encode()
-    _respond(peer, body)
+    respond(peer, body)
 
 
-def _respond(peer: socket.socket, body: bytes) -> None:
+def respond(peer: socket.socket, body: bytes) -> None:
     peer.sendall(
         f"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {len(body)}\r\n\r\n".encode()
         + body
@@ -112,7 +112,7 @@ def _update(first: int, last: int, quantity: int) -> bytes:
     )
 
 
-def _fence(ws: socket.socket, stream: BinaryIO, payload: bytes) -> None:
+def fence(ws: socket.socket, stream: BinaryIO, payload: bytes) -> None:
     ws.sendall(payload + frame(b"tail", 9))
     assert receive(stream, 10) == b"tail"
 
@@ -121,9 +121,9 @@ def _bridge(
     ws: socket.socket, stream: BinaryIO, http: socket.socket, image: int, *, malformed: bool = False
 ) -> None:
     with http.accept()[0] as peer:
-        _request(peer)
+        expect_request(peer)
         update = _update(9, 11, 3) if image == 10 else _update(image, image + 1, 5)
-        _fence(ws, stream, update + (frame("{") if malformed else b""))
+        fence(ws, stream, update + (frame("{") if malformed else b""))
         _reply(peer, image)
 
 
@@ -138,16 +138,16 @@ def _reset(
     def bridge(image: bybit_reset.Position, delta: bybit_reset.Position) -> None:
         assert lines.get(timeout=WAIT) == f"recovering {STREAM}"
         with http.accept()[0] as peer:
-            _request(peer, bybit_reset.ROUTE)
-            _fence(ws, stream, bybit_reset.delta(delta))
-            _respond(peer, bybit_reset.image(image))
+            expect_request(peer, bybit_reset.ROUTE)
+            fence(ws, stream, bybit_reset.delta(delta))
+            respond(peer, bybit_reset.image(image))
 
     assert json.loads(receive(stream, 1)) == {
         "op": "subscribe",
         "args": ["orderbook.full.X"],
         "req_id": "1",
     }
-    _fence(ws, stream, b"")
+    fence(ws, stream, b"")
     assert not select.select([http], [], [], 0)[0] and lines.empty()
     ws.sendall(frame('{"success":true,"ret_msg":"subscribe","op":"subscribe","req_id":"1"}'))
     bridge(bybit_reset.INITIAL, bybit_reset.INITIAL)
@@ -167,7 +167,7 @@ def _initial(
 ) -> None:
     if name in ("early", "duplicate_early"):
         first = _update(9, 11, 3)
-        _fence(ws, stream, first)
+        fence(ws, stream, first)
         assert not select.select([http], [], [], 0)[0] and lines.empty()
         if name == "duplicate_early":
             ws.sendall(first)
@@ -180,7 +180,7 @@ def _initial(
     ws.sendall(frame('{"id":1,"result":null}'))
     assert lines.get(timeout=WAIT) == f"recovering {STREAM}"
     with http.accept()[0] as peer:
-        _request(peer)
+        expect_request(peer)
         if name == "early":
             _reply(peer, 10)
             return
@@ -192,7 +192,7 @@ def _initial(
             payload = _update(9, 11, 3) + b"".join(
                 _update(i, i, 7 if i == 138 else 4) for i in range(12, 139)
             )
-            _fence(ws, stream, payload)
+            fence(ws, stream, payload)
             if name == "capacity":
                 _reply(peer, 10)
                 return

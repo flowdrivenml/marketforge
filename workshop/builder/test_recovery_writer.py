@@ -15,7 +15,7 @@ from workshop.builder.depth_peers import frame, receive, upgrade
 from workshop.builder.inputs import ROOT
 from workshop.builder.plan import Limits, resolve
 from workshop.builder.recovery_verification import complete
-from workshop.builder.test_depth_terminal import _HELD
+from workshop.builder.test_depth_terminal import HELD_WRITER
 from workshop.conformance import bybit_reset, recovery_cases, recovery_peer
 
 TREE = choice.Store(storage="btree", capacity=10000)
@@ -145,7 +145,7 @@ def _broken_pipe(writer: Artifact) -> None:
                 peer.sendall(ACK)
                 http.settimeout(5)
                 pending = stack.enter_context(http.accept()[0])
-                recovery_peer._request(pending, bybit_reset.ROUTE)
+                recovery_peer.expect_request(pending, bybit_reset.ROUTE)
                 full_pipe.close()
                 _, errors = child.communicate(timeout=5)
                 assert child.returncode == 1 and b"BrokenPipe" in errors
@@ -160,7 +160,7 @@ def test_recovery_terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     spec = bybit_reset.fixture("prefix").model_copy(update={"placement": "writer"})
     files = compile.sources(spec)
     # Hold the recovery notice and first publication, refusing the terminal invalidation.
-    files["src/diagnostics.rs"] = _HELD.replace(b"channel(1)", b"channel(2)").replace(
+    files["src/diagnostics.rs"] = HELD_WRITER.replace(b"channel(1)", b"channel(2)").replace(
         b"drop(self.frames);",
         b'drop(self.frames); assert!(self.held.try_recv().unwrap().starts_with("recovering "));',
     )
@@ -174,7 +174,12 @@ def test_recovery_terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
         assert!(prefix.last_publication().is_none());
         eprintln!("revoked {}", id.subscription);""",
     )
-    monkeypatch.setattr(compile, "sources", lambda _: files)
+
+    def fixture_sources(selection: object) -> dict[str, bytes]:
+        assert selection == spec
+        return files
+
+    monkeypatch.setattr(compile, "sources", fixture_sources)
     recipe = compile.prepare(tmp_path, spec)
     exe = compile.compile_release(tmp_path, recipe, ROOT / "target/workshop/terminal-fixture")
     with (
@@ -198,9 +203,9 @@ def test_recovery_terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
                     assert b"orderbook.full.X" in receive(stream, 1)
                     peer.sendall(ACK)
                     with http.accept()[0] as pending:
-                        recovery_peer._request(pending, bybit_reset.ROUTE)
-                        recovery_peer._fence(peer, stream, bybit_reset.delta(bybit_reset.INITIAL))
-                        recovery_peer._respond(pending, bybit_reset.image(bybit_reset.INITIAL))
+                        recovery_peer.expect_request(pending, bybit_reset.ROUTE)
+                        recovery_peer.fence(peer, stream, bybit_reset.delta(bybit_reset.INITIAL))
+                        recovery_peer.respond(pending, bybit_reset.image(bybit_reset.INITIAL))
                     _, errors = child.communicate(timeout=5)
                     assert child.returncode == 1 and errors.splitlines() == [
                         b"revoked 0",
