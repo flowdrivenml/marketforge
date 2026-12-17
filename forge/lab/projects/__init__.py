@@ -11,7 +11,9 @@ from collections import Counter
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from importlib.util import find_spec
+from itertools import islice
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel
@@ -57,6 +59,9 @@ def _validate(name: str) -> None:
     raise MarketForgeError("UUIDs are reserved for project identities.")
 
 
+validate_name = _validate
+
+
 def _directory(stack: ExitStack, path: Path, *, create: bool = False) -> int:
     flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
     fd = os.open(path.anchor, flags)
@@ -74,7 +79,7 @@ def _directory(stack: ExitStack, path: Path, *, create: bool = False) -> int:
     return fd
 
 
-def _read(directory: Path, fd: int) -> Project:
+def _descriptor(directory: Path, fd: int) -> tuple[Project, dict[str, Any]]:
     descriptor = os.open("project.toml", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     with os.fdopen(descriptor, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
@@ -90,14 +95,52 @@ def _read(directory: Path, fd: int) -> Project:
         except (ValueError, RecursionError) as error:
             raise MarketForgeError("Invalid project.toml descriptor.") from error
     _validate(project.name)
-    return Project(str(project.id), project.name, directory)
+    return Project(str(project.id), project.name, directory), document
+
+
+def _read(directory: Path, fd: int) -> Project:
+    return _descriptor(directory, fd)[0]
+
+
+def configuration(project: Project) -> dict[str, Any]:
+    """Read the validated descriptor, including optional project metadata."""
+    with ExitStack() as stack:
+        current, document = _descriptor(project.directory, _directory(stack, project.directory))
+        if current != project:
+            raise MarketForgeError("Project changed during selection.")
+        return document
+
+
+def _names(fd: int, limit: int | None) -> list[str]:
+    with os.scandir(fd) as entries:
+        names = [entry.name for entry in islice(entries, None if limit is None else limit + 1)]
+    if limit is not None and len(names) > limit:
+        raise MarketForgeError("Directory exceeds the local inventory limit.")
+    return sorted(names)
+
+
+def notebooks(project: Project) -> tuple[str, ...]:
+    """List regular local notebooks, without opening their contents."""
+    with ExitStack() as stack:
+        fd = _checked(stack, project)
+        try:
+            folder = os.open("notebooks", os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+        except FileNotFoundError:
+            return ()
+        stack.callback(os.close, folder)
+        return tuple(
+            name
+            for name in _names(folder, 4096)
+            if name.endswith(".ipynb")
+            and stat.S_ISREG(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode)
+        )
 
 
 def _root(paths: ProjectPaths) -> Path:
     return paths.root / "workspace/research"
 
 
-def discover(paths: ProjectPaths) -> Inventory:
+def discover(paths: ProjectPaths, *, limit: int | None = None) -> Inventory:
     """List direct managed children, retaining conflicts for diagnosis."""
     root = _root(paths)
     projects: list[Project] = []
@@ -107,7 +150,7 @@ def discover(paths: ProjectPaths) -> Inventory:
             fd = _directory(stack, root)
         except FileNotFoundError:
             return Inventory((), ())
-        for name in sorted(os.listdir(fd)):
+        for name in _names(fd, limit):
             directory = root / name
             try:
                 mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
@@ -219,7 +262,7 @@ def notebook(paths: ProjectPaths, selector: str, name: str) -> Path:
     return destination
 
 
-def open_lab(paths: ProjectPaths, selector: str) -> None:
+def lab_command(paths: ProjectPaths, selector: str) -> tuple[Project, list[str]]:
     project = resolve(paths, selector)
     if find_spec("jupyterlab") is None:
         raise MarketForgeError("Install the Forge lab dependency group to open JupyterLab.")
@@ -228,17 +271,24 @@ def open_lab(paths: ProjectPaths, selector: str) -> None:
         with suppress(FileNotFoundError):
             if not stat.S_ISDIR(os.stat("notebooks", dir_fd=fd, follow_symlinks=False).st_mode):
                 raise MarketForgeError("Expected a regular notebooks directory.")
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-m",
-                "jupyterlab",
-                "--ServerApp.ip=127.0.0.1",
-                "--ServerApp.root_dir=.",
-            ],
-            cwd=project.directory,
-            check=False,
-        )
+    return project, [
+        sys.executable,
+        "-I",
+        "-m",
+        "jupyterlab",
+        "--ServerApp.ip=127.0.0.1",
+        "--ServerApp.root_dir=.",
+    ]
+
+
+def open_lab(paths: ProjectPaths, selector: str) -> None:
+    project, argv = lab_command(paths, selector)
+    result = subprocess.run(argv, cwd=project.directory, check=False)
     if result.returncode:
         raise MarketForgeError(f"JupyterLab exited with status {result.returncode}.")
+
+
+# Shared directory and publication boundaries for notebook template generation.
+checked_directory = _checked
+open_directory = _directory
+publish_exclusive = _publish

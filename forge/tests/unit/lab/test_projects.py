@@ -119,3 +119,19 @@ def test_interruption(paths: ProjectPaths) -> None:
         projects.notebook(paths, "trial", "draft")
     assert list(existing.parent.iterdir()) == [existing]
     assert projects.resolve(paths, "trial") == project
+
+
+def test_configuration_and_inventory(paths: ProjectPaths) -> None:
+    project = projects.initialize(paths, "data")
+    assert projects.notebooks(project) == ()
+    descriptor = project.directory / "project.toml"
+    descriptor.write_text(descriptor.read_text() + 'title = "Title"\n')
+    assert projects.configuration(project)["project"]["title"] == "Title"
+    notebook = projects.notebook(paths, project.id, "draft")
+    (notebook.parent / "link.ipynb").symlink_to(notebook)
+    assert projects.notebooks(project) == ("draft.ipynb",)
+    with pytest.raises(MarketForgeError, match="limit"):
+        projects.discover(paths, limit=0)
+    descriptor.write_text(descriptor.read_text().replace(project.id, str(uuid4())))
+    with pytest.raises(MarketForgeError, match="changed"):
+        projects.configuration(project)
