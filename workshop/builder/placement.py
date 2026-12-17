@@ -47,10 +47,16 @@ class Alternative(Record):
 
 
 def assess(
-    request: OutputLimits, placement: Placement, limits: Limits | None = None
+    request: OutputLimits,
+    placement: Placement,
+    limits: Limits | None = None,
+    *,
+    supports_writer: bool = True,
 ) -> Alternative:
     threads, lines = output_cost(queued=placement == "writer")
     reasons = list(limits.output_rejections(threads, lines)) if limits is not None else []
+    if placement == "writer" and not supports_writer:
+        reasons.append("writer unsupported for this store")
     if request.nonwaiting and placement == "inline":
         reasons.append("callback can wait on stdout")
     if request.max_threads is not None and threads > request.max_threads:
@@ -90,12 +96,15 @@ async def place(
     if (
         base is None
         or not isinstance(base.specification, Depth)
-        or not base.specification.supports_writer
+        or not base.specification.writer_fixture
         or base.specification.placement != "inline"
     ):
         raise ValueError("Expected an ordinary single prefix book decision with supported output")
     limits = base.specification.limits
-    alternatives = tuple(assess(request, p, limits) for p in request.options)
+    alternatives = tuple(
+        assess(request, p, limits, supports_writer=base.specification.supports_writer)
+        for p in request.options
+    )
     eligible: list[Placement] = [a.placement for a in alternatives if not a.rejected]
     selected, reason = choice.select(eligible, request.preference)
 
@@ -103,7 +112,15 @@ async def place(
     if selected == "writer":
         spec = base.specification.model_copy(update={"placement": selected})
         plan = await resolve(spec, db=db, catalog=catalog)
-        if plan.inputs != base.inputs or plan.nodes != base.nodes or plan.rejected:
+        if (
+            canonical(plan.specification.model_dump(mode="json"))
+            != canonical(spec.model_dump(mode="json"))
+            or plan.status != "experimental"
+            or plan.rejected
+            or plan.inputs != base.inputs
+            or canonical(plan.model_dump(mode="json", include={"nodes"}))
+            != canonical(base.model_dump(mode="json", include={"nodes"}))
+        ):
             raise ValueError("Book evidence changed during placement")
     decision = Decision(
         book=fresh,
