@@ -103,7 +103,7 @@ async def test_reset_evidence(tmp_path: Path) -> None:
         peer.assert_not_called()
 
     # A transport timeout is never proof of a protocol refusal.
-    with patch.object(recovery_peer, "_fence", side_effect=TimeoutError):
+    with patch.object(recovery_peer, "fence", side_effect=TimeoutError):
         (error,) = await session.evaluate(*args, reuse=False, recheck=_unchanged)
         assert error.outcome == Outcome.EXECUTION_ERROR
     (lookup,) = await session.evaluate(*args, reuse=True, recheck=_unchanged)
