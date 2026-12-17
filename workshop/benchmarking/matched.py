@@ -192,7 +192,7 @@ def project_sources(folder: Path, case: str, arm: str) -> dict[str, str]:
     return {str(f.relative_to(folder)): file_digest(f) for f in folder.rglob("*") if f.is_file()}
 
 
-def distribution(values: list[int]) -> dict[str, float]:
+def distribution(values: list[int]) -> dict[str, int | float]:
     values.sort()
     size = len(values)
     return {
@@ -219,7 +219,13 @@ class Summary(Accounting):
     allocations: int
     peak: int
     retained: NonNegativeInt
-    ns: dict[str, dict[str, float]]
+    ns: dict[str, dict[str, int | float]]
+
+    def completion_p99(self) -> int:
+        value = self.ns["completion"]["p99"]
+        if not isinstance(value, int):
+            raise ValueError("Expected integer completion p99")
+        return value
 
 
 def validate_rows(rows: list[tuple[int, int, int, int, int]], rate: int) -> dict[str, list[int]]:
@@ -286,10 +292,26 @@ def summarize(trace: Trace, trial: Trial, oracle: Oracle) -> Summary:
     )
 
 
+def direction(
+    pairs: tuple[tuple[int, int], ...],
+) -> Literal["higher", "lower", "inconclusive"]:
+    if len(pairs) != 3 or any(min(a, b) <= 0 for a, b in pairs):
+        raise ValueError("Expected three positive paired completion times")
+    if all(b * 10 > a * 11 for a, b in pairs):
+        return "higher"
+    if all(b * 10 < a * 9 for a, b in pairs):
+        return "lower"
+    return "inconclusive"
+
+
 def paired(left: list[Summary], right: list[Summary]) -> dict[str, object]:
     """The experimental units are paired process runs. Keep all three contrasts."""
     if len(left) != 3 or len(right) != 3:
         raise ValueError("Incomplete runs")
+    pairs = tuple(
+        (a.completion_p99(), b.completion_p99()) for a, b in zip(left, right, strict=True)
+    )
+    signal = direction(pairs)
     p99 = [
         100 * (b.ns["completion"]["p99"] / a.ns["completion"]["p99"] - 1)
         for a, b in zip(left, right, strict=True)
@@ -298,7 +320,7 @@ def paired(left: list[Summary], right: list[Summary]) -> dict[str, object]:
     return {
         "p99_percent": p99,
         "throughput_percent": throughput,
-        "p99_signal": "higher" if min(p99) > 10 else "lower" if max(p99) < -10 else "inconclusive",
+        "p99_signal": signal,
     }
 
 
@@ -409,7 +431,12 @@ def measurement(
     return scope, sample
 
 
-def audit(root: Path, expected_revision: str) -> tuple[Samples, dict[str, object]]:
+def audit(
+    root: Path,
+    expected_revision: str,
+    *,
+    completion_p99: dict[Cell, tuple[int, ...]] | None = None,
+) -> tuple[Samples, dict[str, object]]:
     eligible(root)
     data = (root / "manifest.json").read_bytes()
     m = Manifest.model_validate_json(data)
@@ -525,6 +552,10 @@ def audit(root: Path, expected_revision: str) -> tuple[Samples, dict[str, object
     for arm in ARMS:
         for rate in rates("bybit-direct"):
             compare(("bybit-direct", arm, rate), ("bybit-prefix", arm, rate))
+    if completion_p99 is not None:
+        completion_p99.update(
+            {cell: tuple(run.completion_p99() for run in group) for cell, group in runs.items()}
+        )
     return samples, report
 
 

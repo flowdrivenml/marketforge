@@ -24,6 +24,14 @@ from workshop.registry.catalog import digest
 TRADE = ("bitget-json", "bitget-sbe")
 
 
+def host_identity() -> str:
+    return (
+        platform.platform()
+        + " peer=10 client=11 "
+        + Path("/proc/cpuinfo").read_text().split("model name")[1].splitlines()[0]
+    )
+
+
 def rates(case: str) -> tuple[int, ...]:
     return (10000, 50000, 500000) if case in TRADE else (1000, 10000)
 
@@ -262,9 +270,7 @@ def _execute(out: Path, check: bool) -> None:
         "trials": trials,
         "revision": revision() if not check else None,
         "flags": "release locked offline",
-        "host": platform.platform()
-        + " peer=10 client=11 "
-        + Path("/proc/cpuinfo").read_text().split("model name")[1].splitlines()[0],
+        "host": host_identity(),
     }
     os.sched_setaffinity(0, {10})
     for b in builds:
