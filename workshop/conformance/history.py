@@ -6,13 +6,19 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
 
-from workshop.conformance import evidence, paired_cases, recovery_cases, trade_cases
+from workshop.conformance import (
+    evidence,
+    paired_cases,
+    reconnect_cases,
+    recovery_cases,
+    trade_cases,
+)
 from workshop.conformance.evidence import Outcome, Scope, canonical
 from workshop.conformance.observations import Ledger, Observation
 from workshop.registry.catalog import digest
 from workshop.registry.store import Connection
 
-type Case = paired_cases.Case | trade_cases.Case | recovery_cases.Case
+type Case = paired_cases.Case | trade_cases.Case | recovery_cases.Case | reconnect_cases.Case
 
 
 @dataclass(frozen=True)
@@ -32,6 +38,8 @@ class Detail(BaseModel):
 def _scope(case: Case) -> Scope:
     if isinstance(case, paired_cases.Case):
         family, subjects, harness = "paired", (case.pair, *case.controls), case.driver
+    elif isinstance(case, reconnect_cases.Case):
+        family, subjects, harness = "reconnect-v2", (case.subject,), case.harness
     elif isinstance(case, recovery_cases.Case):
         family, subjects, harness = "recovery", (case.direct, case.prefix), case.harness
     else:
@@ -72,6 +80,8 @@ async def read_attempt(connection: Connection, receipt: Receipt) -> Observation[
     case: Case
     if scope.suite == "paired":
         case = TypeAdapter(paired_cases.Case).validate_json(data, strict=True)
+    elif scope.suite == "reconnect-v2":
+        case = TypeAdapter(reconnect_cases.Case).validate_json(data, strict=True)
     elif scope.suite == "recovery":
         case = TypeAdapter(recovery_cases.Case).validate_json(data, strict=True)
     else:
@@ -94,7 +104,15 @@ async def archive_next[T: Hashable](
             for position, item in enumerate(items):
                 case = item.scope
                 if (
-                    not isinstance(case, (paired_cases.Case, recovery_cases.Case, trade_cases.Case))
+                    not isinstance(
+                        case,
+                        (
+                            paired_cases.Case,
+                            recovery_cases.Case,
+                            trade_cases.Case,
+                            reconnect_cases.Case,
+                        ),
+                    )
                     or item.reused
                     or item.observed_ns is None
                 ):

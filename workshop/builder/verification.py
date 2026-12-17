@@ -89,6 +89,7 @@ async def _check(
         if (
             plan is None
             or not isinstance(plan.specification, DepthPair)
+            or plan.specification.reconnect is not None
             or plan.specification.rpi_store is not None
             or plan.specification.ordinary != paired("prefix").ordinary
         ):

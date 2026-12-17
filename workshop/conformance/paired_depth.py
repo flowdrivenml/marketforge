@@ -100,15 +100,24 @@ def process(
                 child.wait(timeout=WAIT)
 
 
-def check_publication(line: str, i: int, n: int, analytics: bool, start: int) -> str:
+def check_publication(
+    line: str,
+    i: int,
+    n: int,
+    analytics: bool,
+    start: int,
+    *,
+    generation: int = 1,
+    image_seq: int = 10,
+) -> str:
     matched = re.search(r"received_ns: Some\((\d+)\)", line)
     assert matched and start <= int(matched[1]) <= time.time_ns(), line
     assert line.startswith(
-        f"published StreamId {{ subscription: {i}, generation: 1 }} recovered=false "
+        f"published StreamId {{ subscription: {i}, generation: {generation} }} recovered={str(generation > 1).lower()} "
     )
     assert f'name: "{CHANNELS[i]}", symbol: "X"' in line and "revision: 7, native: Base" in line
     assert "coverage: Bounded { bid_floor: Some(1000), ask_ceiling: Some(1200) }" in line
-    seq, prev = (10, -1) if n == 1 else ((3, 11)[i], 10)
+    seq, prev = (image_seq, -1) if n == 1 else ((3, 11)[i], 10)
     assert f"last: Some({seq}), previous: Some({prev})" in line
     assert f"source_ns: Some({(9 + n) * 1_000_000})" in line
     bid, ask = (200, 500)[i] + (n - 1) * 100, (400, 700)[i]
@@ -122,7 +131,7 @@ def check_publication(line: str, i: int, n: int, analytics: bool, start: int) ->
     else:
         assert "changes=None" in line
     if analytics:
-        version = f"stream: {i}, generation: 1, ordinal: {n} }}"
+        version = f"stream: {i}, generation: {generation}, ordinal: {n} }}"
         for quantity, quote in ((bid, 10 * bid), (ask, 12 * ask)):
             assert (
                 f"{version}, occupied: 1, quantity: {quantity}, denomination: Base, "
