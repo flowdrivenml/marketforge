@@ -76,6 +76,7 @@ nav = [
   { "Development" = [
     { "Developer overview" = "development/index.md" },
     { "Getting started" = ["development/setup.md", "development/first-contribution.md"] },
+    { "AI-assisted development" = "development/ai-development.md" },
     { "Architecture" = [
       { "System overview" = "development/architecture.md" },
       "development/forge.md",
