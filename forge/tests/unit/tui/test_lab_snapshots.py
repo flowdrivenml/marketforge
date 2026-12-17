@@ -169,6 +169,11 @@ async def test_identity(project: Research) -> None:
         config = moved / "project.toml"
         config.write_text(config.read_text() + "\n")
         assert "changed: project/project.toml" in await detail(False)
+        manifest = saved.directory / "manifest.json"
+        original = manifest.read_bytes()
+        manifest.write_bytes(original.replace(b'"value":"private"', b'"value":["private"]'))
+        assert "private" not in await detail(True)
+        manifest.write_bytes(original)
         (saved.directory / "artifacts/copy").write_text("different")
         assert "Corrupt" in await detail(True)
         shutil.rmtree(saved.directory)

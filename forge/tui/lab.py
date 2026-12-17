@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from shlex import join
 from typing import TYPE_CHECKING
 
+from pydantic import ValidationError
 from textual.widgets import Input
 
 from forge.historical.archives.storage.files import disk
@@ -175,7 +176,11 @@ async def create(app: "ForgeApp") -> None:
 
 def verify(paths: ProjectPaths, identity: str, summary: tracking.Summary) -> str:
     research = Research.open(identity, root=paths.root, data_root=paths.data_root)
-    snapshot = tracking.inspect(research, summary.run_id)
+    try:
+        snapshot = tracking.inspect(research, summary.run_id)
+    except ValidationError as error:
+        # Validation diagnostics can include the unredacted input value.
+        raise ValueError("Invalid snapshot manifest.") from error
     if snapshot.manifest["sha256"] != summary.digest:
         raise ValueError("The snapshot changed since listing. Refresh before continuing.")
     result = snapshot.manifest["result"]
