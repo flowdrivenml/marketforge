@@ -4,13 +4,20 @@
 mod archive;
 
 use archive::{Archive, Capture};
+use futures_util::{StreamExt, stream};
+use marketforge_conformance::http::{head, peer};
 use marketforge_numerical::{Decimal, DecimalDecoder, Domain};
-use marketforge_trade_recovery::{Fill, Live, Observation};
+use marketforge_trade_recovery::{
+    Attempt, Budget, Cost, Coverage, Discontinuity, Error, Fill, Limits, Live, Observation,
+    Outcome, Pagination, Recovery, Suspension,
+};
 use marketforge_trades::{
     Feed, Group, Id, Market, Route,
     normalize::{Denomination, Exchange, Instrument, Native, Settings, Side},
 };
 use serde_json::Value;
+use std::time::{Duration, SystemTime};
+use tokio::{io::AsyncWriteExt, time::timeout};
 
 const SPOT: Instrument<'static> = Instrument {
     exchange: Exchange::Binance,
@@ -111,15 +118,167 @@ fn recorded(
     (expected, live)
 }
 
-#[test]
+struct Charges<'a> {
+    body: &'a [u8],
+    complete_ns: Option<i128>,
+    reserved: usize,
+    statuses: Vec<u16>,
+}
+
+fn check_cost(cost: Cost<'_>) {
+    assert_eq!(
+        cost.attempt,
+        Attempt {
+            generation: 0,
+            number: 1
+        }
+    );
+    assert_eq!(cost.route, route(Feed::BinanceHistorical));
+    assert_eq!(cost.instrument, SPOT);
+    assert_eq!(cost.path, "/api/v3/historicalTrades");
+    assert_eq!(cost.from_id, 1);
+    assert_eq!(cost.limit, 20);
+}
+
+impl Budget for Charges<'_> {
+    fn reserve(&mut self, cost: Cost<'_>) -> bool {
+        check_cost(cost);
+        self.reserved += 1;
+        assert_eq!(self.reserved, 1, "unexpected continuation");
+        true
+    }
+    fn status(&mut self, cost: Cost<'_>, status: u16) {
+        check_cost(cost);
+        self.statuses.push(status);
+    }
+
+    fn response(&mut self, cost: Cost<'_>, response: &marketforge_http::Response<Vec<u8>>) {
+        assert!(self.complete_ns.replace(now_ns()).is_none());
+        check_cost(cost);
+        assert_eq!(response.body(), self.body);
+        assert!(!response.headers().contains_key("x-marketforge-more"));
+    }
+}
+
+fn now_ns() -> i128 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as i128
+}
+
+#[tokio::test]
 #[ignore = "requires MARKETFORGE_B04_FIXTURES"]
-fn original_fields_and_receipts() {
+async fn original_history_cannot_resume_after_reported_interruption() {
     let [ws, historical, recent] = Archive::open().captures();
-    recorded(&ws, Feed::BinanceTrade, 7028094634..=7028094643);
-    recorded(
+    let (observations, live) = recorded(&ws, Feed::BinanceTrade, 7028094634..=7028094643);
+    let (expected, _) = recorded(
         &historical,
         Feed::BinanceHistorical,
         4271859527..=4271859546,
     );
     recorded(&recent, Feed::BinanceRecent, 7028095611..=7028095630);
+    let mut recovery = Recovery::new(
+        SPOT,
+        0,
+        Limits {
+            pages: 2,
+            page_size: 20,
+            records: 40,
+            response_bytes: 4096,
+            events: 10,
+            bytes: 4096,
+            elapsed: Duration::from_secs(3),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        recovery.observe(live[0]).unwrap(),
+        Outcome::Accepted(observations[0])
+    );
+    recovery.interrupt(live[1]).unwrap();
+    let suspended = Suspension {
+        generation: 0,
+        cause: Discontinuity::Interrupted,
+        trigger: observations[1],
+        interrupted: false,
+    };
+    assert_eq!(recovery.suspension(), Some(suspended));
+    let mut source = stream::iter(live[2..9].iter().copied().map(Ok)).chain(stream::pending());
+    let mut charges = Charges {
+        body: &historical.payloads[1],
+        complete_ns: None,
+        reserved: 0,
+        statuses: Vec::new(),
+    };
+    let (listener, _) = peer().await;
+    let address = listener.local_addr().unwrap();
+    let serve = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let request = head(&mut socket).await;
+        let target = historical
+            .manifest
+            .endpoint
+            .strip_prefix("https://api.binance.com")
+            .unwrap();
+        assert_eq!(
+            request.lines().next().unwrap(),
+            format!("GET {target} HTTP/1.1")
+        );
+        let body = &historical.payloads[1];
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let sent = now_ns();
+        socket.write_all(body).await.unwrap();
+        sent
+    };
+    let (sent, page) = timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            serve,
+            recovery.read_native(address, 1, &mut source, &mut charges)
+        )
+    })
+    .await
+    .unwrap();
+    let finished = charges.complete_ns.unwrap();
+    let listener = listener.into_std().unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let page = page.unwrap();
+    assert_eq!(charges.reserved, 1);
+    assert_eq!(charges.statuses, [200]);
+    check_cost(page.request);
+    assert_eq!(page.pagination, Pagination::Unproven);
+    assert_eq!(page.coverage, Coverage::Unknown);
+    assert_eq!(page.suspension, suspended);
+    assert_eq!(page.rows.len(), expected.len());
+    let received_ns = page.rows[0].received_ns;
+    assert!((sent..=finished).contains(&received_ns));
+    for (row, recorded) in page.rows.iter().zip(expected) {
+        assert_ne!(received_ns, recorded.received_ns);
+        assert_eq!(
+            *row,
+            Observation {
+                received_ns,
+                ..recorded
+            }
+        );
+    }
+    assert!(matches!(
+        recovery.observe(live[9]),
+        Err(Error::Admission(marketforge_admission::Error::Suspended))
+    ));
+    assert_eq!(recovery.suspension(), Some(suspended));
+    assert_eq!(recovery.buffered(), 8);
+    assert_eq!(recovery.baseline(), Some(observations[0]));
 }
