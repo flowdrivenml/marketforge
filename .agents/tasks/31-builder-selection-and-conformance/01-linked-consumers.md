@@ -1,5 +1,7 @@
 # 01 — H01.6 Check linked depth consumers
 
+**Verified on local main.** See the [execution evidence](RESULT.md#acceptance).
+
 ## Objective and dependencies
 
 Expose and enforce the combined requirements of the consumers behind
@@ -45,18 +47,18 @@ or duplicate runtime state. No new analytics or subscription format.
 
 ## Acceptance criteria
 
-- [ ] For an observation, plain book, changes-only book and combined
+- [x] For an observation, plain book, changes-only book and combined
   direct or prefix book, show exactly the selected uses. Follow the
   committed version through invalidation. Retain incomplete coverage
   and absence of changes on recovery. Charge the store once per owner.
-- [ ] Cross ordinary and RPI links, then substitute an otherwise valid
+- [x] Cross ordinary and RPI links, then substitute an otherwise valid
   session with the same store but different terms, mode or capabilities.
   Include a boolean in place of a number. Reject before construction
   with the affected role and field, including fresh import and warm reuse.
-- [ ] Preserve independent owner findings, missing mandatory proof,
+- [x] Preserve independent owner findings, missing mandatory proof,
   optional unresolved cases, valid trade feedback and Batch 30's
   rejected-loser checks. Verify the mixed 401/400 pair and its single
   controls without duplicating writer cost.
-- [ ] Run focused `test_compatibility.py`, `test_depth_resolution.py`,
+- [x] Run focused `test_compatibility.py`, `test_depth_resolution.py`,
   `test_pair_choice.py::test_ordered_choice`, `test_revocation.py` and
   the new cases. Supply A and B with derived reports.

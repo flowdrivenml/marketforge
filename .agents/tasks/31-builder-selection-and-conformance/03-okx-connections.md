@@ -1,5 +1,7 @@
 # 03 — H03.7 Choose shared or dedicated OKX trade connections
 
+**Verified on local main.** See the [execution evidence](RESULT.md#acceptance).
+
 ## Objective and dependencies
 
 Extend the two-symbol allocation choice to OKX spot JSON `trades`.
@@ -38,19 +40,19 @@ trios from the extension. Never dial the catalog or infer venue capacity.
 
 ## Acceptance criteria
 
-- [ ] For BTC-USDT and ETH-USDT verify groups `((0, 1),)` and `((0,), (1,))`,
+- [x] For BTC-USDT and ETH-USDT verify groups `((0, 1),)` and `((0,), (1,))`,
   one versus two sockets, one writer and four lines. Isolation selects
   dedicated when allowed. One socket plus isolation or three lines
   admits neither. Check ties, preferences, duplicate symbols, conflicting
   decoder types, unsupported routes and stale losing evidence.
-- [ ] Match generated releases to handwritten C04 peers by native request.
+- [x] Match generated releases to handwritten C04 peers by native request.
   Reverse acknowledgments, fence early data and check exact scales,
   group count, source, logical indices, atomic malformed-tail refusal,
   independent caps and shared exhaustion before final confirmation.
-- [ ] Reject wrong ID and sibling argument. Check local zero on logical
+- [x] Reject wrong ID and sibling argument. Check local zero on logical
   one, sibling cancellation, no success summaries and joint drain.
   Refuse non-loopback dedicated invocation through both entry points.
-- [ ] Compare real receipt topology in Forge without running artifacts.
+- [x] Compare real receipt topology in Forge without running artifacts.
   Keep invalid and legacy controls. Run the new driver via pytest,
   affected `test_allocation.py`, `test_trade_choice.py`, Bitget dedicated
   and hybrid controls and `test_build_inventory.py` / `test_build_views.py`.

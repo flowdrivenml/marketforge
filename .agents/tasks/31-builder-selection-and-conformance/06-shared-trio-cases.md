@@ -1,5 +1,7 @@
 # 06 — H05.7 Complete exact shared-trio cases
 
+**Verified on local main.** See the [execution evidence](RESULT.md#acceptance).
+
 ## Objective and dependencies
 
 Extend exact lookup, forced verification and missing-only completion
@@ -43,19 +45,19 @@ scenarios, reuse across fixtures and new verification infrastructure.
 
 ## Acceptance criteria
 
-- [ ] Compare all six outcomes to C04 on a representative release.
+- [x] Compare all six outcomes to C04 on a representative release.
   Verify reverse confirmations, early suppression, index two, completed
   frames before `Incomplete`, successful short Close and atomic rejection.
   Include both wire formats and numerical families across focused cases.
-- [ ] Complete a partial suite in declared order. Prove only missing
+- [x] Complete a partial suite in declared order. Prove only missing
   peers run and warm lookup starts none. Reject changed order, count,
   cap, deadline, foreign suite or wrong session before construction.
   Check stale driver or harness, failure veto, execution error and
   cancellation during a fill.
-- [ ] Reject unknown or duplicate selectors, zero matches, missing or
+- [x] Reject unknown or duplicate selectors, zero matches, missing or
   extra markers, ambient selector leakage and disabled Python assertions.
   The dedicated and hybrid selectors must continue rejecting shared input.
-- [ ] Run focused new cases, `test_shared_trio.py`, existing hybrid and
+- [x] Run focused new cases, `test_shared_trio.py`, existing hybrid and
   trio verification, `test_completion.py` trade cases and relevant
   `test_artifact.py` aggregate controls. Repeat affected selectors with
   the optimized driver. Supply C and D with the shared release and cases.

@@ -1,5 +1,7 @@
 # 05 — H05.6 Archive exact composition observations in Conformance
 
+**Verified on local main.** See the [execution evidence](RESULT.md#acceptance).
+
 ## Objective and dependencies
 
 Preserve the actual checked attempts behind local composition coverage.
@@ -45,21 +47,21 @@ used by 06 and keep case selection with the suite owners.
 
 ## Acceptance criteria
 
-- [ ] For a real Bybit partial fill capture two attempts, then just
+- [x] For a real Bybit partial fill capture two attempts, then just
   `mismatched_delta`. A warm completion, lookup, cancelled call or
   recheck drift adds nothing. Verify retirement and no late publication.
-- [ ] Record failure then forced pass as two different outcomes while
+- [x] Record failure then forced pass as two different outcomes while
   the session still vetoes reuse. Preserve execution error and explicit
   retry separately. A reused failure or error cannot create a new row.
-- [ ] Round-trip each case shape and reject altered or ambiguous scope,
+- [x] Round-trip each case shape and reject altered or ambiguous scope,
   role order, controls, types and mismatched result IDs. Inject failure
   on a later insert and cancellation before commit. Require rollback,
   no partial success acknowledgment and intact in-memory history.
-- [ ] Run focused offline adapter tests with a transaction double plus
+- [x] Run focused offline adapter tests with a transaction double plus
   `test_completion.py`, `test_retirement.py`, relevant `test_evidence.py`
   and `test_recovery_verification.py::test_interrupt_stalled_recovery`.
   Supply B and D with actual checked observations.
-- [ ] Add a separately marked `database` round-trip and rollback control
+- [x] Add a separately marked `database` round-trip and rollback control
   with [testing guards](../../../forge/shared/database/testing.py), an
   existing migrated `marketforge_test` and an outer forced rollback.
   Run only when authorized and available. Never run DDL or provision a

@@ -1,5 +1,7 @@
 # 04 — H04.4 Isolate output during Bybit full recovery
 
+**Verified on local main.** See the [execution evidence](RESULT.md#acceptance).
+
 ## Objective and dependencies
 
 Offer the existing nonwaiting writer to the Bybit prefix reset fixture.
@@ -41,20 +43,20 @@ computational workers, queues, runtime routing and performance claims.
 
 ## Acceptance criteria
 
-- [ ] Match explicit, staged and joint writer plans, assessments and warm
+- [x] Match explicit, staged and joint writer plans, assessments and warm
   builds. Placement changes the recipe and leaves native nodes intact.
   Fit one thread, four lines and 20,000 slots. Refuse zero threads,
   three lines or 19,999 slots independently. Test nonwaiting conflict,
   permitted inline, stale refusal and unsupported store or fixture.
-- [ ] Drive both releases with the [existing scripts](../../../workshop/conformance/bybit_reset.py).
+- [x] Drive both releases with the [existing scripts](../../../workshop/conformance/bybit_reset.py).
   Match exact quantities, reset revocation and replacement at ordinal
   two. Check stale and mismatched failures and no second HTTP request
   at weight one. Verify loopback and argument refusal before dialing.
-- [ ] Break output while recovery is pending. Bound peer retirement and
+- [x] Break output while recovery is pending. Bound peer retirement and
   preserve the initiating error on drain failure. Exercise controlled
   terminal refusal with revocation before reporting. Keep inline-only
   verification from accepting a changed layout.
-- [ ] Run new recovery cases, relevant `test_placement.py`, `test_joint.py`,
+- [x] Run new recovery cases, relevant `test_placement.py`, `test_joint.py`,
   `test_depth_terminal.py`, `test_bybit_reset.py` and an OKX pair control.
   Verify generated recovery dependencies remain absent on WebSocket-only
   controls. Supply B with both placements.

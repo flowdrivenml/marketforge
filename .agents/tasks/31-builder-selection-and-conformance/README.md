@@ -1,8 +1,10 @@
 # Batch 31 — Builder selection and Conformance
 
-**Proposed against local main `1db3ed59f0cfb4afbdd288e060f1dbaf8eb57e2a`.**
-Execution requires separate authorization. All acceptance checks below
-are prospective.
+**Verified on local main.** See the [execution result](RESULT.md) for
+validation, remaining milestones and revised estimates.
+
+Planned against local main `1db3ed59f0cfb4afbdd288e060f1dbaf8eb57e2a`.
+The original plan and pre-execution estimates follow.
 
 ## Objective
 
@@ -100,24 +102,24 @@ proceeds. Bound concurrent links and Cargo jobs across worktrees.
 
 ## Combined acceptance
 
-- [ ] **A · 01 + 02.** Use a synthetic E08 contrast favoring prefix and
+- [x] **A · 01 + 02.** Use a synthetic E08 contrast favoring prefix and
   resolve the chosen Bybit level-50 plan directly. Match consumer links,
   plan, recipe and assessment. Run the [restart control](../../../workshop/builder/test_revocation.py)
   on that release. Record its 3,000 ms and two-publication overrides
   separately from the plan defaults and the measured workload.
   Refuse a changed losing binding or altered campaign on warm construction.
-- [ ] **B · 01 + 04 + 05.** On Bybit full recovery compare the queued
+- [x] **B · 01 + 04 + 05.** On Bybit full recovery compare the queued
   prefix trace to inline. Repeat Batch 30's weight-two inline partial
   fill with recording enabled. Expect two new observations, then one,
   then none. A cancelled fill adds none. Reject writer substitution
   in that exact suite. Recheck the mixed OKX pair at 1,602 slots,
   one writer and four lines, including a three-line refusal.
-- [ ] **C · 03 + 06.** Compare real shared and dedicated OKX receipts
+- [x] **C · 03 + 06.** Compare real shared and dedicated OKX receipts
   in headless Forge and check the existing Bitget shared trio alongside
   them. Match logical indices, owner counts, allowances and limits with
   the plans. Exercise both trade oracles on the settled driver. Reject
   exchange or layout substitution for exact coverage.
-- [ ] **D · 05 + 06.** Observe `Exhausted`, complete the shared trio,
+- [x] **D · 05 + 06.** Observe `Exhausted`, complete the shared trio,
   then repeat warm. The expected refusal passes only its own case.
   Read back the six distinct attempts through the archive adapter.
   A fresh session still misses. Report the storage boundary actually
