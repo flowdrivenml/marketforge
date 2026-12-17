@@ -161,6 +161,11 @@ async def test_workspace_layout_and_stage_interaction(
     async def indexed(_: ProjectPaths) -> list[dict[str, object]]:
         return []
 
+    async def lookup(paths: ProjectPaths, reference: str) -> None:
+        # The synthetic registry has no indexed runs, even on detail lookup.
+        assert paths == ctx.paths and reference == RUN
+        return None
+
     def inspect(_: ForgeApp, reference: str) -> None:
         inspected.append(reference)
 
@@ -171,6 +176,7 @@ async def test_workspace_layout_and_stage_interaction(
     monkeypatch.setattr(workspace_inventory, "stage_page", page)
     monkeypatch.setattr(shell, "selected_registry_id", selected)
     monkeypatch.setattr(shell, "workspace_runs", indexed)
+    monkeypatch.setattr(shell, "show_index", lookup)
     monkeypatch.setattr(ForgeApp, "copy_dashboard_id", copy)
     monkeypatch.setattr(ForgeApp, "open_indexed_output", inspect)
 
