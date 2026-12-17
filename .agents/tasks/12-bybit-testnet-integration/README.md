@@ -30,6 +30,12 @@ The current no-access restriction overrides any earlier access language.
 Retain existing G04 source requirements. If the venue cannot supply a
 required proof, document that gap and propose a separate amendment.
 
+## Public verification
+
+Use the [public spot procedure](PUBLIC-SPOT.md) for a separately
+authorized clock and BTCUSDT Testnet listing observation. No account,
+private route or order permission follows. Sections B–D remain gated.
+
 ## Work order
 
 See the [offline evidence contract](G05-A.md) for the fixture inventory,

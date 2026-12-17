@@ -5,6 +5,11 @@ the [HTTP](../http/README.md) and [WebSocket](../websocket/README.md) transports
 The default build contains endpoint and clock policies only. Enable `orders` for the optional [order adapters](#simulated-orders).
 No selection requires a market-data pipeline or trading application.
 
+The [Bybit public example](examples/bybit_public.rs) checks the global
+Testnet clock and one BTCUSDT spot listing with the `http` feature alone.
+Its [verification procedure](../../../../.agents/tasks/12-bybit-testnet-integration/PUBLIC-SPOT.md)
+separates offline replay from an explicitly requested public observation.
+
 ## Endpoint and credential boundaries
 
 The following global endpoints are pinned to the official V5 documentation

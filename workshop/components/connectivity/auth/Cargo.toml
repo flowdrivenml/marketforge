@@ -27,6 +27,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+marketforge-numerical.workspace = true
 marketforge-conversion.workspace = true
 futures-util.workspace = true
 ring = "0.17.14"
@@ -40,3 +41,7 @@ required-features = ["orders"]
 [[example]]
 name = "lifecycle"
 required-features = ["orders"]
+
+[[example]]
+name = "bybit_public"
+required-features = ["http"]
