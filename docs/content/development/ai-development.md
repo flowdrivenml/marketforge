@@ -35,7 +35,7 @@ The example configures providers and run limits but grants no write paths. Each 
 
 [AGENTS.md](https://github.com/flowdrivenml/marketforge/blob/main/AGENTS.md) defines the development contract and selects skills. The [standards](https://github.com/flowdrivenml/marketforge/tree/main/.agents/standards) govern coding, testing and Git. The [skills](https://github.com/flowdrivenml/marketforge/tree/main/.agents/skills) describe how to plan, execute, test, document, review and revise. Follow the relevant design sections and check which decisions the code implements. Proposals and deferred work grant no permission to implement them.
 
-The [roadmap](https://github.com/flowdrivenml/marketforge/blob/main/.agents/tasks/ROADMAP.md) names capabilities and prerequisites. A numbered batch README and its linked assignments define the deliverables and acceptance criteria. Your trusted TOML policy selects role routes, limits writable paths, adds checks and records verified prerequisites. It cannot remove a Markdown dependency or authorize a larger task.
+The [roadmap](https://github.com/flowdrivenml/marketforge/blob/main/.agents/tasks/ROADMAP.md) names capabilities and prerequisites. A numbered batch README and its linked assignments define the deliverables and acceptance criteria. Your trusted TOML policy selects role routes, defines which paths a candidate may change, adds checks and records verified prerequisites. It cannot remove a Markdown dependency or authorize a larger task.
 
 ### Choose one selector
 
@@ -110,7 +110,7 @@ reviewer = [{ provider = "codex", model = "gpt-6.3-astra", effort = "ultra" }]
 
 The [policy model](https://github.com/flowdrivenml/marketforge/blob/main/.agents/orchestrator/models.py) accepts hosted efforts `low`, `medium`, `high`, `xhigh` and `max`, plus `ultra` and `persistent` for Codex. Client support can be narrower. A missing binary can produce `executable unavailable`. For `unavailable Codex model or effort in saved catalog`, check sign-in and refresh the catalog through the client. A changed route requires a new run.
 
-The first route is primary. A hosted primary may have one fallback. Explicit quota exhaustion can switch routes after the worktree reconciles cleanly. A missing reviewer executable can also trigger a configured substitute. Local primaries cannot fall back. Authentication failures, ordinary throttling, timeouts and malformed responses pause without switching. There is no general timed quota scheduler. Wait for availability and resume manually.
+The first route is primary. A hosted primary may have one fallback. Explicit quota exhaustion can switch routes after the worktree reconciles cleanly. A missing reviewer executable can also trigger a configured substitute. Local primaries cannot fall back. Authentication failures, ordinary throttling, timeouts and malformed responses do not trigger fallback. Check the recorded status. A timeout, malformed response or generic provider failure can exhaust the retry budget, even on the first failure with `retries = 0`. There is no general timed quota scheduler. Resume manually only for a recoverable `paused` run. Stop for review if the status is `exhausted`.
 
 ## Define the task policy
 
@@ -130,7 +130,7 @@ design = [".agents/design/platform/repository-structure.md §1–2"]
 dependencies = ["Z98.1"]
 ```
 
-`paths` lists repository-relative files or directory prefixes. `checks` contains argument arrays executed directly, without shell expansion, as your user. Make the tools available on `PATH` in both checkouts. Keep commands deterministic and offline. Worker path limits do not sandbox builds or checks.
+`paths` lists repository-relative files or directory prefixes. `checks` contains argument arrays executed directly, without shell expansion, as your user. Make the tools available on `PATH` in both checkouts. Keep commands deterministic and offline. After the worker runs, the coordinator checks Git history and working tree status for out-of-scope candidate changes. The path list cannot prevent other writes during execution or sandbox builds and checks.
 
 To attest Z98.1, first inspect the actual prerequisite commit, tests, `RESULT.md` and `REVIEW.md`. Resolve the reviewed revision with `git rev-parse --verify "${reviewed_ref}^{commit}"` and check `git merge-base --is-ancestor "$sha" HEAD` using the result as `sha`. Only then replace the commented placeholder with the verified 40-character lowercase SHA and uncomment it. Ancestry alone cannot establish acceptance. A selected assignment with prior result or review evidence is held for reconciliation. Attesting that exact ID skips it. A selected assignment without such evidence cannot be skipped this way. The coordinator never applies earlier diff files as patches.
 
