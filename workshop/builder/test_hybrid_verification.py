@@ -15,6 +15,7 @@ from workshop.builder.compatibility import Limits
 from workshop.builder.hybrid_verification import verify
 from workshop.builder.plan import Plan, resolve
 from workshop.conformance import hybrid_cases as h
+from workshop.conformance import trade_cases, trio_cases
 from workshop.conformance.evidence import Outcome, canonical
 from workshop.conformance.trade_driver import driver_path, selection
 
@@ -24,7 +25,7 @@ async def test_exact_hybrid() -> None:
     session = h.Session()
     primary = selection("json", False, 3, isolated=1)
     first = await resolve(primary)
-    with patch.object(h, "observe", wraps=h.observe) as observe:
+    with patch.object(trade_cases, "observe", wraps=h.observe) as observe:
         missing = await verify(first, session, reuse=True)
         assert len(missing) == 13 and all(x.outcome == Outcome.NOT_VERIFIED for x in missing)
         observe.assert_not_called()
@@ -97,8 +98,12 @@ def test_refuse_optimized_oracle() -> None:
 
 
 @pytest.mark.asyncio
-async def test_integrity(tmp_path: Path) -> None:
-    artifact = await build(await resolve(selection("json", False, 3, isolated=1)))
+@pytest.mark.parametrize("trio", [False, True], ids=["hybrid", "trio"])
+async def test_integrity(tmp_path: Path, trio: bool) -> None:
+    base = selection("json", False, 3, isolated=1)
+    if trio:
+        base = base.model_copy(update={"allocation": "dedicated_trio"})
+    artifact = await build(await resolve(base))
     prior = artifact.assessment.read_bytes()
     driver = await asyncio.to_thread(driver_path)
     local = tmp_path / artifact.assessment.name
@@ -107,7 +112,7 @@ async def test_integrity(tmp_path: Path) -> None:
     (tmp_path / "case-existing.json").write_text('{"passed":true}')
     snapshot = tmp_path / "driver.py"
     snapshot.write_text("before")
-    session = h.Session()
+    session = trio_cases.Session() if trio else h.Session()
 
     async def unchanged() -> None:
         pass
@@ -156,10 +161,20 @@ async def test_integrity(tmp_path: Path) -> None:
             artifact, "release", names, other, str(snapshot), reuse=True, recheck=unchanged
         )
     )[0].outcome == Outcome.NOT_VERIFIED
+    with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("driver", 90)):
+        (timeout,) = await session.evaluate(*args, reuse=False, recheck=unchanged)
+    assert timeout.outcome == Outcome.EXECUTION_ERROR
+    assert not (await session.evaluate(*args, reuse=True, recheck=unchanged))[0].reused
+    prefix = f"running 1 test\ntest {session.suite.test} ... ok\n"
+    summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"
     for status, stdout, expected in [
+        (0, prefix + "verified Short 10000 2\n" + summary, Outcome.EXECUTION_ERROR),
+        (0, prefix + "verified Burst 500 2\n" + summary, Outcome.EXECUTION_ERROR),
+        (0, prefix + "verified Burst 10000 2\n", Outcome.EXECUTION_ERROR),
+        (0, prefix + summary, Outcome.EXECUTION_ERROR),
         (0, "running 0 tests", Outcome.EXECUTION_ERROR),
         (-9, "", Outcome.EXECUTION_ERROR),
-        (101, f"test {h.TEST} ... FAILED", Outcome.FAILED),
+        (101, f"test {session.suite.test} ... FAILED", Outcome.FAILED),
     ]:
         with patch.object(
             subprocess, "run", return_value=subprocess.CompletedProcess([], status, stdout, "")
@@ -170,7 +185,7 @@ async def test_integrity(tmp_path: Path) -> None:
         0
     ].outcome == Outcome.FAILED
     assert not (await session.evaluate(*args, reuse=True, recheck=unchanged))[0].reused
-    more = (artifact, "release", ("Partial",), driver, str(snapshot))
+    more = (artifact, "release", ("Short",), driver, str(snapshot))
     with pytest.raises(asyncio.CancelledError):
         await session.evaluate(*more, reuse=False, recheck=cancel)
     with pytest.raises(ValueError, match="scope changed"):
@@ -180,5 +195,7 @@ async def test_integrity(tmp_path: Path) -> None:
         0
     ].outcome == Outcome.NOT_VERIFIED
     with pytest.raises(ValueError, match="changed"):
-        h.scopes(replace(artifact, executable=other), "release", names, driver, str(snapshot))
+        session.suite.scopes(
+            replace(artifact, executable=other), "release", names, driver, str(snapshot)
+        )
     assert artifact.assessment.read_bytes() == prior
