@@ -110,6 +110,35 @@ print(inspect(project, run_id).changes)
   separately from snapshot corruption. The integrity checks detect damage
   but do not authenticate the author.
 
+### Discover local snapshots
+
+`forge.lab.tracking.discover(project, *, offset=0, limit=25)` returns
+a page of summaries and individual issues. Use the same `Research`
+handle as for publication. The summary includes the run UUID, creation
+time in Unix nanoseconds, manifest digest, metric and artifact counts
+and unregistered status.
+
+```python
+from forge.lab.tracking import discover
+
+page = discover(project)
+for summary in page.summaries:
+    print(summary.run_id, summary.metrics, summary.artifacts)
+print(page.issues, page.next_offset, page.truncated)
+```
+
+The reader considers at most 4096 directory entries per scan, ignores
+private staging names and sorts the remaining candidates by name.
+Offsets count candidates including issues. Pass `next_offset` as
+`offset` until it is `None`. Choose a limit from 1 to 100. If `truncated`
+is true, the pages cover only the scanned subset. Concurrent changes
+can shift entries between pages.
+
+Listing reads bounded manifests without hashing artifacts or source
+data. Use `inspect(project, summary.run_id)` to verify a run again from
+disk, including all saved artifacts. The [CLI](getting-started.md#find-a-saved-result)
+offers the same operations with version 1 JSON via `mf --json`.
+
 ## MarketData
 
 ```python

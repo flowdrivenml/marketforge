@@ -66,3 +66,26 @@ before continuing. For an independent project, initialize a new one and
 copy only the research materials into it.
 
 See [opening a project](notebooks.md#open-a-project) to edit the notebook.
+
+## Find a saved result
+
+If you [saved a snapshot](python-api.md#preserve-a-local-experiment-result)
+and lost its run UUID, list the local results for your project.
+
+```bash
+mf research snapshots liquidity
+mf --json research snapshots liquidity --limit 10
+```
+
+Copy a run UUID from the listing and replace `RUN_UUID` below to check
+the manifest and all saved artifact bytes.
+
+```bash
+mf research snapshots liquidity RUN_UUID
+```
+
+The listing checks metadata only. Follow the displayed offset for another
+page. A scan limit warning means some runs may be missing from the list.
+You can still inspect a known UUID directly. A damaged snapshot fails
+verification. Changes to outside files appear separately. Both commands
+work offline without JupyterLab and leave results unregistered.

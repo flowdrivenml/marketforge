@@ -18,7 +18,7 @@ import pytest
 from docs.content.examples.notebooks.dataset_fixtures import ID_BASE, START, build
 from forge.datasets import MarketData
 from forge.lab import RegisteredSource, Research, StreamRequest, projects
-from forge.lab.tracking import Metric, files, inspect, prepare, publish
+from forge.lab.tracking import Metric, discover, files, inspect, prepare, publish
 from forge.shared.errors import MarketForgeError
 from forge.shared.paths import ProjectPaths
 
@@ -244,3 +244,73 @@ def test_empty_destination_race(project: Research) -> None:
     with patch.object(files, "commit", race), pytest.raises(ValueError, match="Incomplete"):
         publish(project, plan)
     assert not list((project.experiments / "runs" / str(run)).iterdir())
+
+
+def test_inventory(project: Research, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert not discover(project).summaries and not project.experiments.exists()
+    for bad in (0, -1, 101, True):
+        with pytest.raises(ValueError):
+            discover(project, limit=bad)
+    source = tmp_path / "input"
+    source.write_text("original")
+    runs = sorted(uuid4() for _ in range(3))
+    for run in reversed(runs):
+        publish(project, prepare(project, run, metrics={}, artifacts={"a": source}))
+    root = project.experiments / "runs"
+    (root / f".{uuid4()}.tmp").mkdir()
+    first = root / str(runs[0])
+    (first / "artifacts/a").write_text("tampered")
+    with (
+        patch.object(files, "digest", side_effect=AssertionError),
+        patch.object(files, "fingerprint", side_effect=AssertionError),
+    ):
+        page = discover(project, limit=2)
+        assert [s.run_id for s in page.summaries] == runs[:2]
+        assert page.next_offset == 2 and not page.issues
+        last = discover(project, offset=page.next_offset)
+        assert [s.run_id for s in last.summaries] == runs[2:]
+        assert last.next_offset is None and not last.truncated
+    with pytest.raises(ValueError, match="Corrupt"):
+        inspect(project, runs[0])
+    monkeypatch.setattr("forge.lab.tracking._SCAN_LIMIT", 2)
+    assert discover(project).truncated
+
+
+def test_inventory_issues(project: Research) -> None:
+    good, bad = uuid4(), uuid4()
+    saved = publish(project, prepare(project, good, metrics={}))
+    root = saved.directory.parent
+    (root / str(uuid4())).symlink_to(saved.directory)
+    (root / "unexpected").touch()
+    (root / str(uuid4())).mkdir()
+    for raw in (
+        b"{}",
+        b"a" * (4 * 1024 * 1024 + 1),
+        (saved.directory / "manifest.json").read_bytes(),
+    ):
+        entry = root / str(uuid4())
+        entry.mkdir()
+        (entry / "artifacts").mkdir()
+        (entry / "manifest.json").write_bytes(raw)
+    corrupt = publish(project, prepare(project, bad, metrics={}))
+    doc = corrupt.manifest
+    result = doc["result"]
+    result["evidence_at_preparation"]["outside/secret"] = result["evidence_at_preparation"][
+        "project/project.toml"
+    ]
+    body = {k: v for k, v in doc.items() if k != "sha256"}
+    doc["sha256"] = hashlib.sha256(
+        json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    (corrupt.directory / "manifest.json").write_text(
+        json.dumps(doc, sort_keys=True, separators=(",", ":"))
+    )
+    with pytest.raises(ValueError, match="evidence location"):
+        inspect(project, bad)
+    page = discover(project)
+    assert [s.run_id for s in page.summaries] == [good]
+    assert len(page.issues) == 7
+    shutil.rmtree(saved.directory)
+    with pytest.raises(FileNotFoundError):
+        inspect(project, good)
+    assert not discover(project).summaries

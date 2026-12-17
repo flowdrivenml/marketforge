@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from decimal import Decimal
+from itertools import islice
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -180,9 +181,10 @@ def _manifest(payload: bytes, created_ns: int) -> bytes:
     return encoded
 
 
-def _verify(folder: int, project_id: str, run_id: UUID) -> dict[str, Any]:
-    if set(os.listdir(folder)) != {"manifest.json", "artifacts"}:
-        raise ValueError("Incomplete or unexpected run contents.")
+def _read_manifest(folder: int, project_id: str, run_id: UUID) -> dict[str, Any]:
+    with os.scandir(folder) as entries:
+        if {entry.name for entry in islice(entries, 3)} != {"manifest.json", "artifacts"}:
+            raise ValueError("Incomplete or unexpected run contents.")
     with files.regular(folder, "manifest.json") as stream:
         raw = stream.read(_LIMIT + 1)
     if len(raw) > _LIMIT:
@@ -191,22 +193,124 @@ def _verify(folder: int, project_id: str, run_id: UUID) -> dict[str, Any]:
     doc: dict[str, Any] = json.loads(raw)
     result = doc["result"]
     if (
-        result["version"] != 1
+        type(result["version"]) is not int
+        or result["version"] != 1
         or result["project_id"] != project_id
         or result["run_id"] != str(run_id)
         or raw != _manifest(_encode(result), doc["created_ns"])
     ):
         raise ValueError("Invalid snapshot identity or digest.")
-    expected: dict[str, str] = result["artifacts"]
-    _names(tuple(expected))
+    for field in ("artifacts", "metrics", "parameters"):
+        _names(tuple(result[field]))
+    evidence = result["evidence_at_preparation"]
+    if "project/project.toml" not in evidence:
+        raise ValueError("Missing project configuration fingerprint.")
+    for key in evidence:
+        label, _, name = key.partition("/")
+        if label not in {"root", "data", "project"} or any(
+            part in ("", ".", "..") or "\x00" in part for part in name.split("/")
+        ):
+            raise ValueError("Invalid evidence location.")
+    for group in (result["artifacts"], evidence):
+        if any(not re.fullmatch(r"sha256:[0-9a-f]{64}:[0-9]+", value) for value in group.values()):
+            raise ValueError("Invalid file digest.")
+    return doc
+
+
+def _verify(folder: int, project_id: str, run_id: UUID) -> dict[str, Any]:
+    doc = _read_manifest(folder, project_id, run_id)
+    expected: dict[str, str] = doc["result"]["artifacts"]
     with files.directory(folder, "artifacts") as artifacts:
-        if set(os.listdir(artifacts)) != set(expected):
-            raise ValueError("Missing or unexpected artifacts.")
+        with os.scandir(artifacts) as entries:
+            if {entry.name for entry in islice(entries, len(expected) + 1)} != set(expected):
+                raise ValueError("Missing or unexpected artifacts.")
         for name, identity in expected.items():
             with files.regular(artifacts, name) as stream:
                 if files.digest(stream) != identity:
                     raise ValueError(f"Corrupt artifact: {name}")
     return doc
+
+
+@dataclass(frozen=True)
+class Summary:
+    run_id: UUID
+    created_ns: int
+    digest: str
+    metrics: int
+    artifacts: int
+    status: Literal["unregistered"] = "unregistered"
+
+
+@dataclass(frozen=True)
+class Issue:
+    entry: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class Inventory:
+    project_id: str
+    summaries: tuple[Summary, ...]
+    issues: tuple[Issue, ...]
+    next_offset: int | None
+    truncated: bool
+
+
+_SCAN_LIMIT = 4096
+
+
+def discover(project: Research, *, offset: int = 0, limit: int = 25) -> Inventory:
+    """Page through manifest summaries. Only inspect() verifies the saved files."""
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Expected a nonnegative offset and a limit from 1 to 100.")
+    current = _current(project)
+    summaries: list[Summary] = []
+    issues: list[Issue] = []
+    with ExitStack() as stack:
+        try:
+            root = projects.open_directory(stack, project.experiments / "runs")
+        except FileNotFoundError:
+            return Inventory(current.id, (), (), None, False)
+        with os.scandir(root) as entries:
+            names = [entry.name for entry in islice(entries, _SCAN_LIMIT)]
+            truncated = next(entries, None) is not None
+        candidates = sorted(n for n in names if not re.fullmatch(r"\.[0-9a-f-]{36}\.tmp", n))
+        end = offset + limit
+        for name in candidates[offset:end]:
+            try:
+                run = UUID(name)
+                if str(run) != name:
+                    raise ValueError
+            except ValueError:
+                issues.append(Issue(name, "Invalid run UUID"))
+                continue
+            try:
+                with files.directory(root, name) as folder:
+                    with files.directory(folder, "artifacts"):
+                        doc = _read_manifest(folder, current.id, run)
+            except OSError:
+                issues.append(Issue(name, "Missing, unsafe or unreadable snapshot"))
+                continue
+            except ValueError:
+                issues.append(Issue(name, "Invalid snapshot manifest"))
+                continue
+            result = doc["result"]
+            summaries.append(
+                Summary(
+                    run,
+                    doc["created_ns"],
+                    doc["sha256"],
+                    len(result["metrics"]),
+                    len(result["artifacts"]),
+                )
+            )
+    return Inventory(
+        current.id,
+        tuple(summaries),
+        tuple(issues),
+        end if end < len(candidates) else None,
+        truncated,
+    )
 
 
 def inspect(project: Research, run_id: UUID) -> Snapshot:
@@ -226,8 +330,6 @@ def inspect(project: Research, run_id: UUID) -> Snapshot:
     }
     for key, expected in doc["result"]["evidence_at_preparation"].items():
         label, _, name = key.partition("/")
-        if not name or Path(name).is_absolute() or ".." in Path(name).parts:
-            raise ValueError("Invalid evidence location.")
         try:
             actual = files.fingerprint(bases[label] / name)
         except FileNotFoundError:

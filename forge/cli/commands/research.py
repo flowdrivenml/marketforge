@@ -3,11 +3,12 @@
 import argparse
 import json
 from dataclasses import asdict
+from uuid import UUID
 
 from rich.text import Text
 
 from forge.cli.commands.template import parameters
-from forge.lab import projects
+from forge.lab import Research, projects, tracking
 from forge.lab.projects import templates
 from forge.shared.errors import MarketForgeError
 from forge.startup.context import ApplicationContext
@@ -16,6 +17,11 @@ from forge.startup.context import ApplicationContext
 def configure(parser: argparse.ArgumentParser) -> None:
     commands = parser.add_subparsers(dest="research_command", required=True)
     commands.add_parser("list", help="List local research projects and discovery issues.")
+    snapshots = commands.add_parser("snapshots", help="List or verify local unregistered results.")
+    snapshots.add_argument("project", help="Project name or UUID.")
+    snapshots.add_argument("run", nargs="?", help="Run UUID to verify, including artifacts.")
+    snapshots.add_argument("--offset", type=int, help="Skip this many candidates.")
+    snapshots.add_argument("--limit", type=int, help="Page size from 1 to 100 (default 25).")
     init = commands.add_parser("init", help="Create a local research project.")
     init.add_argument("name", help="New project name.")
     for action, description in (
@@ -47,6 +53,52 @@ def _line(project: projects.Project) -> str:
     return f"{project.name}  {project.id}  {project.directory}"
 
 
+def _snapshots(
+    arguments: argparse.Namespace, context: ApplicationContext, payload: dict[str, object]
+) -> str:
+    paths = context.paths
+    project = Research.open(arguments.project, root=paths.root, data_root=paths.data_root)
+    if arguments.run is not None:
+        if arguments.offset is not None or arguments.limit is not None:
+            raise MarketForgeError("Paging options apply only to snapshot listings.")
+        try:
+            run = UUID(arguments.run)
+            if str(run) != arguments.run:
+                raise ValueError
+        except ValueError as exc:
+            raise MarketForgeError("Expected a canonical run UUID.") from exc
+        try:
+            saved = tracking.inspect(project, run)
+        except (ValueError, OSError) as exc:
+            raise MarketForgeError(
+                f"Cannot verify snapshot {run}. Check its manifest and files."
+            ) from exc
+        payload.update(manifest=saved.manifest, changes=saved.changes)
+        return "Verified local snapshot (unregistered)\n" + json.dumps(payload, indent=2)
+    try:
+        page = tracking.discover(
+            project,
+            offset=arguments.offset if arguments.offset is not None else 0,
+            limit=arguments.limit if arguments.limit is not None else 25,
+        )
+    except ValueError as exc:
+        raise MarketForgeError(str(exc)) from exc
+    payload.update(asdict(page))
+    lines = ["Unregistered local snapshots (manifest only)"]
+    lines.extend(
+        f"{item.run_id}  {item.created_ns} ns  {item.metrics} metrics  {item.artifacts} artifacts"
+        for item in page.summaries
+    )
+    lines.extend(f"{ascii(issue.entry)}  {issue.reason}" for issue in page.issues)
+    if not page.summaries and not page.issues:
+        lines.append("No snapshots on this page.")
+    if page.next_offset is not None:
+        lines.append(f"Continue with --offset {page.next_offset}")
+    if page.truncated:
+        lines.append("Incomplete inventory. Directory scan limit reached.")
+    return "\n".join(lines)
+
+
 def run(arguments: argparse.Namespace, context: ApplicationContext) -> int:
     paths = context.paths
     action = arguments.research_command
@@ -56,7 +108,9 @@ def run(arguments: argparse.Namespace, context: ApplicationContext) -> int:
             raise MarketForgeError("Interactive JupyterLab is incompatible with --json.")
         projects.open_lab(paths, arguments.project)
         return 0
-    if action == "list":
+    if action == "snapshots":
+        message = _snapshots(arguments, context, payload)
+    elif action == "list":
         inventory = projects.discover(paths)
         payload.update(asdict(inventory))
         lines = [_line(p) for p in inventory.projects]

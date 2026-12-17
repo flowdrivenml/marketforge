@@ -1,13 +1,19 @@
 """Exercise project commands with ordinary workspace discovery and no server."""
 
 import json
+import shutil
+import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 
 from forge.cli.main import main
+from forge.lab import Research
+from forge.lab.tracking import Metric, prepare, publish
 
 
 def test_project_commands(workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -63,3 +69,66 @@ def test_interactive_launch(workspace: Path, monkeypatch: pytest.MonkeyPatch) ->
             check=False,
         )
     assert item.read_bytes() == before
+
+
+def test_snapshot_commands(workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["--project-root", str(workspace)]
+    query = [*args, "--json", "research", "snapshots"]
+    assert main([*args, "research", "init", "trial"]) == 0
+    capsys.readouterr()
+    assert main([*query, "trial"]) == 0
+    assert not json.loads(capsys.readouterr().out)["summaries"]
+    research = Research.open("trial", root=workspace)
+    assert not research.experiments.exists()
+    ids = sorted(uuid4() for _ in range(2))
+    for run in ids:
+        publish(
+            research,
+            prepare(
+                research,
+                run,
+                parameters={"n": 2**54 + 1},
+                metrics={
+                    "rate": Metric(
+                        value=Decimal("3.00000000000000001"), unit="USD", meaning="[red]price[/red]"
+                    )
+                },
+            ),
+        )
+    moved = research.directory.rename(research.directory.with_name("moved"))
+    project = research.project.id
+    before = {p: p.stat().st_mtime_ns for p in research.experiments.rglob("*")}
+    result = subprocess.run(
+        [sys.executable, "-m", "forge.cli.main", *query, project, "--limit", "1"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    page = json.loads(result.stdout)
+    assert page["schema_version"] == 1 and page["next_offset"] == 1
+    assert page["summaries"][0]["run_id"] == str(ids[0])
+    assert main([*query, "trial", "--offset", "1"]) == 0
+    assert json.loads(capsys.readouterr().out)["summaries"][0]["run_id"] == str(ids[1])
+    assert main([*query, project, str(ids[1])]) == 0
+    detail = json.loads(capsys.readouterr().out)
+    assert detail["changes"] == [] and detail["manifest"]["status"] == "unregistered"
+    record = detail["manifest"]["result"]
+    assert record["parameters"]["n"] == {"type": "int", "value": str(2**54 + 1)}
+    assert record["metrics"]["rate"]["value"] == {"type": "Decimal", "value": "3.00000000000000001"}
+    assert main([*args, "research", "snapshots", "trial", str(ids[1])]) == 0
+    assert "[red]price[/red]" in capsys.readouterr().out
+    assert before == {p: p.stat().st_mtime_ns for p in research.experiments.rglob("*")}
+    (research.experiments / "runs" / str(ids[0]) / "manifest.json").write_text("{}")
+    for option in (
+        ["bad"],
+        [str(uuid4())],
+        [str(ids[0])],
+        ["--limit", "0"],
+        [str(ids[1]), "--offset", "1"],
+    ):
+        assert main([*query, project, *option]) == 2
+        assert json.loads(capsys.readouterr().err)["error"]["message"]
+    shutil.copytree(moved, moved.with_name("duplicate"))
+    assert main([*query, project]) == 2
+    assert "Duplicate" in capsys.readouterr().err
