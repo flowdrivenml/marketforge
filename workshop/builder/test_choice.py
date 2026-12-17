@@ -1,6 +1,6 @@
 """Finite choices against real depth exports and loopback controls."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -100,6 +100,42 @@ async def test_freshness(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(choice, "resolve", AsyncMock(side_effect=[a, losing]))
     with pytest.raises(ValueError, match="Stale"):
         await construct(choice1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "q",
+    [BookRequest(base=paired("direct").ordinary, options=(TREE, DENSE)), request(1600)],
+    ids=("single", "homogeneous"),
+)
+async def test_conflicting_reports(q: BookRequest) -> None:
+    result = await choose(q)
+    plans = [a.plan for a in result.alternatives]
+    assert plans[0].inputs == plans[1].inputs
+    assert plans[0].nodes["0.feed"] == plans[1].nodes["0.feed"]
+    with patch.object(choice, "resolve", return_value=plans[1]):
+        with pytest.raises(ValueError, match="Unexpected depth specification"):
+            await choose(q)
+    for index, original in enumerate(plans):
+        changed = original.model_copy(deep=True)
+        feed = changed.nodes["0.feed"]
+        if index == 0:
+            feed.candidate.binding.capabilities["extra"] = True
+        else:
+            key, finding = next(iter(feed.requirements.items()))
+            feed.requirements[key] = finding.model_copy(update={"reason": "other observation"})
+        inconsistent = Plan.model_validate(changed.model_dump())
+        assert inconsistent.identity == original.identity
+        assert inconsistent.compatibility.rejected == original.rejected
+        alternatives = plans.copy()
+        alternatives[index] = inconsistent
+        with (
+            patch.object(choice, "resolve", side_effect=alternatives),
+            patch.object(choice, "select") as ranking,
+        ):
+            with pytest.raises(ValueError, match="Conflicting depth evidence"):
+                await choose(q)
+            ranking.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["prefix", "direct"])
