@@ -9,7 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Scenario {
     Accepted,
     Rejected,
@@ -267,6 +267,18 @@ async fn output_failure(executable: &Path, closed: bool) {
 #[tokio::test]
 #[ignore = "requires a C06 artifact, exercised by workshop/builder/test_artifact.py"]
 async fn differential() {
+    compare_selected(None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an exact C06 shared trio scenario and binary"]
+async fn shared_trio_case() {
+    let name = env::var("C06_SCENARIO").unwrap();
+    compare_selected(Some(&name)).await;
+    println!("verified {name} 10000 3");
+}
+
+async fn compare_selected(selected: Option<&str>) {
     let binary = env::var("MARKETFORGE_GENERATED_TRADES").unwrap();
     let exe = Path::new(&binary);
     let encoding = match env::var("C06_ENCODING").unwrap().as_str() {
@@ -274,14 +286,21 @@ async fn differential() {
         "sbe" => SBE,
         _ => panic!(),
     };
-    if encoding == Encoding::Json && env::var("C06_BINDING").unwrap() == "decimal1" {
+    let binding = env::var("C06_BINDING").unwrap();
+    if selected.is_some() {
+        assert!(matches!(binding.as_str(), "fixed3" | "decimal3"));
+    }
+    if encoding == Encoding::Json && binding == "decimal1" {
         output_failure(exe, true).await;
         output_failure(exe, false).await;
     }
-    let binding = env::var("C06_BINDING").unwrap();
     let mut cases = vec![Scenario::Accepted, Scenario::Rejected, Scenario::Malformed];
     if matches!(binding.as_str(), "fixed3" | "decimal3") {
         cases.extend([Scenario::Short, Scenario::Exhausted, Scenario::CrossSymbol]);
+    }
+    if let Some(name) = selected {
+        cases.retain(|case| format!("{case:?}") == name);
+        assert_eq!(cases.len(), 1, "unknown shared trio scenario");
     }
     for case in cases {
         timeout(3 * LIMIT, async {
