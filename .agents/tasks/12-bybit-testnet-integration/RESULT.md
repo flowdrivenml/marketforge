@@ -1,4 +1,78 @@
-# Batch 12 result — G05 §A only
+# Batch 12 result — G05 §A and public verification
+
+## Public Testnet observation — 2026-12-17
+
+**BTCUSDT spot was Trading. The G01 clock sample did not qualify.**
+This is an isolated point-in-time public read under [PUBLIC-SPOT](PUBLIC-SPOT.md).
+The [register](CAPABILITIES.md#public-observation) does not extend it to
+any account or order route. G05-B remains separately gated.
+
+Baseline `1094d7d68d9a3630c9335eaa79ba3860bc8187e1`. Checked and applied
+`marketforge-g05-bybit-public.patch` (SHA-256
+`018ed54432be1181bd9871a0525c29fbbbeac6d939513a0f4c74016cfe8a0634`).
+Reviewed and corrected implementation `a37702b2fdd74feb16b0433ff5207b7fab9394d4`
+was the clean source at observation. The authorized default Wi-Fi route
+was unchanged immediately before launch. The associated access point
+advertised PT and the local timezone was Europe/Lisbon. The Bybit V5
+guide assigns an EEA override for mainnet only. Used the documented global
+Testnet host on the designated 5G-named connection. No egress geolocation
+or cellular access technology was independently established.
+
+### Public results
+
+Two unsigned GETs to `https://api-testnet.bybit.com` on fresh connections,
+one attempt each. No retries, redirects, proxy changes or alternate hosts.
+Both returned HTTP 200, retCode 0 and retMsg OK. Exit code 0 indicates
+complete structural capture. No transport error or HTTP denial occurred.
+
+| Route | Local send UTC on 2026-12-17 | Envelope UTC | Elapsed | Bytes |
+| --- | --- | --- | ---: | ---: |
+| `/v5/market/time` | 00:16:19.088 | 00:16:19.795 | 826.735581 ms | 165 |
+| `/v5/market/instruments-info?category=spot&symbol=BTCUSDT` | 00:16:20.916 | 00:16:21.393 | 565.143713 ms | 634 |
+
+Server time was `1797466579` seconds, `1797466579795536` microseconds,
+`1797466579795536963` nanoseconds and envelope `1797466579795` ms.
+The millisecond delta was zero. RTT exceeded G01's 500 ms ceiling.
+Qualification was false and uncertainty unavailable. This sample provides
+no usable clock for a later request. The public listing check was permitted
+because the clock body was structurally valid.
+
+Exactly one spot row, BTCUSDT, BTC base, USDT quote, Trading, no continuation.
+Reported base precision `0.000001`, quote precision `0.0000001`, tick
+`0.1`, minimum order amount `5` USDT, maximum limit and market quantities
+`10` BTC each. See [review](REVIEW.md#public-observation-review) for
+deprecated fields, synthetic differences and expiry.
+
+### Retained evidence and replay
+
+Local directory outside Git
+`~/.local/share/marketforge/evidence/g05-public-20261217-2QegkINi`.
+From that directory run `sha256sum --check SHA256SUMS`,
+`./bybit_public --replay observation` and `python3 independent.py .`.
+Replay returned report_matched true. Independent Python hashing and
+parsing confirmed both bodies, status fields, clock calculations,
+instrument and decimals. The following independently recorded SHA-256
+values anchor the local files.
+
+| File | SHA-256 |
+| --- | --- |
+| bybit_public | `e3098d800f48e6785428127d14b3a1874e72d6736fc73bb775be21be04a1111e` |
+| observation/report.json | `249a7392bd7856ecfe6e15dfbd82a4cccef8467f049d99250d256bf3b328e68d` |
+| observation/time.json | `d57c5b43bfd07d16eff8c089d6bab69aba73dd6a7ce6e251360062cf1febbe49` |
+| observation/spot.json | `0089fc9b8f3216336d5d945e38f0373c46f2f263af11c056c633ee5aec97825b` |
+
+### Verification
+
+Locked debug and release each passed eight HTTP-only example tests.
+Auth library and integration counts in each profile were 3 without
+features, 18 HTTP, 37 WebSocket, 51 HTTP plus WebSocket, 10 orders,
+42 orders plus HTTP, 69 orders plus WebSocket and 89 all features.
+No disabled configuration included execution or numerical in the
+normal/build graph. The example requires HTTP and failed compilation
+without it as expected. Built release with only HTTP. Rustfmt, scoped
+warnings-denied Clippy, local links and Git whitespace checks passed.
+No extended lifecycle campaign. No account, credentials, private
+session, orders, funds or production resources were used.
 
 ## Source evidence proposal alongside 11.8
 

@@ -1,4 +1,51 @@
-# G05 §A review
+# G05 §A and public verification review
+
+## Public observation review
+
+Three concurrent read-only reviewers covered transport and response
+validation, numerical metadata and evidence replay. The coordinator
+owned edits, all Cargo work and the single [observation](RESULT.md#public-testnet-observation--2026-12-17).
+
+- **Transport.** The pinned B02 requests have empty bodies and no
+  authentication. Fresh connections, bounded responses, no redirect
+  following, one-second spacing and stop-on-clock-failure match the
+  procedure. Preserve transmission and bounded I/O diagnostics on
+  transport failure. That path was not exercised against the venue.
+- **Structure and arithmetic.** The candidate accepted positional arrays
+  in place of named objects. The new negative control failed before
+  correction. Require objects at every named boundary, reject crossed
+  control fields and decode the original bytes for duplicate typed fields.
+  Decode positive precision and limits exactly and retain decimal spelling.
+  Verify nested time units independently of the clock RTT threshold.
+- **Replay.** Require the original executable hash, monotonic timing and
+  derived clock decision. Preserve nanosecond duration and allow a
+  separate 136 KiB report bound. Replaying the original captures succeeded.
+  Offline copies with changed build digest, qualification, elapsed time,
+  response bytes or spacing each failed. Hashes establish byte identity
+  against the recorded anchors. They cannot authenticate the venue on
+  their own, prove wall-clock accuracy or measure a past interval anew.
+
+The current guide, server-time and instrument source files on the
+Bybit documentation master branch were byte-identical to the three
+[reference inputs](PUBLIC-SPOT.md#reference-inputs) at `97c75d6e`.
+The listing's legacy minOrderQty `0.000001`, maxOrderQty `10` and
+maxOrderAmt `1999999999` are deprecated. Do not treat them as independent
+current constraints. postOnlyMaxLimitOrderSize `50` supplies no
+post-only acceptance. The independent current maxima are both 10.
+No base-denominated minimum was derived from the amount threshold.
+
+The [synthetic helper](../../../workshop/components/connectivity/auth/src/sample.rs)
+uses tick 0.01, lot 0.001 and quote step 0.01. The observed tick and
+precisions differ. Preserve those fixtures as synthetic and never
+substitute their assumptions for the observed listing or vice versa.
+The public response did not establish a stable instrument revision,
+fee rules, market sizing semantics, private readiness or permissions.
+
+Treat the observation as historical immediately for admission purposes.
+Review expired at capture completion (2026-12-17 00:16:21 UTC, local
+clock to seconds). Require a new authorized observation before any
+future reliance on current terms. Quantity ceilings can change and this
+is a single sample. No additional read was attempted.
 
 ## Manifest review alongside 11.8
 

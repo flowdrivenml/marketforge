@@ -1,4 +1,26 @@
-# G05 §A — Bybit Testnet capability register
+# G05 — Bybit Testnet capability register
+
+## Public observation
+
+On 2026-12-17 UTC the [public run](RESULT.md#public-testnet-observation--2026-12-17)
+and independent replay covered only the global Bybit Testnet unsigned
+REST time and BTCUSDT spot listing routes. Each returned HTTP 200 and
+retCode 0. [Review and expiry](REVIEW.md#public-observation-review)
+limit use to historical evidence.
+
+| Capability | Observed value | Decision |
+| --- | --- | --- |
+| Public server time | 00:16:19.795536963 UTC, envelope delta 0 ms | Consistent response. RTT 826.735581 ms exceeded 500 ms, G01 clock unqualified |
+| BTCUSDT spot | One Trading row, BTC / USDT | Listed at 00:16:21.393 UTC. No account eligibility inferred |
+| Base and quote precision | 0.000001 BTC and 0.0000001 USDT | Exact public metadata |
+| Price tick | 0.1 USDT | Differs from synthetic 0.01 |
+| Minimum order amount | 5 USDT | No active minimum quantity inferred from deprecated fields |
+| Limit and market quantity maxima | 10 BTC each | Separate current fields observed. No operation verified |
+
+G05-B remains gated. The following historical inventory concerns
+execution and private capabilities and retains its original scope.
+
+## Original offline assessment
 
 Reviewed 2026-12-16. Scope is the global V5 Testnet candidate with
 Unified one-way account assumptions from G02. No account or listing was
