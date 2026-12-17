@@ -73,8 +73,15 @@ from forge.shared.terminal.editor_window import (
 )
 from forge.shared.terminal.palette import BLUE, CYAN, FG, GREEN, MUTED, RED, YELLOW
 from forge.startup.context import ApplicationContext
+from forge.tui import (
+    build_inventory,
+    build_views,
+    data_actions,
+    data_recipes,
+    market_recipes,
+    overview,
+)
 from forge.tui import catalogue as catalogue_ui
-from forge.tui import data_actions, data_recipes, market_recipes, overview
 from forge.tui import workspace_dashboard as dashboard
 from forge.tui.actions import (
     ACTIONS,
@@ -240,6 +247,8 @@ class ForgeApp(App[str]):
         self.view = VIEWS[self.area][0]
         self.states: dict[tuple[str, str, bool], ViewState] = {}
         self.version = 0
+        self.build_detail_version = 0
+        self.build_page_version = 0
         self.root_screen = self.screen_stack[0] if self.screen_stack else None
         self.editor_sessions: dict[Path, EditorSession] = {}
         self.inspection_sessions: set[Path | int] = set()
@@ -370,6 +379,8 @@ class ForgeApp(App[str]):
 
     @work(group="workspace-registry", exit_on_error=False)
     async def check_registry(self) -> None:
+        if self.area == "Instances":
+            return
         if (
             sum(
                 worker.is_running for worker in self.workers if worker.group == "workspace-registry"
@@ -413,7 +424,7 @@ class ForgeApp(App[str]):
         if self.root_screen is None:
             return
         now = datetime.now(UTC)
-        state = self.database_indicator
+        state = "local" if self.area == "Instances" else self.database_indicator
         if (
             state == "connected"
             and self.registry_checked
@@ -583,7 +594,10 @@ class ForgeApp(App[str]):
             self.inventory_pending = False
         # Invalidate the previous visit before the first asynchronous widget change.
         self.version += 1
+        leaving_local = self.area == "Instances" and area != "Instances"
         self.area, self.view, self.raw_complete = destination.state_key
+        if leaving_local:
+            self.check_registry()
         if area == "Overview":
             self.paint_inventory()
         self.screen.set_class(area == "Overview", "overview")
@@ -700,6 +714,10 @@ class ForgeApp(App[str]):
     async def query_view(
         self, version: int, area: str, view: str, search: str, offset: int
     ) -> None:
+        if version != self.version:
+            return
+        root = self.context.paths.root
+        issues: tuple[str, ...] = ()
         state = (self.root_screen or self.screen).query_one("#query-state", Static)
         state.remove_class("-error").add_class("-loading")
         state.update(f"Loading {view.lower()}…")
@@ -708,7 +726,18 @@ class ForgeApp(App[str]):
             await asyncio.sleep(0.16)
             if version != self.version:
                 return
-            rows, more = await self.load_rows(area, view, search, offset)
+            if area == "Instances":
+                size = self.page_size()
+                records = await disk(
+                    build_inventory.scan, root, query=search, page=offset // size, size=size
+                )
+                if root != self.context.paths.root:
+                    return
+                rows = [build_views.row(record) for record in records.rows]
+                more = offset + len(rows) < records.total
+                issues = records.issues
+            else:
+                rows, more = await self.load_rows(area, view, search, offset)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -732,6 +761,14 @@ class ForgeApp(App[str]):
         page = self.state
         page.rows = {row.id: row for row in rows}
         page.more = more
+        if area == "Instances":
+            self.build_page_version = version
+            if page.selection not in page.rows:
+                page.selection = None
+            page.basket = {key: page.rows[key] for key in page.basket if key in page.rows}
+            (self.root_screen or self.screen).query_one("#context-menu", Button).label = (
+                f"Actions · {len(page.basket)} selected" if page.basket else "F2 Actions"
+            )
         self.render_rows()
         state.remove_class("-loading")
         if not rows:
@@ -749,9 +786,11 @@ class ForgeApp(App[str]):
                 if search or page.filters
                 else f"No {record_type} available."
             )
-            self.resource_message(message)
+            self.resource_message(" · ".join(issues) or message, error=bool(issues))
+        state.set_class(bool(issues), "-error")
         state.update(
-            f"{self.search_scope()}  ·  {len(rows)} results · Page {offset // self.page_size() + 1}"
+            (" · ".join(issues) + " · " if issues else "")
+            + f"{self.search_scope()}  ·  {len(rows)} results · Page {offset // self.page_size() + 1}"
             + (f" · {page.sort} {'↓' if page.descending else '↑'}" if page.sort else "")
             + (
                 " · "
@@ -1093,6 +1132,8 @@ class ForgeApp(App[str]):
             self.open_managed_run(row.id)
 
     def search_scope(self) -> str:
+        if self.area == "Instances":
+            return "Historical assessments"
         if self.area == "Data" and self.view == "Raw":
             return "Recorded complete local archives"
         if self.area == "Runs" and self.view == "Retained":
@@ -1132,6 +1173,8 @@ class ForgeApp(App[str]):
             return
 
         def row_columns(row: Row) -> tuple[Cell, ...]:
+            if isinstance(row.value, build_inventory.Build):
+                return build_views.columns(row.value)
             if self.area == "Catalogue":
                 validated = value_at(document(row.value), "sha256") in self.validated_profiles
                 return catalogue_ui.columns(self.view, row, validated=validated)
@@ -1280,6 +1323,8 @@ class ForgeApp(App[str]):
             return
         if event.row_key.value in self.state.rows:
             old = self.state.selection
+            if self.area == "Instances" and old != event.row_key.value:
+                self.build_detail_version += 1
             self.state.selection = event.row_key.value
             if self.area != "Overview":
                 self.resource_table().mark(old, self.state.selection, set(self.state.basket))
@@ -1294,7 +1339,30 @@ class ForgeApp(App[str]):
             else:
                 self.open_row(row)
 
+    async def inspect_build(self, row: Row, record: build_inventory.Build) -> None:
+        if self.build_page_version != self.version:
+            return
+        self.build_detail_version += 1
+        request = self.build_detail_version
+        root, version = self.context.paths.root, self.version
+        fresh = await disk(build_inventory.detail, root, record.key)
+        if (
+            request != self.build_detail_version
+            or version != self.version
+            or root != self.context.paths.root
+            or self.screen != self.root_screen
+            or self.state.selection != row.id
+            or self.state.rows.get(row.id) is not row
+        ):
+            return
+        self.push_screen(
+            Detail("Recorded build", build_views.describe(fresh), raw=True, error=bool(fresh.error))
+        )
+
     async def inspect_row(self, row: Row) -> None:
+        if isinstance(row.value, build_inventory.Build):
+            await self.inspect_build(row, row.value)
+            return
         if self.area == "Catalogue":
             await self.inspect_catalogue(row)
             return

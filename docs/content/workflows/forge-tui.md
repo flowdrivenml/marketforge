@@ -32,6 +32,7 @@ processing, verification, and storage mutation are explicit actions.
 | Catalogue | Exchanges, Instruments, Specifications, and normalization Profiles |
 | Runs | Retained reports, indexed runs, and operations owned by this application |
 | Configs | General application settings and Normalize, Merge, Convert, and Pipeline runtime files |
+| Instances | Historical Builder assessments in the Builds view |
 
 Press Ctrl+P to find actions. Registration commands remain in the palette,
 including raw registration and supported recovery. Workflows also has an
@@ -72,6 +73,26 @@ the equivalent quoted CLI invocation for use outside the app. Copy value
 requests clipboard transfer through the terminal. If terminal or tmux clipboard
 forwarding is disabled, the displayed text remains selectable.
 
+## Inspect recorded builds
+
+Open **Instances → Builds** or search for **Go to Instances Builds** with
+Ctrl+P. The local view pauses registry checks. It reads the selected project’s
+`target/workshop/trades` and `target/workshop/depth` directories without
+creating them. Missing stores give an empty inventory. Check the project root
+if expected builds are absent.
+
+Search by assessment, selection, build or executable digest, role or compiler
+profile. Page Down and Page Up browse the matches. Press Enter to reread the
+selected assessment and manifest. Separate rows can share executable bytes.
+The detail shows full identifiers, recorded limits where present, roles and
+verification gaps. Press Escape and Ctrl+R to refresh after a build or a
+metadata error.
+
+An incomplete scan reports only the available subset. The reader examines
+up to 4,096 directory entries and 512 assessments per store. Metadata checks
+do not verify the binary, establish current compatibility or authorize a
+deployment. Plans refused before construction have no assessment here.
+
 ## Overview
 
 The shared header identifies the active area as **MarketForge Workspace ·
@@ -81,7 +102,7 @@ free space on the data-root filesystem, and UTC time. A successful registry
 check verifies identity as well as connectivity. The full verified identity
 is available in the monitoring bar’s tooltip. Use **Ctrl+E** to switch environments.
 
-The clock updates every second, host metrics every two seconds, and registry
+Outside Instances, the clock updates every second, host metrics every two seconds, and registry
 and disk checks every 20 seconds. Host CPU and available-memory sampling use
 Linux host counters. Unsupported metrics show a dash. Narrow layouts show RAM
 as a percentage. CPU and RAM at 90% or higher, and disk free space below 10%,
