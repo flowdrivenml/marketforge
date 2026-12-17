@@ -1,4 +1,5 @@
-//! Independent Lab checks use peer expectations and original C04 receipts.
+//! Independent Lab checks use peer or accepted inputs and original C04 receipts.
+mod run_tests;
 use super::super::oracle::financial::schema;
 use super::{Expected, pin_prefix, tests::variable_reader};
 use arrow_array::{Array, Decimal256Array, Int64Array, RecordBatch, StringArray};
@@ -106,6 +107,72 @@ pub(super) fn check_source(
     }
     assert!(paths.next().is_none());
     Ok(count)
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum ComparisonError {
+    NoReservation,
+    MissingEpoch(u64),
+    MissingPublication(u64),
+    UnexpectedPublication(u64),
+    MissingEvidence(u64),
+    InvalidEvidence(u64),
+    Mismatch(u64),
+    Read(String),
+}
+
+impl From<std::io::Error> for ComparisonError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Read(error.to_string())
+    }
+}
+
+/// Verify a completed run. Only the committed prefix needs original inputs.
+/// Errors after epoch selection identify the first affected accepted position.
+pub(super) fn verify_run<'a>(
+    root: &Path,
+    source: &crate::evidence::Source,
+    out: &crate::loopback::Outcome,
+    mut messages: impl Iterator<Item = &'a [u8]>,
+) -> Result<usize, ComparisonError> {
+    use ComparisonError::*;
+
+    let epoch = out.epoch.ok_or(NoReservation)?;
+    // Empty reservations have no discovery entries. Reservations are permanent,
+    // so release inventory protection before the reader takes its own lock.
+    let last = crate::replay::inventory_for(root, &source.0)?.1;
+    if !(1..=last).contains(&epoch) {
+        return Err(MissingEpoch(epoch));
+    }
+    let reader = super::Reader::for_source(source);
+    let mut selection = reader.discover(root)?;
+    selection.retain(|segment| segment.epoch == epoch);
+    let mut positions = selection.iter().flat_map(crate::Selection::positions);
+    for position in 1..=out.committed {
+        if positions.next() != Some(position) {
+            return Err(MissingPublication(position));
+        }
+    }
+    if let Some(position) = positions.next() {
+        return Err(UnexpectedPublication(position));
+    }
+    if out.committed == 0 {
+        return Ok(0);
+    }
+
+    let held = reader.pin(root, &selection)?;
+    let mut expected = Vec::new();
+    for position in 1..=out.committed {
+        if expected.len() >= out.receipts.len() {
+            return Err(MissingEvidence(position));
+        }
+        let bytes = messages.next().ok_or(MissingEvidence(position))?;
+        let value = serde_json::from_slice(bytes).map_err(|_| InvalidEvidence(position))?;
+        expected.push(super::archive::trade(&value).map_err(|_| InvalidEvidence(position))?);
+    }
+    let run = (epoch, expected.as_slice(), &out.receipts[..expected.len()]);
+    check_source(&held, &selection, &[run], source.0.instrument_id)
+        .map_err(|(_, position)| Mismatch(position))
 }
 
 pub(super) fn verify(
