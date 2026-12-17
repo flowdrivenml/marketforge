@@ -41,6 +41,7 @@ async def verify(
         if (
             plan is None
             or not isinstance(plan.specification, DepthPair)
+            or plan.specification.rpi_store is not None
             or plan.specification.ordinary != paired("prefix").ordinary
         ):
             raise ValueError("Expected the selected OKX prefix pair")
