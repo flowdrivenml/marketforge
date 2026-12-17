@@ -31,3 +31,95 @@ remains available to retry in an environment with JupyterLab installed.
 The interactive command uses the terminal for the server session.
 Use the global `--json` option only with `research init`, `list`, `show`
 or `notebook`.
+
+## Reuse a notebook template
+
+Use the locked [Lab environment](getting-started.md) for import, validation
+and generation. The original `mf research notebook PROJECT NAME` command
+still creates an empty notebook without Lab dependencies. From the checkout
+with the Forge environment active, preview a built-in notebook for the
+`liquidity` project.
+
+```bash
+mf template list --project liquidity
+mf template show builtin:exploration
+mf template validate builtin:exploration
+mf --json research notebook liquidity study --template builtin:exploration --preview
+```
+
+Check the destination, template reference, fingerprint and cell count.
+Copy the `preview` digest from the JSON response into the confirmation
+command in place of `DIGEST`.
+
+```bash
+mf research notebook liquidity study --template builtin:exploration --confirm DIGEST
+```
+
+Preview writes nothing. Confirmation renders again and checks the same
+project, path, source and inputs. Preview again after a change. Choose a
+new name if the destination exists. The new notebook records the template
+reference, fingerprint and resolved parameters under `metadata.marketforge`.
+It remains editable even if the original template disappears.
+
+### Import and select
+
+```bash
+mf template create flow --from ./analysis.ipynb
+mf template create flow --from ./analysis.ipynb --project liquidity
+mf template show project:research/notebooks/flow@1.0.0 --project liquidity
+```
+
+The first import copies a notebook into `workspace/templates/research/notebooks/`.
+The second uses the selected project's `templates/` directory. Plain
+`.ipynb` files in either directory use their filename stem and version
+`1.0.0`. Use a unique name, a scoped name like `workspace:flow`, or a
+fully qualified reference. Multiple versions require an explicit version.
+Repair duplicate identities before selection.
+
+Import and generation preserve cell order, source, attachments, kernel
+and language metadata, tags and slideshow settings. They remove saved
+outputs, counters, widget state and transient metadata from the copy.
+Review code before running it. These commands do not execute cells,
+install packages or remove secrets embedded in source text.
+
+### Declare inputs
+
+For a versioned template, put one notebook under `flow-v2/files/` and
+the following `flow-v2/template.toml` in the same template root.
+
+```toml
+schema_version = 1
+
+[template]
+name = "flow"
+version = "2.0.0"
+category = "research/notebooks"
+
+[parameters.symbol]
+type = "string"
+required = true
+
+[parameters.window]
+type = "integer"
+minimum = 1
+maximum = 100
+default = 10
+```
+
+```bash
+mf research notebook liquidity study2 --template workspace:flow@2.0.0 --param 'symbol="BTCUSDT"' --preview
+```
+
+Supply the same arguments on confirmation. Each `--param NAME=JSON`
+sets one non-secret value. Types are `string`, `integer`, `float`,
+`boolean` and `enum` (strings with an `allowed` list). Numeric bounds
+are inclusive. Optional inputs without defaults are omitted. Parameters
+generate a new leading Python cell named `forge-inputs` using literal
+assignments. Reserve this cell ID in a Python template. Existing cells
+remain unchanged.
+
+Use simple names starting with an ASCII letter or digit and containing
+letters, digits, hyphens or underscores. Parameter identifiers start
+with an ASCII letter and follow Python naming rules. Use notebook format
+4 through minor version 5. Each template file is limited to 8 MiB.
+Discovery accepts up to 256 entries per root and 32 MiB in total.

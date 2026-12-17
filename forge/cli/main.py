@@ -44,6 +44,7 @@ from forge.cli.commands.pipeline import configure as configure_pipeline
 from forge.cli.commands.recipe_deletion import configure_delete
 from forge.cli.commands.registration import configure as configure_registration
 from forge.cli.commands.research import configure as configure_research
+from forge.cli.commands.template import configure as configure_template
 from forge.cli.environment import add_database_options
 from forge.cli.help import HelpParser
 from forge.cli.sorting import add_sorting
@@ -123,6 +124,7 @@ def build_parser() -> HelpParser:
     tui = commands.add_parser("tui", help="Open the interactive Forge workspace.")
     add_database_options(tui)
     configure_research(commands.add_parser("research", help="Manage local research projects."))
+    configure_template(commands.add_parser("template", help="Manage local notebook templates."))
 
     configure_initialization(
         commands.add_parser("init", help="Initialize storage, catalogue and standard rankings.")

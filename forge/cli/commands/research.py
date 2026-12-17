@@ -6,7 +6,9 @@ from dataclasses import asdict
 
 from rich.text import Text
 
+from forge.cli.commands.template import parameters
 from forge.lab import projects
+from forge.lab.projects import templates
 from forge.shared.errors import MarketForgeError
 from forge.startup.context import ApplicationContext
 
@@ -25,6 +27,19 @@ def configure(parser: argparse.ArgumentParser) -> None:
         command.add_argument("project", help="Project name or UUID.")
         if action == "notebook":
             command.add_argument("name", help="Notebook name without the extension.")
+            command.add_argument("--template", help="Template name or qualified reference.")
+            command.add_argument(
+                "--param",
+                action="append",
+                default=[],
+                metavar="NAME=JSON",
+                help="Set a declared parameter.",
+            )
+            mode = command.add_mutually_exclusive_group()
+            mode.add_argument(
+                "--preview", action="store_true", help="Show destination and confirmation digest."
+            )
+            mode.add_argument("--confirm", metavar="DIGEST", help="Publish the previewed notebook.")
     parser.set_defaults(service_handler=run)
 
 
@@ -47,7 +62,24 @@ def run(arguments: argparse.Namespace, context: ApplicationContext) -> int:
         lines = [_line(p) for p in inventory.projects]
         lines.extend(f"{issue.directory}: {issue.reason}" for issue in inventory.issues)
         message = "\n".join(lines) or "No local research projects."
+    elif action == "notebook" and arguments.template is not None:
+        if not arguments.preview and arguments.confirm is None:
+            raise MarketForgeError("Choose --preview or --confirm DIGEST with --template.")
+        result = templates.generate(
+            paths,
+            arguments.project,
+            arguments.name,
+            arguments.template,
+            parameters(arguments.param),
+            arguments.confirm,
+        )
+        payload.update(asdict(result), published=not arguments.preview)
+        message = f"{result.reference}  {result.cells} cells\n{result.notebook}"
+        if arguments.preview:
+            message += f"\nConfirm with --confirm {result.preview}"
     elif action == "notebook":
+        if arguments.param or arguments.preview or arguments.confirm is not None:
+            raise MarketForgeError("Specify --template for template options.")
         path = projects.notebook(paths, arguments.project, arguments.name)
         payload["notebook"] = path
         message = str(path)
