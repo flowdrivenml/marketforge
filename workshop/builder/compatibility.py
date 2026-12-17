@@ -64,6 +64,18 @@ class Occurrence(Record):
     node: Node | None  # Callback sinks have no registry binding.
 
 
+type DepthUse = Literal["observation", "best", "effective_changes", "direct", "prefix"]
+
+
+type DepthCondition = Literal[
+    "borrowed_observation",
+    "committed_book",
+    "incremental_update",
+    "versioned_totals_with_coverage",
+    "revocation",
+]
+
+
 class Edge(Record):
     provider: str
     consumer: str
@@ -71,6 +83,10 @@ class Edge(Record):
     owner: int
     # Position in this tuple is the local index of a logical subscription.
     logical: tuple[int, ...] = ()
+    # Uses sharing this borrowed callback and its synchronous invalidation.
+    uses: dict[DepthUse, DepthCondition] = Field(
+        default_factory=dict[DepthUse, DepthCondition], exclude_if=lambda v: not v
+    )
 
 
 class Contribution(Record):

@@ -10,6 +10,8 @@ from pydantic import ConfigDict, Field, StrictBool, StrictInt, TypeAdapter, mode
 from workshop.builder.compatibility import (
     Compatibility,
     Contribution,
+    DepthCondition,
+    DepthUse,
     Edge,
     Occurrence,
     assess_graph,
@@ -442,6 +444,76 @@ async def _findings(
     return findings
 
 
+def _depth_uses(
+    member: Depth, session: str, sink: str, binding: Binding, feed: Binding
+) -> dict[DepthUse, DepthCondition]:
+    book = member.storage != "none"
+    uses: dict[DepthUse, DepthCondition] = (
+        {"best": "committed_book"} if book else {"observation": "borrowed_observation"}
+    )
+    if member.changes:
+        uses["effective_changes"] = "incremental_update"
+    if member.analytics != "none":
+        uses[member.analytics] = "versioned_totals_with_coverage"
+
+    def check(field: str, actual: object, expected: object) -> None:
+        if canonical(actual) != canonical(expected):
+            raise ValueError(f"{session} -> {sink} ({', '.join(uses)}): mismatched {field}")
+
+    config = binding.configuration
+    check("catalog", config.get("catalog"), feed.configuration)
+    check("feed.name", feed.configuration.get("name"), member.feed)
+    check("feed.market", feed.configuration.get("market"), member.market)
+    check("feed.depth", feed.configuration.get("depth"), member.depth)
+    check("feed.interval_ms", feed.configuration.get("interval_ms"), member.interval_ms)
+    check(
+        "feed.exchange",
+        feed.configuration.get("exchange"),
+        {"gate": "gateio", "bitget-usdc": "bitget"}.get(member.venue, member.venue),
+    )
+    data = feed.configuration.get("data")
+    check("feed.encoding", data.get("format") if isinstance(data, dict) else None, member.encoding)
+    check("representation", binding.declaration.representation, "exact_i64")
+    check("constructor", binding.declaration.constructor, "run" if book else "observe")
+    # Compare every native input also used by generation. Operational and
+    # Builder-only fields are omitted by the D13 inventory adapter.
+    for field, expected in member.model_dump(
+        mode="json", exclude={"require_verified", "frame_limit", "limits", "placement"}
+    ).items():
+        if field not in config:
+            raise ValueError(f"{session} -> {sink}: missing {field}")
+        check(field, config[field], expected)
+    for field, expected in (
+        ("reconstruction", book),
+        ("analytics", member.analytics),
+        ("snapshot", member.snapshot is not None),
+        ("text_controls", True),
+    ):
+        check(f"capabilities.{field}", binding.capabilities.get(field), expected)
+    # The D13 callback consumes the selected native continuity policy. Match
+    # its route here, including the two Bybit reconstruction authorities.
+    if not book:
+        policy = "Observation"
+    elif member.venue == "bybit":
+        policy = "BybitFull" if member.feed == "orderbook.full" else "BybitCross"
+    elif member.venue == "binance":
+        policy = "SpotRange" if member.market == "spot" else "FuturesRange"
+    elif member.venue == "gate":
+        policy = {"order_book": "GateImage", "order_book_update": "GateRange"}.get(
+            member.feed, "GateObu"
+        )
+    elif member.venue == "okx":
+        policy = "OkxChain"
+    else:
+        policy = "BitgetChain"
+    check(f"policy (expected {policy})", config.get("policy"), policy)
+    if member.snapshot is not None:
+        weight = config.get("request_weight")
+        if type(weight) is not int or not 0 < weight <= member.weight:
+            raise ValueError(f"{session} -> {sink}: invalid request_weight for snapshot")
+    return uses
+
+
 def _compatibility(
     spec: Trades | Depth | DepthPair, nodes: dict[str, Node], wiring: tuple[Wire, ...]
 ) -> Compatibility:
@@ -520,15 +592,9 @@ def _compatibility(
             occurrences[sink] = Occurrence(owner=stream, node=None)
             bind(stream, socket, "websocket.transport")
             catalog = bind(stream, feed, "exchanges.websocket")
-            selected = bind(stream, session, "depth.session").configuration
-            if (
-                selected["catalog"] != catalog.configuration
-                or selected["feed"] != member.feed
-                or canonical(selected["capacity"]) != canonical(member.capacity)
-                or selected["storage"] != member.storage
-                or canonical(selected["grid"]) != canonical(member.grid)
-            ):
-                raise ValueError(f"{session}: mismatched stream or store")
+            uses = _depth_uses(
+                member, session, sink, bind(stream, session, "depth.session"), catalog
+            )
             contributions.append(Contribution(role=socket, sockets=1))
             if member.capacity is not None:
                 contributions.append(Contribution(role=session, book_slots=2 * member.capacity))
@@ -537,8 +603,14 @@ def _compatibility(
                     Edge(owner=stream, provider=feed, consumer=session, kind="configuration"),
                     Edge(owner=stream, provider=socket, consumer=session, kind="control"),
                     Edge(owner=stream, provider=socket, consumer=session, kind="data"),
-                    Edge(owner=stream, provider=session, consumer=sink, kind="data"),
-                    Edge(owner=stream, provider=session, consumer=sink, kind="lifecycle"),
+                    Edge(owner=stream, provider=session, consumer=sink, kind="data", uses=uses),
+                    Edge(
+                        owner=stream,
+                        provider=session,
+                        consumer=sink,
+                        kind="lifecycle",
+                        uses=dict.fromkeys(uses, "revocation"),
+                    ),
                 )
             )
             if member.snapshot:
