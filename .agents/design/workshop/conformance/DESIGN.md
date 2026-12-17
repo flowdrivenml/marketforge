@@ -276,14 +276,14 @@ an assessment. Cross-session reuse needs a separate applicability policy.
 
 ### 11.2 Inspecting historical case applicability
 
-The shared-trio history inspector compares supplied receipts
+The typed composition history inspectors compare supplied receipts
 with the exact obligations derived by the current suite. Report every
 matching attempt, its outcome and time, and which supplied receipts fall
 outside the current scope. An obligation with no supplied match says
 nothing about other records in storage. Inspecting receipts has no
-effect on Ledger history or peer scheduling. Before a historical pass
-can suppress execution, the authority of the archive and the treatment
-of omitted or superseded adverse evidence require a separate decision.
+effect on Ledger history or peer scheduling. The approved authority for
+exact composition reuse is the live session. Historical inspection uses
+the same typed verifier and rechecks obligations after archive I/O.
 
 ## 12. Evidence Validity
 

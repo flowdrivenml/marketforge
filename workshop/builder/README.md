@@ -242,7 +242,9 @@ even when the generated source and executable are reusable.
 Each bound occurrence must account for every requirement in its own declaration.
 A finding on a sibling owner cannot fill a missing entry. An explicit unresolved
 finding remains admissible when the requirement is optional. Reconstructed depth
-requires the declared one-loopback-generation contract.
+requires the selected generation contract. A verified finding must carry
+applicable passing references covering each required case. Fresh Registry
+assessment establishes which current cases are required.
 
 For trades, the report checks the ordered native requests and acknowledgment
 context for each socket against that owner's logical subscriptions. It also
@@ -568,7 +570,7 @@ for registration. Depth builds default to `target/workshop/depth`.
   publication count. REST pairs also take a final loopback HTTP address
   via `artifact.command(peer, http=...)`. Specify `snapshot` (request
   depth) and `weight` (total allowance) together. Acquisition uses D10's
-  frame, byte, attempt and deadline limits. Each executable owns a single
+  frame, byte, attempt and deadline limits. The default executable owns a single
   generation. Ordinary and RPI stream numbers are 0 and 1 within that
   process. No discovery, registry or credential access occurs at runtime.
   Drain the diagnostic output while running. Blocking stdout can stall
@@ -616,16 +618,17 @@ Supply one literal IPv4 or bracketed IPv6 loopback address with a nonzero
 port. The listener must accept two WebSocket connections. The command
 also takes a positive acknowledgment timeout in milliseconds and a
 positive publication limit. Each applies separately per connection.
-The pair excludes catalog dialing, REST snapshots and reconnection.
+The pair uses local WebSocket snapshots. Its default v1 selection runs
+one generation per owner.
 
 Read each line by stream ID. Ordinary is 0 and RPI is 1, both at
-generation 1. Each book keeps its own sequence and publication ordinals.
+generation 1 at startup. Each book keeps its own sequence and publication ordinals.
 The RPI size already includes the organic quantity. Adding the two
 books can double count liquidity. Equal sequence numbers or adjacent
 lines give no cross-stream ordering guarantee.
 
 At its limit a stream emits `invalidated` and the other can keep publishing.
-A premature Close, gap or other terminal session failure stops both.
+A terminal session failure stops both owners.
 Drain stdout promptly. Both streams share a four-line queue and a
 one-second shutdown drain. Revocation is synchronous even when output
 fails. A refused terminal line fails the process. Output can be lost
@@ -636,6 +639,30 @@ The [loopback comparisons](test_depth_pair.py) run both retirement orders
 against individual releases and check failure attribution. Run them with
 `python -m pytest -c forge/pyproject.toml -q -s workshop/builder/test_depth_pair.py`.
 The printed case records refer to local artifacts in `target/workshop/depth/`.
+
+### Opt into bounded native reconnect
+
+For a reconstructed OKX pair, select `reconnect="native-v2"` on
+`DepthPair`. Ordinary depth can reconnect once after a 1 ms backoff.
+RPI continues independently with zero retries. Each owner keeps a
+positive cumulative publication cap. The v2 executable checks its cap
+against the selection. Both generations use the same four-line writer.
+After ordinary revocation, its replacement image starts generation two
+at ordinal one. A terminal pair error retires both streams.
+
+In an async session, the exact prefix fixture below uses a cap of two per
+owner. Its verifier binds observations to the v2 release and policy.
+
+```python
+from workshop.builder.plan import resolve
+from workshop.builder.reconnect_verification import complete
+from workshop.conformance.paired_depth import paired
+from workshop.conformance.reconnect_cases import Session
+
+plan = await resolve(paired("prefix").model_copy(update={"reconnect": "native-v2"}))
+session = Session(recording=True)
+coverage = await complete(plan, session)
+```
 
 ### Choosing diagnostic output
 

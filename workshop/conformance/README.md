@@ -175,3 +175,19 @@ attempt list means that the supplied set lacks a match. Missing records
 or a broken receipt raise an error. Inspection rechecks current inputs
 after reading the records. It can prepare a local build and starts zero
 peers. A new verification session still requires its own observations.
+
+For other exact suites, use the matching function from
+`workshop.builder.composition_history`. Pass the current selection
+followed by the archive connection and ordered receipt tuple.
+
+| Inspector | Selection |
+|---|---|
+| `inspect_paired` | Paired depth decision |
+| `inspect_recovery` | Direct and prefix recovery plans, in order |
+| `inspect_hybrid`, `inspect_trio`, `inspect_shared_trio` | Respective hybrid, dedicated-trio or shared-trio trade plan |
+| `inspect_reconnect` | Reconstructed OKX native-v2 verification plan |
+
+Each inspector derives its obligations twice through the ordinary
+verification adapter with a fresh session. Historical matches retain
+individual outcomes and times. Only observations checked in the live
+session can satisfy that session's missing-only completion.
