@@ -130,7 +130,17 @@ pub(crate) fn check_binding(file: &File, binding: &[u8]) -> io::Result<()> {
 }
 
 impl Spool {
+    #[cfg(test)]
     pub(crate) fn open(root: &Path, start: Start, binding: &[u8]) -> io::Result<Self> {
+        Self::open_with(root, start, binding, |_| {})
+    }
+
+    pub(crate) fn open_with(
+        root: &Path,
+        start: Start,
+        binding: &[u8],
+        reserved: impl FnOnce(u64),
+    ) -> io::Result<Self> {
         if matches!(start, Start::Fresh) {
             fs::create_dir_all(root)?;
         }
@@ -167,11 +177,16 @@ impl Spool {
         }
         let _guard = inventory_lock(&root)?;
         let previous = last_epoch(&root)?;
+        if matches!(start, Start::Restart) && previous == 0 {
+            return Err(io::Error::other("missing initial epoch reservation"));
+        }
         let epoch = previous
             .checked_add(1)
             .ok_or_else(|| io::Error::other("epoch overflow"))?;
         retire_staging(&root, previous)?;
         fs::create_dir(root.join("committed").join(epoch.to_string()))?;
+        // The reservation survives even if staging creation fails.
+        reserved(epoch);
         fs::create_dir(root.join("staging").join(epoch.to_string()))?;
         Ok(Self {
             root,

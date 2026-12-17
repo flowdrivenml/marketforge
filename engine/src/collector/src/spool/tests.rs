@@ -200,3 +200,18 @@ fn damaged_inventory_never_publishes_or_moves_staging() {
     assert!(spool.publish(1).is_err());
     assert!(stage.is_dir());
 }
+
+#[test]
+fn failed_staging_setup_consumes_the_reservation() {
+    let dir = Scratch::new();
+    let root = &dir.0;
+    let mut reserved = None;
+    let result = Spool::open_with(root, Start::Fresh, SOURCE, |epoch| {
+        reserved = Some(epoch);
+        fs::create_dir(root.join("staging/1")).unwrap();
+    });
+    assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::AlreadyExists));
+    assert_eq!(reserved, Some(1));
+    fs::remove_dir(root.join("staging/1")).unwrap();
+    assert_eq!(Spool::open(root, Start::Restart, SOURCE).unwrap().epoch, 2);
+}

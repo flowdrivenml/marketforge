@@ -66,6 +66,7 @@ fn resolve(
     Ok(source)
 }
 
+/// Start a fresh capture. A populated root is refused.
 /// Send a stop request and await this future to observe the writer's
 /// final result. Dropping the sender also retires acquisition.
 pub async fn run(
@@ -79,6 +80,28 @@ pub async fn run(
     capture(root, peer, source, Arc::new(Handoff::new(8, 8192)), stop).await
 }
 
+/// Start an independent acquisition in an initialized, matching private spool.
+/// Reservations survive cancellation and sink failure. Positions and admission
+/// history start over. Await the result as for [`run`] to observe final publication.
+pub async fn restart(
+    root: &Path,
+    peer: Option<SocketAddr>,
+    catalog: Option<&InstrumentCatalog>,
+    declaration: Option<Declaration<'_>>,
+    stop: oneshot::Receiver<()>,
+) -> io::Result<Outcome> {
+    let source = resolve(catalog, declaration)?;
+    capture_with_start(
+        root,
+        peer,
+        source,
+        Arc::new(Handoff::new(8, 8192)),
+        stop,
+        Start::Restart,
+    )
+    .await
+}
+
 async fn capture(
     root: &Path,
     peer: Option<SocketAddr>,
@@ -86,7 +109,18 @@ async fn capture(
     shared: Arc<Handoff>,
     stop: oneshot::Receiver<()>,
 ) -> io::Result<Outcome> {
-    run_bound::<true>(root, peer, shared, source, async move {
+    capture_with_start(root, peer, source, shared, stop, Start::Fresh).await
+}
+
+async fn capture_with_start(
+    root: &Path,
+    peer: Option<SocketAddr>,
+    source: Identity,
+    shared: Arc<Handoff>,
+    stop: oneshot::Receiver<()>,
+    start: Start,
+) -> io::Result<Outcome> {
+    run_bound::<true>(root, peer, shared, source, start, async move {
         match stop.await {
             Ok(()) => Retirement::Stopped,
             Err(_) => Retirement::StopSenderDropped,
@@ -157,6 +191,8 @@ pub fn pin_prefix(root: &Path, expected: &[Expected], receipts: &[i64]) -> io::R
 mod archive;
 #[cfg(test)]
 mod oracle;
+#[cfg(test)]
+mod restart_tests;
 #[cfg(test)]
 mod startup;
 #[cfg(test)]
