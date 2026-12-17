@@ -154,3 +154,42 @@ precedes the failed write. Preserve the initiating error through cleanup.
 Require both limits, successful terminal reporting and successful drain
 for exit zero. Output can be lost on failure. Printed records are historical
 diagnostics and never confer query authority.
+
+## 7. Reusing paired verification
+
+**Proposed H05.1.** Limit the claim to the selected §6 pair and the
+exact synthetic prefix scenario under examination. Validate the
+[selection decision](COMPATIBILITY.md#22-selection-and-freshness)
+first. Reassess the concrete plan even if the policy now yields the
+same winner. A changed policy alone need not invalidate an identical
+case after that reassessment.
+
+### 7.1 Applicable evidence
+
+Form the scope before running the peer. Include the complete fresh
+assessment digest, selection, recipe and profile, executable digest,
+ordered owners and settings, case and expected outcome, fixture,
+framing, driver, oracle and execution conditions. Include both exact
+single controls when claiming agreement with them. A paired trace alone
+cannot answer that question. Keep agreement between profiles separate
+from the individual outcomes. Revalidate inputs after execution and
+at every reuse. A change to proof can preserve `plan.identity`. A
+changed ceiling can preserve executable bytes. Neither suffices for reuse.
+
+The existing [peer records](../../../../workshop/builder/test_depth_pair.py)
+hash a canonical JSON string for their filenames. C06 assessments hash
+the object. Preserve both formats. These records lack the complete scope
+above. File presence or a recorded success alone grants no authority.
+
+### 7.2 Result ownership
+
+Builder requests the required cases and reports coverage. Conformance
+owns execution and the process-local set of observed results. No second
+persistent evidence store. Require checked observations even under
+optimized Python, or explicitly refuse that mode before execution.
+A correctly observed expected refusal can pass its case. Distinguish
+it from a harness exception, unexpected exit, cancellation or failed
+comparison. An exact contradictory failure blocks reuse of a prior
+pass. Keep unrelated cases independent. Incomplete runs never establish
+a pass. Do not rewrite historical receipts, upgrade the experimental
+plan or imply verified production eligibility.

@@ -347,3 +347,36 @@ Verify:
 - Executable generation hooks.
 - Dependency installation orchestration.
 - Template rating and recommendation systems.
+
+## 16. Single-notebook preview and publication
+
+**Proposed W01.1.** Resolve one notebook by category, scope, name and
+version. Support a plain notebook and a versioned descriptor with one
+notebook source. Define a stable identity for descriptor-free files.
+Require qualification on ambiguity across scopes or versions. A
+project-local source belongs to the selected [project UUID](../lab/PROJECTS.md#81-identity-and-safe-publication).
+Keep the original R01 no-template operation usable without Lab extras.
+
+### 16.1 Preview contract
+
+Use one rendering path for preview and publication. Bind preview to the
+destination project UUID and path, selected template identity, descriptor
+and source content, validated non-secret inputs and exact rendered content.
+Keep volatile provenance outside the deterministic comparison or freeze
+it once. Preview makes no persistent writes. A later commit of a preview
+must detect changed sources, changed resolution, a moved project or
+changed parameters. An existing or newly occupied destination is always
+a conflict. Recheck identity and publish exclusively as in R01.
+
+### 16.2 Notebook boundaries
+
+Treat imported notebooks as untrusted documents. Preserve source cells,
+ordering, kernel requirements and Markdown including formulas. Apply §7
+to a copy. Use explicit typed parameter locations with safe encoding,
+for example one designated Python parameter cell with validated identifiers
+and literal assignments. Never splice arbitrary strings into existing
+scientific expressions. Reject invalid or nonfinite values. Display only
+bounded metadata and generation effects during preview. Discovery,
+import and rendering never execute code, evaluate hooks, fetch resources
+or install packages. Record provenance without absolute host paths or
+credentials. Editing or removing a template leaves prior outputs intact.

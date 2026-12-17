@@ -203,3 +203,31 @@ the assessment and case identities for each result. A recorded file size
 describes those bytes only. Equivalence, build success and file size
 cannot select a faster profile. CPU-specific eligibility, controlled
 timing, optimizer integration and promotion need separate evidence.
+
+## 2. Explicit local CPU requirements
+
+**Proposed H06.2.** Add one opt-in local specialization for the Linux
+GNU x86-64 host target. Use an explicit `x86-64-v2` requirement with
+the release baseline. Keep §1's portable choices unchanged. This bounds
+the comparison to one variable. Exclude native CPU inference, free-form
+flags, cross compilation and combinations with Thin LTO.
+
+Require positive evidence for the entire requested feature set on the
+execution host. Obtain requirements from the selected compiler and
+check usable features with a portable probe, including every processor
+on which the process can run. Model unavailable detection, incomplete
+coverage, mismatched triples and restricted or changed affinity as
+explicit outcomes. A model name or the union of flags across cores is
+insufficient. Refuse an unsupported or unproven request before building
+or reusing it. Repeat the check before returning an executable command.
+Keep any probe independent of the specialized binary.
+
+Record the explicit CPU contract and effective target flags in the
+specialized recipe. Scope flags to target crates, including dependencies.
+Host build scripts and procedural macros keep host settings. Verify
+actual target invocations and separate intermediates. Recheck inputs
+at commitment. Preserve the CPU requirement on cache hits and distinguish
+recorded requirements from live compatibility in any diagnostic output.
+An [Artifact command](../../../../workshop/builder/artifact.py) is a
+local preflight. It cannot authorize execution after migration, guarantee
+future affinity or establish compatibility for a deployment target.

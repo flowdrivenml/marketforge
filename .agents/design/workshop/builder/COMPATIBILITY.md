@@ -101,3 +101,47 @@ Exclude them from native adapter inputs and generated code. Preserve
 unconstrained canonical snapshots. A cache hit must still pass current
 admission. Derive the report from an intact plan and fresh findings,
 without introducing an independent mutable verdict.
+
+## 2. Resolving a bounded choice of book stores
+
+**Proposed H01.2 and H02.1.** Keep §1 as the authority for each
+concrete plan. An explicit [Depth or DepthPair](../../../../workshop/builder/depth.py)
+remains pinned. For an opt-in choice, separate the common reconstruction
+requirements from the finite set of permitted store configurations.
+Each option binds storage, per-side capacity and the grid where required.
+Reject ambiguous duplicate options and malformed input. Never infer a
+price domain from a sample or widen the domain of allowed alternatives.
+
+### 2.1 Joint admission
+
+Hold the feed, instrument revision, units, changes, analytics, valuation,
+recovery, lifetime, proof and limits fixed. Both paired owners use the
+same option. Test the complete option against both consumers and the
+aggregate. Never assemble the result from independently chosen members.
+Prune only on known constraints. Preserve a reason for every exclusion.
+Reconstruct remaining plans through the real resolver under consistent
+input identities. A drifted export or unavailable tool invalidates the
+comparison. Catching every adapter `ValueError` as an ordinary exclusion
+could silently favor the next store.
+
+[Dense coordinates](../../../../workshop/components/books/src/dense.rs)
+are positive integers in the selected representation. Require explicit
+range and alignment guarantees. Count both endpoints. A grid of 900
+through 1300 at step 1 needs 401 positions per side. Two books use 1604
+slots. A sparse option of capacity 400 uses 1600 but can reject a 401st
+live level. Compare them only when the caller permits both contracts,
+including off-grid and overflow behavior. A budget cannot establish
+that an instrument will stay in range.
+
+### 2.2 Selection and freshness
+
+Return the feasible set in stable order. Select a sole survivor or
+apply an explicit caller preference over eligible choices. Explain
+ambiguity without relying on iteration order. Distinguish a preference
+from a hard pin. Keep the requested domain, policy, exclusions, evidence
+and chosen concrete identity in a reproducible decision separate from
+the C05 plan and C06 recipe. Recompute the decision before accepting
+an import or constructing from it, including previously losing choices.
+Use ordinary fresh construction for the winner. The [D11 results](../../../tasks/06-normalization-integrity-and-evaluation/RESULT.md#d11-local-measurement-evidence)
+apply to their own workloads and revisions. No performance ordering
+follows for the pair.

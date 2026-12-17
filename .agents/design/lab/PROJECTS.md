@@ -226,3 +226,37 @@ server local, preserve authentication and avoid logging launch secrets.
 Creation never launches a server. Missing Lab support or launch failure
 leaves the notebook intact. Release write locks before starting a child.
 Keep structured command output separate from interactive server output.
+
+## 9. Notebook project and input identity
+
+**Proposed R02.** Resolve `Research.open` through §8 from an explicit
+checkout or an enclosing project or notebook directory. Use the same
+descriptor and UUID ambiguity rules as the CLI. Keep discovery and open
+read-only and independent of optional scientific packages. A relocated
+project keeps its UUID and `workspace/experiments/<UUID>/` destination.
+Expose validated project paths separately from the data root. A kernel's
+working directory does not identify a notebook. Accept explicit notebook
+metadata only within the validated project.
+
+### 9.1 Exact selection through MarketData
+
+Represent the requested scope independently of display labels and search
+results. Resolve exactly one local committed source or one registered
+file, publication or full indexed output reference through [MarketData](../../../forge/datasets/catalog.py).
+For registered access require an explicit environment and expected
+registry UUID. Use [pinned_registry](../../../forge/shared/database/connection.py)
+during opening and check the returned `registry_context`. Never replace
+a missing reference with another publication or infer registry identity
+from a numeric ID. No registry connection during local inspection.
+
+A discovery match can describe a whole multi-member publication.
+Enforce the chosen member and logical stream on actual reads. Preserve
+instrument namespace, stream kind and relevant fingerprint. Reject
+ambiguous or unverifiable membership, including metadata-only results
+that lack sufficient identity. Apply the requested clock and half-open
+nanosecond interval to [row reads](../../../forge/datasets/dataset.py)
+even when projecting away predicate columns. A bare dataset query does
+not enforce those bounds. A valid interval can return no rows. Preserve
+ordering, integer precision and Arrow decimals. Keep previews bounded
+and larger reads incremental. Leave ownership of file parsing, physical
+predicates and registry transactions with the existing dataset services.

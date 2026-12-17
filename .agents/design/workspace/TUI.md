@@ -578,3 +578,33 @@ UI loop. Show recorded status and verification gaps separately from
 current metadata errors. No receipt is written for a rejected pre-build
 plan. Explaining those decisions needs an explicit plan source beyond
 this historical view.
+
+## 17. Local Lab sessions
+
+**Proposed T02.** Append Lab after Instances with Projects and Notebooks.
+Use [R01 services](../lab/PROJECTS.md#8-local-project-operations) for
+both CLI and TUI. Keep invalid and duplicate locations visible without
+making them actionable. Key selection by resolved root and project UUID,
+then by notebook filename within that project. Re-resolve before each
+action. Discard replies for earlier visits or different projects and
+clear selections on disappearance or ambiguity. Do not retain another
+project's drafts or actions across a switch.
+
+Use §16.1 for navigation. Share the local registry-monitor policy with
+Instances. A local-to-local switch must not trigger a database probe.
+Keep filesystem operations off the UI loop. Preview the target and
+confirm before creation. Release write ownership on every exit path.
+Opening Lab is a separate explicit action, including after a retry.
+
+### 17.1 Terminal ownership
+
+Share validated launch arguments and project directory with the
+foreground CLI. Its blocking child inherits the terminal. The TUI
+requires an independent terminal lifetime. Reuse the [detached window
+boundary](../../../forge/shared/terminal/window.py) with isolated
+interpreter, selected working directory, loopback and ordinary
+authentication. Never route server output or access URLs through the
+workspace logs. Report a window handoff separately from server readiness.
+If no window is available, show the matching CLI invocation. Preserve
+the notebook and allow retry. Navigation, emergency stop and workspace
+shutdown must not wait for or kill a handed-off user session.
