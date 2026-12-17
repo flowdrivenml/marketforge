@@ -1,9 +1,15 @@
 """Subject integrity and process-local evidence for exact diagnostic cases."""
 
 import asyncio
+from collections import deque
 from collections.abc import Awaitable, Callable, Hashable
 from dataclasses import dataclass, replace
 from threading import Event
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from workshop.conformance.history import Receipt
+    from workshop.registry.store import Connection
 
 from workshop.builder.artifact import Artifact
 from workshop.builder.inputs import file_digest
@@ -101,8 +107,31 @@ def validate_mode(*, reuse: bool, fill: bool) -> None:
 class Ledger[T: Hashable]:
     """Only completed, rechecked observations in this session can supply a pass."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, recording: bool = False) -> None:
+        if type(recording) is not bool:
+            raise ValueError("Expected boolean recording mode")
+        self._pending: deque[tuple[Observation[T], ...]] | None = deque() if recording else None
+        self._archive_lock = asyncio.Lock()
         self._history: dict[T, list[Observation[T]]] = {}
+
+    async def archive_next(self, connection: "Connection") -> "tuple[Receipt, ...]":
+        """Append the oldest checked set from this recording session."""
+        from workshop.conformance.history import archive_next
+
+        return await archive_next(connection, self)
+
+    async def consume_checked[R](
+        self, write: Callable[[tuple[Observation[T], ...]], Awaitable[tuple[R, ...]]]
+    ) -> tuple[R, ...]:
+        """Deliver the oldest checked set and consume it only after successful delivery."""
+        async with self._archive_lock:
+            if self._pending is None:
+                raise ValueError("Session recording was not requested")
+            if not self._pending:
+                return ()
+            receipts = await write(self._pending[0])
+            self._pending.popleft()
+            return receipts
 
     def _lookup(self, case: T, *, reuse: bool) -> Observation[T]:
         history = self._history.get(case, [])
@@ -140,6 +169,8 @@ class Ledger[T: Hashable]:
             raise ValueError("Verification scope changed")
         for item in pending.values():
             self._history.setdefault(item.scope, []).append(item)
+        if self._pending is not None and pending:
+            self._pending.append(tuple(pending.values()))
         return tuple(
             self._lookup(case, reuse=reuse or (fill and case not in pending)) for case in before
         )

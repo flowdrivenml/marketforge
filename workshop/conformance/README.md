@@ -122,3 +122,31 @@ cases independently of Registry contents and supplies exact scopes for
 the [trade plan](../builder/README.md). The verification target is the
 release inventory test. The tests cover the compiled catalog, including
 schema exclusions. They do not contact an exchange.
+
+## Archive checked composition attempts
+
+Create the suite session with `recording=True`. After a successful
+verification call, archive its new observations using a guarded
+PostgreSQL connection to the migrated Conformance schema.
+
+```python
+from workshop.conformance.history import read_attempt
+from workshop.conformance.recovery_cases import Session
+from workshop.builder.recovery_verification import complete
+
+session = Session(recording=True)
+coverage = await complete(direct, prefix, session)
+receipts = await session.archive_next(connection)
+attempts = [await read_attempt(connection, receipt) for receipt in receipts]
+```
+
+Each call drains the oldest pending nonempty publication in peer order.
+After draining, a warm lookup yields an empty tuple. A forced retry
+produces a separate attempt even when the session retains a prior failed
+verdict. Storage failure leaves the checked publication pending. An outer
+transaction owns its final commit. Keep the receipt with the case evidence
+for subsequent readback. Its checksum binds the UUID, scope, outcome and
+detail. The detail carries the batch UUID, position and observation time.
+The scope retains the case's exact assessment and recipe references,
+which identify the original bindings, toolchain and dependency graph.
+Historical reads have no effect on a fresh session or Registry eligibility.
