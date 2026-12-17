@@ -14,6 +14,9 @@ enum Scenario {
     Accepted,
     Rejected,
     Malformed,
+    CrossSymbol,
+    Exhausted,
+    Short,
 }
 
 async fn serve(peer: TcpListener, symbols: &[&str], encoding: Encoding, case: Scenario) {
@@ -27,6 +30,34 @@ async fn serve(peer: TcpListener, symbols: &[&str], encoding: Encoding, case: Sc
             }
             assert!(ws.next().await.unwrap().unwrap().is_close());
             ws.flush().await.unwrap();
+        }
+        Scenario::Short => {
+            for s in symbols.iter().rev() {
+                ws.send(confirm(s)).await.unwrap();
+            }
+            ws.send(trade(symbols[2], encoding)).await.unwrap();
+            ws.close(None).await.unwrap();
+        }
+        Scenario::Exhausted => {
+            ws.send(confirm(symbols[2])).await.unwrap();
+            for _ in symbols {
+                ws.send(trade(symbols[2], encoding)).await.unwrap();
+            }
+        }
+        Scenario::CrossSymbol => {
+            for s in symbols {
+                ws.send(confirm(s)).await.unwrap();
+            }
+            let bad = if encoding == SBE {
+                // One symbol covers the entire group on this wire.
+                trade("FOREIGN", encoding)
+            } else {
+                let mut value: Value =
+                    serde_json::from_slice(&trade(A, encoding).into_data()).unwrap();
+                value["data"][1]["symbol"] = json!(B);
+                Message::text(value.to_string())
+            };
+            ws.send(bad).await.unwrap();
         }
         Scenario::Rejected => {
             ws.send(Message::text(
@@ -85,7 +116,12 @@ async fn compare<D: Field + Debug, const N: usize>(
     config.frame_limit = Some(N);
     let mut expected = Vec::new();
     let client = run::<Bitget, _, _, N>(config, settings, |generation, i, batch| {
-        assert_eq!((generation, i), (0, N - 1 - expected.len()));
+        let index = if matches!(case, Scenario::Exhausted) {
+            2
+        } else {
+            N - 1 - expected.len()
+        };
+        assert_eq!((generation, i), (0, index));
         assert_eq!(batch.sent_ns, Some(16_000_000));
         assert_eq!(batch.settings().instrument(), settings[i].instrument());
         check_rows(batch, encoding, &settings[i]);
@@ -123,11 +159,16 @@ async fn compare<D: Field + Debug, const N: usize>(
     let stdout = String::from_utf8(output.stdout).unwrap();
     let stderr = String::from_utf8(output.stderr).unwrap();
     match case {
-        Scenario::Accepted => {
+        Scenario::Accepted | Scenario::Short => {
+            let count = if matches!(case, Scenario::Short) {
+                1
+            } else {
+                N
+            };
             let report = result.unwrap();
             assert_eq!(
                 (report.frames, report.rows, report.early_rows),
-                (N, 2 * N, 2)
+                (count, 2 * count, 2)
             );
             assert!(output.status.success(), "{stderr}");
             let mut lines = stdout.lines();
@@ -137,18 +178,34 @@ async fn compare<D: Field + Debug, const N: usize>(
             let stats = lines
                 .next()
                 .unwrap()
-                .strip_prefix(&format!("frames={N} rows={} early=2 ns=", 2 * N))
+                .strip_prefix(&format!("frames={count} rows={} early=2 ns=", 2 * count))
                 .unwrap();
             assert!(stats.parse::<u128>().unwrap() < LIMIT.as_nanos());
             assert!(lines.next().is_none());
         }
-        Scenario::Rejected | Scenario::Malformed => {
+        Scenario::Exhausted => {
+            assert!(matches!(result, Err(Error::Incomplete)));
+            assert!(!output.status.success());
+            assert_eq!(stderr.trim(), "Error: Incomplete");
+            assert_eq!(expected.len(), N);
+            assert_eq!(
+                stdout
+                    .lines()
+                    .map(|line| check_receipt(line, start))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        Scenario::Rejected | Scenario::Malformed | Scenario::CrossSymbol => {
             let err = result.unwrap_err();
             assert!(
                 matches!(
                     (case, &err),
                     (Scenario::Rejected, Error::Rejected(0))
-                        | (Scenario::Malformed, Error::Decode(_))
+                        | (
+                            Scenario::Malformed | Scenario::CrossSymbol,
+                            Error::Decode(_)
+                        )
                 ),
                 "{err:?}"
             );
@@ -221,9 +278,32 @@ async fn differential() {
         output_failure(exe, true).await;
         output_failure(exe, false).await;
     }
-    for case in [Scenario::Accepted, Scenario::Rejected, Scenario::Malformed] {
+    let binding = env::var("C06_BINDING").unwrap();
+    let mut cases = vec![Scenario::Accepted, Scenario::Rejected, Scenario::Malformed];
+    if matches!(binding.as_str(), "fixed3" | "decimal3") {
+        cases.extend([Scenario::Short, Scenario::Exhausted, Scenario::CrossSymbol]);
+    }
+    for case in cases {
         timeout(3 * LIMIT, async {
-            match env::var("C06_BINDING").unwrap().as_str() {
+            match binding.as_str() {
+                "decimal3" => {
+                    compare(
+                        exe,
+                        encoding,
+                        [decimal(A), decimal(B), decimal("SOLUSDT")],
+                        case,
+                    )
+                    .await
+                }
+                "fixed3" => {
+                    compare(
+                        exe,
+                        encoding,
+                        [setting(A, 2), setting(B, 4), setting("SOLUSDT", 6)],
+                        case,
+                    )
+                    .await
+                }
                 "decimal1" => compare(exe, encoding, [decimal(A)], case).await,
                 "decimal2" => compare(exe, encoding, [decimal(A), decimal(B)], case).await,
                 "fixed1" => compare(exe, encoding, [setting(A, 2)], case).await,
