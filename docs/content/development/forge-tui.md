@@ -18,7 +18,7 @@ flowchart LR
     Report --> TUI
 ```
 
-Query workers are exclusive. Responses also carry a generation so an obsolete
+Resource queries can overlap. Responses carry a generation so an obsolete
 response cannot replace current filters. Application-owned operations survive
 navigation and retain the workspace lock through cleanup. Engine jobs use the
 async historical supervisor and retained diagnostic logs. Synchronous tooling
@@ -38,6 +38,28 @@ To add an action, define its fields, workspace area, and side-effect class in
 `services.py`. Reuse existing request models and receipts. Add a parser
 coverage assertion or an interaction test for new forms. There is no
 shell or argparse dispatch from a widget.
+
+## Built-in navigation
+
+Register an area in `forge/tui/navigation.py` with its ordered view labels,
+search prompt and refresh policy. Append areas to preserve existing numeric
+button IDs. Use the domain’s tab inventory when one exists. The first tab is
+the default for an omitted or unknown view. Duplicate area names and repeated
+labels within an area fail at registration. The same inventory drives initial
+selection, keyboard and mouse buttons, and **Go to** commands in the palette.
+
+For a new table view, use the default rows policy and supply the domain
+query, presentation and inspection paths. Overview refreshes its history,
+inventory and current page independently. Configs activates the editor
+instead of requesting rows. Resolve destinations without touching widgets.
+Route every transition through `ForgeApp.switch` so draft checks precede
+state changes and prior queries expire before tabs are remounted.
+
+Search, pagination, scroll and selection belong to the area and view,
+with a separate scope for recorded-complete Raw data. Switching environments
+starts a fresh shell with the previous destination and new state. Exercise
+round trips with delayed results, keyboard and mouse activation, and narrow
+and wide layouts in `forge/tests/unit/tui/`.
 
 ## Supported actions
 

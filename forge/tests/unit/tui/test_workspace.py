@@ -160,8 +160,9 @@ async def test_palette_and_navigation_while_owned_operation_runs(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("round_trip", [True, False])
 async def test_query_versions_and_page_selection(
-    context: ApplicationContext, monkeypatch: pytest.MonkeyPatch
+    context: ApplicationContext, monkeypatch: pytest.MonkeyPatch, round_trip: bool
 ) -> None:
     from typing import Any
 
@@ -206,6 +207,9 @@ async def test_query_versions_and_page_selection(
         assert requests[-1]["search"] == "BTCUSDT"
         field.value = "obsolete"
         await asyncio.wait_for(slow_started.wait(), timeout=2)
+        if round_trip:
+            await app.switch("Runs", "Owned")
+            await app.switch("Data", "Raw")
         field.value = "BTCUSDT"
         await pilot.pause(0.4)
         release_stale.set()
@@ -541,3 +545,49 @@ async def test_workflow_toolbar_dispatches_exact_selection(
             ]
     finally:
         finish.set()
+
+
+def test_navigation_registration() -> None:
+    from forge.tui.navigation import NAVIGATION, Area, Navigation
+
+    extra = Area("Example", ("A", "B"))
+    extended = Navigation(*NAVIGATION.areas.values(), extra)
+    assert extended.resolve("Example", "missing").state_key == ("Example", "A", False)
+    assert ("Go to Example · B", "Example", "B") in extended.commands()
+    with pytest.raises(ValueError, match="distinct workspace areas"):
+        Navigation(extra, extra)
+    with pytest.raises(ValueError, match="distinct views"):
+        Navigation(Area("Example", ("A", "A")))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (140, 40)])
+async def test_registered_navigation(context: ApplicationContext, size: tuple[int, int]) -> None:
+    from forge.tui.app import AREAS, VIEWS
+
+    app = ForgeApp(context)
+    app.initial_area, app.initial_view = "Runs", "Owned"
+    async with app.run_test(size=size) as pilot:
+        assert (app.area, app.view) == ("Runs", "Owned")
+        if size[0] == 80:
+            await pilot.press("ctrl+n")
+        for index, name in enumerate(
+            ("Overview", "Workflows", "Data", "Markets", "Catalogue", "Runs", "Configs")
+        ):
+            assert AREAS[index] == name
+            await pilot.click(f"#area-{index}")
+            assert (app.area, app.view) == (name, VIEWS[name][0])
+        app.query_one("#area-2").focus()
+        await pilot.press("enter")
+        assert app.area == "Data"
+        raw = app.state
+        await app.switch("Data", "Raw", raw_complete=True)
+        assert app.state is not raw
+        await pilot.press("ctrl+p")
+        await pilot.press(*"go to runs owned")
+        await pilot.pause()
+        await pilot.press("enter")
+        await pilot.pause()
+        assert (app.area, app.view) == ("Runs", "Owned")
+        await app.switch("Data", "Raw")
+        assert app.state is raw

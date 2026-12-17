@@ -105,6 +105,7 @@ from forge.tui.editor_inspection import (
 from forge.tui.editor_inspection import stage as stage_inspection
 from forge.tui.editor_sessions import ApplyDraft, EditorSession, ValidateDraft
 from forge.tui.inspection import ActionMenu, Inspection
+from forge.tui.navigation import AREAS, NAVIGATION, VIEWS
 from forge.tui.operation_view import OperationView
 from forge.tui.presentation import (
     Cell,
@@ -131,33 +132,6 @@ from forge.tui.source_recipes import (
     save_normalization,
     validate_recipe_draft,
 )
-
-AREAS = (
-    "Overview",
-    "Workflows",
-    "Data",
-    "Markets",
-    "Catalogue",
-    "Runs",
-    "Configs",
-)
-VIEWS = {
-    "Overview": ("Workspace",),
-    "Workflows": (
-        "Pipeline",
-        "Acquisition",
-        "Normalization",
-        "Merge",
-        "Conversion",
-        "Import",
-        "Registration",
-    ),
-    "Data": dashboard.STAGES,
-    "Markets": ("Instruments", "Rankings", "Policies"),
-    "Catalogue": tuple(catalogue_ui.LABELS),
-    "Runs": ("Retained", "Indexed", "Owned"),
-    "Configs": tuple(CONFIG_TABS),
-}
 
 
 @dataclass(slots=True)
@@ -201,6 +175,14 @@ class Commands(Provider):
             for label, callback in app.catalogue_actions(None).items():
                 if score := matcher.match(label):
                     yield Hit(score, matcher.highlight(label), callback, text=label)
+        for label, area, view in NAVIGATION.commands():
+            if score := matcher.match(label):
+                yield Hit(
+                    score,
+                    matcher.highlight(label),
+                    partial(app.open_workspace_view, area, view),
+                    text=label,
+                )
         for action in ACTIONS:
             score = matcher.match(action.key)
             if score > 0:
@@ -256,7 +238,7 @@ class ForgeApp(App[str]):
         self.controller = Controller(context, self.edit_recipe, invoke)
         self.area = AREAS[0]
         self.view = VIEWS[self.area][0]
-        self.states: dict[tuple[str, str], ViewState] = {}
+        self.states: dict[tuple[str, str, bool], ViewState] = {}
         self.version = 0
         self.root_screen = self.screen_stack[0] if self.screen_stack else None
         self.editor_sessions: dict[Path, EditorSession] = {}
@@ -292,8 +274,8 @@ class ForgeApp(App[str]):
 
     @property
     def state(self) -> ViewState:
-        scope = self.view + " (recorded complete)" if self.raw_complete else self.view
-        return self.states.setdefault((self.area, scope), ViewState())
+        destination = NAVIGATION.resolve(self.area, self.view, raw_complete=self.raw_complete)
+        return self.states.setdefault(destination.state_key, ViewState())
 
     def workspace_header(self) -> str:
         return f"MarketForge Workspace · {self.area}"
@@ -580,6 +562,7 @@ class ForgeApp(App[str]):
     async def switch(
         self, area: str, view: str | None = None, *, raw_complete: bool = False
     ) -> None:
+        destination = NAVIGATION.resolve(area, view, raw_complete=raw_complete)
         was_configs = self.area == "Configs"
         if was_configs:
             editor = self.query_one(ConfigurationEditor)
@@ -598,11 +581,9 @@ class ForgeApp(App[str]):
             self.inventory_generation += 1
             self.inventory_page_generation += 1
             self.inventory_pending = False
-        self.area, self.view = (
-            area,
-            view if view is not None and view in VIEWS[area] else VIEWS[area][0],
-        )
-        self.raw_complete = raw_complete
+        # Invalidate the previous visit before the first asynchronous widget change.
+        self.version += 1
+        self.area, self.view, self.raw_complete = destination.state_key
         if area == "Overview":
             self.paint_inventory()
         self.screen.set_class(area == "Overview", "overview")
@@ -623,13 +604,7 @@ class ForgeApp(App[str]):
             self.query_one(f"#area-{index}", Button).set_class(name == area, "active")
         field = self.query_one("#filter", Input)
         field.value = self.state.filter
-        field.placeholder = {
-            "Workflows": "Find recipe",
-            "Data": "Find data",
-            "Markets": "Search instruments",
-            "Catalogue": "Search catalogue",
-            "Runs": "Find retained run",
-        }.get(area, "Search")
+        field.placeholder = destination.area.placeholder
         new = self.query_one("#recipe-new", Button)
         new.display = area in {"Workflows", "Catalogue"} or self.view == "Policies"
         new.label = f"New {catalogue_ui.LABELS[self.view]}" if area == "Catalogue" else "New recipe"
@@ -653,8 +628,7 @@ class ForgeApp(App[str]):
                     for index, label in enumerate(VIEWS[area])
                 )
             )
-        if area == "Configs":
-            self.version += 1
+        if destination.area.refresh == "editor":
             editor = self.query_one(ConfigurationEditor)
             editor.activate(CONFIG_TABS[self.view])
             self.update_config_tabs(editor.counts())
@@ -697,12 +671,13 @@ class ForgeApp(App[str]):
                 )
 
     def request_query(self) -> None:
-        if self.area == "Configs":
+        refresh = NAVIGATION.areas[self.area].refresh
+        if refresh == "editor":
             return
         if self.area == "Data":
             self.resource_table().clear_text_selection()
         self.version += 1
-        if self.area == "Overview":
+        if refresh == "overview":
             self.load_overview_history(self.version)
             self.request_inventory()
             self.load_inventory_page()
