@@ -1,4 +1,4 @@
-"""H08.1 direct and prefix comparisons on one generated subscription."""
+"""H08.1 and H08.2 direct and prefix comparisons on one generated subscription."""
 
 import asyncio
 import json
@@ -19,16 +19,27 @@ from workshop.builder.recovery_verification import verify
 from workshop.builder.test_depth import BRIDGE
 from workshop.conformance import recovery_peer
 from workshop.conformance.evidence import Outcome, canonical
-from workshop.conformance.recovery_cases import Session, fixture
+from workshop.conformance.recovery_cases import Session, fixture, initial_fixture
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("weight", "names"), [(10, ("fresh", "stale", "behind_gap", "malformed")), (5, ("refused",))]
+    ("weight", "names"),
+    [
+        (10, ("fresh", "stale", "behind_gap", "malformed")),
+        (5, ("refused",)),
+        (
+            None,
+            ("early", "duplicate_early", "wrong_ack", "expired", "capacity", "overflow", "close"),
+        ),
+    ],
 )
-async def test_recovery(weight: int, names: tuple[str, ...]) -> None:
+async def test_recovery(weight: int | None, names: tuple[str, ...]) -> None:
     session = Session()
-    plans = await resolve(fixture("direct", weight)), await resolve(fixture("prefix", weight))
+    if weight is None:
+        plans = await resolve(initial_fixture("direct")), await resolve(initial_fixture("prefix"))
+    else:
+        plans = await resolve(fixture("direct", weight)), await resolve(fixture("prefix", weight))
     with patch.object(recovery_peer, "run", wraps=recovery_peer.run) as peer:
         missing = await verify(*plans, session, reuse=True)
         assert tuple(r.scope.name for r in missing) == names
@@ -78,6 +89,15 @@ async def test_recovery_selection() -> None:
             await verify(
                 direct.model_copy(update={"rejected": ("stale",)}), prefix, session, reuse=True
             )
+        initial = await resolve(initial_fixture("direct")), await resolve(initial_fixture("prefix"))
+        for case in ("fresh", "refused"):
+            with pytest.raises(ValueError, match="supported"):
+                await verify(*initial, session, cases=(case,), reuse=False)
+        with pytest.raises(ValueError, match="supported"):
+            await verify(direct, prefix, session, cases=("early",), reuse=True)
+        mismatched = await resolve(fixture("prefix", 5))
+        with pytest.raises(ValueError, match="matching"):
+            await verify(initial[0], mismatched, session, reuse=True)
         peer.assert_not_called()
 
 
@@ -86,11 +106,13 @@ async def _unchanged() -> None:
 
 
 @pytest.mark.asyncio
-async def test_recovery_evidence(tmp_path: Path) -> None:
+@pytest.mark.parametrize("initial", [False, True])
+async def test_recovery_evidence(tmp_path: Path, initial: bool) -> None:
     session = Session()
-    direct = await build(await resolve(fixture("direct")))
-    prefix = await build(await resolve(fixture("prefix")))
-    names = ("fresh",)
+    make = initial_fixture if initial else fixture
+    direct = await build(await resolve(make("direct")))
+    prefix = await build(await resolve(make("prefix")))
+    names = ("early" if initial else "fresh",)
     args = direct, prefix, names, __file__
     (first,) = await session.evaluate(*args, reuse=False, recheck=_unchanged)
     assert first.outcome == Outcome.PASSED
@@ -123,8 +145,13 @@ async def test_recovery_evidence(tmp_path: Path) -> None:
             (miss,) = await session.evaluate(*pair, names, __file__, reuse=True, recheck=_unchanged)
             assert miss.outcome == Outcome.NOT_VERIFIED
         changed.write_bytes(b"other")
-        other = replace(recovery_peer.SCRIPTS["fresh"], image=20)
-        with patch.dict(recovery_peer.SCRIPTS, fresh=other):
+        other = (
+            replace(recovery_peer.INITIAL["early"], error="changed")
+            if initial
+            else replace(recovery_peer.SCRIPTS["fresh"], image=20)
+        )
+        scripts = recovery_peer.INITIAL if initial else recovery_peer.SCRIPTS
+        with patch.dict(scripts, {names[0]: other}):
             (miss,) = await session.evaluate(*args, reuse=True, recheck=_unchanged)
             assert miss.outcome == Outcome.NOT_VERIFIED
         peer.assert_not_called()
@@ -152,11 +179,13 @@ async def test_recovery_evidence(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_interrupt_stalled_recovery() -> None:
+@pytest.mark.parametrize("initial", [False, True])
+async def test_interrupt_stalled_recovery(initial: bool) -> None:
     session = Session()
-    direct = await build(await resolve(fixture("direct")))
-    prefix = await build(await resolve(fixture("prefix")))
-    args = direct, prefix, ("fresh",), __file__
+    make = initial_fixture if initial else fixture
+    direct = await build(await resolve(make("direct")))
+    prefix = await build(await resolve(make("prefix")))
+    args = direct, prefix, ("early" if initial else "fresh",), __file__
     started = Event()
     children: list[subprocess.Popen[bytes]] = []
     listeners: list[socket.socket] = []
@@ -179,10 +208,18 @@ async def test_interrupt_stalled_recovery() -> None:
         started.set()
         stream.read()  # The peer never completes the WebSocket handshake.
 
+    def hold_response(peer: socket.socket, image: int) -> None:
+        started.set()
+        peer.recv(1)  # Hold the reply while acquisition is pending.
+
     with (
         patch.object(subprocess, "Popen", track),
         patch.object(socket, "create_server", listen),
-        patch.object(recovery_peer, "upgrade", stall),
+        (
+            patch.object(recovery_peer, "_reply", hold_response)
+            if initial
+            else patch.object(recovery_peer, "upgrade", stall)
+        ),
         patch.object(recovery_peer, "WAIT", 1),
     ):
         task = asyncio.create_task(session.evaluate(*args, reuse=False, recheck=_unchanged))
