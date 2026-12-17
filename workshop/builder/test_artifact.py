@@ -17,17 +17,20 @@ from workshop.builder.compile import Recipe
 from workshop.builder.depth import Depth, Units
 from workshop.builder.generate import emit
 from workshop.builder.inputs import file_digest
-from workshop.builder.plan import Subscription, Trades, resolve
+from workshop.builder.plan import Hybrid, Subscription, Trades, resolve
 from workshop.conformance.evidence import canonical
 from workshop.registry.catalog import digest
 
 
-def selection(encoding: Literal["json", "sbe"], fixed: bool, n: int) -> Trades:
+def selection(
+    encoding: Literal["json", "sbe"], fixed: bool, n: int, *, isolated: int | None = None
+) -> Trades:
     return Trades(
         feed="bitget",
         market="spot",
         encoding=encoding,
-        frame_limit=n,
+        allocation=Hybrid(isolated=isolated) if isolated is not None else "one_connection",
+        frame_limit=2 if isolated is not None else n,
         subscriptions=tuple(
             Subscription(
                 symbol=symbol,
@@ -37,7 +40,7 @@ def selection(encoding: Literal["json", "sbe"], fixed: bool, n: int) -> Trades:
                 quantity_scale=scale + 1 if fixed else None,
                 signed_size=not fixed,
             )
-            for symbol, scale in (("BTCUSDT", 2), ("ETHUSDT", 4))[:n]
+            for symbol, scale in (("BTCUSDT", 2), ("ETHUSDT", 4), ("SOLUSDT", 6))[:n]
         ),
     )
 
@@ -48,14 +51,17 @@ BASE = selection("json", False, 1)
 def inspect(a: Artifact) -> None:
     folder = a.executable.parent
     source = (folder / "source/src/main.rs").read_text()
-    assert isinstance(a.plan.specification, Trades)
-    assert source == emit(a.plan.specification)
-    if a.plan.specification.allocation == "dedicated":
-        assert source.count("run::<Bitget, _, _, 1>") == 2
-        assert "run::<Bitget, _, _, 2>" not in source
+    spec = a.plan.specification
+    assert isinstance(spec, Trades)
+    assert source == emit(spec)
+    if spec.allocation != "one_connection":
+        hybrid = isinstance(spec.allocation, Hybrid)
+        assert source.count("run::<Bitget, _, _, 1>") == (1 if hybrid else 2)
+        assert source.count("run::<Bitget, _, _, 2>") == (1 if hybrid else 0)
+        assert "run::<Bitget, _, _, 3>" not in source and "try_join!" in source
         assert '"catalog"' not in source and "is_loopback()" in source
     else:
-        assert f"run::<Bitget, _, _, {len(a.plan.specification.subscriptions)}>" in source
+        assert f"run::<Bitget, _, _, {len(spec.subscriptions)}>" in source
         assert "try_join!" not in source
     manifest = json.loads((folder / "manifest.json").read_text())
     assert manifest["build"] == digest(manifest["recipe"]) == a.build
@@ -116,15 +122,17 @@ def peer(
     assert isinstance(spec, Trades)
     assert (spec.allocation == "dedicated") == (shared is not None)
     case = "generated::dedicated" if shared else "generated::differential"
+    if isinstance(spec.allocation, Hybrid):
+        case = "generated::hybrid"
     env = {
         "MARKETFORGE_GENERATED_TRADES": str(a.executable),
         "C06_BINDING": binding,
         "C06_ENCODING": spec.encoding,
     }
-    report = {
+    report: dict[str, object] = {
         "case": case,
         "binding": binding,
-        "allocation": spec.allocation,
+        "allocation": spec.model_dump(mode="json")["allocation"],
         "encoding": spec.encoding,
         "harness": file_digest(__file__),
         "fixture": file_digest("engine/src/live/tests/live_trades.rs"),
@@ -136,6 +144,13 @@ def peer(
         "build": a.build,
         "executable": a.sha256,
     }
+    if isinstance(spec.allocation, Hybrid):
+        env["C06_ISOLATED"] = str(spec.allocation.isolated)
+        report.update(
+            groups=spec.groups,
+            dedicated=file_digest("engine/src/live/tests/combined/dedicated.rs"),
+            hybrid=file_digest("engine/src/live/tests/combined/hybrid.rs"),
+        )
     if shared is not None:
         env["C06_SHARED_TRADES"] = str(shared.executable)
         env["C06_REVERSED"] = "1" if reverse else "0"
@@ -221,6 +236,21 @@ def test_dedicated_release(encoding: Literal["json", "sbe"], fixed: bool, revers
     assert pair.assessment != shared.assessment
     assert pair.sha256 != shared.sha256
     peer(pair, "fixed2" if fixed else "decimal2", shared=shared, reverse=reverse)
+
+
+@pytest.mark.parametrize(
+    ("encoding", "fixed", "isolated"),
+    [
+        ("json", False, 1),
+        ("json", True, 1),
+        ("sbe", False, 1),
+        ("sbe", True, 1),
+        ("json", True, 0),
+    ],
+)
+def test_hybrid_release(encoding: Literal["json", "sbe"], fixed: bool, isolated: int) -> None:
+    hybrid = concurrent_build(selection(encoding, fixed, 3, isolated=isolated))
+    peer(hybrid, "fixed3" if fixed else "decimal3")
 
 
 def test_source_and_assessment_independence() -> None:
