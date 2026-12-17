@@ -100,6 +100,40 @@ Rotate on elapsed monotonic time or target size, at complete accepted-batch boun
 
 On orderly shutdown, stop admission, drain accepted batches, and commit the final nonempty segment. On source retirement, close the generation and record the reason. Seal an already accepted prefix only if it can be finalized successfully with accurate coverage evidence. On encoding, write, or commit failure, stop and leave the affected unpublished segment outside the committed inventory. Report the last accepted and last committed positions separately.
 
+### 2.1 Evidence from one capture
+
+**Proposed for the v2 loopback fixture.** A reserved epoch can contain
+zero rows whether acquisition stopped before confirmation or the confirmed
+stream was quiet. The current [collector outcome](../../../../engine/src/collector/src/loopback.rs)
+cannot distinguish those cases. A writer failure also replaces the
+acquisition reason in the final outcome.
+
+For an explicitly observed run, keep a caller-owned account of the
+resolved source, acquisition generation and writer epoch when reserved.
+Keep the following facts separate through shutdown.
+
+| Question | Authority |
+|---|---|
+| Was the subscription confirmed? | The transition in [subscription §6.1](../networking/subscription-protocol.md#61-evidence-of-acceptance) on this connection. A stop can cancel the acquisition future before it returns. Keep the observation outside that future. |
+| What reached the consumer? | [C04](../../../../engine/src/live/live_trades.rs) counts early rows separately. A delivered frame has returned successfully from the synchronous consumer. On this single-trade route that includes suppressed duplicates. |
+| Which rows were admitted? | Only a C07 acceptance followed by handoff assigns an accepted position and retains the original C04 receipt. A refused callback can retire the connection without contributing to the delivered count. |
+| Why did the run end? | Retain the observed acquisition or stop reason separately from the writer result. Preserve the specific callback refusal behind C04 backpressure. A sink failure still takes precedence in the final outcome. |
+| What became visible? | Successful publication advances the committed position. Readback requires an independent observation under pins as specified in [recording §4.3](recording-bootstrap.md#43-verifying-a-capture). |
+
+Use the existing serialized admission and shutdown paths. After closing
+the producer, await any submitted writer before reporting its result.
+Leave unobserved facts unavailable. In particular, failed initialization
+does not imply peer Close, and losing a writer does not establish an
+independent protocol failure. A caller that abandons the run or a process
+that dies may leave no final report.
+
+For this route, with exact counters, delivered rows equal accepted plus
+suppressed rows. The committed position cannot exceed the accepted
+position. Their difference counts unpublished admissions at writer exit.
+Keep the handoff peaks and monotonic commit lag scoped to the run. Only
+published rows contribute to lag. No observation here advances financial
+coverage.
+
 ## 3. Publish one immutable segment
 
 Use one spool per stream on a local Linux filesystem. Hold a writer lock for the spool lifetime. On restart, allocate a fresh writer epoch and clean abandoned staging while holding the writer lock. Preserve committed segments. A segment belongs to one acquisition generation.
@@ -248,8 +282,8 @@ request and storage budgets and destination. An absent loopback peer must
 remain an error in offline entry points. In [C04](../../../../engine/src/live/live_trades.rs)
 an absent peer selects the configured venue.
 
-Keep the evidence for source selection, actual subscription acceptance,
-admission, publication and readback distinguishable. Account for early
+Distinguish source selection, actual subscription acceptance, admission,
+publication and readback as in [§2.1](#21-evidence-from-one-capture). Account for early
 rows, suppressed duplicates, the retirement reason and any unpublished
 tail alongside the step 3 measurements. A valid specification explains
 how to interpret an observation. Financial continuity still requires

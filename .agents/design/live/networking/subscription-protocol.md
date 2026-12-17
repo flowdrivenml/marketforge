@@ -101,6 +101,28 @@ Following reconnection, invalidate obsolete acknowledgment state and restore the
 
 Subscription restoration does not independently establish financial state validity.
 
+### 6.1 Evidence of acceptance
+
+The [subscription plan](../../../../workshop/components/connectivity/subscription/src/control.rs)
+owns the decision for each binding. A successful `ack_if` call means the
+reply changed pending state. It can record a rejection or confirm only
+part of a request. The [typed trade loop](../../../../engine/src/live/live_trades.rs)
+checks the active acquisition generation and the input boundary of the
+matched request. The plan checks its own generation and expiry. These
+generations need not have the same value.
+
+**Proposed for collector verification.** Observe the selected binding
+entering `State::Accepted` in that loop after the correlated reply has
+been applied. Preserve the observation even when the stream stays quiet
+or subsequently fails. No observed acceptance means only that the local
+session has no such confirmation. Distinguish an explicit rejection from
+a stop while waiting for a reply. Start each connection unconfirmed.
+Never transfer an observation to a replacement connection.
+
+Keep observation optional and statically selected. Use the existing
+protocol decision without reparsing messages or changing the dispatch,
+heartbeat or expiry rules. See [collector §2.1](../infrastructure/collector-implementation.md#21-evidence-from-one-capture).
+
 ## 7. SDK Contract and Implementation Compatibility
 
 All subscription protocol implementations must satisfy common SDK contracts.

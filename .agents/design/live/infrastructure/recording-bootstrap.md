@@ -151,6 +151,45 @@ establishes compatibility with the expected source. Exact row equality
 still requires the independent trace in [collector §4.1](collector-implementation.md#41-variable-replay-across-epochs).
 Use §4.1 above for continuity across runs.
 
+### 4.3 Verifying a capture
+
+**Proposed for finite v2 verification runs.** A scripted peer can supply
+the expected trace in advance. For a variable stream the collector can
+also retain the original accepted messages for comparison after shutdown.
+This allows a verifier to check the projection and storage path when the
+trade values were unknown before acquisition.
+
+Use the [original message bytes](../../../../workshop/components/parsing/trades/src/lib.rs)
+and receipt from the same [C04 callback](../../../../engine/src/live/live_trades.rs).
+Copy borrowed input before returning, keyed by its accepted position
+within the run in [collector §2.1](collector-implementation.md#21-evidence-from-one-capture).
+Keep verification input outside the spool and the writer queue. Bound
+both retained messages and bytes up front. If a complete message cannot
+be retained, identify the first missing position and stop extending the
+evidence prefix. Leave admission, duplicate handling and publication
+unchanged. Ordinary captures need no such copies.
+
+After writer exit, compare the reported committed prefix with the exact
+epoch in the original spool under the independently resolved source.
+Check the entire interval from position one through the committed
+position before relying on per-row comparisons. A valid selection can
+omit a retired segment. For a reserved epoch with zero committed rows,
+check for unexpected publications without requesting empty pins. An
+absent reservation supplies no epoch to inspect.
+
+Independently interpret retained messages and compare all canonical
+fields, nulls and original receipts in physical order under pins.
+Report missing evidence, missing publications and content disagreement
+separately. Never claim a full comparison by shortening the expected
+prefix to available rows. A failure to verify leaves the writer's
+publication result intact.
+
+Agreement establishes fidelity for the compared admissions. Checking
+which inputs should have been admitted still requires independent peer
+expectations. An ordinary reader needs neither those expectations nor
+the capture report. Keep v1 and v2 immutable and preserve unknown
+coverage and false durability.
+
 ## 5. Historical-to-Live Initialization
 
 Support the following input composition:
