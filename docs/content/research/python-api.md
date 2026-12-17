@@ -2,6 +2,57 @@
 
 The public classes are exported from `forge.datasets`. Open a known filesystem artifact or discover a catalog of primary files. Select a logical member before reading a single stream from a combined file. Start with [Python setup](getting-started.md) and the [notebooks](notebooks.md) for complete workflows. The partition and query handles below are returned by these interfaces.
 
+## Open a research project
+
+`Research.discover(root=...)` lists local projects and discovery issues.
+Use a full project UUID or a unique name with `Research.open`. Pass a checkout
+directory as `root` or work inside the checkout, including a project's
+`notebooks` directory. Add `notebook="draft.ipynb"` to read that project's
+notebook metadata explicitly. Opening reads the validated configuration
+without executing cells, creating directories or connecting to a registry.
+It works without the scientific packages.
+
+To try the [project notebook](../examples/notebooks/research_project.ipynb),
+use a disposable checkout with the [Lab environment](getting-started.md).
+Run `mf research init liquidity` at its root. With a fresh, unused
+`example` directory name, prepare the synthetic publication from that root.
+
+```python
+from pathlib import Path
+from docs.content.examples.notebooks.dataset_fixtures import build
+
+build(Path("example"))
+```
+
+Open the notebook and run its cells. The project keeps its UUID if moved
+within the research workspace. Inspect `project.directory`, `project.configuration`
+and `project.experiments` for the project path, settings and proposed
+experiment destination. The optional `data_root` configures `project.market`
+discovery. Relative input paths always start at the checkout root.
+
+`project.select(path, request)` requires a committed local publication or
+primary file with one matching member. Supply a `StreamRequest` with
+`stream_id` and `kind` (`trades` or `depth`). An optional `instrument_id`
+requires its `instrument_namespace`. A supplied `fingerprint` must match.
+Ambiguous streams, staging files and missing membership evidence fail.
+Use integer nanoseconds for inclusive `start` and exclusive `end`.
+The default clock is `event_timestamp_ns`. Choose `time_field="system_timestamp_ns"`
+for system time. In the example only the first trade falls inside the
+interval, even though the file also contains depth and a later trade.
+
+Dataset reads require the scientific packages. Inspect `rows.membership`,
+use `rows.head(10, columns=["instrument_id"])` for a bounded Polars preview,
+or iterate `rows.batches(columns=["trade"], batch_size=1024)` for Arrow
+batches with exact decimals. Both enforce the request after projection
+columns are chosen. An empty interval result is valid.
+
+For configured registry access, explicitly await
+`project.select_registered(source, request)`. Import `RegisteredSource`
+from `forge.lab` and specify the expected registry UUID as `registry`,
+`environment` as `testing` or `production`, and exactly one `publication_id`,
+`file_id` or complete indexed `output_ref`. An unavailable or mismatched
+reference fails without substituting another source.
+
 ## MarketData
 
 ```python
