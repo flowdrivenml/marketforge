@@ -336,7 +336,7 @@ or production suitability follows from the diagnostic.
 
 ### 4.1 Individual shared scenarios
 
-**Proposed H05.7.** The [aggregate comparison](../../../../engine/src/live/tests/combined/generated.rs)
+**Implemented H05.7.** The [aggregate comparison](../../../../engine/src/live/tests/combined/generated.rs)
 already exercises a single group of three. Use those same six scenarios
 for explicit case selection under §§2–2.2. Bind one owner, logical order
 0, 1, 2 and a shared limit of three with 10,000 ms for acknowledgment.
@@ -352,7 +352,7 @@ cannot fill [session coverage](../conformance/DESIGN.md#92-completing-an-existin
 
 ## 5. Two OKX trade subscriptions
 
-**Proposed H03.7.** Apply §§1–1.2 and [allocation choice](COMPATIBILITY.md#3-choosing-a-trade-allocation)
+**Implemented H03.7.** Apply §§1–1.2 and [allocation choice](COMPATIBILITY.md#3-choosing-a-trade-allocation)
 to exactly two distinct OKX spot JSON `trades` symbols with native base
 quantities. Preserve the existing single connection. Allow two dedicated
 loopback connections only by explicit selection. Keep the existing

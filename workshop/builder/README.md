@@ -76,9 +76,12 @@ paired = asyncio.run(build(paired_plan))
 print(paired.command("127.0.0.1:8080"))
 ```
 
-This option supports exactly two distinct Bitget spot `publicTrade`
-symbols with `feed="bitget"`, base quantities and a common encoding
-(JSON or SBE schema 1 version 5). Each socket sends a single-symbol
+Dedicated pairs accept two distinct Bitget spot `publicTrade` symbols
+with base quantities and a common encoding (JSON or SBE schema 1 version
+5), or two OKX spot JSON `trades` symbols with native base quantities.
+For OKX, use `feed="okx"` and symbols such as `BTC-USDT` and `ETH-USDT`.
+Each OKX owner correlates the string request ID and argument on its own
+socket. Both singleton owners can use ID `"1"`. Each socket sends a single-symbol
 request to the same loopback listener. Use a literal IPv4 or bracketed
 IPv6 loopback address with a nonzero port. Both the command helper and
 the executable reject `catalog` for this allocation.
@@ -236,6 +239,13 @@ Builder checks the requested arrangement without choosing a replacement.
 Changing a ceiling changes selection identity and requires reassessment,
 even when the generated source and executable are reusable.
 
+For depth, inspect `plan.compatibility.edges`. The data and lifecycle
+edges from the session to its consumer map each selected use to its
+condition. For example, the data edge maps `effective_changes` to
+`incremental_update`, and the lifecycle edge maps it to `revocation`.
+Each use follows the same owner through publication and invalidation. In a pair, inspect the
+provider occurrence to distinguish ordinary liquidity from RPI.
+
 ### Choose a reconstructed store
 
 Use the paired example and `bounded` above to compare a BTree with a
@@ -266,6 +276,26 @@ Keep `decision.snapshot()` to compare with a fresh
 `choose(request, imported=snapshot)`. Construction rechecks the full
 decision, including the losing alternatives. An identical concrete
 winner retains its own plan and build identities.
+
+### Choose the E08 totals calculation
+
+For the supported Bybit level-50 fixture, authorize the two implementations
+and name the baseline and rate. With no applicable campaign supplied,
+both eligible plans leave the explicit baseline selected.
+
+```python
+from workshop.builder import analytics_choice
+
+request = analytics_choice.Request(options=("direct", "prefix"), baseline="direct", rate=1000)
+decision = await analytics_choice.choose(request)
+assert decision.selected == "direct" and decision.reason == "absent"
+```
+
+Supply the local campaign directory through `campaign` to apply the
+[audited E08 comparison](../benchmarking/composition/README.md). Inspect
+`decision.evidence` before constructing with `analytics_choice.construct`.
+The historical E08 rates were inconclusive. The campaign measures the
+instrumented financial result on its declared workload.
 
 ### Choose stores by owner
 
@@ -727,6 +757,22 @@ symbol consumes the allowance before the first two confirm, the session
 ends incomplete. Use the [shared trio controls](test_shared_trio.py)
 for JSON and SBE. Hybrid and dedicated evidence covers other layouts.
 
+Check individual shared scenarios on the selection above. On the local
+fixture an expected `Incomplete` passes the `Exhausted` case. Complete
+the five remaining cases in the same session.
+
+```python
+from workshop.builder import shared_trio_verification
+from workshop.conformance.shared_trio_cases import Session
+
+session = Session()
+(first,) = await shared_trio_verification.verify(
+    shared.plan, session, cases=("Exhausted",), reuse=False
+)
+coverage = await shared_trio_verification.complete(shared.plan, session)
+assert coverage.complete and coverage.required == 6
+```
+
 ### Three independent trade allowances
 
 Two required isolations in a three-symbol set rule out every hybrid.
@@ -857,6 +903,13 @@ book and refused the replacement. The unseen delta mismatch has no
 evidence. Set `weight=1` on both fixtures to exercise `reset_refused`
 before a second HTTP request. All cases stay within one generation.
 
+For a nonwaiting diagnostic pipe, select `placement="writer"` on the
+prefix Bybit full recovery fixture. Explicit selection, staged placement
+and joint selection use the same BTree with 10,000 levels per side.
+Budget one writer thread and four queue lines. The inline comparison
+above verifies its own two subjects. The [writer controls](test_recovery_writer.py)
+compare the queued trace with inline on the same recovery scripts.
+
 ### Complete missing verification cases
 
 Continue with the Bybit session above to run just the missing direct
@@ -872,7 +925,7 @@ warm = await complete(direct, prefix, checks)
 assert warm.complete and all(item.reused for item in warm.results)
 ```
 
-The paired, hybrid, dedicated trio and recovery verification modules
+The paired, shared trio, hybrid, dedicated trio and recovery verification modules
 each expose `complete` for their supported fixtures. The operation
 derives the full case list. It runs only missing cases and rechecks
 inputs even on a warm session. Use `verify(..., reuse=False)` to retry
@@ -883,3 +936,11 @@ On cancellation, await the verification task through peer cleanup.
 The active observation may take until its existing timeout to retire.
 No later control or case starts once cancellation reaches the worker.
 A cancelled call publishes none of its pending results.
+
+To retain checked attempts, create the suite session with
+`recording=True`. After verification, call
+`await session.archive_next(connection)` for the oldest pending set.
+Read its ordered receipts with
+`await read_attempt(connection, receipt)` from
+[Conformance history](../conformance/history.py). A warm completion
+adds no attempts. A fresh session still needs its own observations.

@@ -137,8 +137,11 @@ Escape and Ctrl+R to refresh after a build or a metadata error.
 
 **Derived topology** maps the saved specification to connection owners.
 For trades, match each logical subscription to its owner and local index.
-Two subscriptions or an explicit shared trio on one owner share a frame limit. With three dedicated
-owners each has a separate allowance and uses local index zero. For single
+For an OKX spot JSON trade pair, a shared owner lists both symbols
+with local indices zero and one and a common frame limit. A dedicated
+pair lists each at local index zero under its own owner and allowance.
+The Bitget shared trio has one limit across three symbols. Each owner
+in the dedicated trio has a separate allowance. For single
 depth builds, check whether output runs inline or through a writer. Paired
 ordinary and RPI books have independent publication limits. Keep their
 liquidity and publication order separate. Check the capacity and price grid

@@ -302,7 +302,7 @@ actual and allowed values. Historical readers must retain zero limits.
 
 ### 11.5 Output during Bybit reset recovery
 
-**Proposed H04.4.** Extend §§11.1–11.4 to the prefix member of the
+**Implemented H04.4.** Extend §§11.1–11.4 to the prefix member of the
 [Bybit full recovery fixture](depth-integrity-composition.md#10-bybit-full-recovery-after-an-update-id-reset).
 Use its BTree with 10,000 slots per side, one or two weight units,
 two publications and the 3,000 ms acknowledgment deadline. Keep the

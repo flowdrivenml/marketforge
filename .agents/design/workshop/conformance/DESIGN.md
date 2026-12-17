@@ -243,7 +243,7 @@ Preserve historical verification results. Do not overwrite previous evidence wit
 
 ### 11.1 Recording checked composition attempts
 
-**Proposed H05.6.** Record exact observations through the existing
+**Implemented H05.6.** Record exact observations through the existing
 [B09 results](../../../../forge/shared/database/sql/core/0025_workshop_conformance.sql)
 only on explicit request. Preserve §§9.1–9.2. Capture the ordered new
 observations accepted by the session after all rechecks. An earlier

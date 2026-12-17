@@ -118,9 +118,10 @@ The [implementation guide](../../../../workshop/builder/README.md)
 describes the supported experimental plan schemas, compatibility checks,
 static generation, local construction and diagnostic verification.
 The wider topology, optimization and complete instance designs remain
-partially implemented. Implemented controls include [book evidence
-consistency](COMPATIBILITY.md#6-consistency-across-book-alternatives),
-[writer budgets](execution-topology.md#114-composition-wide-writer-budgets)
-and [local suite completion](../conformance/DESIGN.md#92-completing-an-existing-local-suite).
+partially implemented. Supported paths include [linked depth consumers and
+measured parameter selection](COMPATIBILITY.md#7-linked-depth-consumers),
+[OKX trade pairs](dispatch-specialization.md#5-two-okx-trade-subscriptions),
+[recovery output placement](execution-topology.md#115-output-during-bybit-reset-recovery)
+and [checked attempt history](../conformance/DESIGN.md#111-recording-checked-composition-attempts).
 
 Architectural documentation does not independently authorize implementation.
