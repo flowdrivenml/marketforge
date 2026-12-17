@@ -1,5 +1,74 @@
 # Batch 14 — Collector review
 
+## E04.5 independent review
+
+**Accepted for offline replay.** Reviewed implementation `1db3aaab0f690410a6edea0124c1b489d7aa9f5b`.
+[Reproduction and measurements](RESULT.md) supersede the partial candidate
+review below. The coordinator applied the tests separately, integrated
+the patch and serialized Cargo validation. Two read-only reviewers
+independently checked provenance and startup / reader ownership.
+
+- **Confirmed startup defect.** The previous stop selection began after
+  writer readiness. The pre-signalled test observed a created root.
+  The queued test observed an open producer after polling stop. Selection
+  now spans submission through acquisition, with the submitted handle
+  retained for joining and sink failure taking precedence. Extended the
+  queued case to sender loss. Both reasons close the producer before pool
+  release, wait for the worker and leave the spool and peer untouched.
+  Once initialization starts, a reserved epoch can remain. Dropping the
+  caller still forfeits the joined result.
+- **Pins and schedules.** The reviewer confirmed the explicit layouts
+  and first-file row groups. Added exclusive-lock refusal on every held
+  pin to complement successful exclusive reacquisition after altered,
+  reordered, short, extra and missing tails. The full Lab check remains
+  independent of the admission trace.
+- **Provenance.** Independent Python verification found 12 records,
+  1,426 payload bytes and ten unique confirmed trades. Agreed with the
+  Rust replay on the selected source. Matrix and index describe the
+  same request but differ in observation detail. Compare the selected
+  fields and retain the independent hash checks. Added explicit upgrade
+  status, accepted state, request, variant and untruncated hit checks.
+  The portable archive now exercises a filtered Ping, inconsistent
+  heartbeat annotation, wrong selection and duplicate confirmed ID.
+  Review caught a negative control that could also fail for an empty
+  confirmed prefix. Moving the contradiction to the early row keeps a
+  confirmed trade available. A distinct second ID passes before the
+  duplicate fails. Repeated affected verification after these changes.
+
+No outstanding blocking findings. Design and workflow references follow
+[the assignment](05-archive-replay.md#scope) and [E04.3](RESULT.md#workflow-and-reference-resolution),
+including collector §5, B04 native evidence and fixture format v1.
+Used task execution, architecture, review and artifacts, standard Rust
+lifecycle, integration, replay and resource checks, local Git branching
+and commits, and documentation authoring, Development and Zensical.
+No live capture or evidence of cross-connection continuity.
+
+## E04.5 pre-integration review
+
+Reviewed [E04.4](04-variable-loopback.md) at `2bb217b0` and its
+[report](RESULT.md) at `b4701350`. The synthetic results support the
+declared scope. [E04.5](05-archive-replay.md) extends two boundaries.
+
+- **Startup stop.** Cooperative stop was first polled after writer
+  initialization. With a pre-signalled receiver, dropped sender or
+  queued stop, an isolated Tokio probe observed an unwanted epoch.
+  The revised selection includes startup and joins submitted work.
+  With the real spool and stand-ins at the storage and acquisition
+  boundaries, the original passed one of five controls and the change
+  passed five of five at both optimization levels. The original dropped
+  future case passed throughout. A stop racing an already started
+  initialization can still leave a reservation.
+- **Replay.** Ten rows alone do not establish an idle rotation. The
+  peer now selects the expected segment layout explicitly. Corruption
+  controls also try exclusive reacquisition of every segment pin.
+  These checks await the full collector build.
+- **Archive.** Independent review checked the source of the B04 route,
+  manifest and subscription. The Binance endpoint appends `/ws` to
+  the catalogue base. Portable controls also reject a substituted
+  manifest with a valid local sidecar. The peer sends the original
+  strings. The independent expectations use trade time T and exact
+  decimals. The source archive has yet to be verified locally.
+
 ## E04.4 independent review
 
 **Accepted for synthetic loopback only.** Reviewed implementation

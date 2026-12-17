@@ -1,5 +1,97 @@
 # Batch 14 — Offline collector results
 
+## E04.5 archived spot replay
+
+**Completed offline.** [Assignment](05-archive-replay.md) · [Independent review](REVIEW.md)
+Baseline `b4701350f8084238891361b97235090cab00b503`.
+Supplied patch SHA-256 `b2c803945ada9ee747eaf7b0bb2da553a3f0ffec499bda8269e26bf62adf0816`.
+Tested implementation `1db3aaab0f690410a6edea0124c1b489d7aa9f5b`. Local CHANGES.diff covers the baseline
+through that commit, excluding reports and fixtures. Reverse application
+checked against the implementation index. Size 43,691 bytes, SHA-256
+`7fc89c59a359e90ff2d1bf1e7617d26d15c428ceb5b7faf2856c094e410c3f15`.
+
+### Archived and portable evidence
+
+The [B04 index and matrix](../04-fixtures-registry-and-depth/RESULT.md#native-evidence)
+matched their published hashes. Selected `b04-19d8a39d/0005`, manifest
+SHA-256 `2ab25f0bf4c724d78fec7f9c7d53dc68631b132933fd895d4921a8dd74d5f3b8`.
+The outbound subscription preceded one ACK and ten trades, IDs
+7028094634–7028094643, eight buys and two sells totaling 0.06538000 BTC.
+T and E coincided here. The portable case separates them and excludes
+an early trade sharing the confirmed ID. Original ACK and trade strings
+were replayed with fresh C04 receipts. No acquisition or archive writes.
+
+All cases retired with `Stopped`. Peak columns show charged events/bytes.
+Lag is the observed maximum monotonic time from acceptance to observed
+publication in milliseconds. Archive pacing waits for writer progress.
+
+| Input | Early / suppressed | Accepted / committed / Lab | Debug peak | Release peak | Debug / release lag |
+| --- | --- | --- | --- | --- | --- |
+| B04 | 0 / 0 | 10 / 10 / 10 | 1/385 | 1/385 | 3.012 / 1.082 |
+| Portable archive | 1 / 0 | 1 / 1 / 1 | 1/376 | 1/376 | 1.473 / 0.352 |
+| Synthetic idle seal 5/3/2 | 1 / 1 | 10 / 10 / 10 | 5/1902 | 6/2280 | 3.310 / 1.171 |
+| Synthetic uninterrupted 5/5 | 1 / 0 | 10 / 10 / 10 | 5/1902 | 6/2280 | 3.392 / 1.459 |
+
+Both synthetic schedules verified first-file groups 2/2/1. Single-run
+measurements support no performance claim. Synthetic terms, unknown
+coverage and false durability remain. Collector §5 step 3 stays pending.
+
+### Reproduction and verification
+
+Rust 1.94, frozen Cargo, offline, serialized. Debug and release counts
+are per profile. All final checks exited 0.
+
+- Before correction, startup tests and module declaration alone on
+  baseline with `cargo test --frozen -p marketforge-collector --features loopback --lib variable::startup`
+  and its release equivalent failed both tests, exit 101. Both now pass.
+- `bash scripts/engine/testing/check_components.sh` passed 162 Rust tests
+  (13 + 82 + 7 + 5 + 8 + 41 + 6) and 60 G08 Python controls. The one
+  ignored archive test passed separately using the [explicit commands](../../../engine/src/collector/README.md#archived-spot-replay).
+  Repeated variable tests with `--nocapture --test-threads=1` for measurements.
+- `cargo test --frozen -p marketforge-collector` passed 22 library and
+  six integration tests. Default CLI drained five rows.
+  `cargo test --frozen -p marketforge-fixtures --lib` passed nine.
+  Live with `--no-default-features --features live-trades --test live_trades`
+  passed 22. Its separate generated differential remained ignored.
+- Workspace rustfmt, scoped Clippy with warnings denied, collector Rustdoc
+  in both configurations and default Live release startup passed. Existing
+  Engine dead-code warning remains. Frozen metadata confirms both added
+  edges are development-only. Collector default and loopback normal/build
+  feature trees matched E04.4 byte for byte. Ordinary Live default,
+  trades and depth graphs exclude collector, Engine and Parquet.
+- Zensical and local site checks passed across 158 pages. Local Markdown
+  references and scoped Git whitespace checked separately.
+
+The partial checks below describe the supplied candidate before integration.
+
+## E04.5 pre-integration checks
+
+**Partial.** [Assignment](05-archive-replay.md) · [Review](REVIEW.md).
+Upstream baseline `b4701350f8084238891361b97235090cab00b503`.
+The full-index diff from this base for the 11 implementation and assignment
+paths, excluding RESULT and REVIEW, has SHA-256
+`8a73257e4142a82fe5cc7a3ed9bcfffe1ca4fd6d413d5d94c0854f206a8da5b0`.
+Integration and full collector verification remain pending.
+
+- On a source snapshot with an offline cache, 137 Cargo tests passed
+  per profile (13 public-loopback, 82 + 7 Auth, 5 G08, 8 projection,
+  22 Live trades). One Live test was ignored per profile. Seven
+  standalone spool tests passed at each of opt-level 0 and 3. G08
+  passed all 60 Python controls. Live started offline in release.
+- An isolated harness compiled the new archive reader, startup tests,
+  C04 acquisition, catalogue resolver, projection, C07 admission,
+  handoff and spool with an in-memory sink and direct row checks.
+  Four checks passed at each optimization level. The synthetic archive
+  excluded one early trade and accepted one confirmed trade with the
+  same ID. No Parquet or Lab counts can be inferred from this run.
+- Formatting, scoped projection Clippy and Live normal/build graph
+  isolation passed. Locked metadata identifies both new collector edges
+  as development dependencies. The fixture library built offline.
+- Both frozen collector profiles stopped at the missing cached
+  `adler2 2.0.1` dependency. Full collector lint, Lab, rotation and
+  corrupt-tail assertions need the complete cache. Original B04 files
+  were unavailable. No native capture or external service was used.
+
 ## E04.4 variable loopback
 
 **Completed offline.** [Assignment](04-variable-loopback.md) ·
