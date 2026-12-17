@@ -1960,16 +1960,23 @@ version = "0.1.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
+ "futures-util",
  "marketforge-admission",
  "marketforge-engine",
+ "marketforge-exchanges",
+ "marketforge-heartbeat",
  "marketforge-numerical",
+ "marketforge-sdk",
  "marketforge-subscription",
  "marketforge-trades",
+ "marketforge-websocket",
  "parquet",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

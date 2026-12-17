@@ -62,6 +62,12 @@ before and after integration.
 [Spool lifecycle](02-spool-lifecycle.md) covers restart, reader protection
 and retention. Use its acceptance conditions alongside the E04.1 oracle.
 
+## E04.3 offline acquisition
+
+[Loopback and writer handoff](03-loopback-handoff.md) extends the
+confirmed-frame projection check through bounded storage and pinned
+Lab readback. See the [verification record](RESULT.md) for scope and limits.
+
 ## Later E04 verification
 
 Keep fixture output in isolated temporary spools. See the [results](RESULT.md)

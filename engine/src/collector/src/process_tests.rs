@@ -2,6 +2,7 @@
 use super::*;
 use std::{
     env, fs,
+    os::unix::process::ExitStatusExt,
     process::{self, Child, Command},
     thread,
     time::{Duration, Instant},
@@ -47,6 +48,14 @@ impl Peer {
         });
         peer
     }
+    // A panic or an early normal exit must not count as an abrupt interruption.
+    fn interrupt(mut self) {
+        assert!(self.0.try_wait().unwrap().is_none());
+        self.0.kill().unwrap();
+        let status = self.0.wait().unwrap();
+        assert_eq!(status.signal(), Some(9), "expected SIGKILL, got {status}");
+    }
+
     fn finish(mut self) {
         until(|| match self.0.try_wait().unwrap() {
             None => false,
@@ -153,7 +162,7 @@ fn process_pins_publication_and_restart() {
     assert!(pin(root, &all).is_err());
     signal("read-again");
     until(|| root.join("reader-a-read").exists() && root.join("reader-b-read").exists());
-    drop(first); // SIGKILL and reap, without unlocking in Rust.
+    first.interrupt();
     assert_eq!(retire(root, &all[..1]).unwrap().blocked, all[..1]);
     signal("release");
     second.finish();
@@ -165,7 +174,7 @@ fn process_pins_publication_and_restart() {
     let lock = spool::inventory_lock(root).unwrap();
     signal("interrupt-seal");
     until(|| manifest::validate(&root.join("staging/3/1"), 3, 1).is_ok());
-    drop(pending);
+    pending.interrupt();
     drop(lock);
     assert_eq!(discover(root).unwrap(), current[3..]);
     restart_fixture(root).unwrap();

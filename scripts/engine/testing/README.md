@@ -34,7 +34,7 @@ required. It never launches a venue command.
 | Auth library and integration tests | All-feature local transport, simulated operation and lifecycle checks |
 | [G08 admission](../../../workshop/conformance/tests/g08_admission.rs) | Synthetic scope, precision, minimum, amendment and partial fill decisions |
 | [Collector projection](../../../engine/src/live/tests/collector_projection.rs) | C04 input, C07 admission and owned E04 canonical rows |
-| [Collector](../../../engine/src/collector/README.md) | Writer exclusion, restart, publication, pinned replay, retention and independent Lab readback |
+| [Collector](../../../engine/src/collector/README.md) | Loopback handoff, bounded admission, writer exclusion, restart, publication, pinned replay, retention and independent Lab readback |
 
 These checks establish local behavior only. Review [G05](../../../.agents/tasks/12-bybit-testnet-integration/CAPABILITIES.md)
 and [G08](../../../.agents/tasks/13-hyperliquid-testnet-integration/RESULT.md)

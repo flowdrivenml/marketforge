@@ -77,13 +77,13 @@ impl Manifest {
         self.files.iter().map(|file| dir.join(&file.path)).collect()
     }
 
-    fn check(&self, epoch: u64, ordinal: u64) -> io::Result<()> {
+    fn check(&self, identity: &crate::Identity, epoch: u64, ordinal: u64) -> io::Result<()> {
         if self.version != 1
             || epoch == 0
             || ordinal == 0
             || self.epoch != epoch
             || self.ordinal != ordinal
-            || self.identity != crate::source()
+            || &self.identity != identity
             || self.feed != "BinanceTrade"
             || self.symbol != "BTCUSDT"
             || self.granularity != "individual"
@@ -120,6 +120,15 @@ impl Manifest {
 }
 
 pub(crate) fn validate(dir: &Path, epoch: u64, ordinal: u64) -> io::Result<Manifest> {
+    validate_for(dir, epoch, ordinal, &crate::source())
+}
+
+pub(crate) fn validate_for(
+    dir: &Path,
+    epoch: u64,
+    ordinal: u64,
+    identity: &crate::Identity,
+) -> io::Result<Manifest> {
     let meta = dir.symlink_metadata()?;
     if !meta.is_dir() {
         return Err(invalid());
@@ -147,7 +156,7 @@ pub(crate) fn validate(dir: &Path, epoch: u64, ordinal: u64) -> io::Result<Manif
         return Err(invalid());
     }
     let mut manifest: Manifest = serde_json::from_slice(&bytes)?;
-    manifest.check(epoch, ordinal)?;
+    manifest.check(identity, epoch, ordinal)?;
     let pin = member(&dir.join("pin.lock"), meta.dev())?;
     if pin.size != 0 {
         return Err(invalid());

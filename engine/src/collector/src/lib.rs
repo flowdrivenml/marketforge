@@ -1,4 +1,6 @@
 //! Single-stream offline E04 collector. No catalogue or network authority.
+#[cfg(feature = "loopback")]
+pub mod loopback;
 mod manifest;
 #[path = "../../live/collector/projection.rs"]
 mod projection;
@@ -66,7 +68,7 @@ fn charge(row: &Trade) -> usize {
 struct Collector {
     identity: Identity,
     settings: SpotSettings,
-    gate: TradeGate<'static, ContentAwareWindow<TradeContent>, Unordered, RejectInvalid>,
+    gate: SpotGate,
     limits: Limits,
     queue: VecDeque<Pending>,
     in_flight: Option<Pending>,
@@ -78,7 +80,24 @@ struct Collector {
 
 type SpotSettings = Settings<'static, DecimalDecoder, Native<DecimalDecoder>>;
 
+type SpotGate = TradeGate<'static, ContentAwareWindow<TradeContent>, Unordered, RejectInvalid>;
 impl Identity {
+    fn gate(&self, settings: SpotSettings) -> io::Result<SpotGate> {
+        let history = ContentAwareWindow::new(64, 64, Eviction::Fifo)
+            .map_err(|e| io::Error::other(format!("admission: {e:?}")))?;
+        let gate = TradeGate::new(
+            ROUTE,
+            settings.instrument(),
+            self.generation,
+            1,
+            history,
+            Unordered,
+            RejectInvalid,
+        )
+        .map_err(|e| io::Error::other(format!("admission: {e:?}")))?;
+        Ok(gate)
+    }
+
     fn binding(&self) -> io::Result<Vec<u8>> {
         Ok(serde_json::to_vec(&("marketforge.spot-fixture/1", self))?)
     }
@@ -131,18 +150,7 @@ impl Collector {
             return Err(io::Error::other("invalid stream or queue configuration"));
         }
         let settings = identity.settings()?;
-        let history = ContentAwareWindow::new(64, 64, Eviction::Fifo)
-            .map_err(|e| io::Error::other(format!("admission: {e:?}")))?;
-        let gate = TradeGate::new(
-            ROUTE,
-            settings.instrument(),
-            identity.generation,
-            1,
-            history,
-            Unordered,
-            RejectInvalid,
-        )
-        .map_err(|e| io::Error::other(format!("admission: {e:?}")))?;
+        let gate = identity.gate(settings)?;
         let mut queue = VecDeque::new();
         queue
             .try_reserve_exact(limits.events)

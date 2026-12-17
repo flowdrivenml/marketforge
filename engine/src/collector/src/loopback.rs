@@ -1,0 +1,412 @@
+//! Optional, bounded C04 composition for a single synthetic trace.
+#[expect(
+    dead_code,
+    reason = "C04 stays private to enforce loopback. Only run_with preserves failure metrics."
+)]
+#[path = "../../live/live_trades.rs"]
+mod live_trades;
+
+use super::*;
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Condvar, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::sync::watch;
+
+const TRACE: [u64; 7] = [u64::MAX, 17, 82, 3, 101, 66, 8];
+const AGE: u64 = 1_000_000_000;
+fn binding() -> Identity {
+    Identity {
+        stream_id: "fixture.loopback.binance.trade".into(),
+        generation: 7,
+        ..source()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Retirement {
+    Closed,
+    Capacity,
+    Binding,
+    Admission,
+    Sink(String),
+    Protocol(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    pub reason: Retirement,
+    pub early_rows: usize,
+    pub accepted: usize,
+    pub committed: u64,
+    pub suppressed: usize,
+    pub peak_events: usize,
+    pub peak_bytes: usize,
+    /// Callback admission until the writer observes successful publication.
+    pub max_commit_lag: Option<Duration>,
+    /// C04 receipt evidence, in accepted order, independent of stored bytes.
+    pub receipts: Vec<i64>,
+}
+
+struct State {
+    queue: VecDeque<Pending>,
+    charged: usize,
+    flight: bool,
+    closing: bool,
+    failed: bool,
+    accepted_at: Vec<Instant>,
+    outcome: Outcome,
+    #[cfg(test)]
+    hold: bool,
+    #[cfg(test)]
+    manual: Option<u64>,
+}
+
+struct Handoff {
+    state: Mutex<State>,
+    wake: Condvar,
+    origin: Instant,
+    limits: Limits,
+    #[cfg(test)]
+    changed: tokio::sync::Notify,
+}
+
+impl Handoff {
+    fn new(events: usize, bytes: usize) -> Self {
+        Self {
+            origin: Instant::now(),
+            limits: Limits {
+                events,
+                bytes,
+                age_ns: AGE,
+                // Four maximum-size rows fit. The fifth crosses this target.
+                segment_bytes: 4 * (size_of::<Pending>() + 64) + 1,
+                row_group_bytes: 512,
+                file_bytes: 1 << 20,
+            },
+            wake: Condvar::new(),
+            state: Mutex::new(State {
+                queue: VecDeque::with_capacity(events),
+                charged: 0,
+                flight: false,
+                closing: false,
+                failed: false,
+                accepted_at: Vec::with_capacity(TRACE.len()),
+                outcome: Outcome {
+                    reason: Retirement::Closed,
+                    early_rows: 0,
+                    accepted: 0,
+                    committed: 0,
+                    suppressed: 0,
+                    peak_events: 0,
+                    peak_bytes: 0,
+                    max_commit_lag: None,
+                    receipts: Vec::with_capacity(TRACE.len()),
+                },
+                #[cfg(test)]
+                hold: false,
+                #[cfg(test)]
+                manual: None,
+            }),
+            #[cfg(test)]
+            changed: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn admit(
+        &self,
+        gate: &mut SpotGate,
+        source: &Identity,
+        generation: u64,
+        index: usize,
+        batch: &projection::Batch<'_>,
+    ) -> Result<(), Retirement> {
+        if generation != source.generation || index != 0 {
+            return Err(Retirement::Binding);
+        }
+        let trade = projection::Binding {
+            instrument: source
+                .settings()
+                .map_err(|_| Retirement::Binding)?
+                .instrument(),
+            instrument_id: source.instrument_id,
+            stream_id: &source.stream_id,
+        }
+        .project(batch)
+        .map_err(|_| Retirement::Binding)?;
+        let receipt = batch
+            .received_ns
+            .and_then(|t| i64::try_from(t).ok())
+            .ok_or(Retirement::Binding)?;
+        if trade.envelope.system_timestamp_ns != Some(receipt) {
+            return Err(Retirement::Binding);
+        }
+        let marketforge_trades::Id::Number(id) = batch.frame().trades[0].metadata.id else {
+            return Err(Retirement::Binding);
+        };
+        let bytes = charge(&trade);
+        // Only accounting and transfer share this lock. The writer never
+        // holds it across encoding, filesystem operations or publication.
+        let mut s = self.state.lock().unwrap();
+        let events = s.queue.len() + usize::from(s.flight);
+        if s.closing
+            || s.failed
+            || events >= self.limits.events
+            || bytes > self.limits.bytes - s.charged
+            || s.outcome.accepted == TRACE.len()
+        {
+            return Err(Retirement::Capacity);
+        }
+        // A new ID must extend the predeclared synthetic trace. C07 owns
+        // duplicate and conflict decisions for the retained prefix.
+        let next = s.outcome.accepted;
+        if !TRACE[..next].contains(&id) {
+            use marketforge_engine::canonical::TradeSide;
+            use marketforge_numerical::Decimal;
+            let side = if next.is_multiple_of(2) {
+                TradeSide::Sell
+            } else {
+                TradeSide::Buy
+            };
+            if id != TRACE[next]
+                || trade.side != side
+                || trade.envelope.event_timestamp_ns != 1_700_000_000_123_000_000
+                || trade.price != Decimal::new(1_234_567, 2)
+                || trade.quantity_base != Some(Decimal::new(1, 28))
+            {
+                return Err(Retirement::Binding);
+            }
+        }
+        let decision = gate
+            .admit(generation, batch)
+            .map_err(|_| Retirement::Admission)?[0]
+            .action;
+        match decision {
+            Action::Suppress => {
+                s.outcome.suppressed += 1;
+                return Ok(());
+            }
+            Action::Accept => {}
+            _ => return Err(Retirement::Admission),
+        }
+        s.accepted_at.push(Instant::now());
+        s.outcome.receipts.push(receipt);
+        s.outcome.accepted += 1;
+        let position = s.outcome.accepted as u64;
+        s.queue.push_back(Pending {
+            trade,
+            bytes,
+            position,
+        });
+        s.charged += bytes;
+        s.outcome.peak_bytes = s.outcome.peak_bytes.max(s.charged);
+        s.outcome.peak_events = s.outcome.peak_events.max(events + 1);
+        self.wake.notify_one();
+        #[cfg(test)]
+        self.changed.notify_one();
+        Ok(())
+    }
+
+    fn now(&self, _s: &State) -> u64 {
+        #[cfg(test)]
+        if let Some(t) = _s.manual {
+            return t;
+        }
+        self.origin.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
+    }
+
+    fn write(&self, mut writer: storage::Writer) -> io::Result<()> {
+        let mut s = self.state.lock().unwrap();
+        loop {
+            let now = self.now(&s);
+            let deadline = writer.deadline();
+            let batch = s.queue.pop_front();
+            let finish = batch.is_none() && s.closing;
+            if batch.is_none() && !finish && deadline.is_none_or(|t| t > now) {
+                s = if let Some(t) = deadline {
+                    self.wake
+                        .wait_timeout(s, Duration::from_nanos(t - now))
+                        .unwrap()
+                        .0
+                } else {
+                    self.wake.wait(s).unwrap()
+                };
+                continue;
+            }
+            s.flight = batch.is_some();
+            #[cfg(test)]
+            {
+                self.changed.notify_one();
+                while s.hold && !s.closing {
+                    s = self.wake.wait(s).unwrap();
+                }
+            }
+            let now = self.now(&s);
+            drop(s);
+            let bytes = batch.as_ref().map_or(0, |b| b.bytes);
+            let result = match batch {
+                Some(b) => writer.append(b.trade, b.position, b.bytes, now),
+                None if finish => writer.seal(),
+                None => writer.tick(now),
+            };
+            let published = Instant::now();
+            s = self.state.lock().unwrap();
+            s.flight = false;
+            s.charged -= bytes;
+            let previous = s.outcome.committed;
+            if writer.committed() > previous {
+                let lag = published.duration_since(s.accepted_at[previous as usize]);
+                s.outcome.max_commit_lag =
+                    Some(lag.max(s.outcome.max_commit_lag.unwrap_or_default()));
+                s.outcome.committed = writer.committed();
+            }
+            #[cfg(test)]
+            self.changed.notify_one();
+            if result.is_err() {
+                s.failed = true;
+            }
+            result?;
+            if finish {
+                return Ok(());
+            }
+        }
+    }
+}
+
+// Cancellation also closes the producer. A blocking task cannot be aborted
+// safely once it owns an open Parquet segment.
+struct Producer(Arc<Handoff>);
+impl Drop for Producer {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().closing = true;
+        self.0.wake.notify_one();
+    }
+}
+
+/// Connect only to an explicitly supplied literal loopback socket.
+/// A new private temporary root is required. No command-line entry point.
+pub async fn run(root: &Path, peer: Option<SocketAddr>) -> io::Result<Outcome> {
+    run_with(root, peer, Arc::new(Handoff::new(7, 8192))).await
+}
+
+async fn run_with(
+    root: &Path,
+    peer: Option<SocketAddr>,
+    shared: Arc<Handoff>,
+) -> io::Result<Outcome> {
+    let addr = peer
+        .filter(|a| a.ip().is_loopback() && a.port() != 0)
+        .ok_or_else(|| io::Error::other("explicit loopback socket required"))?;
+    let identity = binding();
+    let settings = identity.settings()?;
+    let mut gate = identity.gate(settings)?;
+    let (active, rx) = watch::channel(identity.generation);
+    let config = live_trades::Config {
+        generation: identity.generation,
+        peer: Some(addr),
+        active: Some(rx),
+        ..Default::default()
+    };
+    let producer = Producer(shared.clone());
+    let owner = shared.clone();
+    let path = root.to_owned();
+    let (ready, start) = tokio::sync::oneshot::channel();
+    let task = tokio::task::spawn_blocking(move || {
+        let writer = storage::Writer::new(&path, binding(), owner.limits, Start::Fresh)?;
+        if ready.send(()).is_err() {
+            return Ok(());
+        }
+        let result = owner.write(writer);
+        drop(active);
+        result
+    });
+    let mut report = live_trades::Report::default();
+    let mut reason = Retirement::Closed;
+    if start.await.is_ok() {
+        let result = live_trades::run_with::<Binance, _, _, 1>(
+            config,
+            [settings],
+            &mut report,
+            |generation, index, batch| match shared
+                .admit(&mut gate, &identity, generation, index, batch)
+            {
+                Ok(()) => true,
+                Err(e) => {
+                    reason = e;
+                    false
+                }
+            },
+        )
+        .await;
+        if let Err(e) = result
+            && reason == Retirement::Closed
+        {
+            reason = Retirement::Protocol(e.to_string());
+        }
+    }
+    drop(producer);
+    if let Err(e) = task.await.map_err(io::Error::other)? {
+        reason = Retirement::Sink(e.to_string());
+    }
+    let mut state = shared.state.lock().unwrap();
+    state.outcome.reason = reason;
+    state.outcome.early_rows = report.early_rows;
+    Ok(state.outcome.clone())
+}
+
+/// Pin the complete committed loopback prefix using original callback
+/// receipts from this run. Fixed-receipt E04.2 fixtures have a separate binding.
+pub fn pin_trace(root: &Path, receipts: &[i64]) -> io::Result<Pinned> {
+    if receipts.is_empty() || receipts.len() > TRACE.len() {
+        return Err(io::Error::other("expected bounded receipt evidence"));
+    }
+    let identity = binding();
+    let (guard, epoch) = replay::inventory_for(root, &identity)?;
+    if epoch != 1 {
+        return Err(io::Error::other("unexpected loopback epoch"));
+    }
+    let dir = root.canonicalize()?.join("committed/1");
+    let mut pins = Vec::new();
+    let mut files = Vec::new();
+    let mut first = 0;
+    for entry in std::fs::read_dir(&dir)? {
+        entry?;
+        let ordinal = pins.len() as u64 + 1;
+        let segment = dir.join(ordinal.to_string());
+        let m = manifest::validate_for(&segment, 1, ordinal, &identity)?;
+        if m.first != first + 1
+            || m.last > receipts.len() as u64
+            || m.first_id != TRACE[first as usize].to_string()
+            || m.last_id != TRACE[m.last as usize - 1].to_string()
+        {
+            return Err(io::Error::other("loopback segment interval mismatch"));
+        }
+        let lock = spool::existing_lock(&segment.join("pin.lock"))?;
+        lock.try_lock_shared()?;
+        pins.push(spool::Lease(lock));
+        for file in m.files {
+            files.push((segment.join(file.path), file.rows as usize));
+        }
+        first = m.last;
+    }
+    if first != receipts.len() as u64 {
+        return Err(io::Error::other("missing loopback rows"));
+    }
+    drop(guard);
+    let mut paths = Vec::new();
+    let mut offset = 0;
+    for (path, rows) in files {
+        replay::verify_trace_file(&path, offset, rows, &identity, &TRACE, |i| {
+            i128::from(receipts[i])
+        })?;
+        paths.push(path);
+        offset += rows;
+    }
+    Ok(Pinned { paths, _pins: pins })
+}
+
+#[cfg(test)]
+mod oracle;
+#[cfg(test)]
+mod tests;

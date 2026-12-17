@@ -4,7 +4,15 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+loopback = ["dep:marketforge-exchanges", "dep:marketforge-websocket", "dep:marketforge-sdk", "dep:marketforge-heartbeat", "dep:tokio"]
+
 [dependencies]
+marketforge-exchanges = {workspace=true,optional=true}
+marketforge-websocket = {workspace=true,optional=true}
+marketforge-sdk = {workspace=true,optional=true}
+marketforge-heartbeat = {workspace=true,optional=true}
+tokio = { workspace=true, optional=true,features=["rt","net","macros","time","sync"] }
 marketforge-admission = { workspace = true, features = ["trades"] }
 marketforge-engine = { path = "../..", default-features = false, features = ["parquet"] }
 marketforge-numerical.workspace = true
@@ -17,6 +25,8 @@ tempfile = "3.27.0"
 parquet = { version = "60", features = ["arrow", "zstd"] }
 
 [dev-dependencies]
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
 marketforge-engine = { path = "../..", default-features = false, features = ["historical"] }
 arrow-array = "60"
 arrow-schema = "60"

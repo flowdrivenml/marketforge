@@ -134,4 +134,11 @@ aggregates, extra unsupported metadata and unrepresentable timestamps.
 A caller must provide resolved catalogue identities, keep the revision
 with the segment and reserve capacity before changing admission state.
 The [offline checks](../../../scripts/engine/testing/README.md#offline-component-checks)
-use synthetic bindings. No recording or coverage claim follows.
+use synthetic bindings. A loopback WebSocket also delivers an early
+trade, a confirmed trade, its duplicate and a lower distinct ID through
+the typed callback. Only the two accepted rows survive as owned trades.
+This test stops before storage and establishes no financial coverage.
+
+The separate [collector loopback tests](../collector/README.md#optional-loopback-handoff)
+exercise the same typed delivery through a bounded writer and pinned Lab
+readback. Ordinary Live does not depend on the collector.

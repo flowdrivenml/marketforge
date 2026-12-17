@@ -33,8 +33,8 @@ impl Selection {
 
 /// Keep this handle alive until all Lab readers and their files are closed.
 pub struct Pinned {
-    paths: Vec<PathBuf>,
-    _pins: Vec<Lease>,
+    pub(crate) paths: Vec<PathBuf>,
+    pub(crate) _pins: Vec<Lease>,
 }
 
 impl Pinned {
@@ -45,11 +45,15 @@ impl Pinned {
 }
 
 pub(crate) fn inventory(root: &Path) -> io::Result<(Lease, u64)> {
+    inventory_for(root, &source())
+}
+
+pub(crate) fn inventory_for(root: &Path, identity: &crate::Identity) -> io::Result<(Lease, u64)> {
     spool::directory(root)?;
     let guard = spool::inventory_lock(root)?;
     spool::check_binding(
         &spool::existing_lock(&root.join("writer.lock"))?,
-        &source().binding()?,
+        &identity.binding()?,
     )?;
     for name in ["committed", "trash", "staging"] {
         spool::directory(&root.join(name))?;
@@ -152,6 +156,18 @@ pub fn pin(root: &Path, selection: &[Selection]) -> io::Result<Pinned> {
 // Reconstruct the configured trace through the projection. The independent
 // Lab test instead uses literal financial values and its own Arrow schema.
 pub(super) fn verify_file(path: &Path, start: usize, rows: usize) -> io::Result<()> {
+    let identity = source();
+    verify_trace_file(path, start, rows, &identity, &IDS, |i| RECEIPT + i as i128)
+}
+
+pub(crate) fn verify_trace_file(
+    path: &Path,
+    start: usize,
+    rows: usize,
+    identity: &crate::Identity,
+    ids: &[u64],
+    receipt: impl Fn(usize) -> i128,
+) -> io::Result<()> {
     let file = File::open(path)?;
     if file.metadata()?.len() > 1024 * 1024 {
         return Err(io::Error::other("oversized fixture payload"));
@@ -162,7 +178,6 @@ pub(super) fn verify_file(path: &Path, start: usize, rows: usize) -> io::Result<
     {
         return Err(io::Error::other("unexpected schema or row count"));
     }
-    let identity = source();
     let settings = identity.settings()?;
     let mut count = 0;
     for batch in reader
@@ -177,8 +192,8 @@ pub(super) fn verify_file(path: &Path, start: usize, rows: usize) -> io::Result<
         let mut expected = TradeBatchBuilder::new();
         for _ in 0..batch.num_rows() {
             let i = start + count;
-            let raw = wire(IDS[i], i.is_multiple_of(2));
-            let (_, trade) = identity.project(settings, raw.as_bytes(), RECEIPT + i as i128)?;
+            let raw = wire(ids[i], i.is_multiple_of(2));
+            let (_, trade) = identity.project(settings, raw.as_bytes(), receipt(i))?;
             expected.push(trade);
             count += 1;
         }

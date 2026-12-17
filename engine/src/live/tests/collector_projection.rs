@@ -1,4 +1,6 @@
-//! Synthetic E04 boundary. No catalogue lookup, filesystem writes or network.
+//! Synthetic E04 boundary. Synthetic input and a literal loopback peer only.
+#[path = "../live_trades.rs"]
+pub mod live_trades;
 #[path = "../collector/projection.rs"]
 mod projection;
 
@@ -205,4 +207,91 @@ fn preflight_precedes_content_aware_admission() {
         accepted[0].envelope.event_timestamp_ns,
         accepted[1].envelope.event_timestamp_ns
     );
+}
+
+#[tokio::test]
+async fn individual_loopback_projects_only_confirmed_trades() {
+    use futures_util::{SinkExt, StreamExt};
+    use marketforge_websocket::Message;
+    use std::time::Duration;
+    use tokio::{net::TcpListener, time::timeout};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = live_trades::Config {
+        peer: Some(listener.local_addr().unwrap()),
+        generation: 7,
+        ..Default::default()
+    };
+    let peer = async {
+        let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        let subscribe = ws.next().await.unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&subscribe.into_data()).unwrap(),
+            serde_json::json!({"method":"SUBSCRIBE","params":["btcusdt@trade"],"id":1})
+        );
+        // A conflicting pre-ack observation must never enter financial admission.
+        ws.send(Message::text(WIRE.replace("true", "false")))
+            .await
+            .unwrap();
+        ws.send(Message::text(r#"{"id":1,"result":null}"#))
+            .await
+            .unwrap();
+        ws.send(Message::text(WIRE)).await.unwrap();
+        ws.send(Message::text(WIRE)).await.unwrap();
+        ws.send(Message::text(WIRE.replace("18446744073709551615", "17")))
+            .await
+            .unwrap();
+        ws.close(None).await.unwrap();
+    };
+
+    let mut gate = TradeGate::new(
+        ROUTE,
+        SOURCE.instrument,
+        config.generation,
+        1,
+        ContentAwareWindow::<TradeContent>::new(4, 64, Eviction::Fifo).unwrap(),
+        Unordered,
+        RejectInvalid,
+    )
+    .unwrap();
+    let mut accepted = Vec::with_capacity(2);
+    let mut actions = Vec::new();
+    let client = live_trades::run::<Binance, _, _, 1>(
+        config,
+        [settings(ROUTE.feed)],
+        |generation, index, batch| {
+            assert_eq!((generation, index), (7, 0));
+            let row = SOURCE.project(batch).unwrap();
+            assert_eq!(
+                row.envelope.system_timestamp_ns.map(i128::from),
+                batch.received_ns
+            );
+            let decision = gate.admit(generation, batch).unwrap()[0].action;
+            if decision == Action::Accept {
+                accepted.push(row);
+            }
+            actions.push(decision);
+            true
+        },
+    );
+    let (_, outcome) = timeout(Duration::from_secs(8), async { tokio::join!(peer, client) })
+        .await
+        .unwrap();
+    let report = outcome.unwrap();
+    assert_eq!((report.early_rows, report.frames, report.rows), (1, 3, 3));
+    assert_eq!(actions, [Action::Accept, Action::Suppress, Action::Accept]);
+    assert_eq!(accepted.len(), 2);
+    assert_eq!(
+        accepted[0].trade_id.as_deref(),
+        Some("18446744073709551615")
+    );
+    assert_eq!(accepted[1].trade_id.as_deref(), Some("17"));
+    for row in accepted {
+        assert_eq!(row.side, TradeSide::Sell);
+        assert_eq!(row.envelope.event_timestamp_ns, 1_700_000_000_123_000_000);
+        assert_eq!(row.price, Decimal::new(1_234_567, 2));
+        assert_eq!(row.quantity_base, Some(Decimal::new(1, 28)));
+    }
 }

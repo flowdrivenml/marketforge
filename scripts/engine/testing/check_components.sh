@@ -15,7 +15,7 @@ check_profile() {
     cargo test --frozen -p marketforge-conformance "$@" --test g08_admission
     cargo test --frozen -p marketforge-live "$@" --no-default-features \
         --features collector-projection --test collector_projection
-    cargo test --frozen -p marketforge-collector "$@"
+    cargo test --frozen -p marketforge-collector --features loopback "$@"
 }
 
 python3 -B .agents/tasks/13-hyperliquid-testnet-integration/check_fixture.py

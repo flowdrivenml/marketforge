@@ -106,3 +106,50 @@ spool owner handles leftovers after participants exit.
 and [retention tests](src/retention.rs) cover the offline coordination
 contract. No scheduled cleanup, native capture, power-loss durability,
 financial continuity or live activation is established.
+
+## Optional loopback handoff
+
+Run the offline acquisition tests with cached dependencies.
+
+~~~sh
+cargo test --frozen -p marketforge-collector --features loopback --lib loopback::tests -- --nocapture --test-threads=1
+~~~
+
+The optional [loopback composition](src/loopback.rs) exposes `run` for a
+fresh private temporary spool and an explicit literal loopback socket.
+Missing, non-loopback or zero-port destinations fail before startup.
+The CLI still runs the original five-row fixture. No catalogue or venue
+connection is available through this composition.
+
+The synthetic stream `fixture.loopback.binance.trade` uses generation 7,
+instrument 41 and revision 7. After subscription confirmation, each new
+trade must extend the ordered ID trace `[u64::MAX, 17, 82, 3, 101, 66, 8]`.
+The first trade is a sell and sides alternate. All seven share execution
+time, price and base size. C04 supplies actual receipt nanoseconds. C07
+compares retained IDs. Early rows are counted outside admission.
+
+The single blocking writer owns the spool and all Parquet operations.
+The callback checks the projection, trace and available capacity before
+changing admission. One preallocated queue and the writer's claimed row
+share seven events and 8192 live bytes. This fixture also bounds its
+accepted trace at seven rows. The charge includes each Pending slot and
+owned string capacities. Queue backing storage, fixed receipt and timing
+evidence, C07 history and encoder buffers are separate. No filesystem
+operation runs under the queue mutex. Saturation declines the frame and
+retires the socket. An idle writer failure also retires acquisition.
+Closing the producer wakes the writer for final drain.
+
+Elapsed rotation uses a monotonic one-second deadline. Tests inject
+a controlled clock for rotation. Actual lag uses a separate monotonic
+clock from acceptance just before enqueue to the writer's observation of
+successful publication after append or seal. Report the maximum over
+committed rows only. This includes queueing and encoding. It measures
+neither exchange latency nor crash durability.
+
+Pass the recorded receipt prefix through the committed position to
+`loopback::pin_trace`. Keep the returned handle until all Lab reads finish.
+The loopback reader requires one complete contiguous committed prefix in
+epoch 1 and verifies every file against the prescribed trace and supplied
+receipt evidence. The original discovery and retention APIs remain limited
+to the fixed fixture. Loopback restart, retention, native capture and
+bootstrap are outside this test. Coverage is unknown and durability false.

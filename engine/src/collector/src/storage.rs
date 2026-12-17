@@ -94,6 +94,13 @@ impl Writer {
         })
     }
 
+    #[cfg(feature = "loopback")]
+    pub(crate) fn deadline(&self) -> Option<u64> {
+        self.segment
+            .as_ref()
+            .map(|s| s.opened_ns.saturating_add(self.limits.age_ns))
+    }
+
     pub(crate) fn committed(&self) -> u64 {
         self.committed
     }
@@ -293,6 +300,8 @@ mod tests {
 
     #[test]
     fn account_multiple_groups_and_finish_the_partial_tail() {
+        use arrow_array::{Array, Decimal256Array, StringArray};
+        use marketforge_engine::historical::merge::CanonicalParquetReader;
         use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
         let temp = tempfile::tempdir().unwrap();
         let mut writer = writer(temp.path());
@@ -329,5 +338,37 @@ mod tests {
                 .sum::<usize>(),
             5
         );
+
+        // Start inside the first group and cross both boundaries, including
+        // the one-row tail. Verify Lab's offsets and exact scale-28 values.
+        let path = dir.join("part-000000.parquet");
+        let lab = CanonicalParquetReader::new(3).unwrap();
+        let mut ids = Vec::new();
+        for batch in lab.read_range(&path, 1, 4).unwrap() {
+            let id = batch
+                .column_by_name("trade_id")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap();
+            let decimal = |name| {
+                batch
+                    .column_by_name(name)
+                    .unwrap()
+                    .as_any()
+                    .downcast_ref::<Decimal256Array>()
+                    .unwrap()
+            };
+            let price = decimal("price");
+            let base = decimal("quantity_base");
+            assert_eq!((price.scale(), base.scale()), (28, 28));
+            for i in 0..batch.num_rows() {
+                assert!(id.is_valid(i) && price.is_valid(i) && base.is_valid(i));
+                ids.push(id.value(i).to_owned());
+                assert_eq!(price.value(i).to_string(), "50000000000000000000000000000");
+                assert_eq!(base.value(i).to_string(), "10000000000000000000000000000");
+            }
+        }
+        assert_eq!(ids, ["2", "3", "4", "5"]);
     }
 }
