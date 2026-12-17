@@ -128,11 +128,12 @@ Collector-local positions establish storage order within an epoch. Native feed e
 
 The [variable writer](../../../../engine/src/collector/src/loopback/variable.rs)
 reuses the deterministic fixture's [spool implementation](../../../../engine/src/collector/src/spool.rs)
-with a distinct binding. `variable::run` requires a fresh root.
-`variable::restart` starts one independent acquisition in an initialized,
+with a distinct binding. For v1 use `variable::run` and `variable::restart`.
+For v2 use `Source::run` and `Source::restart`. Each `run` requires a fresh
+root. Each `restart` starts one independent acquisition in an initialized,
 matching private spool. Never infer restart from a nonempty directory.
 
-Resolve the binding in §1.1 and require a literal loopback address with a nonzero port
+Resolve the binding in §1.1 or §1.2 and require a literal loopback address with a nonzero port
 before opening the spool. The blocking writer acquires its exclusive
 lease, checks the existing binding and validates the inventory under
 `inventory.lock` before changing staging. Connect only after the writer
@@ -153,7 +154,7 @@ its positions and receipts. A refusal before reservation has no new epoch.
 Each run owns a new gate, handoff and timing evidence. Keep the current
 limits of eight events across the queue and writer, 8192 charged bytes
 and 32 accepted rows per run. Start segment ordinals and accepted positions
-at one. Preserve the v1 generation value within each independent run.
+at one. Both variable fixtures use generation 7 within each independent run.
 Its repetition cannot authorize callbacks from another run. This fixture
 has no shared admission state across runs. Reconnection of a continuing
 Live stream remains governed by [integrity §8](../integrity/trade-liquidation-integrity.md#8-state-and-lifecycle).

@@ -261,9 +261,9 @@ for v2. Choose the policy before discovery.
 
 | Constructor | Accepted inventory |
 |---|---|
-| `Reader::new` | Epoch 1 only. Like `variable::pin_prefix`, this refuses even an empty second epoch. |
-| `Reader::multi_epoch` | One or more contiguous reservations, including empty ones. Positions are bounded at 32 in each epoch. |
-| `Reader::for_source` | V2 only. The same multi-epoch rules apply under the full source binding. |
+| `Reader::new` | v1, epoch 1 only. Like `variable::pin_prefix`, this refuses even an empty second epoch. |
+| `Reader::multi_epoch` | v1, one or more contiguous reservations, including empty ones. Positions are bounded at 32 in each epoch. |
+| `Reader::for_source` | v2, the same multi-epoch rules under the full source binding. |
 
 A fresh process can call `discover(root)`, select a nonempty ordered
 subset and call `pin(root, &selection)` without the peer trace or a receipt
@@ -291,7 +291,9 @@ Neither ID order nor cross-clock order is required. A plausible changed
 value can still pass these checks. For exact equality compare independent
 peer rows and C04 receipts by epoch and position before retention. The
 [Lab oracle](src/loopback/variable/oracle.rs) demonstrates this comparison
-across runs. Use `variable::pin_prefix` for a single complete prefix.
+across runs. The `variable::pin_prefix` helper checks one complete v1
+prefix only. For v2 use `Reader::for_source` and compare the pinned rows
+with independent expectations and receipts even for a single epoch.
 
 ## Archived spot replay
 
