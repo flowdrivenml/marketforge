@@ -30,12 +30,12 @@ No new resolver or changes to evidence sources.
 
 ## Acceptance criteria
 
-- [ ] Inject individually valid plans with equal inputs and conflicting
+- [x] Inject individually valid plans with equal inputs and conflicting
   findings or capabilities for a shared binding. Reject either order,
   including an ineligible loser, before selection and on fresh import
   and warm construction. Assert no build invocation on conflict.
-- [ ] Reject wrong concrete stores, swapped roles and changed inputs.
+- [x] Reject wrong concrete stores, swapped roles and changed inputs.
   Accept repeated identical nodes and genuinely distinct bindings.
   Compare unchanged decision snapshots and winners with baseline fixtures.
-- [ ] Run both owned modules and relevant placement, joint and trade
+- [x] Run both owned modules and relevant placement, joint and trade
   choice controls using local resolver fixtures.

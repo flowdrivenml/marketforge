@@ -1,7 +1,9 @@
 # Batch 30 — Builder verification and admission
 
-**Proposed** against local main `49a81c17608b3863fd598e566b79e0d488aca41a`.
-Execution requires separate authorization.
+**Verified on local main.** See the [execution result](RESULT.md) for updated estimates and verification.
+
+Planned against local main `49a81c17608b3863fd598e566b79e0d488aca41a`.
+The original plan and pre-execution estimates follow.
 
 ## Objective
 
@@ -70,16 +72,16 @@ synthetic manifests and shares only receipt data with 02 at integration.
 
 ## Combined acceptance
 
-- [ ] Resolve an ordered mixed pair at one writer and four lines. Verify
+- [x] Resolve an ordered mixed pair at one writer and four lines. Verify
   rejection at three lines, refusal of contradictory losing evidence
   even with a warm store and unchanged native recipe under a loose limit.
   Check the real bounded assessment and a legacy control in headless Forge.
-- [ ] For Bybit weight two observe `reset` and `stale_reset` successfully.
+- [x] For Bybit weight two observe `reset` and `stale_reset` successfully.
   Completing the suite runs only `mismatched_delta` on direct and prefix
   releases. Require three passes and two reused results. Repeat warm
   with no peers. In a separate session cancel during the fill, verify
   peer retirement and confirm only the original two passes remain.
-- [ ] Use the queued release manifest from 02 and separately retained
+- [x] Use the queued release manifest from 02 and separately retained
   pins with explicit fixture ABI and disk floors in 05. Compare complete
   and insufficient supplied facts. Reject a changed recipe. Exercise the
   specialized path separately with synthetic metadata and one missing flag.

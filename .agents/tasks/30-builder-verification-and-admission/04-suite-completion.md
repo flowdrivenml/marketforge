@@ -33,16 +33,16 @@ store, cross-session inference or blanket Live certification.
 
 ## Acceptance criteria
 
-- [ ] Check exact order and counts on cold, partial and warm sessions
+- [x] Check exact order and counts on cold, partial and warm sessions
   with peer counters. Exercise conditional writer cases, fixed and
   Decimal inputs, initial and post-gap weights and reset variants.
   Reject mixed pairs, shared trios and mismatched fixtures before build.
-- [ ] Show lookup never starts peers, forced runs still execute and
+- [x] Show lookup never starts peers, forced runs still execute and
   incomplete subsets never certify the suite. Preserve failed veto after
   a pass and distinguish execution error from missing and failed cases.
-- [ ] Change subject, control, harness or environment and prevent stale
+- [x] Change subject, control, harness or environment and prevent stale
   reuse. Reject recheck drift even when warm. Cancel a partial fill and
   verify no staged observations survive.
-- [ ] Run the affected verification modules and 03 controls. Demonstrate
+- [x] Run the affected verification modules and 03 controls. Demonstrate
   the [combined reset example](README.md#combined-acceptance) on real
   loopback releases. Use fixtures for the remaining scheduling matrix.

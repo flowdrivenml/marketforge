@@ -33,13 +33,13 @@ discovery, executable reads, probing, shell, CLI or remote operations.
 
 ## Acceptance criteria
 
-- [ ] Map release, Thin LTO and specialized fixtures. Reject missing or
+- [x] Map release, Thin LTO and specialized fixtures. Reject missing or
   mismatched pins, changed recipes, duplicates, malformed or oversized
   data, unknown profiles, wrong targets and contradictory CPU records.
   Check semantically invalid fixtures even with matching recomputed pins.
-- [ ] Require instance and ABI and space floors. Compare numeric ABI,
+- [x] Require instance and ABI and space floors. Compare numeric ABI,
   exact disk equality, missing facts and one CPU missing a flag. Preserve
   stricter profile requirements and unchanged manual comparisons.
-- [ ] Run deployment units and executable example with synthetic facts.
+- [x] Run deployment units and executable example with synthetic facts.
   Check a real receipt at integration without making the unit suite
   dependent on Workshop, Cargo, local CPU support or a configured host.

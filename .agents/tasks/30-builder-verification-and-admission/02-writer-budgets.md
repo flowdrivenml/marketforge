@@ -32,16 +32,16 @@ Do not add output choices, worker pools or performance ranking.
 
 ## Acceptance criteria
 
-- [ ] Check queued singles, homogeneous and mixed pairs, shared, hybrid
+- [x] Check queued singles, homogeneous and mixed pairs, shared, hybrid
   and dedicated trades against one thread and four entries. Reject zero
   threads or three entries independently. Admit inline at zero. Assert
   one charge per executable against generated startup sites.
-- [ ] Exercise both directions of tighter request and global ceilings,
+- [x] Exercise both directions of tighter request and global ceilings,
   nonwaiting constraints, all rejected and permitted fallback. Reject
   invalid types, negative or forged values and stale warm construction.
-- [ ] Compare baseline canonical dumps including old partially bounded
+- [x] Compare baseline canonical dumps including old partially bounded
   limits. Prove a new loose bound changes assessment while identical
   sources reuse the build. Retain zero in headless inventory comparison.
-- [ ] Run focused compatibility, plan, placement, joint, paired and
+- [x] Run focused compatibility, plan, placement, joint, paired and
   allocation controls plus `test_build_inventory.py` and `test_build_views.py`.
   Share one queued receipt with integration.

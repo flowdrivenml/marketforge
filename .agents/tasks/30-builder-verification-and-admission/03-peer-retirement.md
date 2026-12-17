@@ -30,15 +30,15 @@ optimized-interpreter guards and harness fingerprints.
 
 ## Acceptance criteria
 
-- [ ] Coordinate queued, running and partially completed observations
+- [x] Coordinate queued, running and partially completed observations
   with barriers. Cancel twice while blocked, then release. Verify no
   later pair control, recovery prefix, trade scenario or queued child
   starts after cancellation. Independent sessions can still proceed.
-- [ ] Observe retirement before cancellation returns, including during
+- [x] Observe retirement before cancellation returns, including during
   runner shutdown. Confirm closed listeners, reaped children, no late
   history changes and successful subsequent use. Cover worker error
   during cancellation and cancellation at final recheck.
-- [ ] Run focused paired, hybrid, trio and recovery cancellation tests
+- [x] Run focused paired, hybrid, trio and recovery cancellation tests
   and the existing stalled recovery interrupt regression. Use controlled
   peers for races and one bounded real subprocess smoke. Avoid sleep-based
   synchronization and a new process management service.
