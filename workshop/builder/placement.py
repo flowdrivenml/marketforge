@@ -16,13 +16,16 @@ from workshop.registry.catalog import Record
 from workshop.registry.store import Connection
 
 
-class OutputRequest(Record):
+class OutputLimits(Record):
     model_config = ConfigDict(revalidate_instances="always")
-    options: tuple[Placement, ...] = Field(min_length=1)
-    preference: tuple[Placement, ...] = ()
     nonwaiting: StrictBool = False
     max_threads: StrictInt | None = Field(default=None, ge=0)
     max_lines: StrictInt | None = Field(default=None, ge=0)
+
+
+class OutputRequest(OutputLimits):
+    options: tuple[Placement, ...] = Field(min_length=1)
+    preference: tuple[Placement, ...] = ()
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -42,7 +45,7 @@ class Alternative(Record):
     rejected: tuple[str, ...]
 
 
-def _assess(request: OutputRequest, placement: Placement) -> Alternative:
+def assess(request: OutputLimits, placement: Placement) -> Alternative:
     threads, lines = (1, 4) if placement == "writer" else (0, 0)
     reasons: list[str] = []
     if request.nonwaiting and placement == "inline":
@@ -88,15 +91,9 @@ async def place(
         or base.specification.placement != "inline"
     ):
         raise ValueError("Expected an ordinary single OKX prefix book decision")
-    alternatives = tuple(_assess(request, p) for p in request.options)
+    alternatives = tuple(assess(request, p) for p in request.options)
     eligible: list[Placement] = [a.placement for a in alternatives if not a.rejected]
-    selected: Placement | None = next((p for p in request.preference if p in eligible), None)
-    if len(eligible) == 1:
-        selected, reason = eligible[0], "unique"
-    elif selected:
-        reason = "preferred"
-    else:
-        reason = "ambiguous" if eligible else "incompatible"
+    selected, reason = choice.select(eligible, request.preference)
 
     plan = base if selected == "inline" else None
     if selected == "writer":

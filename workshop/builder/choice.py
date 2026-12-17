@@ -23,9 +23,8 @@ class Store(Record):
     capacity: StrictInt = Field(gt=0)
     grid: tuple[StrictInt, StrictInt, StrictInt] | None = None
 
-    def apply(self, base: Depth | DepthPair) -> Depth | DepthPair:
-        original = base.members[0]
-        member = Depth.model_validate(
+    def single(self, original: Depth) -> Depth:
+        return Depth.model_validate(
             original.model_copy(
                 update={
                     "storage": self.storage,
@@ -35,6 +34,9 @@ class Store(Record):
             ),
             strict=True,
         )
+
+    def apply(self, base: Depth | DepthPair) -> Depth | DepthPair:
+        member = self.single(base.members[0])
         return (
             DepthPair(ordinary=member, limits=base.limits)
             if isinstance(base, DepthPair)
@@ -70,11 +72,25 @@ class Alternative(Record):
     plan: Plan
 
 
+type Reason = Literal["unique", "preferred", "ambiguous", "incompatible"]
+
+
+def select[T](eligible: list[T], preference: tuple[T, ...]) -> tuple[T | None, Reason]:
+    if not eligible:
+        return None, "incompatible"
+    if len(eligible) == 1:
+        return eligible[0], "unique"
+    for option in preference:
+        if option in eligible:
+            return option, "preferred"
+    return None, "ambiguous"
+
+
 class Decision(Record):
     request: BookRequest
     alternatives: tuple[Alternative, ...]
     selected: Store | None
-    reason: Literal["unique", "preferred", "ambiguous", "incompatible"]
+    reason: Reason
 
     @property
     def plan(self) -> Plan | None:
@@ -109,15 +125,7 @@ async def choose(
         if plan.status == "experimental" and not plan.rejected:
             eligible.append(option)
 
-    selected = next((o for o in request.preference if o in eligible), None)
-    if not eligible:
-        reason = "incompatible"
-    elif len(eligible) == 1:
-        selected, reason = eligible[0], "unique"
-    elif selected:
-        reason = "preferred"
-    else:
-        reason = "ambiguous"
+    selected, reason = select(eligible, request.preference)
     decision = Decision(
         request=request,
         alternatives=tuple(alternatives),
