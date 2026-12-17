@@ -14,6 +14,7 @@ from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 from uuid import uuid4
 
+from workshop.builder import cpu as host_cpu
 from workshop.builder.compile import (
     Compiler,
     Profile,
@@ -54,9 +55,12 @@ class Artifact:
     sha256: str
     assessment: Path
     reused: bool
+    cpu: host_cpu.Cpu | None = None
 
     def command(self, peer: str, *, http: str | None = None) -> tuple[str, ...]:
         """Both two-connection modes require one literal loopback listener."""
+        if self.cpu is not None:
+            host_cpu.preflight(self.cpu)
         spec = self.plan.specification
         if isinstance(spec, DepthPair):
             _check_loopback(peer)
@@ -143,6 +147,8 @@ def _stage(
     binary.chmod(0o500)
     (staging / "manifest.json").write_text(_manifest(recipe, file_digest(binary)))
     sha = _validate(staging, recipe)
+    if recipe.compiler.cpu is not None:
+        host_cpu.preflight(recipe.compiler.cpu)
     probe = subprocess.run(
         [binary],
         cwd=staging,
@@ -203,7 +209,9 @@ def _commit(
         temp = staging.parent / "assessment.json"
         temp.write_text(contents)
         _publish(temp, receipt)
-    return Artifact(plan, recipe.identity, folder / recipe.binary, sha, receipt, reused)
+    return Artifact(
+        plan, recipe.identity, folder / recipe.binary, sha, receipt, reused, recipe.compiler.cpu
+    )
 
 
 async def build(
