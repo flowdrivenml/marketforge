@@ -37,7 +37,7 @@ impl Case {
     }
 }
 
-async fn socket(listener: &TcpListener, requests: &[Value; 2]) -> (usize, Socket) {
+pub(super) async fn socket(listener: &TcpListener, requests: &[Value]) -> (usize, Socket) {
     let mut ws = accept_async(listener.accept().await.unwrap().0)
         .await
         .unwrap();
@@ -158,11 +158,9 @@ async fn serve_pair(listener: TcpListener, symbols: [&str; 2], encoding: Encodin
     assert!(!matches!(sibling.next().await, Some(Ok(m)) if !m.is_close()));
 }
 
-async fn reference<D: Field + Debug>(
+pub(super) async fn reference<D: Field + Debug>(
     index: usize,
-    case: Case,
-    peer: std::net::SocketAddr,
-    encoding: Encoding,
+    config: Config,
     settings: Settings<'static, D, Native<D>>,
     frames: &mut Vec<String>,
 ) -> Result<Report, (usize, Error)>
@@ -170,13 +168,7 @@ where
     D::Output: Debug,
 {
     let start = clock();
-    let config = Config {
-        peer: Some(peer),
-        encoding,
-        frame_limit: Some(case.limit()),
-        ack_timeout: Duration::from_millis(case.ack_ms()),
-        ..Default::default()
-    };
+    let encoding = config.encoding;
     run::<Bitget, _, _, 1>(config, [settings], |generation, i, batch| {
         assert_eq!((generation, i), (0, 0));
         assert_eq!(batch.sent_ns, Some((16 + frames.len() as i128) * 1_000_000));
@@ -264,12 +256,19 @@ where
     let symbols = settings.map(|s| s.instrument().symbol);
     let (listener, config) = listener(encoding).await;
     let addr = config.peer.unwrap();
+    let session = || Config {
+        peer: Some(addr),
+        encoding,
+        frame_limit: Some(case.limit()),
+        ack_timeout: Duration::from_millis(case.ack_ms()),
+        ..Default::default()
+    };
     let mut trace = Trace::default();
     let [a, b] = &mut trace;
     let clients = async {
         tokio::try_join!(
-            reference(0, case, addr, encoding, settings[0], a),
-            reference(1, case, addr, encoding, settings[1], b)
+            reference(0, session(), settings[0], a),
+            reference(1, session(), settings[1], b)
         )
     };
     let ((), result) = tokio::join!(serve_pair(listener, symbols, encoding, case), clients);
@@ -307,15 +306,15 @@ where
     (trace, error)
 }
 
-pub(super) fn check_output(
+pub(super) fn check_output<const N: usize>(
     stdout: &str,
     start: u128,
-    expected: &Trace,
+    expected: &[Vec<String>; N],
     summaries: &[String],
     owner: impl Fn(usize) -> usize,
 ) {
     let mut lines = stdout.lines();
-    let mut actual = Trace::default();
+    let mut actual: [Vec<String>; N] = std::array::from_fn(|_| Vec::new());
     for _ in 0..expected.iter().map(Vec::len).sum::<usize>() {
         let line = lines.next().expect("missing frame");
         let index: usize = line.split_whitespace().nth(1).unwrap().parse().unwrap();

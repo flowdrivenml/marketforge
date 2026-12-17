@@ -47,6 +47,9 @@ class Hybrid(_TradeInput):
     isolated: StrictInt = Field(ge=0, le=2)
 
 
+type Layout = Literal["one_connection", "dedicated", "dedicated_trio"] | Hybrid
+
+
 class Trades(_TradeInput):
     limits: Limits = Field(default=Limits(), exclude_if=Limits.unconstrained)
     feed: Literal[
@@ -62,7 +65,7 @@ class Trades(_TradeInput):
     market: Literal["spot", "linear", "inverse"]
     encoding: Literal["json", "sbe"]
     subscriptions: tuple[Subscription, ...] = Field(min_length=1, max_length=3)
-    allocation: Literal["one_connection", "dedicated"] | Hybrid = "one_connection"
+    allocation: Layout = "one_connection"
     ack_ms: StrictInt = 10000
     frame_limit: StrictInt | None = None
     # Consumer constraints on the resolved providers.
@@ -81,11 +84,13 @@ class Trades(_TradeInput):
         if (
             self.feed != "bitget"
             or self.market != "spot"
-            or count != (3 if hybrid else 2)
+            or count != (2 if self.allocation == "dedicated" else 3)
             or any(s.native != "base" for s in self.subscriptions)
         ):
             if hybrid:
                 raise ValueError("Hybrid allocation requires three Bitget spot base subscriptions")
+            if self.allocation == "dedicated_trio":
+                raise ValueError("Dedicated trio requires three Bitget spot base subscriptions")
             raise ValueError("Dedicated allocation requires two Bitget spot base subscriptions")
 
         # Local C04 exports cannot detect conflicts across connections.
@@ -107,8 +112,8 @@ class Trades(_TradeInput):
         indices = tuple(range(len(self.subscriptions)))
         if self.allocation == "one_connection":
             return (indices,)
-        if self.allocation == "dedicated":
-            return ((0,), (1,))
+        if not isinstance(self.allocation, Hybrid):
+            return tuple((i,) for i in indices)
         isolated = self.allocation.isolated
         return (tuple(i for i in indices if i != isolated), (isolated,))
 
@@ -142,6 +147,7 @@ class Plan(Record):
         "one loopback Tokio owner, dedicated diagnostic writer, generation 1",
         "two loopback Tokio owners, inline callbacks, generation 1",
         "two loopback Tokio connection owners, inline borrowed frames, generation 0",
+        "three loopback Tokio connection owners, inline borrowed frames, generation 0",
     ] = "one Tokio connection owner, inline borrowed frames, generation 0"
     consumer: Literal[
         "FnMut(u64, usize, &Output<Price, Native<Size>, Details>) -> bool", "FnMut(Event) -> bool"
@@ -633,6 +639,8 @@ async def resolve(
         dispatch = "dedicated" if len(spec.subscriptions) == 1 else "two indexed subscriptions"
         if spec.allocation == "dedicated":
             dispatch = "two dedicated subscriptions"
+        elif spec.allocation == "dedicated_trio":
+            dispatch = "three dedicated subscriptions"
         elif isinstance(spec.allocation, Hybrid):
             dispatch = "two indexed subscriptions and one dedicated subscription"
         wiring = tuple(
@@ -645,7 +653,9 @@ async def resolve(
             nodes=nodes,
             wiring=wiring,
             execution=(
-                "two loopback Tokio connection owners, inline borrowed frames, generation 0"
+                "three loopback Tokio connection owners, inline borrowed frames, generation 0"
+                if spec.allocation == "dedicated_trio"
+                else "two loopback Tokio connection owners, inline borrowed frames, generation 0"
                 if spec.allocation != "one_connection"
                 else "one Tokio connection owner, inline borrowed frames, generation 0"
             ),

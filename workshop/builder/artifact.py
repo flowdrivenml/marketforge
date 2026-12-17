@@ -35,7 +35,7 @@ from workshop.registry.store import Connection
 
 
 def _check_loopback(peer: str) -> None:
-    """Match the two-connection executable's literal IPv4 or bracketed IPv6 peer."""
+    """Match the multi-connection executable's literal IPv4 or bracketed IPv6 peer."""
     host, _, port = peer.rpartition(":")
     if not (port.isascii() and port.isdecimal() and 0 < int(port) <= 65535):
         raise ValueError("Expected a nonzero loopback port")
@@ -58,7 +58,7 @@ class Artifact:
     cpu: host_cpu.Cpu | None = None
 
     def command(self, peer: str, *, http: str | None = None) -> tuple[str, ...]:
-        """Both two-connection modes require one literal loopback listener."""
+        """Multi-connection diagnostics require one literal loopback listener."""
         if self.cpu is not None:
             host_cpu.preflight(self.cpu)
         spec = self.plan.specification

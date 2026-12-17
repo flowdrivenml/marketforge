@@ -304,3 +304,12 @@ async fn hybrid_case() {
     let name = env::var("C06_SCENARIO").unwrap();
     mixed::compare_allocations(Some(&name)).await;
 }
+
+#[path = "trio.rs"]
+mod trio;
+
+#[tokio::test]
+#[ignore = "requires a C06 dedicated trio, exercised by workshop/builder/test_trade_choice.py"]
+async fn dedicated_trio() {
+    trio::compare_allocations().await;
+}

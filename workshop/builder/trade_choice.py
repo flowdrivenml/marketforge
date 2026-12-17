@@ -7,13 +7,11 @@ from pydantic import ConfigDict, Field, StrictInt, model_validator
 
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.compile import Profile
-from workshop.builder.plan import Hybrid, Plan, Trades, resolve
+from workshop.builder.plan import Hybrid, Layout, Plan, Trades, resolve
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
 from workshop.registry.catalog import Record
 from workshop.registry.store import Connection
-
-type Layout = Literal["one_connection", "dedicated"] | Hybrid
 
 
 class TradeRequest(Record):
@@ -45,7 +43,7 @@ class TradeRequest(Record):
         if len(set(positions)) != len(positions) or any(not 0 <= i < len(subs) for i in positions):
             raise ValueError("Expected distinct logical subscription positions")
         for layout in self.options:
-            if isinstance(layout, Hybrid) != (len(subs) == 3):
+            if (isinstance(layout, Hybrid) or layout == "dedicated_trio") != (len(subs) == 3):
                 raise ValueError("Layout incompatible with subscription count")
         return self
 

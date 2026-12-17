@@ -353,14 +353,23 @@ async def test_common_inputs(spec: Trades, monkeypatch: pytest.MonkeyPatch) -> N
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("owner", [0, 1])
-@pytest.mark.parametrize("spec", [PAIR, TRIO], ids=["dedicated", "hybrid"])
+@pytest.mark.parametrize(
+    ("spec", "owner"),
+    [
+        (PAIR, 0),
+        (PAIR, 1),
+        (TRIO, 0),
+        (TRIO, 1),
+        (TRIO.model_copy(update={"allocation": "dedicated_trio"}), 2),
+    ],
+    ids=["dedicated-0", "dedicated-1", "hybrid-0", "hybrid-1", "trio-2"],
+)
 async def test_evidence_veto(
     spec: Trades, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, owner: int
 ) -> None:
     required = spec.model_copy(update={"require_verified": ("B04.1",)})
     missing = await resolve(required)
-    assert len(missing.rejected) == 2
+    assert len(missing.rejected) == len(spec.groups)
     assert all(
         reason.startswith(f"{i}.requests B04.1") for i, reason in enumerate(missing.rejected)
     )
@@ -384,3 +393,69 @@ async def test_evidence_veto(
     assert rejected.rejected == (f"{owner}.requests B04.1: failed current case",)
     with pytest.raises(ValueError, match="unsatisfied"):
         await build(rejected, store=tmp_path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoding", ["json", "sbe"])
+async def test_trio_owners(encoding: Literal["json", "sbe"]) -> None:
+    spec = TRIO.model_copy(update={"allocation": "dedicated_trio", "encoding": encoding})
+    assert spec.groups == ((0,), (1,), (2,))
+    resolved = await resolve(spec)
+    assert resolved.execution.startswith("three loopback")
+    assert resolved.dispatch.endswith("three dedicated subscriptions")
+    graph = resolved.compatibility
+    assert [(c.role, c.sockets) for c in graph.contributions] == [
+        ("0.socket", 1),
+        ("1.socket", 1),
+        ("2.socket", 1),
+    ]
+    assert [(e.owner, e.logical) for e in graph.edges if e.logical] == [
+        (0, (0,)),
+        (1, (1,)),
+        (2, (2,)),
+    ]
+    for i, sub in enumerate((BTC, ETH, SOL)):
+        assert json.loads(spec.export(i))["subscriptions"] == [sub.model_dump()]
+        request = resolved.nodes[f"{i}.requests"].candidate.binding
+        assert request.capabilities["fixed_count"] == 1
+        assert request.configuration["requests_at_epoch"] == subscribe(sub.symbol)
+        for role in (
+            "socket",
+            "requests",
+            "heartbeat",
+            "projection",
+            "ack",
+            "feed",
+            "quantity",
+            "price",
+        ):
+            assert graph.occurrences[f"{i}.{role}"].owner == i
+        if encoding == "sbe":
+            assert graph.occurrences[f"{i}.classifier"].owner == i
+            assert (
+                resolved.nodes[f"{i}.classifier"].candidate.binding.configuration
+                == request.configuration
+            )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"subscriptions": (BTC, ETH)}, "three Bitget"),
+        ({"feed": "bybit"}, "three Bitget"),
+        ({"subscriptions": (BTC, ETH, BTC)}, "duplicate"),
+        (
+            {"subscriptions": (BTC, ETH, SOL.model_copy(update={"quantity_scale": None}))},
+            "specializations",
+        ),
+        ({"subscriptions": (BTC, ETH, SOL.model_copy(update={"revision": True}))}, "revision"),
+        (
+            {"subscriptions": (BTC, ETH, SOL.model_copy(update={"price_scale": 29}))},
+            "connection 2.*scale",
+        ),
+    ],
+)
+async def test_invalid_trio(changes: dict[str, object], reason: str) -> None:
+    with pytest.raises(ValueError, match=reason):
+        await resolve(TRIO.model_copy(update={"allocation": "dedicated_trio", **changes}))
