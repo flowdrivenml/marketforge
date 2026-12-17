@@ -142,7 +142,7 @@ Type `integer` · required in the base runtime file. Positive; worker count time
 
 **`resources.memory_limit_mb`**
 
-Memory budget in binary MiB for admitted merge work.
+Memory budget in binary MiB for admitted work.
 
 Type `mib` · units MiB · required in the base runtime file. Positive and must fit u64 when converted to bytes. Risk `resource-sensitive`.
 
