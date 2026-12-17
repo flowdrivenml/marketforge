@@ -43,10 +43,18 @@ trades PEER FEED MARKET ENCODING FRAME_LIMIT SYMBOL@REVISION [SYMBOL@REVISION]
 
 Enable `trade-recovery` to connect one [loopback Binance spot subscription](trade_recovery.rs)
 to the [Workshop recovery owner](../../../workshop/components/trade-recovery/README.md).
-The [two-peer check](tests/trade_recovery.rs) reports loss before a typed
-trade, then receives the next trade during the historical request. The
-original baseline stays suspended even when the response matches the
-trigger. Native REST and WebSocket identity equivalence remains unproven.
+Report loss independently of ID spacing. Keep polling `individual_trades`
+while the recovery owner awaits HTTP. Route subsequent observations to
+that owner in source order and signal interruption if the source retires
+or a row cannot be retained.
+
+The [two-peer checks](tests/trade_recovery.rs) acknowledge the subscription,
+receive another trade and answer a Ping while the history response is
+pending. `read_native` uses a caller-owned request budget and reads one
+BTCUSDT page without a pagination marker. Even an exact match with the
+trigger leaves admission suspended. Reconnecting and acknowledging a new
+subscription cannot restore the missing coverage.
+
 This selection adds no command or background queue. Default Live and
 `live-trades` alone exclude the recovery owner and HTTP client.
 

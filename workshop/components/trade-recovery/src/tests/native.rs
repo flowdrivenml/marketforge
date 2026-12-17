@@ -93,6 +93,11 @@ async fn native_page_preserves_wire_order_without_inventing_a_continuation() {
     for (wire, ids) in [
         (native_response("[]"), vec![]),
         (
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n[\r\n1\r\n]\r\n0\r\n\r\n"
+                .into(),
+            vec![],
+        ),
+        (
             native_response(&json!([f.rows["c"].rest()]).to_string()),
             vec![103],
         ),
@@ -113,10 +118,10 @@ async fn native_page_preserves_wire_order_without_inventing_a_continuation() {
         assert_eq!(page.coverage, Coverage::Unknown);
         assert_eq!(page.suspension, before.1.unwrap());
         assert_eq!(page.rows.iter().map(|r| r.id).collect::<Vec<_>>(), ids);
+        assert!(page.received_ns > 1_000_000);
         for row in &page.rows {
             assert_eq!(row.feed, Feed::BinanceHistorical);
-            assert_eq!(row.received_ns, page.rows[0].received_ns);
-            assert!(row.received_ns > 1_000_000);
+            assert_eq!(row.received_ns, page.received_ns);
             if row.id == 103 {
                 f.rows["c"].check(row);
             }
@@ -124,8 +129,8 @@ async fn native_page_preserves_wire_order_without_inventing_a_continuation() {
         assert_eq!((recovery.baseline(), recovery.suspension()), before);
         assert_eq!(recovery.failed_transmission(), None);
     }
-    assert_eq!(quota.statuses, [200; 3]);
-    assert_eq!(quota.complete, [200; 3]);
+    assert_eq!(quota.statuses, [200; 4]);
+    assert_eq!(quota.complete, [200; 4]);
 }
 
 #[tokio::test]
@@ -139,6 +144,10 @@ async fn reject_bad_framing_venue_error_and_invalid_final_row_separately() {
         one("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n[]".into()).await,
         Error::Page
     ));
+    for header in ["Content-Range: bytes 0-1/4", "Content-Encoding: gzip"] {
+        let wire = format!("HTTP/1.1 200 OK\r\n{header}\r\nContent-Length: 2\r\n\r\n[]");
+        assert!(matches!(one(wire).await, Error::Page));
+    }
     assert!(matches!(
         one(native_response("[]").replace("200 OK", "503 Busy")).await,
         Error::Status(503)

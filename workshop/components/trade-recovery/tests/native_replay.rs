@@ -262,7 +262,7 @@ async fn original_history_cannot_resume_after_reported_interruption() {
     assert_eq!(page.coverage, Coverage::Unknown);
     assert_eq!(page.suspension, suspended);
     assert_eq!(page.rows.len(), expected.len());
-    let received_ns = page.rows[0].received_ns;
+    let received_ns = page.received_ns;
     assert!((sent..=finished).contains(&received_ns));
     for (row, recorded) in page.rows.iter().zip(expected) {
         assert_ne!(received_ns, recorded.received_ns);

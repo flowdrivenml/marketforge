@@ -293,9 +293,21 @@ checks both event time and when each price became available.
 
 [Offline trade recovery](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/trade-recovery/README.md)
 tests pagination, independent historical coverage and atomic delivery
-with a synthetic consecutive sequence. The Live test uses two loopback
-peers. A matching Binance spot execution leaves admission suspended
-because REST and WebSocket identity equivalence remains unproven.
+with a synthetic consecutive sequence. Two loopback peers also exercise
+one native Binance spot page while WebSocket trades and heartbeats
+continue. A matching execution leaves admission suspended because REST
+and WebSocket identity equivalence and interval coverage remain unproven.
+
+With the existing B04 archive, run the two opt-in replay tests separately.
+They check the pinned index, request and payload integrity, exact trade
+fields and recorded receipts. The historical body travels unchanged
+through loopback with a fresh receipt time. The tests reject substituted
+or corrupted inputs and make no external requests.
+
+```bash
+export MARKETFORGE_B04_FIXTURES="$HOME/.local/share/marketforge/fixtures"
+cargo test --frozen -p marketforge-trade-recovery --test native_replay -- --ignored
+```
 
 [Depth recovery](https://github.com/flowdrivenml/marketforge/blob/main/workshop/components/recovery/README.md)
 restores current book authority within the reconciled coverage. Gaps in the
