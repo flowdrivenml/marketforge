@@ -133,6 +133,73 @@ Keep the handoff peaks and monotonic commit lag scoped to the run. Only
 published rows contribute to lag. No observation here advances financial
 coverage.
 
+### 2.2 Limits for one acquisition
+
+**Proposed for an opt-in v2 loopback capture.** The current
+[session](../../../../engine/src/collector/src/loopback.rs) can stop on
+a caller signal, a protocol outcome or a writer or admission failure.
+An accepted-row limit leaves room for repeated duplicates. A transport
+read timeout starts again on the next receive. Neither bounds total
+acquisition time.
+
+Give each attempt one positive duration, a positive message allowance
+and a positive cumulative payload byte allowance. Validate these and
+form a checked monotonic deadline before writer submission. Carry the
+same deadline through writer startup, connection, subscription and
+acquisition. Restart creates a new attempt. Keep the independent limits
+on the handoff, admissions, segment rotation and optional
+[verification copies](recording-bootstrap.md#43-verifying-a-capture).
+
+Use the [complete-message boundary](../networking/websocket-transport.md#51-accounting-for-received-messages)
+in the existing typed loop. Select the policy statically. Keep its state
+with the caller through cancellation. Leave the existing Live and
+collector paths free of additional clock reads, counters and timers.
+
+| Input at the boundary | Disposition |
+|---|---|
+| A whole payload fits | Charge one message and its bytes together before interpretation. This includes replies, early data, duplicates and input later rejected by the decoder or consumer. |
+| A payload exceeds the remaining bytes | Record the refused length separately. Charge neither counter. Retire before classification, confirmation or admission. Never truncate or skip ahead. |
+| The charge exactly exhausts either allowance | Give that message its usual processing, subject to the deadline and existing protocol checks. On success retire before another receive, even after a control, early row or suppression. Record both limits if both are reached. |
+| The last permitted input fails | Preserve the actual rejection, protocol error or callback refusal. Counters still reflect the charged input. |
+
+Use checked arithmetic. Report the configured limits, charged totals
+and termination cause separately from the §2.1 counters. For example,
+an acknowledgment can exhaust the allowance with a confirmed subscription
+and zero delivered rows. A refused over-budget acknowledgment cannot
+confirm anything. No payload budget here establishes a wire, disk or
+venue request limit.
+
+### 2.3 Deadline and shutdown
+
+**Proposed for the same capture.** Race expiry against acquisition,
+including queued initialization and pending I/O. Check elapsed time
+also when work stays ready, before starting the connection, processing
+the next message, applying a reply and handing a decoded trade to
+admission. At or after the deadline decline new work. A timer alone
+can miss successive buffered messages in one poll. A charged message
+can expire during decoding and contribute no delivery. Finish a
+synchronous admission already begun, including its receipt and any
+verification copy.
+
+Preserve the [session clocks](../../../../engine/src/live/session.rs)
+and [acceptance rules](../networking/subscription-protocol.md#61-evidence-of-acceptance).
+Keep earlier protocol deadlines effective. When stop and capture expiry
+are ready at the same outer selection, retain the existing stop priority.
+Expiry takes priority over new input. Preserve an already observed
+terminal outcome through cleanup. If the run ends before a valid reply
+is processed, the subscription stays unconfirmed.
+
+Retire the connection without reading further to drain queued input.
+A cancelled send can leave transmission uncertain. Do not retry it.
+Close the producer. As in §3.1, a queued initializer that sees
+cancellation skips opening the spool. Initialization already in
+progress can leave a reservation. Await every submitted
+writer and drain accepted rows subject to §2. A sink failure takes final
+precedence while the observed acquisition reason remains available.
+Never apply a timeout that drops the entire capture future and loses
+the report. This is a cooperative acquisition deadline. Scheduling,
+synchronous work and writer shutdown can extend the caller's wait.
+
 ## 3. Publish one immutable segment
 
 Use one spool per stream on a local Linux filesystem. Hold a writer lock for the spool lifetime. On restart, allocate a fresh writer epoch and clean abandoned staging while holding the writer lock. Preserve committed segments. A segment belongs to one acquisition generation.
@@ -280,6 +347,10 @@ shared limits. Obtain separate authorization for the exact route, duration,
 request and storage budgets and destination. An absent loopback peer must
 remain an error in offline entry points. In [C04](../../../../engine/src/live/live_trades.rs)
 an absent peer selects the configured venue.
+
+The proposed [limits for one acquisition](#22-limits-for-one-acquisition)
+control local processing. A public run would still need to account
+for actual requests, shared quotas and storage at the approved destination.
 
 Distinguish source selection, actual subscription acceptance, admission,
 publication and readback as in [§2.1](#21-evidence-from-one-capture). Account for early

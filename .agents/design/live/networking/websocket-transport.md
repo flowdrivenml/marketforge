@@ -82,6 +82,31 @@ Transport connectivity does not establish subscription readiness or financial st
 
 Preserve explicit backpressure and failure semantics.
 
+### 5.1 Accounting for received messages
+
+The [Tokio transport](../../../../workshop/components/connectivity/websocket/README.md#input-ordering)
+can read ahead while a send is blocked. Its
+[`receive_observed`](../../../../workshop/components/connectivity/websocket/src/lib.rs)
+can announce a queued Ping or Close before the automatic reply finishes.
+Cancelling and resuming a receive can repeat that announcement. A read,
+a control notification and a message returned to the caller therefore
+describe different events.
+
+**Proposed for bounded trade capture.** Assess each complete message
+once on successful return to [C04](../../../../engine/src/live/live_trades.rs),
+before classification. A fragmented message contributes one payload.
+Use the UTF-8 byte length of Text and the payload length of Binary,
+Ping and Pong. Empty payloads of these kinds still cost one message.
+Close ends the session without a charge. Preserve the automatic replies,
+the request input boundary and the original receipt observation.
+
+The [collector policy](../infrastructure/collector-implementation.md#22-limits-for-one-acquisition)
+can limit which returned payloads enter processing. The transport may
+already have buffered or answered an input that exceeds the allowance.
+This accounting excludes framing, handshake traffic, outgoing messages
+and data still in the transport. Keep the transport's per-frame,
+per-message, buffering and operation limits in force independently.
+
 ## 6. Interface Requirements
 
 Support implementation-specific message representations, including borrowed payloads and owned messages.
