@@ -61,6 +61,19 @@ starts a fresh shell with the previous destination and new state. Exercise
 round trips with delayed results, keyboard and mouse activation, and narrow
 and wide layouts in `forge/tests/unit/tui/`.
 
+## Historical build inspection
+
+The Instances table uses `build_inventory.scan` and `build_inventory.detail`
+through the joined disk worker. The reader projects local receipts without
+importing Workshop. `build_views.py` formats the allowlisted fields. Each
+row key joins the store kind and full assessment digest. Keep shortened
+identifiers confined to display columns.
+
+A detail response must match the current project root, page generation,
+selected row and latest detail request. A return visit to the same build
+still invalidates earlier work. The monitor pauses registry probes while
+Instances is active and requests a fresh check when leaving.
+
 ## Supported actions
 
 These rows are grouped by shared boundary. Forms expose the supported input
