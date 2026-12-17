@@ -43,21 +43,31 @@ def fixture(mode: Literal["direct", "prefix"], weight: int = 10) -> Depth:
     )
 
 
+def initial_fixture(mode: Literal["direct", "prefix"]) -> Depth:
+    """One HTTP acquisition and one publication, with the same acknowledgment deadline."""
+    return fixture(mode, 5).model_copy(update={"frame_limit": 1})
+
+
 def select(direct: Plan, prefix: Plan, cases: tuple[str, ...] | None) -> tuple[str, ...]:
     spec = direct.specification
     if not isinstance(spec, Depth) or spec.weight not in (5, 10):
         raise ValueError("Expected recovery weight 5 or 10")
+    initial = spec.frame_limit == 1
     for plan, expected in (
-        (direct, fixture("direct", spec.weight)),
-        (prefix, fixture("prefix", spec.weight)),
+        (direct, initial_fixture("direct") if initial else fixture("direct", spec.weight)),
+        (prefix, initial_fixture("prefix") if initial else fixture("prefix", spec.weight)),
     ):
         actual = plan.specification
         if not isinstance(actual, Depth) or actual != expected.model_copy(
             update={"limits": actual.limits, "require_verified": actual.require_verified}
         ):
             raise ValueError("Expected matching direct and prefix recovery fixtures")
-    supported = tuple(
-        n for n, s in recovery_peer.SCRIPTS.items() if (s.image is None) == (spec.weight == 5)
+    supported = (
+        tuple(recovery_peer.INITIAL)
+        if initial
+        else tuple(
+            n for n, s in recovery_peer.SCRIPTS.items() if (s.image is None) == (spec.weight == 5)
+        )
     )
     names = supported if cases is None else cases
     if not names or len(set(names)) != len(names) or not set(names) <= set(supported):
@@ -68,7 +78,7 @@ def select(direct: Plan, prefix: Plan, cases: tuple[str, ...] | None) -> tuple[s
 @dataclass(frozen=True)
 class Case:
     name: str
-    script: recovery_peer.Script
+    script: recovery_peer.Script | recovery_peer.Initial
     direct: Subject
     prefix: Subject
     harness: str
@@ -124,7 +134,7 @@ class Session(Ledger[Case]):
             )
             environment = digest(("release", platform.uname(), sys.version, recovery_peer.WAIT))
             return tuple(
-                Case(name, recovery_peer.SCRIPTS[name], *subjects, harness, environment)
+                Case(name, recovery_peer.script(name), *subjects, harness, environment)
                 for name in names
             )
 
