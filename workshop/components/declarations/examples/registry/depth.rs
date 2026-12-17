@@ -168,6 +168,14 @@ fn describe<V: Venue>(input: &Input, mut configuration: Value) -> Result<Value> 
         }
         configuration["reconnects"] = json!(usize::from(input.feed == "books"));
         configuration["backoff_ms"] = json!(1);
+        configuration["retryable_causes"] = json!([
+            "Transport",
+            "Heartbeat",
+            "Integrity::Gap",
+            "Integrity::Reset",
+            "Integrity::MissingImage",
+            "Integrity::Checksum"
+        ]);
     }
     let declaration = Declaration {
         implementation: "marketforge-live.depth",
