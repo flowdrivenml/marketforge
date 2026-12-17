@@ -1,5 +1,7 @@
 # Batch 33 — Builder admission and evidence delivery
 
+**Verified on local main.** See the [execution result](RESULT.md).
+
 **Proposed against local main `d6c46fc679c7739d500ee5b1a90e9fa46db21f55`.** Batch 32 verified 287 targeted tests and repeated A–D. This batch addresses decisions that affect every candidate or attempt in existing families. It uses existing native routes and releases throughout. [Batch 32 result](../32-builder-constraints-and-lifecycle/RESULT.md) · [Stage H roadmap](../ROADMAP.md#stage-h--advanced-builder-and-optimization)
 
 ## Execution graph
@@ -15,10 +17,10 @@ On execution authorization start all four independently in isolated worktrees. S
 
 ## Integrated regression controls
 
-- [ ] **A · 01 + 02.** Resolve permitted OKX shared/dedicated and Bitget shared/hybrid/dedicated layouts. Enforce group relations and 77/118-byte boundaries. Drop one required finding on an otherwise losing owner with a valid sibling. Fresh selection, import and warm construction must refuse malformed evidence before building. Valid winners match direct receipts. Repeat the OKX differential and one indexed fixed SBE control.
-- [ ] **B · 01 + 03.** On the existing OKX prefix pair of resource alternatives enforce proof and lifetime constraints before ranking. Compare chosen dense-inline and BTree-writer to direct resolution and the staged placement controls. On Bybit reject altered D13 lifecycle declarations and retain the exact cap-two writer/cap-three inline boundary. Run the existing recovery handoff and two-rate E08 winner/second-cell drift controls.
-- [ ] **C · 04.** Deliver an actual recording session's Exhausted attempt through uncertain commit and retry in the transaction double, then complete the other five. Read back the six observations once in order, inspect from a fresh session with six misses and zero inspection peers. Repeat cancellation/retirement and a real guarded archive rollback if available. Reuse the settled C04 driver from A when inputs match. C can run before A.
-- [ ] Run controls when producers integrate, then repeat affected regressions and A–C on integrated main. Record selected counts, Rust ignored-case marker, exact revisions, tested stores and any unavailable DB check. Do not equate aggregate success with exact case coverage.
+- [x] **A · 01 + 02.** Resolve permitted OKX shared/dedicated and Bitget shared/hybrid/dedicated layouts. Enforce group relations and 77/118-byte boundaries. Drop one required finding on an otherwise losing owner with a valid sibling. Fresh selection, import and warm construction must refuse malformed evidence before building. Valid winners match direct receipts. Repeat the OKX differential and one indexed fixed SBE control.
+- [x] **B · 01 + 03.** On the existing OKX prefix pair of resource alternatives enforce proof and lifetime constraints before ranking. Compare chosen dense-inline and BTree-writer to direct resolution and the staged placement controls. On Bybit reject altered D13 lifecycle declarations and retain the exact cap-two writer/cap-three inline boundary. Run the existing recovery handoff and two-rate E08 winner/second-cell drift controls.
+- [x] **C · 04.** Deliver an actual recording session's Exhausted attempt through uncertain commit and retry in the transaction double, then complete the other five. Read back the six observations once in order, inspect from a fresh session with six misses and zero inspection peers. Repeat cancellation/retirement and a real guarded archive rollback if available. Reuse the settled C04 driver from A when inputs match. C can run before A.
+- [x] Run controls when producers integrate, then repeat affected regressions and A–C on integrated main. Record selected counts, Rust ignored-case marker, exact revisions, tested stores and any unavailable DB check. Do not equate aggregate success with exact case coverage.
 
 ## Verification and scope
 
