@@ -25,6 +25,7 @@ members = [
     "workshop/conformance",
     "engine",
     "engine/src/live",
+    "engine/src/collector",
     "workshop/sdk",
     "workshop/components/connectivity/websocket",
     "workshop/components/connectivity/http",

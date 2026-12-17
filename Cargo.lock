@@ -1955,6 +1955,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketforge-collector"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "arrow-schema",
+ "marketforge-admission",
+ "marketforge-engine",
+ "marketforge-numerical",
+ "marketforge-subscription",
+ "marketforge-trades",
+ "parquet",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "marketforge-conformance"
 version = "0.1.0"
 dependencies = [

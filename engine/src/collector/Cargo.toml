@@ -1,0 +1,22 @@
+[package]
+name = "marketforge-collector"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-admission = { workspace = true, features = ["trades"] }
+marketforge-engine = { path = "../..", default-features = false, features = ["parquet"] }
+marketforge-numerical.workspace = true
+marketforge-subscription.workspace = true
+marketforge-trades = { workspace = true, features = ["normalize"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tempfile = "3.27.0"
+
+[dev-dependencies]
+marketforge-engine = { path = "../..", default-features = false, features = ["historical"] }
+arrow-array = "60"
+arrow-schema = "60"
+parquet = { version = "60", features = ["arrow", "zstd"] }
