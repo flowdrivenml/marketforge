@@ -10,7 +10,8 @@ from typing import Any
 
 import pytest
 
-from .repository import git, ownership, revision
+from .process import Stop
+from .repository import attachment, git, ownership, revision
 
 ROOT = Path(__file__).resolve().parents[2]
 FAKE = """#!/usr/bin/env python3
@@ -400,16 +401,54 @@ def test_no_worker_without_reviewer_policy(repo: Path, run: Run) -> None:
     assert not (repo.parent / "calls").read_text()
 
 
-def test_batch_cumulative_and_cleanup(repo: Path, run: Run) -> None:
+def test_comparison_fallback_keeps_errors_and_prior_evidence(repo: Path) -> None:
+    base = revision(repo)
+    folder = repo / ".agents/tasks/01-example"
+    target = folder / "CHANGES.diff"
+    target.write_text("previous")
+    (repo / "code").write_text("new")
+    git(repo, "add", "code")
+    git(repo, "commit", "-m", "candidate")
+    head = revision(repo)
+    with pytest.raises(Stop, match="empty or failed"):
+        attachment(repo, folder, target.name, "missing-revision", head, fallback_base=base)
+    with pytest.raises(Stop, match="empty or failed"):
+        attachment(repo, folder, target.name, head, head)
+    assert target.read_text() == "previous"
+
+
+def test_ignored_main_file_survives_fast_forward(repo: Path, run: Run) -> None:
+    base = revision(repo)
+    local = repo / "code"
+    (repo / ".git/info/exclude").write_text("/code\n")
+    local.write_text("local-only")
+    # The reviewed candidate starts tracking a previously ignored file.
+    worker = repo.parent / "codex"
+    worker.write_text(FAKE.replace('"add",str(path)', '"add","-f",str(path)'))
+    result = run("run", "--task", "A01", code=1)
+    assert result["phase"] == "integrate" and result["status"] == "paused"
+    assert revision(repo) == base and local.read_text() == "local-only"
+    local.rename(repo.parent / "preserved")
+    assert run("resume", result["run"])["status"] == "complete"
+    assert local.read_text() == "worker"
+    assert (repo.parent / "preserved").read_text() == "local-only"
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_batch_cumulative_and_cleanup(repo: Path, run: Run, cancel: bool) -> None:
     tasks = repo / ".agents/tasks"
     git(repo, "mv", str(tasks / "02-example/01-task.md"), str(tasks / "01-example/02-task.md"))
     git(repo, "rm", str(tasks / "02-example/README.md"))
     with (tasks / "01-example/README.md").open("a") as stream:
         stream.write("[B01](02-task.md)\n")
+    if cancel:
+        # A01 replaces this with "worker", B01 restores the original value.
+        (repo / "code").write_text("B01")
+        git(repo, "add", "code")
     git(repo, "commit", "-am", "combine")
     result = run("run", "--batch", "1")
     assert result["cleaned"] and not Path(result["workspace"]).exists()
     assert list(result["done"]) == ["A01", "B01"]
     diff = (tasks / "01-example/CHANGES.diff").read_text()
-    assert "+B01" in diff and "-worker" not in diff
+    assert "+B01" in diff and ("-worker" in diff) == cancel
     assert not git(repo, "status", "--short")

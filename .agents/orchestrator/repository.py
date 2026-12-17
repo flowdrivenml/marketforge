@@ -136,7 +136,15 @@ def destinations(root: Path, folder: Path) -> None:
             raise Stop("unsafe attachment destination")
 
 
-def attachment(root: Path, folder: Path, name: str, base: str, head: str) -> None:
+def attachment(
+    root: Path,
+    folder: Path,
+    name: str,
+    base: str,
+    head: str,
+    *,
+    fallback_base: str | None = None,
+) -> None:
     path = folder / name
     destinations(root, folder)
     with tempfile.NamedTemporaryFile(dir=folder, delete=False) as output:
@@ -164,6 +172,11 @@ def attachment(root: Path, folder: Path, name: str, base: str, head: str) -> Non
                 stderr=subprocess.DEVNULL,
                 timeout=60,
             )
+            # Two accepted assignments may cancel each other. Keep the final
+            # assignment's reviewed diff in that case. Never mask a Git failure.
+            if not result.returncode and not output.tell() and fallback_base not in (None, base):
+                attachment(root, folder, name, fallback_base, head)
+                return
             if result.returncode or not output.tell():
                 raise Stop("empty or failed cumulative comparison")
             tmp.replace(path)

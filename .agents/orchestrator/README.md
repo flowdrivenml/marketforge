@@ -135,6 +135,8 @@ This implementation uses one writer even with a higher bound. Independent
 external agents must coordinate ownership of main and shared build targets.
 Each run reuses an isolated worktree. Only the coordinator fast-forwards
 clean, unchanged main after checking origin when configured. It never pushes.
+A conflicting ignored file stops the fast-forward. Preserve the local file
+outside the conflicting path, confirm main is unchanged and resume.
 
 Workers commit locally or hand off owned edits for a mediated commit. The
 coordinator reruns required checks, checks reported test counts when visible,
@@ -159,8 +161,12 @@ candidate, checks, retries, provider events and remaining blockers.
 Checkpoints live under the Git common directory in `mf-dev/<run>.json`.
 Candidate diffs are archived under `mf-dev/<run>/<task>/<candidate>/`.
 The batch directory receives CHANGES.diff and applicable REVISION.diff.
-Interleaved batches use assignment-specific comparisons. Displaced local
-attachments are preserved in the run's `previous/` directory.
+Interleaved batches use assignment-specific comparisons. When accepted
+assignments leave no net implementation change, CHANGES.diff shows the
+last assignment's reviewed change. Each candidate comparison remains in
+the archive. Empty individual comparisons and failed Git commands still
+stop the run. Displaced local attachments are preserved in the run's
+`previous/` directory.
 Worktrees live in `~/.local/state/mf-dev/<run>/tree` on branch `mf-dev/<run>`.
 Clean, preserved worktrees can be removed automatically. Retained worktrees
 may contain evidence, caches or incomplete work.

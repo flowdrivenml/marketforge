@@ -346,7 +346,7 @@ class Coordinator:
                 git(self.root, "fetch", "origin", "main")
                 git(self.root, "merge-base", "--is-ancestor", "origin/main", expected)
             clean(self.root, expected, "main")
-            git(self.root, "merge", "--ff-only", s.head)
+            git(self.root, "merge", "--ff-only", "--no-overwrite-ignore", s.head)
         clean(self.root, s.head, "main")
         s.phase = "verify"
 
@@ -364,7 +364,7 @@ class Coordinator:
         batch_ids = [k for k in history if self.tasks[k].batch == task.batch]
         if batch_ids and history[-len(batch_ids) :] != batch_ids:
             first = s.baseline
-        attachment(self.root, folder, "CHANGES.diff", first, s.candidate)
+        attachment(self.root, folder, "CHANGES.diff", first, s.candidate, fallback_base=s.baseline)
         if s.previous:
             attachment(self.root, folder, "REVISION.diff", s.previous, s.candidate)
         else:
