@@ -84,6 +84,24 @@ fresh state on every connection, even if the generation is unchanged.
 An outstanding or rejected binding contributes no confirmation. The
 ordinary entry points disable this observation.
 
+## Limiting inbound work
+
+The [typed loop](live_trades.rs) exposes
+`run_controlled(config, settings, metrics, confirmed, &mut policy, consume)`.
+Use an `InputPolicy` to check the deadline before connection, subscription
+send and dispatch, charge whole messages before classification and stop
+before the next receive. A false result returns `Error::Retired`. Keep
+the policy's reason outside the future to distinguish this from generation
+loss. Race pending I/O against the same deadline in the calling composition.
+
+The [bounded collector](../collector/README.md#limiting-one-v2-acquisition)
+counts complete non-Close messages returned by the transport, including
+controls and data received before confirmation. A control notification
+before an automatic reply can repeat across cancellation. Charging on
+successful receive counts that input once. The existing `frame_limit`
+counts successful consumer calls. Ordinary entry points select `()`
+and skip input accounting. See the [policy cases](tests/support/input.rs).
+
 ## Delivery and failure
 
 [Subscriptions](../../../workshop/components/connectivity/subscription/README.md)

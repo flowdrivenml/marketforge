@@ -135,9 +135,10 @@ coverage.
 
 ### 2.2 Limits for one acquisition
 
-**Proposed for an opt-in v2 loopback capture.** The current
-[session](../../../../engine/src/collector/src/loopback.rs) can stop on
-a caller signal, a protocol outcome or a writer or admission failure.
+**Implemented for opt-in v2 loopback capture.** Use
+[`Source::run_limited` or `Source::restart_limited`](../../../../engine/src/collector/src/loopback/capture.rs)
+to add [acquisition limits](../../../../engine/src/collector/src/loopback/limits.rs)
+to the observed session in §2.1.
 An accepted-row limit leaves room for repeated duplicates. A transport
 read timeout starts again on the next receive. Neither bounds total
 acquisition time.
@@ -150,10 +151,10 @@ acquisition. Restart creates a new attempt. Keep the independent limits
 on the handoff, admissions, segment rotation and optional
 [verification copies](recording-bootstrap.md#43-verifying-a-capture).
 
-Use the [complete-message boundary](../networking/websocket-transport.md#51-accounting-for-received-messages)
-in the existing typed loop. Select the policy statically. Keep its state
-with the caller through cancellation. Leave the existing Live and
-collector paths free of additional clock reads, counters and timers.
+The typed loop calls the selected `InputPolicy` at the
+[complete-message boundary](../networking/websocket-transport.md#51-accounting-for-received-messages).
+The collector retains the policy through cancellation. Existing entry
+points statically select the unit policy and keep their original clocks.
 
 | Input at the boundary | Disposition |
 |---|---|
@@ -171,7 +172,8 @@ venue request limit.
 
 ### 2.3 Deadline and shutdown
 
-**Proposed for the same capture.** Race expiry against acquisition,
+**Implemented in the [collector session](../../../../engine/src/collector/src/loopback.rs).**
+Race expiry against acquisition,
 including queued initialization and pending I/O. Check elapsed time
 also when work stays ready, before starting the connection, processing
 the next message, applying a reply and handing a decoded trade to
@@ -348,7 +350,7 @@ request and storage budgets and destination. An absent loopback peer must
 remain an error in offline entry points. In [C04](../../../../engine/src/live/live_trades.rs)
 an absent peer selects the configured venue.
 
-The proposed [limits for one acquisition](#22-limits-for-one-acquisition)
+The [limits for one acquisition](#22-limits-for-one-acquisition)
 control local processing. A public run would still need to account
 for actual requests, shared quotas and storage at the approved destination.
 

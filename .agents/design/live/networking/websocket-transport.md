@@ -92,9 +92,11 @@ Cancelling and resuming a receive can repeat that announcement. A read,
 a control notification and a message returned to the caller therefore
 describe different events.
 
-**Proposed for bounded trade capture.** Assess each complete message
-once on successful return to [C04](../../../../engine/src/live/live_trades.rs),
-before classification. A fragmented message contributes one payload.
+**Implemented for bounded trade capture.**
+[`run_controlled`](../../../../engine/src/live/live_trades.rs) calls
+`InputPolicy::charge` once for each complete non-Close message returned
+by the transport when accounting is enabled. This precedes classification.
+A fragmented message contributes one payload.
 Use the UTF-8 byte length of Text and the payload length of Binary,
 Ping and Pong. Empty payloads of these kinds still cost one message.
 Close ends the session without a charge. Preserve the automatic replies,
@@ -337,8 +339,8 @@ Reuse compiled executables for initialization-only configuration experiments.
 
 ## Related Documents
 
-- [Networking Runtime Architecture](runtime-architecture.md)
-- [TCP/TLS/WebSocket Optimization](transport-optimization.md)
+- [Builder networking runtime selection](../../workshop/builder/DESIGN.md#63-networking-runtime-selection)
+- [TCP/TLS/WebSocket Optimization](../optimization/transport.md)
 
 ## Status
 

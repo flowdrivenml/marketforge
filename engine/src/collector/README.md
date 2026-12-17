@@ -290,6 +290,47 @@ Missing input for an unpublished trade leaves all committed rows
 comparable. Missing input inside the committed prefix makes the comparison
 incomplete. Replay of surviving segments still works independently.
 
+### Limiting one v2 acquisition
+
+Use `source.run_limited(root, peer, stop, byte_limit, limits)` for a fresh
+spool or `source.restart_limited` for another epoch. Both return the
+observed capture above. The literal loopback requirement still applies.
+Supply positive values for all three fields of
+[`loopback::AcquisitionLimits`](src/loopback/limits.rs).
+
+| Field | What consumes the allowance |
+|---|---|
+| `duration` | Monotonic time from setup through writer startup, connection, subscription and acquisition |
+| `messages` | Complete incoming Text, Binary, Ping and Pong messages, including empty payloads |
+| `bytes` | Their cumulative payload lengths in bytes, excluding framing and outgoing traffic |
+
+The deadline must fit the monotonic clock. The separate `byte_limit`
+argument controls retained JSON and can still be zero. Restart resets
+all usage and can select different limits under the same source binding.
+The limits remain local to the attempt.
+
+Inspect `capture.limits`, `capture.usage` and `capture.acquisition`
+together. An acknowledgment, an early trade and a suppressed duplicate
+each consume one message. Close follows the terminal protocol path
+without a charge. An input that fits exactly can still confirm, deliver
+or fail. Successful exhaustion retires before another receive with
+`Retirement::Limit` and `Messages`, `Bytes` or `MessagesAndBytes`.
+If a complete payload would exceed the remaining bytes, `refused_bytes`
+gives its size. Both totals exclude it and it cannot reach admission.
+The transport can already have read ahead or sent an automatic reply.
+
+For example, the [portable replay](src/loopback/variable/tests/limits.rs)
+starts with an early trade and an acknowledgment. A two-message limit
+confirms the subscription after 95 bytes with no publication. A third
+message brings the total to 184 bytes and publishes one trade.
+
+`Limit::Deadline` stops acquisition even during a quiet read. The
+collector finishes any synchronous admission in progress and awaits
+the blocking writer. Final publication can extend past the deadline.
+If the sink fails, check `outcome.reason` for that failure and
+`acquisition` for the original cutoff. Keep the spool alive and await
+the report. An outer timeout that drops the future can lose this evidence.
+
 ## Independent variable replay
 
 Construct a [variable::Reader](src/loopback/variable/reader.rs) with the
