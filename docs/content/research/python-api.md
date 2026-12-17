@@ -53,6 +53,63 @@ from `forge.lab` and specify the expected registry UUID as `registry`,
 `file_id` or complete indexed `output_ref`. An unavailable or mismatched
 reference fails without substituting another source.
 
+## Preserve a local experiment result
+
+Use `forge.lab.tracking` when you decide to save an experiment. A snapshot
+is **unregistered**. It makes no database calls, executes no notebook and
+does not establish that the experiment can be reproduced.
+
+With the [project example](#open-a-research-project) above, prepare the
+result before changing any inputs. Save the UUID and retain the prepared
+request for retries.
+
+```python
+from uuid import uuid4
+from forge.lab.tracking import Metric, inspect, prepare, publish
+
+run_id = uuid4()
+request = prepare(
+    project,
+    run_id,
+    parameters={"preview_limit": 10},
+    metrics={
+        "rows": Metric(value=preview.height, meaning="Rows in the preview", unit="rows"),
+    },
+    inputs=[rows],
+)
+saved = publish(project, request)
+print(saved.directory, saved.status)
+print(inspect(project, run_id).changes)
+```
+
+- `prepare` reads evidence without writing files. Supply named scalar
+  parameters and numeric metrics with meaning and unit. Use integers or
+  `Decimal` for exact values. Values retain a type tag and text
+  representation. Nonfinite numbers are rejected.
+- Pass `artifacts={"summary.csv": Path("summary.csv")}` to copy a regular
+  file on publication. Relative artifact sources start at the current
+  working directory. Use simple filenames starting with a letter or digit.
+  Links, traversal and case-insensitive collisions are refused. Include
+  only non-secret data that you have chosen to preserve.
+- The manifest binds project configuration by digest and fingerprints the
+  notebook if you opened it explicitly. It records input requests and
+  observed membership. For local inputs inside the checkout or configured
+  data root, preparation hashes the current manifest and selected stream
+  files. This can read substantial data. These hashes describe preparation
+  time. They cannot prove which bytes an earlier calculation used.
+  Registered references are recorded without reconnecting.
+- `publish` stages copies and commits the whole directory exclusively at
+  `workspace/experiments/<project UUID>/runs/<run UUID>/`. This requires
+  a Linux filesystem and libc supporting `renameat2` with no replacement.
+  Retry with the same prepared request if the response is interrupted.
+  An identical result returns the original creation metadata. A conflict
+  or damaged destination fails without overwriting it.
+- `inspect` verifies the manifest and artifacts. Read the recorded result
+  from `saved.manifest["result"]`. The `changes` tuple reports altered,
+  missing or unavailable external files and unchecked registry references
+  separately from snapshot corruption. The integrity checks detect damage
+  but do not authenticate the author.
+
 ## MarketData
 
 ```python

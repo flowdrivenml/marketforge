@@ -188,3 +188,6 @@ handoff.md
 
 # Keep local research outputs private after migrating tracked notebooks.
 /workspace/research/outputs/
+
+# Local Lab snapshots contain user-selected experiment artifacts.
+/workspace/experiments/*/runs/
