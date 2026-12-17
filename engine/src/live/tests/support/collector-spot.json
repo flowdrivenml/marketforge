@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "instruments": [
+    {
+      "exchange": "binance",
+      "symbol": "BTCUSDT",
+      "instrument_kind": "spot",
+      "contract_kind": null,
+      "base_currency": "BTC",
+      "quote_currency": "USDT"
+    }
+  ]
+}

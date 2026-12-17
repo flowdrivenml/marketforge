@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "instruments": [
+    {
+      "exchange": "binance",
+      "symbol": "BTCUSDT",
+      "instrument_kind": "perpetual",
+      "contract_kind": "linear",
+      "base_currency": "BTC",
+      "quote_currency": "USDT"
+    }
+  ]
+}

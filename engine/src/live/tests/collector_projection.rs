@@ -3,6 +3,8 @@
 pub mod live_trades;
 #[path = "../collector/projection.rs"]
 mod projection;
+#[path = "../collector/spot.rs"]
+mod spot;
 
 use marketforge_admission::{
     Action, ContentAwareWindow, Eviction, RejectInvalid, TradeContent, TradeGate, Unordered,
@@ -211,6 +213,16 @@ fn preflight_precedes_content_aware_admission() {
 
 #[tokio::test]
 async fn individual_loopback_projects_only_confirmed_trades() {
+    check_peer(SOURCE).await;
+}
+
+#[tokio::test]
+async fn catalogued_loopback_keeps_revision_separate_from_generation() {
+    let source = spot::resolve(&catalog("collector-spot.json"), 4, STREAM, 23).unwrap();
+    check_peer(source).await;
+}
+
+async fn check_peer(source: Binding<'static>) {
     use futures_util::{SinkExt, StreamExt};
     use marketforge_websocket::Message;
     use std::time::Duration;
@@ -248,7 +260,7 @@ async fn individual_loopback_projects_only_confirmed_trades() {
 
     let mut gate = TradeGate::new(
         ROUTE,
-        SOURCE.instrument,
+        source.instrument,
         config.generation,
         1,
         ContentAwareWindow::<TradeContent>::new(4, 64, Eviction::Fifo).unwrap(),
@@ -258,12 +270,15 @@ async fn individual_loopback_projects_only_confirmed_trades() {
     .unwrap();
     let mut accepted = Vec::with_capacity(2);
     let mut actions = Vec::new();
-    let client = live_trades::run::<Binance, _, _, 1>(
-        config,
-        [settings(ROUTE.feed)],
-        |generation, index, batch| {
+    let d = DecimalDecoder::new(Domain::NonNegative);
+    let params = Settings::new(ROUTE, source.instrument, d, Native(d)).unwrap();
+    let client =
+        live_trades::run::<Binance, _, _, 1>(config, [params], |generation, index, batch| {
             assert_eq!((generation, index), (7, 0));
-            let row = SOURCE.project(batch).unwrap();
+            let row = source.project(batch).unwrap();
+            assert_eq!(batch.settings().instrument(), source.instrument);
+            assert_eq!(row.envelope.instrument_id, source.instrument_id);
+            assert_eq!(row.envelope.stream_id, source.stream_id);
             assert_eq!(
                 row.envelope.system_timestamp_ns.map(i128::from),
                 batch.received_ns
@@ -274,8 +289,7 @@ async fn individual_loopback_projects_only_confirmed_trades() {
             }
             actions.push(decision);
             true
-        },
-    );
+        });
     let (_, outcome) = timeout(Duration::from_secs(8), async { tokio::join!(peer, client) })
         .await
         .unwrap();
@@ -294,4 +308,75 @@ async fn individual_loopback_projects_only_confirmed_trades() {
         assert_eq!(row.price, Decimal::new(1_234_567, 2));
         assert_eq!(row.quantity_base, Some(Decimal::new(1, 28)));
     }
+}
+
+const STREAM: &str = "binance.spot.spot.BTCUSDT.trades";
+
+fn catalog(file: &str) -> marketforge_engine::instrument::InstrumentCatalog {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/support")
+        .join(file);
+    marketforge_engine::instrument::InstrumentCatalog::load(&path).unwrap()
+}
+
+#[test]
+fn catalogue_does_not_supply_canonical_ids_or_terms_revisions() {
+    let correct = catalog("collector-spot.json");
+    let wrong = catalog("collector-wrong-units.json");
+    let no_spot = catalog("collector-no-spot.json");
+    for (metadata, id, stream, revision) in [
+        (&correct, 0, STREAM, 23),
+        (&correct, -1, STREAM, 23),
+        (&correct, 4, STREAM, 0),
+        (&correct, 4, "binance.spot.spot.ETHUSDT.trades", 23),
+        (&correct, 4, "binance.spot.spot.BTCUSDT.depth", 23),
+        (&wrong, 4, STREAM, 23),
+        (&no_spot, 4, STREAM, 23),
+    ] {
+        assert!(matches!(
+            spot::resolve(metadata, id, stream, revision),
+            Err(Error::Binding)
+        ));
+    }
+    let bound = spot::resolve(&correct, 4, STREAM, 23).unwrap();
+    // The original synthetic trace uses terms revision 7.
+    assert!(matches!(
+        bound.project(&decode(WIRE, RECEIPT)),
+        Err(Error::Binding)
+    ));
+}
+
+#[test]
+fn catalogued_trade_preserves_changed_values_and_distinct_clocks() {
+    let source = spot::resolve(&catalog("collector-spot.json"), 4, STREAM, 23).unwrap();
+    let d = DecimalDecoder::new(Domain::NonNegative);
+    let params = Settings::new(ROUTE, source.instrument, d, Native(d)).unwrap();
+    let raw = br#"{"e":"trade","s":"BTCUSDT","E":1700000001015,"T":1700000001001,"t":73,"m":false,"p":"98765.4300","q":"0.375"}"#;
+    let Packet::Data(0, batch) =
+        text::<Binance, _, _, 1>(&[params], raw, 1_700_000_001_021_000_123).unwrap()
+    else {
+        panic!("expected individual spot trade")
+    };
+    assert_eq!(batch.settings().instrument().revision, 23);
+    assert_eq!(batch.sent_ns, Some(1_700_000_001_015_000_000));
+    let trade = source.project(&batch).unwrap();
+    assert_eq!(trade.envelope.instrument_id, 4);
+    assert_eq!(trade.envelope.stream_id, STREAM);
+    assert_eq!(trade.envelope.event_timestamp_ns, 1_700_000_001_001_000_000);
+    assert_eq!(
+        trade.envelope.system_timestamp_ns,
+        Some(1_700_000_001_021_000_123)
+    );
+    assert_eq!(trade.trade_id.as_deref(), Some("73"));
+    assert_eq!(trade.side, TradeSide::Buy);
+    assert_eq!(trade.price, Decimal::new(9_876_543, 2));
+    assert_eq!(trade.quantity_base, Some(Decimal::new(375, 3)));
+    assert_eq!(
+        (
+            trade.quantity_quote,
+            trade.quantity_contracts,
+            trade.sequence
+        ),
+        (None, None, None)
+    );
 }

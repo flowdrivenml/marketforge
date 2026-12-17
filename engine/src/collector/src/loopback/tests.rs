@@ -13,7 +13,7 @@ enum Case {
 }
 
 impl Handoff {
-    async fn until(&self, ready: impl Fn(&State) -> bool) {
+    pub(super) async fn until(&self, ready: impl Fn(&State) -> bool) {
         while !ready(&self.state.lock().unwrap()) {
             self.changed.notified().await;
         }
@@ -182,7 +182,7 @@ fn refusal_does_not_consume_proof() {
         else {
             panic!()
         };
-        h.admit(&mut gate, &src, generation, index, &batch)
+        h.admit::<false>(&mut gate, &src, generation, index, &batch)
     };
     for (generation, index, revision) in [(6, 0, 7), (8, 0, 7), (7, 1, 7), (7, 0, 8)] {
         assert_eq!(
@@ -223,7 +223,7 @@ fn unexpected_trace_never_becomes_an_unreplayable_commit() {
         else {
             panic!()
         };
-        let result = h.admit(&mut gate, &src, 7, 0, &batch);
+        let result = h.admit::<false>(&mut gate, &src, 7, 0, &batch);
         if raw == valid {
             result.unwrap();
         } else {
@@ -232,4 +232,45 @@ fn unexpected_trace_never_becomes_an_unreplayable_commit() {
         }
     }
     assert_eq!(h.state.lock().unwrap().outcome.receipts, [RECEIPT as i64]);
+}
+
+// Keep the sole blocking worker occupied until run_with has been dropped.
+// A detached queued initializer must not create even an empty reservation.
+#[test]
+fn abandoned_before_writer_start_leaves_no_spool() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("unopened");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let delay = Duration::from_secs(8);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (held, started) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let blocker = tokio::task::spawn_blocking(move || {
+            held.send(()).unwrap();
+            wait.recv_timeout(delay).unwrap();
+        });
+        timeout(delay, started).await.unwrap().unwrap();
+        let h = Arc::new(Handoff::new(7, 8192));
+        // Poll once, then drop the pending acquisition while its worker is queued.
+        tokio::select! {
+            biased;
+            result = run_with(&root, Some(addr), h.clone()) => panic!("unexpected start: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(h.state.lock().unwrap().closing);
+        assert_eq!(Arc::strong_count(&h), 2, "worker was not queued");
+        release.send(()).unwrap();
+        timeout(delay, async {
+            blocker.await.unwrap();
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+        }).await.unwrap();
+        assert_eq!(Arc::strong_count(&h), 1);
+        assert!(!root.try_exists().unwrap());
+    });
 }

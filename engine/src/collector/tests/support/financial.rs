@@ -1,7 +1,7 @@
 //! Independent canonical Binance fixture schema and financial values.
 use arrow_array::{Array, Decimal256Array, Int64Array, RecordBatch, StringArray};
 use arrow_schema::{DataType::*, Field, Schema};
-fn schema() -> Schema {
+pub fn schema() -> Schema {
     let money = Decimal256(76, 28);
     Schema::new(vec![
         Field::new("event_timestamp_ns", Int64, false),

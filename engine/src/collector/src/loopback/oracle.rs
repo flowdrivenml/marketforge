@@ -4,7 +4,7 @@ use std::{fs::File, path::Path, sync::Arc};
 use super::pin_trace;
 use arrow_array::{RecordBatch, StringArray};
 #[path = "../../tests/support/financial.rs"]
-mod financial;
+pub(super) mod financial;
 use marketforge_engine::historical::merge::CanonicalParquetReader;
 use parquet::arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder};
 

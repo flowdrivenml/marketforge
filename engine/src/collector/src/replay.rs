@@ -168,6 +168,20 @@ pub(crate) fn verify_trace_file(
     ids: &[u64],
     receipt: impl Fn(usize) -> i128,
 ) -> io::Result<()> {
+    let settings = identity.settings()?;
+    verify_rows(path, start, rows, |i| {
+        let raw = wire(ids[i], i.is_multiple_of(2));
+        let (_, trade) = identity.project(settings, raw.as_bytes(), receipt(i))?;
+        Ok(trade)
+    })
+}
+
+pub(crate) fn verify_rows(
+    path: &Path,
+    start: usize,
+    rows: usize,
+    expected_row: impl Fn(usize) -> io::Result<marketforge_engine::canonical::Trade>,
+) -> io::Result<()> {
     let file = File::open(path)?;
     if file.metadata()?.len() > 1024 * 1024 {
         return Err(io::Error::other("oversized fixture payload"));
@@ -178,7 +192,6 @@ pub(crate) fn verify_trace_file(
     {
         return Err(io::Error::other("unexpected schema or row count"));
     }
-    let settings = identity.settings()?;
     let mut count = 0;
     for batch in reader
         .with_batch_size(IDS.len())
@@ -192,9 +205,7 @@ pub(crate) fn verify_trace_file(
         let mut expected = TradeBatchBuilder::new();
         for _ in 0..batch.num_rows() {
             let i = start + count;
-            let raw = wire(ids[i], i.is_multiple_of(2));
-            let (_, trade) = identity.project(settings, raw.as_bytes(), receipt(i))?;
-            expected.push(trade);
+            expected.push(expected_row(i)?);
             count += 1;
         }
         if expected.finish().map_err(io::Error::other)?.as_ref() != Some(&batch) {

@@ -112,14 +112,14 @@ financial continuity or live activation is established.
 Run the offline acquisition tests with cached dependencies.
 
 ~~~sh
-cargo test --frozen -p marketforge-collector --features loopback --lib loopback::tests -- --nocapture --test-threads=1
+cargo test --frozen -p marketforge-collector --features loopback --lib loopback:: -- --nocapture --test-threads=1
 ~~~
 
 The optional [loopback composition](src/loopback.rs) exposes `run` for a
 fresh private temporary spool and an explicit literal loopback socket.
 Missing, non-loopback or zero-port destinations fail before startup.
 The CLI still runs the original five-row fixture. No catalogue or venue
-connection is available through this composition.
+connection is available through this fixed trace.
 
 The synthetic stream `fixture.loopback.binance.trade` uses generation 7,
 instrument 41 and revision 7. After subscription confirmation, each new
@@ -139,6 +139,12 @@ operation runs under the queue mutex. Saturation declines the frame and
 retires the socket. An idle writer failure also retires acquisition.
 Closing the producer wakes the writer for final drain.
 
+If the caller drops the run before the queued writer starts, the writer
+checks for cancellation before opening the spool. Once initialization
+starts, an epoch may already be reserved. Dropping the future does not
+wait for the writer or return receipt evidence. Keep the spool alive
+and await the run to observe its result.
+
 Elapsed rotation uses a monotonic one-second deadline. Tests inject
 a controlled clock for rotation. Actual lag uses a separate monotonic
 clock from acceptance just before enqueue to the writer's observation of
@@ -153,3 +159,28 @@ epoch 1 and verifies every file against the prescribed trace and supplied
 receipt evidence. The original discovery and retention APIs remain limited
 to the fixed fixture. Loopback restart, retention, native capture and
 bootstrap are outside this test. Coverage is unknown and durability false.
+
+## Variable loopback trades
+
+[variable::run](src/loopback/variable.rs) accepts an explicit loopback peer,
+Shared catalogue, synthetic declaration and one-shot stop receiver.
+The [resolver](../live/collector/spot.rs) checks the BTCUSDT spot key and
+BTC/USDT units before opening a fresh spool or connecting. The declaration
+binds ID 4 and terms revision 23 to `binance.spot.spot.BTCUSDT.trades`.
+Catalogue version 1 and acquisition generation 7 are independent.
+
+Each accepted row carries the peer's ID, side, event time, price and base
+size plus the actual C04 receipt time. The writer shares eight events and
+8192 charged bytes with the queue. The run retains at most 32 accepted
+rows of timing evidence. Admission retires on exhaustion.
+
+Send stop and await the run to observe final publication. Closing the
+sender also requests shutdown and has a distinct retirement reason.
+Dropping the run future forfeits the outcome. A sink error takes precedence
+over stop. Use only the committed receipt prefix for replay.
+
+Supply independent ordered expectations and matching receipt nanoseconds
+to `variable::pin_prefix`. Keep the returned pins alive throughout readback.
+The reader checks the full committed prefix in epoch 1 before returning
+paths. The evidence stays with the caller. This synthetic binding provides
+no native authority, coverage remains unknown and durability is false.

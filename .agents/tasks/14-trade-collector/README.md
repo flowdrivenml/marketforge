@@ -68,6 +68,12 @@ and retention. Use its acceptance conditions alongside the E04.1 oracle.
 confirmed-frame projection check through bounded storage and pinned
 Lab readback. See the [verification record](RESULT.md) for scope and limits.
 
+## E04.4 variable trades
+
+[Variable loopback](04-variable-loopback.md) checks catalogue preflight,
+queued cancellation, bounded variable trades, cooperative shutdown and
+independent pinned replay. See the [offline evidence](RESULT.md).
+
 ## Later E04 verification
 
 Keep fixture output in isolated temporary spools. See the [results](RESULT.md)

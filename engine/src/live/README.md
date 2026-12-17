@@ -139,6 +139,14 @@ trade, a confirmed trade, its duplicate and a lower distinct ID through
 the typed callback. Only the two accepted rows survive as owned trades.
 This test stops before storage and establishes no financial coverage.
 
+The [offline spot resolver](collector/spot.rs) checks the exact Binance
+spot instrument, BTC/USDT units and trade stream before typed delivery.
+The synthetic declaration supplies canonical ID 4 and terms revision 23.
+The metadata file uses version 1 and the loopback uses generation 7.
+These values exercise distinct contracts. A second fixture reverses the
+currencies and another contains only a perpetual contract. Both fail
+before acquisition. This resolver has no native authority.
+
 The separate [collector loopback tests](../collector/README.md#optional-loopback-handoff)
 exercise the same typed delivery through a bounded writer and pinned Lab
 readback. Ordinary Live does not depend on the collector.

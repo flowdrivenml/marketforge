@@ -6,6 +6,9 @@ mod manifest;
 mod projection;
 mod replay;
 mod retention;
+#[cfg(feature = "loopback")]
+#[path = "../../live/collector/spot.rs"]
+mod spot;
 pub use replay::{Pinned, Selection, discover, pin};
 pub use retention::{Report, retire};
 mod spool;

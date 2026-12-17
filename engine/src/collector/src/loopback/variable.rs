@@ -1,0 +1,153 @@
+//! Finite synthetic capture. The peer determines trade contents. Only the
+//! independent reader receives the expected trace.
+use super::*;
+use marketforge_engine::{
+    canonical::{EventEnvelope, Exchange as Venue, TradeSide},
+    instrument::InstrumentCatalog,
+};
+use marketforge_numerical::Decimal;
+use tokio::sync::oneshot;
+
+/// Per-run bound for accepted timestamps and independent replay evidence.
+pub const MAX_ROWS: usize = 32;
+
+/// Offline declaration only. The catalogue supplies currencies and the
+/// instrument key, never the canonical namespace ID or terms revision.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Declaration<'a> {
+    pub instrument_id: i64,
+    pub stream_id: &'a str,
+    pub revision: u64,
+}
+
+pub const SYNTHETIC: Declaration<'static> = Declaration {
+    instrument_id: 4,
+    stream_id: "binance.spot.spot.BTCUSDT.trades",
+    revision: 23,
+};
+const GENERATION: u64 = 7;
+
+fn identity() -> Identity {
+    Identity {
+        instrument_id: SYNTHETIC.instrument_id,
+        stream_id: SYNTHETIC.stream_id.into(),
+        revision: SYNTHETIC.revision,
+        generation: GENERATION,
+    }
+}
+
+fn resolve(
+    catalog: Option<&InstrumentCatalog>,
+    declaration: Option<Declaration<'_>>,
+) -> io::Result<Identity> {
+    let Some(d) = declaration.filter(|d| *d == SYNTHETIC) else {
+        return Err(io::Error::other("missing or foreign synthetic declaration"));
+    };
+    let resolved = crate::spot::resolve(
+        catalog.ok_or_else(|| io::Error::other("missing instrument catalogue"))?,
+        d.instrument_id,
+        d.stream_id,
+        d.revision,
+    )
+    .map_err(io::Error::other)?;
+    let source = identity();
+    if resolved.instrument != source.settings()?.instrument()
+        || resolved.instrument_id != source.instrument_id
+        || resolved.stream_id != source.stream_id
+    {
+        return Err(io::Error::other("incompatible synthetic route"));
+    }
+    Ok(source)
+}
+
+/// Send a stop request and await this future to observe the writer's
+/// final result. Dropping the sender also retires acquisition.
+pub async fn run(
+    root: &Path,
+    peer: Option<SocketAddr>,
+    catalog: Option<&InstrumentCatalog>,
+    declaration: Option<Declaration<'_>>,
+    stop: oneshot::Receiver<()>,
+) -> io::Result<Outcome> {
+    let source = resolve(catalog, declaration)?;
+    capture(root, peer, source, Arc::new(Handoff::new(8, 8192)), stop).await
+}
+
+async fn capture(
+    root: &Path,
+    peer: Option<SocketAddr>,
+    source: Identity,
+    shared: Arc<Handoff>,
+    stop: oneshot::Receiver<()>,
+) -> io::Result<Outcome> {
+    run_bound::<true>(root, peer, shared, source, async move {
+        match stop.await {
+            Ok(()) => Retirement::Stopped,
+            Err(_) => Retirement::StopSenderDropped,
+        }
+    })
+    .await
+}
+
+/// Peer-side expectation, independent of stored bytes and collector output.
+#[derive(Clone, Debug)]
+pub struct Expected {
+    pub id: u64,
+    pub sell: bool,
+    pub event_ns: i64,
+    pub price: Decimal,
+    pub quantity: Decimal,
+}
+
+/// Pin and verify the entire committed prefix, using only the corresponding
+/// prefix of the original C04 receipts. No partial paths escape a failure.
+pub fn pin_prefix(root: &Path, expected: &[Expected], receipts: &[i64]) -> io::Result<Pinned> {
+    if expected.is_empty() || expected.len() > MAX_ROWS || expected.len() != receipts.len() {
+        return Err(io::Error::other(
+            "incomplete or excessive variable evidence",
+        ));
+    }
+    let source = identity();
+    pin_rows(
+        root,
+        &source,
+        expected.len(),
+        |i| expected[i].id,
+        |path, start, rows| {
+            replay::verify_rows(path, start, rows, |i| {
+                let e = &expected[i];
+                Ok(Trade {
+                    envelope: EventEnvelope {
+                        event_timestamp_ns: e.event_ns,
+                        system_timestamp_ns: Some(receipts[i]),
+                        exchange: Venue::Binance,
+                        instrument_id: source.instrument_id,
+                        symbol: ROUTE.symbol.into(),
+                        stream_id: source.stream_id.clone(),
+                    },
+                    trade_id: Some(e.id.to_string()),
+                    sequence: None,
+                    side: if e.sell {
+                        TradeSide::Sell
+                    } else {
+                        TradeSide::Buy
+                    },
+                    price: e.price,
+                    quantity_base: Some(e.quantity),
+                    quantity_quote: None,
+                    quantity_contracts: None,
+                    is_rpi: None,
+                    trade_iv: None,
+                    mark_iv: None,
+                    index_price: None,
+                    mark_price: None,
+                })
+            })
+        },
+    )
+}
+
+#[cfg(test)]
+mod oracle;
+#[cfg(test)]
+mod tests;

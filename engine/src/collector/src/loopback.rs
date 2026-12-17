@@ -7,6 +7,7 @@
 mod live_trades;
 
 use super::*;
+pub mod variable;
 use std::{
     net::SocketAddr,
     sync::{Arc, Condvar, Mutex},
@@ -27,6 +28,8 @@ fn binding() -> Identity {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Retirement {
     Closed,
+    Stopped,
+    StopSenderDropped,
     Capacity,
     Binding,
     Admission,
@@ -92,7 +95,7 @@ impl Handoff {
                 flight: false,
                 closing: false,
                 failed: false,
-                accepted_at: Vec::with_capacity(TRACE.len()),
+                accepted_at: Vec::with_capacity(variable::MAX_ROWS),
                 outcome: Outcome {
                     reason: Retirement::Closed,
                     early_rows: 0,
@@ -102,7 +105,7 @@ impl Handoff {
                     peak_events: 0,
                     peak_bytes: 0,
                     max_commit_lag: None,
-                    receipts: Vec::with_capacity(TRACE.len()),
+                    receipts: Vec::with_capacity(variable::MAX_ROWS),
                 },
                 #[cfg(test)]
                 hold: false,
@@ -114,7 +117,7 @@ impl Handoff {
         }
     }
 
-    fn admit(
+    fn admit<const VARIABLE: bool>(
         &self,
         gate: &mut SpotGate,
         source: &Identity,
@@ -154,14 +157,19 @@ impl Handoff {
             || s.failed
             || events >= self.limits.events
             || bytes > self.limits.bytes - s.charged
-            || s.outcome.accepted == TRACE.len()
+            || s.outcome.accepted
+                == if VARIABLE {
+                    variable::MAX_ROWS
+                } else {
+                    TRACE.len()
+                }
         {
             return Err(Retirement::Capacity);
         }
         // A new ID must extend the predeclared synthetic trace. C07 owns
         // duplicate and conflict decisions for the retained prefix.
         let next = s.outcome.accepted;
-        if !TRACE[..next].contains(&id) {
+        if !VARIABLE && !TRACE[..next].contains(&id) {
             use marketforge_engine::canonical::TradeSide;
             use marketforge_numerical::Decimal;
             let side = if next.is_multiple_of(2) {
@@ -286,6 +294,9 @@ impl Drop for Producer {
 
 /// Connect only to an explicitly supplied literal loopback socket.
 /// A new private temporary root is required. No command-line entry point.
+/// Dropping the future before the worker starts cancels queued initialization.
+/// Once it starts, keep the root alive until the writer exits. Await this
+/// future to observe the committed prefix and preserve receipt evidence.
 pub async fn run(root: &Path, peer: Option<SocketAddr>) -> io::Result<Outcome> {
     run_with(root, peer, Arc::new(Handoff::new(7, 8192))).await
 }
@@ -295,10 +306,19 @@ async fn run_with(
     peer: Option<SocketAddr>,
     shared: Arc<Handoff>,
 ) -> io::Result<Outcome> {
+    run_bound::<false>(root, peer, shared, binding(), std::future::pending()).await
+}
+
+async fn run_bound<const VARIABLE: bool>(
+    root: &Path,
+    peer: Option<SocketAddr>,
+    shared: Arc<Handoff>,
+    identity: Identity,
+    stop: impl Future<Output = Retirement>,
+) -> io::Result<Outcome> {
     let addr = peer
         .filter(|a| a.ip().is_loopback() && a.port() != 0)
         .ok_or_else(|| io::Error::other("explicit loopback socket required"))?;
-    let identity = binding();
     let settings = identity.settings()?;
     let mut gate = identity.gate(settings)?;
     let (active, rx) = watch::channel(identity.generation);
@@ -311,9 +331,15 @@ async fn run_with(
     let producer = Producer(shared.clone());
     let owner = shared.clone();
     let path = root.to_owned();
+    let writer_identity = identity.clone();
     let (ready, start) = tokio::sync::oneshot::channel();
     let task = tokio::task::spawn_blocking(move || {
-        let writer = storage::Writer::new(&path, binding(), owner.limits, Start::Fresh)?;
+        // A dropped run can leave this closure queued in the blocking pool.
+        // Once initialization starts, never roll back a reserved epoch.
+        if ready.is_closed() {
+            return Ok(());
+        }
+        let writer = storage::Writer::new(&path, writer_identity, owner.limits, Start::Fresh)?;
         if ready.send(()).is_err() {
             return Ok(());
         }
@@ -324,12 +350,12 @@ async fn run_with(
     let mut report = live_trades::Report::default();
     let mut reason = Retirement::Closed;
     if start.await.is_ok() {
-        let result = live_trades::run_with::<Binance, _, _, 1>(
+        let acquisition = live_trades::run_with::<Binance, _, _, 1>(
             config,
             [settings],
             &mut report,
             |generation, index, batch| match shared
-                .admit(&mut gate, &identity, generation, index, batch)
+                .admit::<VARIABLE>(&mut gate, &identity, generation, index, batch)
             {
                 Ok(()) => true,
                 Err(e) => {
@@ -337,12 +363,19 @@ async fn run_with(
                     false
                 }
             },
-        )
-        .await;
-        if let Err(e) = result
-            && reason == Retirement::Closed
-        {
-            reason = Retirement::Protocol(e.to_string());
+        );
+        // Drop the socket before closing the producer and awaiting final seal.
+        let result = tokio::select! {
+            biased;
+            reason=stop=>Err(reason),
+            result=acquisition=>Ok(result),
+        };
+        match result {
+            Err(stop) => reason = stop,
+            Ok(Err(e)) if reason == Retirement::Closed => {
+                reason = Retirement::Protocol(e.to_string())
+            }
+            _ => {}
         }
     }
     drop(producer);
@@ -362,7 +395,27 @@ pub fn pin_trace(root: &Path, receipts: &[i64]) -> io::Result<Pinned> {
         return Err(io::Error::other("expected bounded receipt evidence"));
     }
     let identity = binding();
-    let (guard, epoch) = replay::inventory_for(root, &identity)?;
+    pin_rows(
+        root,
+        &identity,
+        receipts.len(),
+        |i| TRACE[i],
+        |path, offset, rows| {
+            replay::verify_trace_file(path, offset, rows, &identity, &TRACE, |i| {
+                i128::from(receipts[i])
+            })
+        },
+    )
+}
+
+fn pin_rows(
+    root: &Path,
+    identity: &Identity,
+    count: usize,
+    id: impl Fn(usize) -> u64,
+    verify: impl Fn(&Path, usize, usize) -> io::Result<()>,
+) -> io::Result<Pinned> {
+    let (guard, epoch) = replay::inventory_for(root, identity)?;
     if epoch != 1 {
         return Err(io::Error::other("unexpected loopback epoch"));
     }
@@ -374,11 +427,11 @@ pub fn pin_trace(root: &Path, receipts: &[i64]) -> io::Result<Pinned> {
         entry?;
         let ordinal = pins.len() as u64 + 1;
         let segment = dir.join(ordinal.to_string());
-        let m = manifest::validate_for(&segment, 1, ordinal, &identity)?;
+        let m = manifest::validate_for(&segment, 1, ordinal, identity)?;
         if m.first != first + 1
-            || m.last > receipts.len() as u64
-            || m.first_id != TRACE[first as usize].to_string()
-            || m.last_id != TRACE[m.last as usize - 1].to_string()
+            || m.last > count as u64
+            || m.first_id != id(first as usize).to_string()
+            || m.last_id != id(m.last as usize - 1).to_string()
         {
             return Err(io::Error::other("loopback segment interval mismatch"));
         }
@@ -390,16 +443,14 @@ pub fn pin_trace(root: &Path, receipts: &[i64]) -> io::Result<Pinned> {
         }
         first = m.last;
     }
-    if first != receipts.len() as u64 {
+    if first != count as u64 {
         return Err(io::Error::other("missing loopback rows"));
     }
     drop(guard);
     let mut paths = Vec::new();
     let mut offset = 0;
     for (path, rows) in files {
-        replay::verify_trace_file(&path, offset, rows, &identity, &TRACE, |i| {
-            i128::from(receipts[i])
-        })?;
+        verify(&path, offset, rows)?;
         paths.push(path);
         offset += rows;
     }
