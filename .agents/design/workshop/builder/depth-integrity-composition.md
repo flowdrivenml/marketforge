@@ -325,14 +325,13 @@ the replacement is outstanding must retire the old authority without
 publishing a replacement. Scope these checks to the actual publication
 limit and script.
 
-Reconnect ownership remains open for generated depth. Native
-[reconstructed sessions](../../../../engine/src/live/live_depth.rs)
-can retry selected failures or follow an externally supplied generation
-watch. The generated D13 export declares one loopback generation.
-Changing that contract requires a choice of owner and explicit semantics
-for fencing, retries, allowances, versioning and evidence.
+Batch 34 approved native ownership for the explicitly versioned OKX
+ordinary/RPI reconstructed pair. Other generated selections retain v1.
+The accepted scope and limits are in the [approval record](../../../tasks/34-builder-milestone-closure/APPROVALS.md).
 
-### 11.1 Reconnect ownership decision (pending)
+<a id="111-reconnect-ownership-decision-pending"></a>
+
+### 11.1 Reconnect ownership decision
 
 The [native reconstructed run](../../../../engine/src/live/live_depth.rs)
 defaults to generation one and zero retries. With internal retries it
@@ -350,7 +349,8 @@ owner live while ordinary depth reconnects.
 | Retirement | Fence and retire the failed run, cancel pending HTTP and drain output before transferring authority. Independent owners need independent restart scope. | Invalidate before resubscription, retire old transport and HTTP futures, fence queued output by generation and verify peer independence. The external watch and internal retry remain mutually exclusive. |
 | Evidence | Each release preserves its original scope. Cross-run lifecycle evidence would additionally bind the supervisor, restart policy and ordered subjects. | Introduce a versioned declaration, plans, assessment and exact multi-generation cases covering refusal and successful retry. Old receipts remain readable with one-generation meaning. |
 
-Either option requires user approval before changing Builder, Runner or
-the [one-generation declaration](../../../../workshop/components/declarations/examples/registry/depth.rs).
-The cap-three handoff measures neither retry behavior nor readiness
-after a new connection.
+The approved v2 pair starts both owners at generation one. Ordinary can
+retry once after 1 ms. RPI has zero retries. Publication caps span attempts
+independently. The route acquires images on the WebSocket and has no HTTP
+budget. A terminal pair error still retires both owners. Extension to REST
+or supervisor-managed restart remains a separate decision.

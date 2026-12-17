@@ -63,7 +63,9 @@ local-to-logical mapping and lifetime of borrowed outputs.
 
 Require every bound occurrence to report exactly its declared requirements and
 match its stored node revision and identity to its candidate. Reconstructed
-depth also requires the declared one-loopback-generation constraint.
+depth requires the generation contract selected by its version. The v1
+contract specifies one loopback generation. The paired v2 contract binds
+per-owner retry policy and cumulative publication limits.
 
 Check each actual connection against its owner and selected contracts.
 For example, the SBE classifier and projection must serve the same
