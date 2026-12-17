@@ -37,7 +37,10 @@ def inspect(a: Artifact) -> None:
         for i in range(3):
             assert source.count(f"config(), [settings[{i}]]") == 1
             assert f"{{generation}} {i} {{batch:?}}" in source
-    if spec.allocation != "one_connection":
+    if spec.allocation == "shared_trio":
+        assert source.count("run::<Bitget, _, _, 3>") == 1 and "try_join!" not in source
+        assert '"catalog"' not in source and "is_loopback()" in source
+    elif spec.allocation != "one_connection":
         hybrid = isinstance(spec.allocation, Hybrid)
         assert source.count("run::<Bitget, _, _, 1>") == (1 if hybrid else len(spec.groups))
         assert source.count("run::<Bitget, _, _, 2>") == (1 if hybrid else 0)

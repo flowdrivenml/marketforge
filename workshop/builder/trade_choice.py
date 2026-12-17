@@ -43,7 +43,9 @@ class TradeRequest(Record):
         if len(set(positions)) != len(positions) or any(not 0 <= i < len(subs) for i in positions):
             raise ValueError("Expected distinct logical subscription positions")
         for layout in self.options:
-            if (isinstance(layout, Hybrid) or layout == "dedicated_trio") != (len(subs) == 3):
+            if (isinstance(layout, Hybrid) or layout in ("dedicated_trio", "shared_trio")) != (
+                len(subs) == 3
+            ):
                 raise ValueError("Layout incompatible with subscription count")
         return self
 

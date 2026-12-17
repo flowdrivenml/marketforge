@@ -47,7 +47,7 @@ class Hybrid(_TradeInput):
     isolated: StrictInt = Field(ge=0, le=2)
 
 
-type Layout = Literal["one_connection", "dedicated", "dedicated_trio"] | Hybrid
+type Layout = Literal["one_connection", "dedicated", "dedicated_trio", "shared_trio"] | Hybrid
 
 
 class Trades(_TradeInput):
@@ -89,6 +89,8 @@ class Trades(_TradeInput):
         ):
             if hybrid:
                 raise ValueError("Hybrid allocation requires three Bitget spot base subscriptions")
+            if self.allocation == "shared_trio":
+                raise ValueError("Shared trio requires three Bitget spot base subscriptions")
             if self.allocation == "dedicated_trio":
                 raise ValueError("Dedicated trio requires three Bitget spot base subscriptions")
             raise ValueError("Dedicated allocation requires two Bitget spot base subscriptions")
@@ -110,15 +112,20 @@ class Trades(_TradeInput):
     def groups(self) -> tuple[tuple[int, ...], ...]:
         """Logical subscription indices in local C04 order for each socket."""
         indices = tuple(range(len(self.subscriptions)))
-        if self.allocation == "one_connection":
+        if self.allocation in ("one_connection", "shared_trio"):
             return (indices,)
         if not isinstance(self.allocation, Hybrid):
             return tuple((i,) for i in indices)
         isolated = self.allocation.isolated
         return (tuple(i for i in indices if i != isolated), (isolated,))
 
+    @property
+    def loopback_only(self) -> bool:
+        """All explicit allocation diagnostics are local, regardless of socket count."""
+        return self.allocation != "one_connection"
+
     def connection_role(self, owner: int, role: str) -> str:
-        return role if self.allocation == "one_connection" else f"{owner}.{role}"
+        return role if len(self.groups) == 1 else f"{owner}.{role}"
 
     def export(self, owner: int) -> str:
         """Serialize only the settings accepted by the strict C04 adapter."""
@@ -143,6 +150,7 @@ class Plan(Record):
     rejected: tuple[str, ...]
     execution: Literal[
         "one Tokio connection owner, inline borrowed frames, generation 0",
+        "one loopback Tokio connection owner, inline borrowed frames, generation 0",
         "one loopback Tokio owner, inline callback, generation 1",
         "one loopback Tokio owner, dedicated diagnostic writer, generation 1",
         "two loopback Tokio owners, inline callbacks, generation 1",
@@ -650,6 +658,8 @@ async def resolve(
         dispatch = "dedicated" if len(spec.subscriptions) == 1 else "two indexed subscriptions"
         if spec.allocation == "dedicated":
             dispatch = "two dedicated subscriptions"
+        elif spec.allocation == "shared_trio":
+            dispatch = "three indexed subscriptions"
         elif spec.allocation == "dedicated_trio":
             dispatch = "three dedicated subscriptions"
         elif isinstance(spec.allocation, Hybrid):
@@ -665,9 +675,11 @@ async def resolve(
             wiring=wiring,
             execution=(
                 "three loopback Tokio connection owners, inline borrowed frames, generation 0"
-                if spec.allocation == "dedicated_trio"
+                if len(spec.groups) == 3
                 else "two loopback Tokio connection owners, inline borrowed frames, generation 0"
-                if spec.allocation != "one_connection"
+                if len(spec.groups) == 2
+                else "one loopback Tokio connection owner, inline borrowed frames, generation 0"
+                if spec.allocation == "shared_trio"
                 else "one Tokio connection owner, inline borrowed frames, generation 0"
             ),
             dispatch=f"static venue and decoder types, {dispatch}",
