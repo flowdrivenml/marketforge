@@ -6,6 +6,7 @@ from pathlib import Path
 
 from workshop.builder import (
     hybrid_verification,
+    reconnect_verification,
     recovery_verification,
     shared_trio_verification,
     trio_verification,
@@ -18,6 +19,7 @@ from workshop.conformance import (
     history,
     hybrid_cases,
     paired_cases,
+    reconnect_cases,
     recovery_cases,
     shared_trio_cases,
     trade_cases,
@@ -192,6 +194,29 @@ async def inspect_recovery(
             direct,
             prefix,
             recovery_cases.Session(),
+            reuse=True,
+            store=store,
+            db=db,
+            catalog=catalog,
+        ),
+        connection,
+        receipts,
+    )
+
+
+async def inspect_reconnect(
+    plan: Plan,
+    connection: Connection,
+    receipts: tuple[history.Receipt, ...],
+    *,
+    store: Path | None = None,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+) -> Inspection[reconnect_cases.Case]:
+    return await _inspect(
+        lambda: reconnect_verification.verify(
+            plan,
+            reconnect_cases.Session(),
             reuse=True,
             store=store,
             db=db,
