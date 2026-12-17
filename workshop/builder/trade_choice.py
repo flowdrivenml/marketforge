@@ -20,6 +20,7 @@ class TradeRequest(Record):
     model_config = ConfigDict(revalidate_instances="always")
     base: Trades
     options: tuple[Layout, ...] = Field(min_length=1)
+    max_request_bytes: StrictInt | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
     require_isolated: tuple[StrictInt, ...] = ()
     preference: tuple[Layout, ...] = ()
 
@@ -88,6 +89,29 @@ class Decision(Record):
         return canonical(self.model_dump(mode="json"))
 
 
+def _payload_refusals(plan: Plan, spec: Trades, ceiling: int | None) -> tuple[str, ...]:
+    if ceiling is None:
+        return ()
+    reasons: list[str] = []
+    report = plan.compatibility
+    for owner in range(len(spec.groups)):
+        role = spec.connection_role(owner, "requests")
+        node = report.occurrences[role].node
+        if node is None:
+            raise ValueError(f"{role}: expected subscription request binding")
+        payloads = node.candidate.binding.configuration.get("requests_at_epoch")
+        if not isinstance(payloads, list) or not payloads:
+            raise ValueError(f"{role}: expected native subscribe payloads")
+        largest = 0
+        for payload in payloads:
+            if not isinstance(payload, str) or not payload:
+                raise ValueError(f"{role}: expected a native subscribe text payload")
+            largest = max(largest, len(payload.encode("utf-8")))
+        if largest > ceiling:
+            reasons.append(f"owner {owner}: subscribe payload {largest} bytes exceeds {ceiling}")
+    return tuple(reasons)
+
+
 async def choose(
     request: TradeRequest,
     *,
@@ -123,8 +147,14 @@ async def choose(
             for group in spec.groups
         )
         isolated = tuple(group[0] for group in spec.groups if len(group) == 1)
-        rejected = plan.rejected + tuple(
-            f"subscription {i}: requires an isolated socket" for i in positions if i not in isolated
+        rejected = (
+            plan.rejected
+            + _payload_refusals(plan, spec, request.max_request_bytes)
+            + tuple(
+                f"subscription {i}: requires an isolated socket"
+                for i in positions
+                if i not in isolated
+            )
         )
         alternatives.append(
             Alternative(
