@@ -272,7 +272,7 @@ an assessment. Cross-session reuse needs a separate applicability policy.
 
 ### 11.2 Inspecting historical case applicability
 
-**Proposed in Batch 32.** An inspection can compare supplied receipts
+The shared-trio history inspector compares supplied receipts
 with the exact obligations derived by the current suite. Report every
 matching attempt, its outcome and time, and which supplied receipts fall
 outside the current scope. An obligation with no supplied match says

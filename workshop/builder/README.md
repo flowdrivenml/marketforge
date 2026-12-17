@@ -239,6 +239,11 @@ Builder checks the requested arrangement without choosing a replacement.
 Changing a ceiling changes selection identity and requires reassessment,
 even when the generated source and executable are reusable.
 
+For trades, the report checks the ordered native requests and acknowledgment
+context for each socket against that owner's logical subscriptions. It also
+checks each instrument's decoder and projection bindings when inspecting a
+rehydrated plan. An inconsistent binding on a losing option prevents selection.
+
 For depth, inspect `plan.compatibility.edges`. The data and lifecycle
 edges from the session to its consumer map each selected use to its
 condition. For example, the data edge maps `effective_changes` to
@@ -294,6 +299,10 @@ assert decision.selected == "direct" and decision.reason == "absent"
 Supply the local campaign directory through `campaign` to apply the
 [audited E08 comparison](../benchmarking/composition/README.md). Inspect
 `decision.evidence` before constructing with `analytics_choice.construct`.
+Set `rate="both"` to require agreement at 1,000 and 10,000 updates/s.
+Inspect the low-rate comparison in `decision.evidence` and the high-rate
+comparison in `decision.second_rate_evidence`. When both plans are eligible,
+an inconclusive rate or opposing directions retain the explicit baseline.
 The historical E08 rates were inconclusive. The campaign measures the
 instrumented financial result on its declared workload.
 
@@ -649,6 +658,10 @@ writer = await placement.construct(queued)
 assert run(inline, "single", members=(0,)) == run(writer, "single", members=(0,))
 ```
 
+The OKX prefix fixture with a vec-binary store admits inline output only.
+A decision listing both outputs retains the writer refusal. Requiring
+nonwaiting output leaves this store without an eligible placement.
+
 Inline remains the default. The writer needs one thread and four queue
 slots. A full queue fails the session. Drain the pipe through shutdown
 and check the exit status as for pairs. Book processing stays on one
@@ -663,6 +676,10 @@ limit and acknowledgment deadline. With two symbols, use
 `("one_connection", "dedicated")` to consider shared and separate sockets.
 For three symbols, list the permitted shared, hybrid or dedicated layouts.
 Positions are zero-based in the original subscription order.
+Set `max_request_bytes` on `TradeRequest` to cap each exported subscribe
+message in UTF-8 bytes. For the BTC-USDT/ETH-USDT OKX pair, 77 bytes
+admits dedicated sockets and excludes the shared request. Omit the
+field to preserve the original decision identity.
 
 ```python
 from workshop.builder import trade_choice
@@ -910,6 +927,12 @@ Budget one writer thread and four queue lines. The inline comparison
 above verifies its own two subjects. The [writer controls](test_recovery_writer.py)
 compare the queued trace with inline on the same recovery scripts.
 
+Use `bybit_reset.handoff_fixture("direct")` and
+`bybit_reset.handoff_fixture("prefix")` from `workshop.conformance` for
+the three-publication suite. Resolve both fixtures and call the same
+`complete` entry point. Its two cases cover the first contiguous update
+after replacement and a WebSocket close during replacement.
+
 ### Complete missing verification cases
 
 Continue with the Bybit session above to run just the missing direct
@@ -944,3 +967,15 @@ Read its ordered receipts with
 `await read_attempt(connection, receipt)` from
 [Conformance history](../conformance/history.py). A warm completion
 adds no attempts. A fresh session still needs its own observations.
+
+### Compare portable profiles on the fixed SBE shared trio
+
+Call `await profile_comparison.compare(plan, release_session, thin_session,
+reuse=False)` from `workshop.builder` with a separate shared-trio case
+session for each profile. Each arm reports the checked recipe, executable
+byte length and observations for Accepted and Exhausted. With `reuse=True`,
+a fresh session reports missing observations. The
+[PGO readiness assessment](../../.agents/design/workshop/builder/profile-guided-optimization.md)
+records the remaining workload and toolchain prerequisites. For read-only
+inspection of archived observations, use the
+[Conformance guide](../conformance/README.md).

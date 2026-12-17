@@ -318,7 +318,7 @@ keeps its normal recipe. No benchmark or optimizer runs during selection.
 
 ### 8.1 Agreement across declared rates
 
-**Proposed in Batch 32.** A caller operating at both supported depth
+A caller operating at both supported depth
 rates can require a winner to satisfy §8 independently at each rate.
 Retain two applicability scopes and their original ordered comparisons
 from one audited campaign. If either comparison is inconclusive, or
@@ -328,7 +328,7 @@ requesting one rate keeps the existing decision and identity.
 
 ## 9. Native subscription payload ceilings
 
-**Proposed in Batch 32.** For the fixed trade choices in §3, measure
+For the fixed trade choices in §3, measure
 a caller's outbound byte ceiling on each native subscription text emitted
 by one owner. Use the ordered request strings exported by the native
 preparation path. The limit applies before ranking and is distinct from
