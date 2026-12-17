@@ -61,5 +61,91 @@ Evaluate steady-state processing separately from initialization, synchronization
 
 Account for validation cost, metadata extraction, buffer memory, allocation frequency and end-to-end latency.
 
-See [Depth Integrity and Synchronization](../../live/Integrity/depth-integrity.md).
+See [Depth Integrity and Synchronization](../../live/integrity/depth-integrity.md).
 See [Order Book Composition](order-book-composition.md).
+
+## 6. Paired ordinary and RPI authority
+
+**Proposed for generated loopback diagnostics.** The [handwritten D10
+pair](../../../../engine/src/live/tests/live_depth.rs) runs independent
+books. The [D13 generator](../../../../workshop/builder/generate_depth.py)
+currently constructs one depth session. A pair lets the caller inspect
+two views of one instrument with distinct liquidity definitions.
+
+### 6.1 Selection and identity
+
+Wrap a validated ordinary `Depth` in an explicit pair selection. Derive
+its second binding by changing only the channel. Preserve existing
+[single selections](../../../../workshop/builder/depth.py). Use the
+[OKX catalog](../../../../workshop/components/connectivity/exchanges/src/okx.rs)
+spot JSON routes at 400 levels and 100 ms, native base size and WebSocket
+initialization. Share revision, units, bounded storage configuration,
+change and analytics options, proof requirements and operational settings.
+Instantiate mutable state twice.
+
+| Stream | Channel | Four-field row semantics |
+|---|---|---|
+| 0 | `books` | Price, quantity, reserved zero and count |
+| 1 | `books-rpi` | Price, total quantity, organic quantity and count |
+
+The [decoder](../../../../workshop/components/parsing/depth/src/json.rs)
+selects the row shape by exact route. The [normalizer](../../../../workshop/components/parsing/depth/src/normalize.rs)
+uses the total once and checks that organic quantity does not exceed it.
+Adding either the organic amount or the other book could double count
+liquidity. Never combine these views or infer synchrony from equal positions.
+
+Validate both actual selections through the [D13 adapter](../../../../workshop/components/declarations/examples/registry/depth.rs).
+Export each single specification with its own route and request. Keep
+the wrapper outside the exported configuration. Resolve both under
+one stable set of build inputs and one assessment. Distinguish each
+owner's feed, socket, session and consumer wiring even where component
+identities recur. The adapter's stream zero for checking valuation terms
+cannot establish runtime identity. Bind analytics to the actual stream.
+
+### 6.2 Independent publication and retirement
+
+Generate two direct [D10](../../../../engine/src/live/live_depth.rs)
+calls on one current-thread runtime. Both connect to one nonzero literal
+loopback listener. Each starts at generation 1 with its own subscription,
+heartbeat, acknowledgment deadline, empty store, integrity state, optional
+changes and optional analytics. Apply the same positive publication cap
+separately. A confirmed book can publish and retire while its peer awaits
+confirmation. Neither acceptance order nor socket arrival assigns identity.
+
+Apply the [OKX continuity rule](../../../../workshop/components/integrity/src/policy.rs)
+within each stream. A linked decrease can advance the publication ordinal
+without advancing generation. An empty linked keepalive at the same
+sequence consumes neither an ordinal nor allowance. Publish only committed
+views. Preserve coverage, change semantics and per-stream event order.
+Interleaving conveys no cross-stream order.
+
+Normal limit retirement revokes only that view. Await the other session.
+With reconnects disabled, premature Close, a gap or another terminal
+session error fails the invocation and cancels outstanding work. Identify
+the initiating stream and cause. Cancellation revokes the sibling's view
+without attributing the integrity failure to its data. This joint lifetime
+is diagnostic policy. See [Builder §§7.9–7.11](DESIGN.md#79-invalidation-propagation).
+
+### 6.3 Revocation under output pressure
+
+D10 installs `Delivery` before connecting. Its terminal `close` invokes
+`Invalidated` synchronously, including on future drop. Observed Close and
+drop coalesce. A session can therefore invalidate without having published.
+A never-polled future has no guard. Do not synthesize a second terminal
+event or confuse intermediate invalidations with retirement.
+
+Revoke local query authority before attempting output, including when
+output has failed. Keep borrowed books and changes inside the callback.
+The single-session stdout lock can block both futures if carried into
+a pair. Reuse the [diagnostic writer](../../../../workshop/builder/diagnostics.rs)
+for owned lines with nonblocking admission, four queued lines, concurrent
+failure observation and a one-second drain after releasing session senders.
+The queue limits line count. Publication size depends on the selected data.
+
+Ordinary callback refusal reaches D10 as backpressure. Terminal `close`
+ignores the callback result. Record failed terminal admission independently
+so it stops a pending sibling and precludes successful exit even when
+both calls return success. Preserve the initiating error through cleanup.
+Require both limits, successful terminal reporting and successful drain
+for exit zero. Output can be lost on failure. Printed records are historical
+diagnostics and never confer query authority.
