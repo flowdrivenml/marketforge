@@ -1,6 +1,8 @@
 # Recording and State Initialization
 
-Status: Design agreed. Implementation pending.
+The [offline trade collector](../../../../engine/src/collector/README.md)
+implements a subset of the recording design. Public capture and the
+initialization procedure below remain pending.
 
 ## 1. Objective
 
@@ -83,6 +85,37 @@ The manifest records the stream and event granularity, schema and applicable nor
 ### Retention protection
 
 Coordinate replay range selection and pin acquisition with retention so deletion cannot race a reader between discovery and open. Pin the exact committed segments before relying on them. Release pins when the session no longer needs those segments. Support multiple readers and release a reader's protection on process exit. Keep retention coordination outside Live event admission.
+
+### 4.1 Reading across writer epochs
+
+Keep three kinds of evidence separate when a replay spans a restart.
+
+| Evidence | What a reader can establish |
+|---|---|
+| Stream, writer epoch and segment ordinal | Which immutable publication the reader pinned and where it belongs in storage order. |
+| Inclusive accepted positions within an epoch | Which local rows remain available. Positions start again at one in a new epoch. |
+| Acquisition generation within the writer epoch and native observations | Which acquisition produced each row. Financial order, overlap and completeness require the applicable feed contract. |
+
+Preserve the association between each selected interval and its ordered
+payloads through readback. A consumer must be able to distinguish the
+last row of one epoch from the first row of the next even if the native
+ID, timestamps and financial content agree. A file or row-group boundary
+within a segment has no such meaning.
+
+An empty reservation can follow interrupted startup, an idle run or
+removal of every segment in the epoch. A gap in a selection can also
+come from the caller's choice of segments. Preserve the observed coordinates
+without inferring a cause, a zero-trade interval or a missing-trade count. A
+writer that dies after admission may leave no evidence of its unpublished
+tail in the committed inventory.
+
+Replay in storage order preserves observations from both sides of a
+restart. Any consumer requiring a single continuous financial trace must
+establish continuity across each boundary it uses, including boundaries
+inside the recorder input. Apply [trade integrity](../integrity/trade-liquidation-integrity.md)
+§§3–5, 8 and [Bootstrap Lifecycle](bootstrap-lifecycle.md) §2 before
+collapsing overlap or advancing a verified frontier. Conflicting observations
+in a shared identity domain preclude an exact join.
 
 ## 5. Historical-to-Live Initialization
 

@@ -16,6 +16,23 @@ The acquisition callback borrows the decoded frame. Validate the storage project
 
 Preserve the native trade identity, relevant sequence, event and receive timestamps, side, and exact values and units. Resolve canonical instrument and stream IDs through the existing catalogue contracts. Verify the projection through Lab readback. Reuse `ParquetTradeWriter` through an explicit conversion if it is lossless for the selected route. If its `Trade` representation cannot express a supported value exactly, reuse the canonical Arrow schema and encoding logic at the storage boundary.
 
+### 1.1 Offline source authority
+
+The [collector package](../../../../engine/src/collector/README.md) shares
+the typed Live loop under its optional `loopback` feature. The variable
+fixture uses Binance spot BTCUSDT individual JSON trades. Writer and reader
+each resolve the trusted declaration independently of the spool. The
+[spot resolver](../../../../engine/src/live/collector/spot.rs) checks the
+Shared v1 catalogue key, BTC/USDT units and stream. The synthetic declaration
+supplies instrument ID 4 and specification revision 23. The v1 spool binding
+also includes acquisition generation 7. Check the complete binding on reuse.
+
+These values apply only to the fixture. A matching historical ID, catalogue
+version or archived trade cannot establish both canonical identity and
+applicable terms. Public capture still requires a trusted namespace and ID,
+an instrument specification with a revision valid for the capture, and
+separate access approval. The source of that authority remains open.
+
 ## 2. Bound acquisition and persistence
 
 Give one writer exclusive ownership of the open segment. Keep blocking encoding and filesystem operations off acquisition if they can delay protocol progress. Use one bounded handoff in that topology, with event and byte limits accounting for queued batches and the writer's in-flight batch. Keep the queue specific to the collector composition.
@@ -48,11 +65,83 @@ The versioned manifest carries:
 
 Collector-local positions establish storage order within an epoch. Native feed evidence establishes financial coverage. A successful write, increasing trade IDs, subscription acknowledgment, or a quiet interval cannot prove completeness on its own. Start with unknown coverage wherever the selected feed and admission path cannot establish more. Explicitly account for observations received before subscription acceptance and for uncommitted tails after interruption.
 
+### 3.1 Restart of a variable fixture
+
+**Proposed extension.** The [spool](../../../../engine/src/collector/src/spool.rs)
+already supports explicit restart for the deterministic fixture. The
+variable writer currently requires a fresh root. Keep that default. An
+explicit restart starts one independent acquisition in an initialized,
+matching private spool. Never infer restart from a nonempty directory.
+
+Resolve the binding in §1.1 and require a literal loopback address with a nonzero port
+before opening the spool. The blocking writer acquires its exclusive
+lease, checks the existing binding and validates the inventory under
+`inventory.lock` before changing staging. Connect only after the writer
+signals readiness. Keep the queue lock out of filesystem operations.
+
+| State at the boundary | Required handling |
+|---|---|
+| Busy writer, invalid locks or binding, missing initialization, malformed or noncontiguous reservations | Refuse restart before connecting or moving staging. Like the reader, treat zero reservations as uninitialized. |
+| Staging absent or empty for the latest epoch | Proceed after removing any empty staging directory. |
+| Unpublished data in the latest staging directory | Detach the directory intact to its unique trash location. Refuse ambiguous staging or an occupied destination. Never promote or overwrite data. |
+| Writer dies after reservation or after publication | Preserve every reservation, including empty ones, and every published segment. Allocate the next epoch with checked arithmetic before staging. |
+| Stop or sender loss before submission, or while initialization is queued | Suppress startup when cancellation is observed before opening. Await submitted work on cooperative shutdown. Once initialization starts, a reservation may survive cancellation. |
+| Retirement or sink failure after admission | Drain the accepted prefix on retirement. Stop on sink failure and report it even if stop races it. Only successful publication advances the committed position. |
+
+Use the writer's actual epoch to associate each completed run with its
+positions and receipts. A refusal before reservation has no new epoch.
+Each run owns a new gate, handoff and timing evidence. Keep the current
+limits of eight events across the queue and writer, 8192 charged bytes
+and 32 accepted rows per run. Start segment ordinals and accepted positions
+at one. Preserve the v1 generation value within each independent run.
+Its repetition cannot authorize callbacks from another run. This fixture
+has no shared admission state across runs. Reconnection of a continuing
+Live stream remains governed by [integrity §8](../integrity/trade-liquidation-integrity.md#8-state-and-lifecycle).
+
 ## 4. Expose a pinned replay reader
 
 Provide `discover → select and pin → read → release` operations. Revalidate the selected committed paths under the inventory lock and acquire shared process-held locks on their exact segment pin files before releasing the inventory lock. Keep the pins until replay readers close. Validate manifest version, stream, paths, schema, and row counts. Read in manifest order.
 
 Retention takes the inventory lock and attempts an exclusive pin lock on each candidate. Skip pinned segments. Move eligible segments to `trash/` before releasing the inventory lock, then delete them outside it. Use a consistent inventory-to-segment lock order and preserve lock-file identity for each segment. Report blocked retention and surface disk exhaustion as an explicit collector failure.
+
+### 4.1 Variable replay across epochs
+
+**Proposed extension.** Select multi-epoch behavior explicitly for
+discovery, pinning and retirement. Preserve the existing single-epoch
+[variable reader](../../../../engine/src/collector/src/loopback/variable/reader.rs)
+and complete-prefix checks, including refusal of an extra empty epoch.
+Keep the v1 manifest and canonical Parquet schema unchanged.
+
+Apply [recording §4.1](recording-bootstrap.md#41-reading-across-writer-epochs).
+Use numeric epoch and ordinal order, then manifest file and physical row
+order. Check nonempty intervals and the 32-position bound separately in
+each epoch. Adjacent ordinals require adjacent positions. Skipped ordinals
+require space for at least one row each. Never compare positions across
+epochs. Empty reservations contribute no rows.
+
+Revalidate each selected snapshot, including original manifest bytes and
+member identities, under inventory protection. Publication of a later
+epoch alone leaves earlier snapshots valid. Retirement or replacement of
+a selected member invalidates the selection. Pin the entire selection
+before decoding any file. Release inventory before decoding, and drop all
+pins on any failure without returning partial paths. Discovery costs grow
+with inventory size and each pinned segment requires a file descriptor.
+The per-epoch row limit does not bound either cost. Retention validates the
+whole request before the first move. A later rename or cleanup error can
+leave a partial retirement. Rediscover before continuing.
+
+Check schema, footer, row-group and decoded counts, field semantics and
+native ID endpoints on every selected segment. Keep one bounded ID history
+for the current epoch across files and selected segments, including gaps.
+Reject any repeat within that history. Reset it only at an epoch transition.
+Preserve repeated IDs across independent runs as separate observations,
+including any disagreement in content. Never sort by ID or clock.
+
+Structural validation cannot detect every plausible substitution. Verify
+exact source equality separately against independent peer rows and the
+corresponding run's committed C04 receipt prefix before retirement. A fresh
+reader needs neither those expectations nor a receipt sidecar. Retain
+`coverage = unknown` and `durable = false` throughout.
 
 ## 5. Verify in order
 
