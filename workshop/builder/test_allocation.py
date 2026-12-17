@@ -12,6 +12,7 @@ from workshop.builder import plan
 from workshop.builder.artifact import build
 from workshop.builder.inputs import Inputs
 from workshop.builder.plan import Finding, Hybrid, Subscription, Trades, resolve
+from workshop.builder.test_proof import verified
 from workshop.conformance.evidence import Outcome, Scope
 from workshop.registry.catalog import Binding, Candidate, Inventory
 from workshop.registry.store import Connection
@@ -379,14 +380,15 @@ async def test_evidence_veto(
     async def findings(
         candidate: Candidate, db: Connection | None, cases: tuple[Scope, ...]
     ) -> dict[str, Finding]:
-        result = Finding(status="verified", reason="passed")
+        requirements = candidate.binding.declaration.requirements
         if candidate.identity == failed_id:
             result = Finding(
                 status="incompatible",
                 reason="failed current case",
                 evidence={UUID(int=1): ("case", Outcome.FAILED)},
             )
-        return dict.fromkeys(candidate.binding.declaration.requirements, result)
+            return dict.fromkeys(requirements, result)
+        return {key: verified(candidate, key) for key in requirements}
 
     monkeypatch.setattr(plan, "_findings", findings)
     rejected = await resolve(spec)

@@ -7,6 +7,7 @@ from pydantic import ConfigDict, Field, StrictInt
 
 from workshop.conformance.evidence import Outcome, Scope
 from workshop.registry.catalog import Candidate, Record
+from workshop.registry.evidence import validate_cases
 
 
 class Limits(Record):
@@ -44,6 +45,16 @@ class Finding(Record):
     reason: str
     cases: tuple[Scope, ...] = ()
     evidence: dict[UUID, tuple[str, Outcome]] = {}
+
+    def check_verified(self, candidate: Candidate, requirement: str) -> None:
+        validate_cases(candidate, self.cases)
+        expected = {case.digest() for case in self.cases}
+        if (
+            any(case.requirement != requirement for case in self.cases)
+            or any(outcome != Outcome.PASSED for _, outcome in self.evidence.values())
+            or {digest for digest, _ in self.evidence.values()} != expected
+        ):
+            raise ValueError("Verified finding requires exact passing case coverage")
 
 
 class Node(Record):
@@ -146,6 +157,11 @@ def assess_graph(
         if node.revision != node.candidate.revision or node.identity != node.candidate.identity:
             raise ValueError(f"{role}: provider revision or identity differs from candidate")
         for requirement, finding in node.requirements.items():
+            if finding.status == "verified":
+                try:
+                    finding.check_verified(node.candidate, requirement)
+                except ValueError as exc:
+                    raise ValueError(f"{role} {requirement}: {exc}") from exc
             seen.add(requirement)
             if finding.status == "incompatible" or (
                 requirement in required and finding.status != "verified"

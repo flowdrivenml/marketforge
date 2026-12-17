@@ -33,6 +33,18 @@ def _check(candidate: Candidate, scope: Scope) -> None:
         raise ValueError("Incompatible verification scope")
 
 
+def validate_cases(candidate: Candidate, cases: tuple[Scope, ...]) -> None:
+    """Check that the case projections apply to one candidate and verification environment."""
+    if not cases:
+        raise ValueError("Missing verification cases")
+    build_fields = {"verification_build", "toolchain", "environment"}
+    build = canonical(cases[0].model_dump(include=build_fields))
+    for case in cases:
+        _check(candidate, case)
+        if canonical(case.model_dump(include=build_fields)) != build:
+            raise ValueError("Incompatible builds or environments")
+
+
 class AmbiguousBinding(ValueError):
     """Multiple registered candidates share the historical case projection."""
 
@@ -127,15 +139,11 @@ async def _evaluate(
     requirements = candidate.binding.declaration.requirements
     if not required:
         return Assessment(verified=(), incomplete=requirements, eligible=False, results={})
-    build_fields = {"verification_build", "toolchain", "environment"}
     first = required[0]
-    build = canonical(first.model_dump(include=build_fields))
+    validate_cases(candidate, required)
     missing: dict[str, set[str]] = {key: set() for key in requirements}
     requested: set[str] = set()
     for case in required:
-        _check(candidate, case)
-        if canonical(case.model_dump(include=build_fields)) != build:
-            raise ValueError("Incompatible builds or environments")
         missing[case.requirement].add(case.digest())
         requested.add(case.digest())
     results: dict[UUID, Outcome] = {}
