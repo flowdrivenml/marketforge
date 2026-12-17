@@ -280,8 +280,9 @@ def prepare(
     parameters: Mapping[str, Scalar] | None = None,
     inputs: Sequence[ResearchRows] = (),
     artifacts: Mapping[str, Path] | None = None,
+    source_files: Sequence[str] = (),
 ) -> Prepared:
-    """Fingerprint current evidence without writing files or resolving a registry."""
+    """Fingerprint current evidence, optionally including project-relative src/ files."""
     current = _current(project)
     if current != project.project or projects.configuration(current) != project.configuration:
         raise ValueError("Reopen the changed project before preparing a result.")
@@ -296,6 +297,17 @@ def prepare(
         if project.notebook.parent != current.directory / "notebooks":
             raise ValueError("Invalid notebook location.")
         evidence[f"project/notebooks/{project.notebook.name}"] = files.fingerprint(project.notebook)
+    if isinstance(source_files, str):
+        raise ValueError("Supply a sequence of project source paths.")
+    for name in source_files:
+        # Validate the original spelling before Path can normalize it.
+        if type(name) is not str or "\\" in name:
+            raise ValueError("Invalid project source path.")
+        _location(name, ("src",))
+        key = f"project/{name}"
+        if key in evidence:
+            raise ValueError("Duplicate project source path.")
+        evidence[key] = files.fingerprint(current.directory / name)
     sources = tuple((name, path.absolute()) for name, path in sorted(artifacts.items()))
     payload = _encode(
         {

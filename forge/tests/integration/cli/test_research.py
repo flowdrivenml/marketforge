@@ -82,6 +82,9 @@ def test_snapshot_commands(workspace: Path, capsys: pytest.CaptureFixture[str]) 
     research = Research.open("trial", root=workspace)
     assert not research.experiments.exists()
     ids = sorted(uuid4() for _ in range(2))
+    helper = research.directory / "src/model.py"
+    helper.parent.mkdir(exist_ok=True)
+    helper.write_text("raise AssertionError")
     for run in ids:
         publish(
             research,
@@ -89,6 +92,7 @@ def test_snapshot_commands(workspace: Path, capsys: pytest.CaptureFixture[str]) 
                 research,
                 run,
                 parameters={"n": 2**54 + 1},
+                source_files=["src/model.py"],
                 metrics={
                     "rate": Metric(
                         value=Decimal("3.00000000000000001"), unit="USD", meaning="[red]price[/red]"
@@ -119,6 +123,9 @@ def test_snapshot_commands(workspace: Path, capsys: pytest.CaptureFixture[str]) 
     assert record["metrics"]["rate"]["value"] == {"type": "Decimal", "value": "3.00000000000000001"}
     assert main([*args, "research", "snapshots", "trial", str(ids[1])]) == 0
     assert "[red]price[/red]" in capsys.readouterr().out
+    (moved / "src/model.py").unlink()
+    assert main([*query, project, str(ids[1])]) == 0
+    assert json.loads(capsys.readouterr().out)["changes"] == ["missing: project/src/model.py"]
     assert before == {p: p.stat().st_mtime_ns for p in research.experiments.rglob("*")}
     path = research.experiments / "runs" / str(ids[0]) / "manifest.json"
     damaged = json.loads(path.read_bytes())

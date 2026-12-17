@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from typing import BinaryIO
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -464,3 +465,109 @@ def test_input_declarations(project: Research) -> None:
         with pytest.raises(ValueError):
             inspect(project, run)
         assert len(discover(project).issues) == 1
+
+
+def test_selected_source_evidence(project: Research) -> None:
+    run = uuid4()
+    names = ("src/model.py", "src/util/empty.py")
+    model, empty = (project.directory / name for name in names)
+    empty.parent.mkdir(parents=True)
+    empty.touch()
+    model.write_bytes(b"raise AssertionError")
+    original = prepare(project, run, metrics={})
+    assert original == prepare(project, run, metrics={}, source_files=[])
+    prepared = prepare(project, run, metrics={}, source_files=names)
+    expected = json.loads(original.payload)
+    for name in names:
+        data = (project.directory / name).read_bytes()
+        expected["evidence_at_preparation"][f"project/{name}"] = (
+            f"sha256:{hashlib.sha256(data).hexdigest()}:{len(data)}"
+        )
+    assert json.loads(prepared.payload) == expected
+    (empty.parent / "unused.py").write_text("ignored")
+    assert prepare(project, run, metrics={}, source_files=names[::-1]) == prepared
+    assert prepare(project, run, metrics={}, source_files=names[:1]) != prepared
+
+    model.write_text("changed")
+    empty.unlink()
+    saved = publish(project, prepared)
+    assert saved.manifest["result"] == expected
+    assert saved.changes == ("changed: project/src/model.py", "missing: project/src/util/empty.py")
+    empty.touch()
+    with pytest.raises(ValueError, match="Conflicting"):
+        publish(project, prepare(project, run, metrics={}, source_files=names))
+    with pytest.raises(ValueError, match="Conflicting"):
+        publish(project, original)
+    model.unlink()
+    empty.write_bytes(b"later")
+    moved = project.directory.rename(project.directory.with_name("relocated"))
+    with patch.object(files, "fingerprint", side_effect=AssertionError):
+        assert discover(project).summaries[0].run_id == run
+    checked = inspect(project, run)
+    assert checked.manifest == saved.manifest
+    assert checked.changes == (
+        "missing: project/src/model.py",
+        "changed: project/src/util/empty.py",
+    )
+    assert publish(project, prepared) == checked
+    (moved / names[0]).symlink_to(moved / names[1])
+    assert inspect(project, run).changes[0] == "unavailable: project/src/model.py"
+
+
+def test_invalid_sources(project: Research) -> None:
+    src = project.directory / "src"
+    src.mkdir(exist_ok=True)
+    helper = src / "a"
+    helper.touch()
+    (src / "link").symlink_to(helper)
+    (src / "dir").symlink_to(src)
+    os.mkfifo(src / "pipe")
+    (src / "other").touch()
+    (src / "hard").hardlink_to(src / "other")
+    for name in (
+        "",
+        "src",
+        "src/",
+        "src//a",
+        "src/./a",
+        "src/../project.toml",
+        "project.toml",
+        "src/a/",
+        "src/dir/a",
+        "src/link",
+        "src/hard",
+        "src/pipe",
+        "src/missing",
+        "src/abc\\file",
+        str(helper),
+    ):
+        with pytest.raises((ValueError, OSError)):
+            prepare(project, uuid4(), metrics={}, source_files=[name])
+    with pytest.raises(ValueError, match="Duplicate"):
+        prepare(project, uuid4(), metrics={}, source_files=["src/a", "src/a"])
+    assert not project.experiments.exists()
+
+
+def test_source_replacement(project: Research) -> None:
+    helper = project.directory / "src/helper.py"
+    helper.parent.mkdir(exist_ok=True)
+    helper.touch()
+    digest = files.digest
+
+    def replace_helper(stream: BinaryIO, copy_to: BinaryIO | None) -> str:
+        value = digest(stream, copy_to)
+        if os.path.samestat(os.fstat(stream.fileno()), helper.stat()):
+            helper.unlink()
+            helper.touch()
+        return value
+
+    with patch.object(files, "digest", replace_helper), pytest.raises(ValueError, match="changed"):
+        prepare(project, uuid4(), metrics={}, source_files=["src/helper.py"])
+    with (project.directory / "project.toml").open("a") as out:
+        out.write("revision = 2\n")
+    with pytest.raises(ValueError, match="Reopen"):
+        prepare(project, uuid4(), metrics={}, source_files=["src/helper.py"])
+    shutil.copytree(project.directory, project.directory.with_name("duplicate"))
+    with pytest.raises(MarketForgeError, match="Duplicate"):
+        prepare(project, uuid4(), metrics={}, source_files=["src/helper.py"])
+    assert not project.experiments.exists()

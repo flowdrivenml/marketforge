@@ -86,6 +86,13 @@ print(inspect(project, run_id).changes)
   parameters and numeric metrics with meaning and unit. Use integers or
   `Decimal` for exact values. Values retain a type tag and text
   representation. Nonfinite numbers are rejected.
+- If your calculation uses project helpers, add
+  `source_files=["src/model.py", "src/signals/filter.py"]` to `prepare`
+  with your actual filenames. Use distinct project-relative paths under
+  `src/` with forward slashes and no links or traversal. Forge fingerprints
+  only the files you select. It neither imports nor copies them. Keep the
+  source in version control. After publication, `inspect` reports changed,
+  missing or unavailable helpers separately from damage to the saved run.
 - Pass `artifacts={"summary.csv": Path("summary.csv")}` to copy a regular
   file on publication. Relative artifact sources start at the current
   working directory. Use simple filenames starting with a letter or digit.
