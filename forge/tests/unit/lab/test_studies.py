@@ -1,16 +1,21 @@
 """Declared scientific compatibility without optimizer or storage access."""
 
 import json
+import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
 from forge.lab import Research, projects
-from forge.lab.optimization import StudyDefinition, compare
+from forge.lab.optimization import StudyDefinition, baselines, compare
+from forge.lab.tracking import files
+from forge.shared.errors import MarketForgeError
 from forge.shared.paths import ProjectPaths
 
 
@@ -158,3 +163,114 @@ def test_invalid(study: StudyDefinition) -> None:
         StudyDefinition.load(raw.replace('"pruner":null,', ""))
     with pytest.raises(ValueError):
         compare(study, study.model_copy(update={"trial_ceiling": True}))
+
+
+def test_pinned_guide(study: StudyDefinition) -> None:
+    guide = (Path(__file__).resolve().parents[4] / "docs/content/research/notebooks.md").read_text()
+    examples = guide.split("### Reopen a pinned study definition")[1].split("```python")[1:]
+    create, restart = (example.split("```")[0] for example in examples)
+    project = Research.open(str(study.project_id))
+    ns: dict[str, Any] = {"project": project, "study": study}
+    exec(create, ns)
+    assert ns["digest"] == study.digest
+    path = project.experiments / "studies" / str(study.study_id) / "definition.json"
+    before = path.stat()
+    assert path.read_text() == study.export()
+    project.directory.rename(project.directory.with_name("moved-again"))
+    with pytest.raises(ValueError, match="relocated"):
+        baselines.create(project, study)
+    code = (
+        """import sys
+project_id,study_id,digest=sys.argv[1:]
+"""
+        + restart
+        + """
+assert original.digest==digest and original.inputs[0].selection.start==1793059200000000001
+assert not {'pyarrow','optuna','nbformat'}.intersection(sys.modules)
+"""
+    )
+    check = subprocess.run(
+        [sys.executable, "-c", code, ns["project_id"], ns["study_id"], ns["digest"]],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    assert check.stdout.strip() == "extension"
+    current = Research.open(str(study.project_id))
+    shifted = study.partitions[0].model_copy(update={"start_ns": study.partitions[0].start_ns + 1})
+    for update, outcome in (
+        ({}, "equal"),
+        ({"trial_ceiling": 1}, "incompatible"),
+        ({"trial_ceiling": 30, "partitions": (shifted,)}, "incompatible"),
+        ({"revision": 2}, "revision"),
+        ({"study_id": uuid4()}, "foreign"),
+    ):
+        assert (
+            baselines.preflight(
+                current, study.study_id, study.model_copy(update=update), digest=study.digest
+            ).outcome
+            == outcome
+        )
+    assert path.stat().st_mtime_ns == before.st_mtime_ns and path.read_text() == study.export()
+    shutil.copytree(current.directory, current.directory.with_name("duplicate"))
+    with pytest.raises(MarketForgeError, match="Duplicate"):
+        baselines.reopen(current, study.study_id, digest=study.digest)
+
+
+def test_publish_baseline(study: StudyDefinition) -> None:
+    project = Research.open(str(study.project_id))
+    with pytest.raises(FileNotFoundError):
+        baselines.reopen(project, study.study_id, digest=study.digest)
+    with pytest.raises(ValueError):
+        baselines.create(project, study.model_copy(update={"project_id": uuid4()}))
+    assert not project.experiments.exists()
+    parent = project.experiments / "studies"
+    with (
+        patch.object(files, "commit", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        baselines.create(project, study)
+    assert not list(parent.iterdir())
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = [pool.submit(baselines.create, project, study) for _ in range(4)]
+        assert all(job.result(timeout=10) == study.digest for job in jobs)
+    for update in ({"revision": 2}, {"trial_ceiling": 30}):
+        with pytest.raises(ValueError, match="mismatch"):
+            baselines.create(project, study.model_copy(update=update))
+    assert baselines.reopen(project, study.study_id, digest=study.digest) == study
+    other = study.model_copy(update={"study_id": uuid4()})
+    dest = parent / str(other.study_id)
+    dest.mkdir()
+    with pytest.raises(ValueError):
+        baselines.create(project, other)
+    assert not list(dest.iterdir())
+    (dest / "unknown").write_text("preserve")
+    with pytest.raises(ValueError):
+        baselines.create(project, other)
+    assert (dest / "unknown").read_text() == "preserve"
+
+
+def test_invalid_baseline(study: StudyDefinition, tmp_path: Path) -> None:
+    project = Research.open(str(study.project_id))
+    digest = baselines.create(project, study)
+    path = project.experiments / "studies" / str(study.study_id) / "definition.json"
+    replaced = study.model_copy(update={"trial_ceiling": 31})
+    for data in (
+        b"{}",
+        study.export().encode() + b" ",
+        b"a" * (4 * 1024 * 1024 + 1),
+        replaced.export().encode(),
+    ):
+        path.write_bytes(data)
+        with pytest.raises(ValueError):
+            baselines.reopen(project, study.study_id, digest=digest)
+        assert path.read_bytes() == data
+    target = path.rename(tmp_path / "other")
+    path.symlink_to(target)
+    with pytest.raises(OSError):
+        baselines.reopen(project, study.study_id, digest=replaced.digest)
+    path.unlink()
+    path.hardlink_to(target)
+    with pytest.raises(ValueError):
+        baselines.reopen(project, study.study_id, digest=replaced.digest)

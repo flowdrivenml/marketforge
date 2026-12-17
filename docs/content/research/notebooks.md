@@ -212,3 +212,40 @@ changes give `incompatible`, including a smaller budget. The
 `differences` tuple lists changed fields. Invalid declarations raise
 validation errors. This check provides no evidence of trial history,
 optimizer state, scientific validity or deterministic continuation.
+
+### Reopen a pinned study definition
+
+To keep the declaration from the previous example, publish it once on
+Linux. The file is the canonical export, up to 4 MiB, under
+`workspace/experiments/<project UUID>/studies/<study UUID>/definition.json`.
+Publication requires exclusive directory rename. Retrying the identical
+declaration is safe. A conflicting declaration or unexpected directory
+contents cause an error.
+
+```python
+from forge.lab.optimization import baselines
+
+digest = baselines.create(project, study)
+project_id = project.project.id
+study_id = str(study.study_id)
+print(project_id, study_id, digest)
+```
+
+Record these three values independently in your research notes. After
+restart, restore them as strings. Use the retained digest to detect
+changes even when the file contains a different valid declaration.
+
+```python
+from uuid import UUID
+from forge.lab import Research
+from forge.lab.optimization import baselines
+
+project = Research.open(project_id)
+original = baselines.reopen(project, UUID(study_id), digest=digest)
+proposal = original.model_copy(update={"trial_ceiling": 30})
+decision = baselines.preflight(project, UUID(study_id), proposal, digest=digest)
+print(decision.outcome)
+```
+
+This example prints `extension`. Both reads leave the original ceiling
+at 20. They create no trial database and run no objectives.
