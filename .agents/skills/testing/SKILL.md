@@ -3,7 +3,7 @@ name: testing
 description: >
   Design, implement, execute, and evaluate MarketForge tests using
   selectively loaded verification methodologies and language-specific
-  workflows. Explicit activation only.
+  workflows.
 ---
 
 # Testing

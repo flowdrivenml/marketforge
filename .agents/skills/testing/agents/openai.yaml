@@ -3,4 +3,4 @@ interface:
   short_description: "Selective testing methodologies, correctness verification, and benchmarking."
 
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true

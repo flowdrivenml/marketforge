@@ -32,8 +32,8 @@ Resolve additional directly relevant architectural context according to
 consistency. Preserve the original architectural baseline and approved
 amendments; report subsequent design changes separately.
 
-Do not independently read unrelated architectural materials or
-activate additional skills.
+Select applicable review skills under `AGENTS.md` §4. Keep architectural
+discovery within the review scope.
 
 ## 3. Review Scope
 
@@ -163,9 +163,8 @@ Distinguish:
 - Theoretical concerns requiring measurement.
 - Deliberate and justified trade-offs.
 
-Use explicitly assigned Rust performance references when provided.
-
-Do not automatically activate the Rust performance skill.
+Use `rust-performance` for a concrete Rust performance investigation
+under `AGENTS.md` §4. Respect explicit reference limits.
 
 ## 9. Verification Quality
 
@@ -249,7 +248,8 @@ Keep findings concrete and independently actionable.
 
 ## 12. Review Artifacts
 
-Generate:
+Return findings inline for read-only reviews. For authorized review
+reports, the assigned owner writes the following file.
 
 ~~~text
 .agents/tasks/<batch>/REVIEW.md
@@ -353,7 +353,7 @@ Report concisely:
 - Significant recommendations.
 - Verification performed.
 - Review limitations.
-- Location of `REVIEW.md`.
+- Location of `REVIEW.md` when written.
 
 Do not automatically publish findings or implementation changes.
 

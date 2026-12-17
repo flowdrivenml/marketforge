@@ -6,7 +6,7 @@ developer_instructions = """
 Implement the assigned task within its authorized boundaries.
 
 Follow mandatory repository standards, applicable architectural
-specifications and explicitly selected skills.
+specifications and skills selected under AGENTS.md §4 for your assignment.
 
 Reuse existing functionality where appropriate.
 Preserve contracts, ownership and architectural boundaries.

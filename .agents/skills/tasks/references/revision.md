@@ -19,7 +19,7 @@ Inspect the available:
 - Current `REVIEW.md`.
 - Existing implementation and relevant tests.
 - Explicitly approved amendments.
-- Applicable architectural references and explicitly authorized skills.
+- Applicable design sections and skills selected under `AGENTS.md` §4.
 
 Establish:
 

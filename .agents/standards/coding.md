@@ -9,7 +9,7 @@
 - Preserve established conventions and contracts unless changes are authorized.
 - Avoid speculative abstractions, unnecessary dependencies, excessive configuration, and unrelated refactoring.
 - Introduce complexity only when justified by concrete requirements.
-- Read explicitly assigned or directly relevant architectural materials; activate specialized skills only when explicitly selected.
+- Resolve the relevant design sections and select skills under `AGENTS.md` §4.
 
 ## 2. Architecture & Components
 
@@ -157,7 +157,7 @@ Follow established Cargo configuration, Rust formatting, and Clippy requirements
 - Review the final implementation and diff.
 - Report significant architectural decisions, blockers, limitations, and unverified behavior.
 - Review documentation impact and complete necessary task-related updates under `AGENTS.md`.
-- Activate the specialized documentation skill only when explicitly selected; unrelated documentation work requires separate authorization.
+- Apply `AGENTS.md` §4 to documentation. Unrelated documentation work requires separate authorization.
 - Do not push or publish without explicit authorization.
 
 ## Fundamental Principle

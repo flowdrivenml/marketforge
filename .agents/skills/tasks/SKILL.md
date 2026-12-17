@@ -4,7 +4,7 @@ description: >
   Plan, execute, review, and revise MarketForge development tasks
   with selective architectural context resolution, local Git integration,
   optional parallel agents, automated verification, and implementation
-  attachments. Explicit activation only.
+  attachments.
 ---
 
 # Tasks
@@ -43,6 +43,7 @@ Planning and review do not independently authorize implementation changes.
 
 Load only applicable references.
 
+Select applicable skills under `AGENTS.md` §4 before dispatching work.
 Resolve applicable architectural context according to
 `references/architecture.md` in every task mode unless the user
 explicitly restricts architectural discovery. Selection of task
@@ -141,7 +142,7 @@ implementation diff. Generate an incremental revision diff where applicable.
 Do not independently:
 
 - Read architectural materials unrelated to the authorized assignment.
-- Activate additional skills.
+- Activate skills outside the selection defined by `AGENTS.md` §4.
 - Expand the approved scope.
 - Modify task requirements to accommodate implementation.
 - Push, publish, or trigger remote workflows.

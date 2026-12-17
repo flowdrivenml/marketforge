@@ -18,7 +18,7 @@ Before implementation:
   establish the assignment directly from the user request.
 - Establish the authorized scope and acceptance criteria.
 - Resolve applicable architectural context according to `architecture.md`.
-- Load only explicitly selected specialized skills.
+- Select applicable skills under `AGENTS.md` §4 and respect user overrides.
 - Inspect the repository state and required dependencies.
 - Record the original implementation baseline.
 
@@ -96,8 +96,8 @@ directly without creating subagents.
 Provide each worker with:
 
 - Exact task specification.
-- Applicable architectural references, relevant sections, and explicitly
-  authorized skills.
+- Applicable architectural references, relevant sections, and skills
+  selected for that worker.
 - Starting revision and required dependencies.
 - Assigned branch and working directory.
 - Modification boundaries.
@@ -180,10 +180,8 @@ Implement the smallest coherent solution satisfying the assignment.
 - Avoid unrelated refactoring and speculative functionality.
 
 Complete necessary task-related documentation updates under `AGENTS.md`.
-Unrelated documentation work and specialized skill activation require
-explicit authorization.
-
-Do not independently activate additional specialized skills.
+Unrelated documentation work requires explicit authorization.
+Workers stay within their assigned scope and skill selection.
 
 ## 9. Task Verification
 

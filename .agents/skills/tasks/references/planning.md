@@ -17,14 +17,13 @@ Use the available:
 
 - User requirements and approved architectural decisions.
 - Explicitly assigned and automatically discovered relevant architectural references.
-- Explicitly selected skills and individual references.
+- Skills selected under `AGENTS.md` §4 and explicit reference limits.
 - Existing source code, interfaces, configurations, and tests.
 - Relevant implementation constraints and known limitations.
 
 Resolve applicable architectural context according to `architecture.md`.
 
-Do not independently read unrelated architectural materials or activate
-additional skills.
+Keep architectural discovery and skill selection within the assignment.
 
 Do not invent missing architectural decisions.
 
@@ -129,7 +128,7 @@ task README.
 
 ## Skills
 
-- <Explicitly selected skill or individual reference>
+- <Applicable skill or individual reference>
 
 ## Dependencies
 
@@ -153,7 +152,7 @@ task README.
 
 Omit optional sections when they provide no useful information.
 
-Record applicable architectural references and explicitly selected skills
+Record applicable architectural references and selected skills
 independently. Use `None` where no references or skills apply.
 
 Include exact modification boundaries when ownership coordination
@@ -186,7 +185,7 @@ objective and authorized task inventory.
 
 ## Skills
 
-- <Explicitly selected skill or reference>
+- <Applicable skill or reference>
 
 ## Tasks
 
@@ -247,7 +246,7 @@ Before finalizing the assignment, verify that:
 
 - The objective and implementation scope are clear.
 - Requirements reflect approved decisions.
-- Applicable architectural references and explicitly selected skills are identified.
+- Applicable architectural references and selected skills are identified.
 - Dependencies are sufficient and consistent.
 - Parallel tasks have compatible modification boundaries.
 - Acceptance criteria are independently verifiable.

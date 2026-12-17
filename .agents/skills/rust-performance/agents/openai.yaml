@@ -3,4 +3,4 @@ interface:
   short_description: "Optimize Rust computation, memory, parsing, and latency."
 
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true

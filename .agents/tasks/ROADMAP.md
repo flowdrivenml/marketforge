@@ -360,7 +360,7 @@ Each assignment must establish:
 - Implementation requirements.
 - Acceptance criteria.
 - Relevant verification.
-- Explicitly selected specialized skills.
+- Applicable skills selected under `AGENTS.md` §4 and any user overrides.
 - Required integration boundaries.
 
 Reassess dependencies against actual repository state before execution.

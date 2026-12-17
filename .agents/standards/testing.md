@@ -28,11 +28,9 @@ recorded workload, or benchmark.
 Changes to shared interfaces and data contracts require verification
 of affected consumers.
 
-The explicitly activated `testing` skill may configure verification
+The `testing` skill selected under `AGENTS.md` §4 may configure verification
 depth and methodology but cannot override mandatory correctness
 or safety requirements.
-
-Do not automatically activate or read the testing skill.
 
 ## 3. Test Quality
 

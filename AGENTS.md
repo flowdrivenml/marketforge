@@ -89,9 +89,7 @@ Never:
 
 ### Documentation
 
-Follow §7, the applicable repository standards and established documentation conventions.
-
-Use the specialized `documentation` skill only when explicitly selected. Its absence does not exempt ordinary task-related documentation updates.
+Follow §§4 and 7, applicable repository standards and established documentation conventions.
 
 Documentation is part of implementation.
 
@@ -101,30 +99,41 @@ Required documentation changes must be completed alongside implementation.
 
 Do not postpone required documentation updates to a separate task.
 
-## 4. Skills & Specialized Instructions
+## 4. Skill selection
 
-Specialized skills are optional and task-specific.
+Select repository skills automatically from the authorized work, including
+when continuing an existing task. Honor explicit user choices and exclusions.
+Recheck applicability when the scope or task mode changes.
 
-Agents must use specialized skills only when explicitly requested by the user.
+| Skill under `.agents/skills/` | Use when |
+| --- | --- |
+| `tasks` | Planning, executing, reviewing or revising development work. Match the mode to the request. |
+| `testing` | Changing behavior, designing tests, verifying an implementation or assessing test evidence. |
+| `git` | Managing authorized repository changes, commits, worktrees or integration. Default to the local profile with no push. |
+| `documentation` | Writing, restructuring, reviewing or validating technical documentation. Routine task reports alone do not trigger it. |
+| `rust-performance` | Investigating or optimizing a concrete Rust performance issue, benchmarking Rust or inspecting generated code. |
 
-Do not automatically:
+Read each selected `SKILL.md` in full. Load only relevant references,
+respecting explicit reference limits. If automatic discovery misses a
+matching skill, read it directly from the repository. Report missing
+instructions or conflicts and their impact. Mandatory standards still apply.
 
-- Discover and activate unrelated skills.
-- Apply specialized implementation methodologies.
-- Introduce skill-specific requirements.
-- Expand the task based on available skills.
-- Treat specialized guidance as a repository-wide standard.
+For every task mode, use `.agents/skills/tasks/references/architecture.md`.
+Start with relevant subsystem indexes under `.agents/design/`, then follow
+contract and dependency links to the sections needed for the change.
+Check the design against current code and tests. Preserve the distinction
+between decisions, proposals and deferred work.
 
-When a skill is explicitly requested:
+The coordinator assigns each worker its scope, applicable skills and
+design sections. Record the skills used and design paths with section
+numbers in the existing assignment, result or review as appropriate.
+For read-only planning and reviews, return results inline. Only the
+assigned owner writes authorized files or reports.
 
-- Read its complete instructions.
-- Apply it only within the requested task scope.
-- Preserve compliance with mandatory repository standards.
-- Report any conflicting requirements.
-
-Mandatory repository standards remain applicable regardless of which skills are selected.
-
-The absence of a requested skill does not reduce ordinary engineering, testing, or documentation requirements.
+Skill selection grants no additional authority. Planning and review alone
+do not authorize implementation. Keep publication, deployment, external
+tests, expensive workloads and destructive operations subject to their
+existing authorization rules.
 
 ## 5. Task Scope & Authorization
 
@@ -331,6 +340,6 @@ Avoid lengthy summaries of routine implementation details.
 
 Follow mandatory repository standards, respect the authorized task scope, reuse existing functionality, and introduce complexity only when concrete requirements justify it.
 
-Specialized skills are explicitly selected by the user.
+Select applicable skills under §4 without expanding the assignment.
 
 Architectural materials provide context; they do not independently authorize implementation.

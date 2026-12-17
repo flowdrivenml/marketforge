@@ -3,7 +3,7 @@ name: documentation
 description: >
   Create, rewrite, review, maintain, validate, and publish MarketForge
   technical and scientific documentation using selectively loaded
-  references and documentation profiles. Explicit activation only.
+  references and documentation profiles.
 ---
 
 # Documentation
@@ -26,10 +26,13 @@ If an excluded reference is necessary, report the limitation.
 |---|---|
 | `references/authoring.md` | Creating, rewriting, or reviewing technical content |
 | `references/mathematics.md` | Documenting mathematical, statistical, financial, or numerical methods |
+| `references/diagrams.md` | Creating, rewriting or reviewing technical diagrams embedded in documentation |
 | `references/zensical.md` | Maintaining or validating public Zensical documentation |
 | `references/publishing.md` | Explicitly requested publication or deployment maintenance |
 
-Multiple references may apply.
+Multiple references may apply. Load the diagram reference only for work
+on diagrams. Scientific plotting, interactive visualizations and
+application-level graph generation remain outside its scope.
 
 Do not load references unrelated to the requested operation.
 

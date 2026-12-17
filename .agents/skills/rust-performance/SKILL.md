@@ -3,7 +3,7 @@ name: rust-performance
 description: >
   Optimize Rust components through memory reuse, cache-aware layouts,
   efficient parsing, incremental computation, and compile-time
-  observability. Explicit activation only.
+  observability.
 ---
 
 # Rust Performance
@@ -30,15 +30,8 @@ If an excluded reference is necessary, report the limitation.
 | `references/byte-oriented-parsing.md` | Optimizing protocol decoding, parsing, and numerical conversion |
 | `references/incremental-algorithms.md` | Reducing redundant computation through stateful or selective updates |
 | `references/compile-time-observability.md` | Eliminating optional instrumentation overhead at compilation |
-| `references/diagrams.md` | Creating, rewriting, or reviewing technical diagrams embedded in documentation |
-
-Load `references/diagrams.md` when diagram authoring is part of the
-requested documentation operation.
-
-Do not load it merely because existing documentation contains diagrams.
-
-Scientific plotting, interactive visualization, and application-level
-graph generation remain outside this skill's scope.
+| `references/static-specialization.md` | Resolving component bindings and avoiding runtime dispatch in compiled instances |
+| `references/compiled-code-inspection.md` | Checking generated code for overhead from abstractions or optional features |
 
 ## Optimization Modes
 

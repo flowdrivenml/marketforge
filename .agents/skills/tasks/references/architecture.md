@@ -95,9 +95,9 @@ Do not automatically:
 - Implement deferred or unrelated functionality.
 - Execute subsequent roadmap tasks.
 - Modify architectural decisions.
-- Activate additional specialized skills.
+- Expand skill selection merely because a design note mentions another capability.
 
-Specialized skills remain explicitly activated according to `AGENTS.md`.
+Select skills for the authorized work under `AGENTS.md` §4.
 
 ## Core Principle
 

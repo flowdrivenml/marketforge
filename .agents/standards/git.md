@@ -18,10 +18,9 @@ Unless explicitly overridden:
 - Finish on local `main` and remove only inactive task-owned branches and worktrees after confirming clean state, commit reachability and preservation of required artifacts. Keep uncertain resources and report them.
 - No remote publication without explicit authorization.
 
-The explicitly activated `git` skill may override workflow preferences,
-but never mandatory safety requirements.
-
-Do not automatically activate or read the Git skill.
+Select `git` under `AGENTS.md` §4. Explicit workflow preferences may
+override defaults. Mandatory safety requirements always apply.
+Automatic selection never authorizes publication.
 
 ## 3. Repository Safety
 
