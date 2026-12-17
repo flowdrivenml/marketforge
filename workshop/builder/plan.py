@@ -548,6 +548,18 @@ def _depth_uses(
         check("v2_publication_cap", config.get("v2_publication_cap"), member.frame_limit)
         check("reconnects", config.get("reconnects"), int(member.feed == "books"))
         check("backoff_ms", config.get("backoff_ms"), 1)
+        check(
+            "retryable_causes",
+            config.get("retryable_causes"),
+            [
+                "Transport",
+                "Heartbeat",
+                "Integrity::Gap",
+                "Integrity::Reset",
+                "Integrity::MissingImage",
+                "Integrity::Checksum",
+            ],
+        )
     elif book and "one loopback generation" not in binding.declaration.constraints:
         raise ValueError(f"{session} -> {sink}: expected one loopback generation")
     # Compare every native input also used by generation. Operational and
