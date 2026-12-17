@@ -1,4 +1,4 @@
-"""Static bindings for the one C04 topology. No user-supplied Rust fragments."""
+"""Static Live bindings. No user-supplied Rust fragments."""
 
 from workshop.builder.depth import Depth
 from workshop.builder.plan import Plan, Trades
@@ -17,35 +17,42 @@ _FEEDS = {
 
 def validate(plan: Plan) -> None:
     """A new provider or declaration revision needs an explicit generation mapping."""
-    roles = {
-        "socket": ("marketforge-websocket", "websocket"),
-        "requests": ("marketforge-subscription", "Plan::new"),
-        "ack": ("marketforge-subscription", "Plan::new"),
-        "heartbeat": ("marketforge-heartbeat", "Profile::heartbeat"),
-        "projection": ("marketforge-trades", "normalize::Settings::new"),
-    }
+    socket = ("marketforge-websocket", "websocket")
     spec = plan.specification
     if isinstance(spec, Depth):
         roles = {
-            "socket": roles["socket"],
+            "socket": socket,
             "0.feed": ("marketforge-exchanges", "feed"),
             "session": ("marketforge-live.depth", "observe" if spec.storage == "none" else "run"),
         }
         if spec.snapshot:
             roles["snapshot"] = ("marketforge-http", "http")
     else:
-        _trade_roles(spec, roles)
+        roles = _trade_roles(spec, socket)
     _check_roles(plan, roles)
 
 
-def _trade_roles(spec: Trades, roles: dict[str, tuple[str, str]]) -> None:
+def _trade_roles(spec: Trades, socket: tuple[str, str]) -> dict[str, tuple[str, str]]:
+    session = {
+        "socket": socket,
+        "requests": ("marketforge-subscription", "Plan::new"),
+        "ack": ("marketforge-subscription", "Plan::new"),
+        "heartbeat": ("marketforge-heartbeat", "Profile::heartbeat"),
+        "projection": ("marketforge-trades", "normalize::Settings::new"),
+    }
     if spec.encoding == "sbe":
-        roles["classifier"] = ("marketforge-subscription", "Plan::classify")
+        session["classifier"] = ("marketforge-subscription", "Plan::classify")
+    roles = {
+        spec.connection_role(owner, role): binding
+        for owner in range(len(spec.groups))
+        for role, binding in session.items()
+    }
     for i, sub in enumerate(spec.subscriptions):
         roles[f"{i}.feed"] = ("marketforge-exchanges", "feed")
         for field, scale in (("price", sub.price_scale), ("quantity", sub.quantity_scale)):
             decoder = "decimal" if scale is None else "fixed"
             roles[f"{i}.{field}"] = (f"marketforge-numerical.{decoder}", decoder)
+    return roles
 
 
 def _check_roles(plan: Plan, roles: dict[str, tuple[str, str]]) -> None:
@@ -73,9 +80,73 @@ def _decoder(scale: int | None, signed: bool) -> str:
     return f"marketforge_numerical::FixedPointDecoder::new({scale}, {domain})?"
 
 
+def _configuration(encoding: str, dedicated: bool) -> str:
+    if dedicated:
+        return f"""    let addr: std::net::SocketAddr = peer.parse()?;
+    if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%') {{
+        return Err("expected a loopback peer with nonzero port".into());
+    }}
+    let ack_timeout = Duration::from_millis(ack.parse()?);
+    let frame_limit = if limit == "none" {{ None }} else {{ Some(limit.parse()?) }};
+    if ack_timeout.is_zero() || frame_limit == Some(0) {{
+        return Err("expected positive acknowledgment timeout and frame limit".into());
+    }}
+    let config = || Config {{
+        peer: Some(addr),
+        encoding: {encoding},
+        frame_limit,
+        ack_timeout,
+        ..Default::default()
+    }};"""
+    return f"""    let config = Config {{
+        peer: if peer == "catalog" {{ None }} else {{ Some(peer.parse()?) }},
+        encoding: {encoding},
+        frame_limit: if limit == "none" {{ None }} else {{ Some(limit.parse()?) }},
+        ack_timeout: Duration::from_millis(ack.parse()?),
+        ..Default::default()
+    }};"""
+
+
+def _session(venue: str, groups: tuple[tuple[int, ...], ...]) -> str:
+    if len(groups) == 1:
+        return f"""run::<{venue}, _, _, {len(groups[0])}>(
+                config, settings, |generation, index, batch| {{
+                    output.frames.try_send(format!("{{generation}} {{index}} {{batch:?}}")).is_ok()
+                }},
+            )"""
+    # Only the owning socket knows which logical binding its local index zero denotes.
+    calls: list[str] = []
+    for (index,) in groups:
+        calls.append(f"""                    async {{
+                        run::<{venue}, _, _, 1>(
+                            config(), [settings[{index}]], |generation, _, batch| {{
+                                output.frames.try_send(format!("{{generation}} {index} {{batch:?}}")).is_ok()
+                            }},
+                        ).await.map_err(|error| format!("subscription {index}: {{error:?}}"))
+                    }},""")
+    return f"""async {{
+                tokio::try_join!(
+{chr(10).join(calls)}
+                )
+            }}"""
+
+
+def _summary(dedicated: bool) -> str:
+    if dedicated:
+        return r"""|(first, second)| format!(
+            "subscription=0 frames={} rows={} early={} ns={}\nsubscription=1 frames={} rows={} early={} ns={}",
+            first.frames, first.rows, first.early_rows, first.processing.as_nanos(),
+            second.frames, second.rows, second.early_rows, second.processing.as_nanos())"""
+    return """|report| format!(
+            "frames={} rows={} early={} ns={}",
+            report.frames, report.rows, report.early_rows, report.processing.as_nanos())"""
+
+
 def emit(spec: Trades) -> str:
     """Called only after fresh C05 discovery, which checks all types and ranges."""
     venue, feed = _FEEDS[spec.feed]
+    groups = spec.groups
+    dedicated = len(groups) == 2
     encoding = "Encoding::Json"
     if spec.encoding == "sbe":
         version = {"bitget": 5, "bitget-usdc": 5, "gate": 1}[spec.feed]
@@ -113,13 +184,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {{
     let [peer, ack, limit] = args.as_slice() else {{
         return Err("expected PEER ACK_MS FRAME_LIMIT".into());
     }};
-    let config = Config {{
-        peer: if peer == "catalog" {{ None }} else {{ Some(peer.parse()?) }},
-        encoding: {encoding},
-        frame_limit: if limit == "none" {{ None }} else {{ Some(limit.parse()?) }},
-        ack_timeout: Duration::from_millis(ack.parse()?),
-        ..Default::default()
-    }};
+{_configuration(encoding, dedicated)}
     let market = Market::{spec.market.title()};
     let settings = [
 {chr(10).join(settings)}
@@ -133,15 +198,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {{
                 done??;
                 return Err("diagnostic writer stopped".into());
             }}
-            r = run::<{venue}, _, _, {len(settings)}>(
-                config, settings, |generation, index, batch| {{
-                    output.frames.try_send(format!("{{generation}} {{index}} {{batch:?}}")).is_ok()
-                }},
-            ) => r,
+            r = {_session(venue, groups)} => r,
         }};
-        let summary = result.as_ref().ok().map(|report| format!(
-            "frames={{}} rows={{}} early={{}} ns={{}}",
-            report.frames, report.rows, report.early_rows, report.processing.as_nanos()));
+        let summary = result.as_ref().ok().map({_summary(dedicated)});
         if let Err(e) = output.drain(summary).await {{
             if e.kind() == io::ErrorKind::TimedOut {{
                 result?;

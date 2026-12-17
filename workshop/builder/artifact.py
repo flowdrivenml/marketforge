@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,11 +24,24 @@ from workshop.builder.compile import (
 from workshop.builder.depth import Depth
 from workshop.builder.generate import validate
 from workshop.builder.inputs import ROOT, current, file_digest
-from workshop.builder.plan import Plan, resolve
+from workshop.builder.plan import Plan, Trades, resolve
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
 from workshop.registry.catalog import digest
 from workshop.registry.store import Connection
+
+
+def _check_loopback(peer: str) -> None:
+    """Match the dedicated executable's literal IPv4 or bracketed IPv6 peer."""
+    host, _, port = peer.rpartition(":")
+    if not (port.isascii() and port.isdecimal() and 0 < int(port) <= 65535):
+        raise ValueError("Expected a nonzero loopback port")
+    if host.startswith("[") and host.endswith("]"):
+        local = IPv6Address(host[1:-1]) == IPv6Address("::1")
+    else:
+        local = IPv4Address(host).is_loopback
+    if not local:
+        raise ValueError("Expected a literal loopback peer")
 
 
 @dataclass(frozen=True)
@@ -47,6 +61,8 @@ class Artifact:
             raise ValueError("Executable changed after validation")
         if (isinstance(spec, Depth) and spec.snapshot is not None) != (http is not None):
             raise ValueError("HTTP peer must match the selected recovery mode")
+        if isinstance(spec, Trades) and spec.allocation == "dedicated":
+            _check_loopback(peer)
         return (str(self.executable), peer, str(spec.ack_ms), limit, *([http] if http else []))
 
 
