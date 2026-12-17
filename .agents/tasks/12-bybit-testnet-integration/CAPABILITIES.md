@@ -1,5 +1,12 @@
 # G05 — Bybit Testnet capability register
 
+## Timing repeat
+
+The [2026-12-17 repeat](RESULT.md#timing-repeat--2026-12-17-utc) confirmed
+the same public BTCUSDT terms at capture only. G01 cold 845.886773 ms
+and diagnostic request 736.747486 ms both failed the 500 ms limit.
+No qualified clock, continuing listing authority or G05-B approval.
+
 ## Public observation
 
 On 2026-12-17 UTC the [public run](RESULT.md#public-testnet-observation--2026-12-17)

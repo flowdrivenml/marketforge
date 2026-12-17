@@ -1,5 +1,39 @@
 # G05 §A and public verification review
 
+## Timing review — 2026-12-17
+
+Baseline `a0935140`. Rechecked the original four hashes against the Git
+anchors, independently decoded both bodies and replayed schema 1 with
+its original executable. Report matched. No phase reconstruction.
+Checked and applied marketforge-g05-clock-timing.patch, SHA-256
+`67876050ceb70a67eb73bc2d59599dd2fbc1a13ff714a5e6bc744bf44e6a4278`.
+
+Two read-only reviews covered B02 callbacks and failure/replay integrity.
+Readiness follows sender readiness immediately before submission. Status
+precedes bounded body completion. Transport failure preserves available
+status and transmission. Invalid marks prevent body publication and an
+unverified time response suppresses the listing. Valid slow clocks allow
+metadata only. No native failure was induced.
+
+A duplicate qualified key passed candidate decoding. The regression
+failed before typed assessment decoding and passed afterward. Both
+assessments require named objects and explicit nullable uncertainty.
+Offline copies with changed headers, setup, request sum, duplicate
+qualification or insufficient spacing all failed replay. Whole-report
+anchors remain necessary against consistent rewrites.
+
+Locked debug and release HTTP example 10/10 each including 500 ms and
+one nanosecond over, late body, missing/reversed marks and checked sums.
+Auth library and integration counts each profile for none, HTTP, WS,
+orders, HTTP+WS, orders+HTTP, orders+WS and all were 3/18/37/10/51/42/69/89,
+zero ignored. HTTP-disabled example rejection, disabled dependency
+checks, HTTP-only release build, workspace rustfmt and scoped Clippy
+with warnings denied (HTTP example and auth all features/targets) passed.
+
+Independent Python recomputed both phase sums per route, spacing,
+timestamp units, delta and both 500 ms decisions from the [repeat](RESULT.md#timing-repeat--2026-12-17-utc).
+No threshold or G01 authority changed. Replay cannot remeasure timing.
+
 ## Public observation review
 
 Three concurrent read-only reviewers covered transport and response

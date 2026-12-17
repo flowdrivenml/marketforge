@@ -1,5 +1,44 @@
 # Batch 12 result — G05 §A and public verification
 
+## Timing repeat — 2026-12-17 UTC
+
+**Both clock assessments failed.** At clean source `4d0e5a2ea216bff7bba23a8a5c1448bfe099166d`
+one [public capture](PUBLIC-SPOT.md) completed with exit 0. Same designated
+5G-named Wi-Fi and default route, PT access point, same regional basis as
+below. No independent proof of cellular backhaul. The three current
+documentation snapshots retained minutes earlier matched the pinned
+files byte for byte. Two unsigned Testnet GETs, fresh connections,
+1,001,156,974 ns gap, no retries. Both HTTP 200 and retCode 0.
+
+| Route | Envelope UTC | Setup ns | Headers ns | Body ns | Request ns | Cold ns |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Time | 00:27:24.696 | 109139287 | 736712775 | 34711 | 736747486 | 845886773 |
+| Spot | 00:27:26.284 | 32424404 | 519930272 | 32592 | 519962864 | 552387268 |
+
+Server timeNano `1797467244696136096` agreed with seconds, microseconds
+and envelope milliseconds. Both deltas were zero. Both durations exceeded
+500 ms and both uncertainties were null. Setup alone cannot explain this
+failure. Time to headers includes local scheduling and transport.
+One sample cannot identify the cause.
+
+BTCUSDT spot Trading, BTC base precision 0.000001, USDT quote precision
+0.0000001, tick 0.1 USDT, minimum 5 USDT, limit and market maxima each
+10 BTC. All checked terms matched the earlier sample. Review expired at
+capture completion, 00:27:26 UTC. No private capability follows.
+
+### Timing evidence
+
+Retained under `~/.local/share/marketforge/evidence/g05-timing-20261217-crBQadat`.
+Run `sha256sum -c SHA256SUMS`, `./bybit_public --replay observation` and
+`python3 independent.py .` there. All passed.
+
+~~~text
+fed7c6ce17d98c2b014ff280647f56d4f8eacac16aefbbb4db33699683282293  bybit_public
+fde916b437b1f5873455bd415d2f569e4c2234810b5046f46b3b13a38aa787fe  observation/report.json
+7cd4e3114229e0672ce314a14f58621b63a3568fce9ca176ebe4db83fd672258  observation/spot.json
+1a508618a962cf58318855bd1b0621214fc146fbe307e774a5c3e325cf60b110  observation/time.json
+~~~
+
 ## Public Testnet observation — 2026-12-17
 
 **BTCUSDT spot was Trading. The G01 clock sample did not qualify.**
