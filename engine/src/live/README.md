@@ -115,3 +115,23 @@ The diagnostic duration sums decoding and inline consumption of delivered
 frames, including the first-row copy. It excludes socket waits, control
 processing, protocol scheduling and printing. These local runs establish
 no exchange availability or production latency guarantees.
+
+## Collector projection
+
+The optional `collector-projection` feature enables the
+[offline test](tests/collector_projection.rs) for the first
+[E04 boundary](../../../.agents/tasks/14-trade-collector/README.md).
+It uses Engine's canonical trade and validation code without enabling
+Parquet, Lab or database features. Default Live and `live-trades` alone
+retain their original dependency graphs. The normal executable has no
+collector command.
+
+The [projection](collector/projection.rs) accepts one individual
+Binance spot JSON trade per frame with a matching instrument revision.
+It preserves the numeric trade ID as text, event and receive times in
+nanoseconds, aggressor side, exact price and base size. It refuses
+aggregates, extra unsupported metadata and unrepresentable timestamps.
+A caller must provide resolved catalogue identities, keep the revision
+with the segment and reserve capacity before changing admission state.
+The [offline checks](../../../scripts/engine/testing/README.md#offline-component-checks)
+use synthetic bindings. No recording or coverage claim follows.

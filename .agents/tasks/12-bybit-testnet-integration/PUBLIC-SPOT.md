@@ -24,6 +24,30 @@ maxima. All must be positive and exactly representable. Deprecated
 quantity limits cannot substitute for missing fields. No inference to
 post-only, margin, derivatives or another account or environment.
 
+## Offline regression
+
+Run the [component checks](../../../scripts/engine/testing/README.md#offline-component-checks)
+or just the example tests below with a populated Cargo cache.
+
+~~~sh
+set -o pipefail
+cargo test --frozen -p marketforge-auth --no-default-features --features http --example bybit_public 2>&1 | cpout
+~~~
+
+The [test peer](../../../workshop/components/connectivity/auth/examples/bybit_public/loopback.rs)
+binds to an ephemeral IPv4 loopback port per test. It exercises B02,
+capture and on-disk replay. A late clock body permits metadata inspection
+with both clock checks false. A truncated time body prevents the listing.
+A truncated listing leaves only the accepted time body. The tests reject
+a changed body, an existing capture directory and a synthetic report
+outside its test route. Test binaries refuse external sends. Normal builds
+retain the fixed Testnet origin and have no endpoint override.
+
+Use the original executable and independently recorded digests to replay
+the [retained observations](RESULT.md#timing-evidence). Keep the original
+records unchanged. A future native check needs its own fresh directory,
+reviewed inputs and applicable approval. No automatic retries.
+
 ## Procedure
 
 From the repository root, build and test without venue access.

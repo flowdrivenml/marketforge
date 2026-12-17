@@ -1,7 +1,10 @@
 use super::*;
 use serde_json::{Value, json};
 
-// Synthetic V5 samples only. No test starts a client.
+#[path = "loopback.rs"]
+pub(super) mod loopback;
+
+// Synthetic V5 samples only.
 fn clock() -> Value {
     json!({"retCode":0,"retMsg":"OK","retExtInfo":{},"time":1700000000123_u64,
            "result":{"timeSecond":"1700000000","timeNano":"1700000000123456789"}})

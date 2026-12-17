@@ -40,6 +40,10 @@ impl Probe {
             Self::Time => "/v5/market/time",
             Self::Spot => "/v5/market/instruments-info?category=spot&symbol=BTCUSDT",
         };
+        #[cfg(test)]
+        let origin = tests::loopback::PORT
+            .try_with(|port| format!("http://127.0.0.1:{port}"))
+            .unwrap_or_else(|_| origin.to_owned());
         Request::get(format!("{origin}{path}"))
             .body(Vec::new())
             .map_err(|_| "invalid request")
@@ -473,6 +477,9 @@ async fn observe(
     start: Instant,
 ) -> io::Result<Value> {
     let req = probe.request().map_err(io::Error::other)?;
+    // Test builds must never send a request outside the scoped loopback peer.
+    #[cfg(test)]
+    assert_eq!(req.uri().host(), Some("127.0.0.1"));
     let mut row = json!({"get":req.uri().to_string(),"outcome":"unavailable"});
     let mut ready = None;
     let mut headers = None;

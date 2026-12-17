@@ -2153,6 +2153,7 @@ dependencies = [
  "marketforge-conversion",
  "marketforge-depth",
  "marketforge-depth-decoding",
+ "marketforge-engine",
  "marketforge-exchanges",
  "marketforge-heartbeat",
  "marketforge-http",

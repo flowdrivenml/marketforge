@@ -13,6 +13,32 @@ cargo test --manifest-path engine/Cargo.toml --features historical,monitor-tui,n
 cargo test --manifest-path engine/Cargo.toml --features historical,monitor-tui,normalization-test-hooks --lib tui::processing::tests:: 2>&1 | cpout
 ```
 
+## Offline component checks
+
+From the repository root with the locked crates already cached, run
+
+```sh
+set -o pipefail
+bash scripts/engine/testing/check_components.sh 2>&1 | cpout
+```
+
+[The runner](check_components.sh) takes no arguments. It checks the
+pinned synthetic Hyperliquid trace once, then runs the following targets
+sequentially in debug and release with Cargo `--frozen`. It exits on the
+first failed command. No Testnet, account, database or saved capture is
+required. It never launches a venue command.
+
+| Target | Evidence |
+| --- | --- |
+| [Bybit public example](../../../.agents/tasks/12-bybit-testnet-integration/PUBLIC-SPOT.md#offline-regression) | HTTP-only loopback, bounded bodies, delayed time, failed capture and offline replay |
+| Auth library and integration tests | All-feature local transport, simulated operation and lifecycle checks |
+| [G08 admission](../../../workshop/conformance/tests/g08_admission.rs) | Synthetic scope, precision, minimum, amendment and partial fill decisions |
+| [Collector projection](../../../engine/src/live/tests/collector_projection.rs) | C04 input, C07 admission and owned E04 canonical rows |
+
+These checks establish local behavior only. Review [G05](../../../.agents/tasks/12-bybit-testnet-integration/CAPABILITIES.md)
+and [G08](../../../.agents/tasks/13-hyperliquid-testnet-integration/RESULT.md)
+separately before considering any future native verification.
+
 ## Per-case deadlines
 
 Use the supervisor from the repository root for a 30-second deadline per selected test,
