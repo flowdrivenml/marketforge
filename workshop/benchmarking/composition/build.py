@@ -8,25 +8,15 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from workshop.benchmarking.composition.specs import SPECS
 from workshop.builder.compile import Recipe, compile_release, prepare
 from workshop.builder.depth import Depth
 from workshop.builder.generate import validate
 from workshop.builder.inputs import file_digest
 from workshop.builder.plan import Trades, resolve
-from workshop.builder.test_artifact import selection
-from workshop.builder.test_depth import BASE, CASES
 from workshop.registry.catalog import digest
 
 HERE = Path(__file__).parent
-SPECS: dict[str, Trades | Depth] = {
-    "bitget-json": selection("json", True, 1),
-    "bitget-sbe": selection("sbe", True, 1),
-    "bybit-observe": CASES["bybit-one"],
-    "bybit-book": BASE,
-    "bybit-direct": BASE.model_copy(update={"analytics": "direct", "quote_scale": 2}),
-    "bybit-prefix": BASE.model_copy(update={"analytics": "prefix", "quote_scale": 2}),
-    "okx-reset": CASES["okx"],
-}
 
 
 def depth_sink(spec: Depth, generated: str, hand: bool) -> str:
