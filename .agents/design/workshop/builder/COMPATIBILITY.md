@@ -61,6 +61,10 @@ Derive ownership from the typed groups or members. Treat callback endpoints
 as explicit sinks, including the shared trade consumer. Preserve the
 local-to-logical mapping and lifetime of borrowed outputs.
 
+Require every bound occurrence to report exactly its declared requirements and
+match its stored node revision and identity to its candidate. Reconstructed
+depth also requires the declared one-loopback-generation constraint.
+
 Check each actual connection against its owner and selected contracts.
 For example, the SBE classifier and projection must serve the same
 request group. A depth publication and revocation must reach the same
@@ -158,6 +162,9 @@ allocation. Keep direct trade requests pinned. A choice request fixes
 ordered subscriptions, endpoint, wire and numerical settings, operational
 limits, proof and budgets. It names a nonempty finite set of layouts
 and can require particular logical positions to have their own socket.
+The caller may also require pairs of original logical positions to share
+an owner or use different owners. Evaluate both relations on each permitted
+partition. Omitted relations preserve earlier decision identities.
 Validate positions strictly. Preserve the distinction between an invalid
 request and a well-formed option that fails admission.
 
@@ -207,6 +214,10 @@ base evidence and report the restriction against that pair. Never create
 a fictitious writer plan. Reuse [placement accounting](../../../../workshop/builder/placement.py)
 and §1 admission. A store resolved for evidence cannot become an
 unlisted inline fallback. Only fully admitted pairs compete under §2.2.
+
+An optional ordered resource objective minimizes the configured book slots,
+writer threads or queue lines of admitted pairs lexicographically. Apply
+preferences only among equal minima. Omission preserves legacy selection.
 
 Bind every alternative, refusal and preference to the decision. Require
 consistent discovery inputs and findings for repeated identical bindings

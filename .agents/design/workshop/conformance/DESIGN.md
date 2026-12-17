@@ -263,7 +263,11 @@ verification binary to satisfy [Registry matching](../../../../workshop/registry
 
 Keep the archive operation separate from evaluating peers. Append a
 checked set atomically and return its result identities in order.
-Preserve each attempted outcome and bounded diagnostic. Lookup,
+Retain the checked set’s delivery identity while it is pending. If commit
+acknowledgment is lost, the same session retries with the original row
+identities and validates their contents before retiring the set. A new
+observation receives a new identity. An enclosing transaction still owns
+its final commit. Preserve each attempted outcome and bounded diagnostic. Lookup,
 reused results, missing obligations and discarded pending work supply
 no new rows. Report storage errors independently. A failed write cannot
 erase session history or turn an observation into a different verdict.
