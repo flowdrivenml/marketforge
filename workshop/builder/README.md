@@ -239,6 +239,11 @@ Builder checks the requested arrangement without choosing a replacement.
 Changing a ceiling changes selection identity and requires reassessment,
 even when the generated source and executable are reusable.
 
+Each bound occurrence must account for every requirement in its own declaration.
+A finding on a sibling owner cannot fill a missing entry. An explicit unresolved
+finding remains admissible when the requirement is optional. Reconstructed depth
+requires the declared one-loopback-generation contract.
+
 For trades, the report checks the ordered native requests and acknowledgment
 context for each socket against that owner's logical subscriptions. It also
 checks each instrument's decoder and projection bindings when inspecting a
@@ -703,6 +708,12 @@ hits = await verify(current.plan, session, cases=cases, reuse=True)
 assert all(hit.reused for hit in hits)
 ```
 
+To separate positions 0 and 1 while permitting either to share a third
+socket, set `different_owner=((0, 1),)`. Add `same_owner=((0, 2),)` to
+require 0 and 2 on one socket. Among all three permitted hybrids this
+selects the one isolating position 1, provided the other limits admit it.
+Omit both fields to retain the legacy decision identity.
+
 Inspect `decision.alternatives` for ownership and refusal reasons.
 Recheck the whole choice before using its plan. Here the second shared
 member is position 1. Expiry uses a 500 ms acknowledgment timeout.
@@ -745,6 +756,14 @@ store. At 800 only BTree fits. The ordinary OKX prefix fixture supports
 a single writer with BTree 400, dense-linear or dense-bitmap. An off-grid
 update can invalidate a dense book. Inspect each alternative's `rejected`
 reasons. A refusal never grants permission to switch to inline output.
+
+For a structural cost choice, allow dense-inline and BTree-writer and set
+`objective=("book_slots", "writer_threads")`. On this fixture their costs
+are 802 slots with zero additional threads and 800 slots with one thread.
+The slot-first objective selects BTree-writer. Reversing the objective
+selects dense-inline. Hard limits apply first. Preferences resolve ties
+among the lowest-cost eligible pairs. Inspect the compatibility report
+for the configured costs. Omit the objective for ordinary selection.
 
 ### Share one allowance across three symbols
 

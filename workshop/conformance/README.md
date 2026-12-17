@@ -143,8 +143,11 @@ attempts = [await read_attempt(connection, receipt) for receipt in receipts]
 Each call drains the oldest pending nonempty publication in peer order.
 After draining, a warm lookup yields an empty tuple. A forced retry
 produces a separate attempt even when the session retains a prior failed
-verdict. Storage failure leaves the checked publication pending. An outer
-transaction owns its final commit. Keep the receipt with the case evidence
+verdict. Storage failure leaves the checked publication pending. If the acknowledgment is lost
+after commit, retry `archive_next` on the same live session and store.
+It returns the original ordered receipts after checking existing content.
+A conflicting row aborts delivery. Pending delivery identities live in
+the recording session. An outer transaction owns its final commit. Keep the receipt with the case evidence
 for subsequent readback. Its checksum binds the UUID, scope, outcome and
 detail. The detail carries the batch UUID, position and observation time.
 The scope retains the case's exact assessment and recipe references,
