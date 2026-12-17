@@ -74,6 +74,12 @@ Lab readback. See the [verification record](RESULT.md) for scope and limits.
 queued cancellation, bounded variable trades, cooperative shutdown and
 independent pinned replay. See the [offline evidence](RESULT.md).
 
+## E04.5 archived spot replay
+
+[Archived spot replay](05-archive-replay.md) covers stop before startup,
+independent rotation schedules and a pinned local B04 archive. See the
+[verification limits](RESULT.md) before interpreting the evidence.
+
 ## Later E04 verification
 
 Keep fixture output in isolated temporary spools. See the [results](RESULT.md)

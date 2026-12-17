@@ -13,6 +13,20 @@ fn catalog(name: &str) -> InstrumentCatalog {
     .unwrap()
 }
 
+async fn subscribed(
+    listener: &TcpListener,
+) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
+    let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    let subscribe = ws.next().await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&subscribe.into_data()).unwrap(),
+        serde_json::json!({"method":"SUBSCRIBE","params":["btcusdt@trade"],"id":1})
+    );
+    ws
+}
+
 // Peer-owned inputs. No inspection of collector reports or payloads.
 fn trace() -> Vec<Expected> {
     [905, 22, 44, 31, 9, u64::MAX, 19, 88, 112, 3]
@@ -102,6 +116,7 @@ async fn reject_foreign_authority_before_any_effect() {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Case {
     Complete,
+    Uninterrupted,
     Held,
     Events,
     Bytes,
@@ -133,14 +148,7 @@ async fn exercise(root: &Path, case: Case) {
     let source = resolve(Some(&catalog("collector-spot.json")), Some(SYNTHETIC)).unwrap();
     let (tx, stop) = oneshot::channel();
     let peer = async {
-        let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
-            .await
-            .unwrap();
-        let subscribe = ws.next().await.unwrap().unwrap();
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&subscribe.into_data()).unwrap(),
-            serde_json::json!({"method":"SUBSCRIBE","params":["btcusdt@trade"],"id":1})
-        );
+        let mut ws = subscribed(&listener).await;
         let mut other = peer_data[0].clone();
         other.price = Decimal::new(1, 0);
         ws.send(frame(&other)).await.unwrap();
@@ -190,14 +198,18 @@ async fn exercise(root: &Path, case: Case) {
             if case == Case::Failure {
                 fs::create_dir(root.join("staging/1/2/manifest.json")).unwrap();
             } else {
-                ws.send(frame(&peer_data[0])).await.unwrap();
+                if case == Case::Complete {
+                    ws.send(frame(&peer_data[0])).await.unwrap();
+                }
                 for e in &peer_data[6..8] {
                     ws.send(frame(e)).await.unwrap();
                 }
                 h.until(|s| s.outcome.accepted == 8 && s.charged == 0).await;
-                h.state.lock().unwrap().manual = Some(AGE);
-                h.wake.notify_one();
-                h.until(|s| s.outcome.committed == 8).await;
+                if case == Case::Complete {
+                    h.state.lock().unwrap().manual = Some(AGE);
+                    h.wake.notify_one();
+                    h.until(|s| s.outcome.committed == 8).await;
+                }
                 for e in &peer_data[8..] {
                     ws.send(frame(e)).await.unwrap();
                 }
@@ -229,7 +241,7 @@ async fn exercise(root: &Path, case: Case) {
     assert_eq!(
         (out.accepted, n),
         match case {
-            Case::Complete => (10, 10),
+            Case::Complete | Case::Uninterrupted => (10, 10),
             Case::Failure => (6, 5),
             Case::Idle | Case::SenderDropped | Case::Conflict => (1, 1),
             _ => (2, 2),
@@ -251,7 +263,12 @@ async fn exercise(root: &Path, case: Case) {
         _ => assert_eq!(out.reason, Retirement::Stopped),
     }
     let receipts = &out.receipts[..n];
-    let count = oracle::verify(root, &peer_data[..n], receipts);
+    let layout: Option<&[usize]> = match case {
+        Case::Complete => Some(&[5, 3, 2]),
+        Case::Uninterrupted => Some(&[5, 5]),
+        _ => None,
+    };
+    let count = oracle::verify(root, &peer_data[..n], receipts, layout);
     eprintln!("{case:?} {out:?} lab_rows={count}");
     assert!(discover(root).is_err());
     assert!(pin_trace(root, &receipts[..1]).is_err());
@@ -264,6 +281,11 @@ async fn exercise(root: &Path, case: Case) {
 async fn variable_prefix() {
     exercise(tempfile::tempdir().unwrap().path(), Case::Complete).await;
 }
+#[tokio::test]
+async fn ten_rows_without_idle_seal() {
+    exercise(tempfile::tempdir().unwrap().path(), Case::Uninterrupted).await;
+}
+
 #[tokio::test]
 async fn cooperative_shutdown() {
     for case in [Case::Held, Case::Idle, Case::SenderDropped, Case::Failure] {
@@ -316,7 +338,10 @@ fn interrupted_tail_is_invisible_to_a_fresh_reader() {
     assert!(!root.join("committed/1/2").exists());
     let expected = trace();
     assert!(pin_prefix(root, &expected[..6], &receipts).is_err());
-    assert_eq!(oracle::verify(root, &expected[..5], &receipts[..5]), 5);
+    assert_eq!(
+        oracle::verify(root, &expected[..5], &receipts[..5], None),
+        5
+    );
 }
 
 #[test]
@@ -351,4 +376,65 @@ fn stale_input_and_evidence_limit_precede_admission() {
         (MAX_ROWS, MAX_ROWS, MAX_ROWS, MAX_ROWS)
     );
     assert_eq!(s.outcome.suppressed, 0);
+}
+
+async fn replay_archive(trace: archive::Trace) {
+    let source = resolve(Some(&catalog("collector-spot.json")), Some(SYNTHETIC)).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let h = Arc::new(Handoff::new(8, 8192));
+    h.state.lock().unwrap().manual = Some(0);
+    let (tx, stop) = oneshot::channel();
+    let peer = async {
+        let mut ws = subscribed(&listener).await;
+        for (i, text) in trace.frames.into_iter().enumerate() {
+            ws.send(Message::text(text)).await.unwrap();
+            // The one ACK follows all early rows. Pace on writer progress so
+            // archive length cannot saturate the eight-event queue.
+            if i > trace.early {
+                h.until(|s| s.outcome.accepted == i - trace.early && s.charged == 0)
+                    .await;
+            }
+        }
+        tx.send(()).unwrap();
+        assert!(matches!(
+            ws.next().await,
+            None | Some(Err(_)) | Some(Ok(Message::Close(_)))
+        ));
+    };
+    let (_, result) = timeout(Duration::from_secs(8), async {
+        tokio::join!(peer, capture(root, Some(addr), source, h.clone(), stop))
+    })
+    .await
+    .unwrap();
+    let out = result.unwrap();
+    assert_eq!(out.reason, Retirement::Stopped);
+    assert_eq!((out.early_rows, out.suppressed), (trace.early, 0));
+    assert_eq!(
+        (out.accepted, out.committed),
+        (trace.rows.len(), trace.rows.len() as u64)
+    );
+    assert!(out.peak_events <= h.limits.events && out.peak_bytes <= h.limits.bytes);
+    assert!(out.max_commit_lag.is_some());
+    let count = oracle::verify(root, &trace.rows, &out.receipts, None);
+    assert_eq!(count, out.accepted);
+    eprintln!("archive {out:?} lab_rows={count}");
+}
+
+#[tokio::test]
+async fn portable_archive_round_trip() {
+    let fixture = tempfile::tempdir().unwrap();
+    let trace = archive::portable(fixture.path());
+    drop(fixture);
+    replay_archive(trace).await;
+}
+
+#[tokio::test]
+#[ignore = "requires existing pinned B04 files under MARKETFORGE_B04_FIXTURES"]
+async fn b04_spot_archive_round_trip() {
+    let root = std::env::var_os("MARKETFORGE_B04_FIXTURES").expect("existing B04 root required");
+    let trace = archive::load(Path::new(&root)).expect("pinned B04 spot archive");
+    replay_archive(trace).await;
 }

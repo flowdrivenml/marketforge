@@ -184,3 +184,36 @@ to `variable::pin_prefix`. Keep the returned pins alive throughout readback.
 The reader checks the full committed prefix in epoch 1 before returning
 paths. The evidence stays with the caller. This synthetic binding provides
 no native authority, coverage remains unknown and durability is false.
+
+## Archived spot replay
+
+Stop and sender loss also apply during writer startup. If already
+observed before submission, neither the spool nor the connection opens.
+While queued, the writer checks that its startup receiver is still open.
+The caller still waits for a submitted worker to exit. Initialization
+that has already started can reserve an epoch.
+
+The ordinary loopback tests include a temporary synthetic B04 archive.
+The separate [archive test](src/loopback/variable/archive.rs) reads the
+existing [pinned B04 files](../../../.agents/tasks/04-fixtures-registry-and-depth/RESULT.md#native-evidence).
+Run from the workspace root with a local dependency cache.
+
+~~~sh
+export MARKETFORGE_B04_FIXTURES="$HOME/.local/share/marketforge/fixtures"
+cargo test --frozen -p marketforge-collector --features loopback --lib b04_spot_archive_round_trip -- --ignored --nocapture
+cargo test --frozen --release -p marketforge-collector --features loopback --lib b04_spot_archive_round_trip -- --ignored --nocapture
+~~~
+
+The explicit test fails on absent or inconsistent evidence. Only the
+selected Binance spot BTCUSDT attempt is replayed. Its original ACK and
+trade text pass through a local peer in recorded order. C04 supplies fresh
+receipt times. Pacing follows writer progress. The test uses neither
+archived interarrival times nor a venue connection.
+
+Before opening a peer or spool, the test verifies the index, matrix,
+manifest, sidecar and ordered record hashes. It requires the accepted
+subscription and one untruncated hit on selection zero per trade.
+Only confirmed trades with distinct IDs enter the expected prefix.
+Trade time comes from T. Neither transmit time E nor the archive's UTC
+clock replaces the receipt timestamp. The synthetic terms declaration,
+unknown coverage and false durability still apply.

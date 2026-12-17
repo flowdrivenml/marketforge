@@ -59,7 +59,12 @@ fn check(batch: &RecordBatch, i: usize, row: &Expected, receipt: i64) {
     assert_eq!(raw(10), coefficient(row.quantity));
 }
 
-pub(super) fn verify(root: &Path, expected: &[Expected], receipts: &[i64]) -> usize {
+pub(super) fn verify(
+    root: &Path,
+    expected: &[Expected],
+    receipts: &[i64],
+    layout: Option<&[usize]>,
+) -> usize {
     assert_eq!(expected.len(), receipts.len());
     let held = pin_prefix(root, expected, receipts).unwrap();
     let mut counts = Vec::new();
@@ -67,7 +72,7 @@ pub(super) fn verify(root: &Path, expected: &[Expected], receipts: &[i64]) -> us
         let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(path).unwrap()).unwrap();
         let metadata = reader.metadata();
         let footer = metadata.file_metadata().num_rows();
-        if expected.len() == 10 && counts.is_empty() {
+        if layout.is_some() && counts.is_empty() {
             assert_eq!(
                 metadata
                     .row_groups()
@@ -83,8 +88,8 @@ pub(super) fn verify(root: &Path, expected: &[Expected], receipts: &[i64]) -> us
         counts.push(count);
     }
     assert_eq!(counts.iter().sum::<usize>(), expected.len());
-    if expected.len() == 10 {
-        assert_eq!(counts, [5, 3, 2]);
+    if let Some(layout) = layout {
+        assert_eq!(counts, layout);
     }
     let lab = CanonicalParquetReader::new(3).unwrap();
     let mut index = 0;
@@ -126,12 +131,33 @@ pub(super) fn corrupt(root: &Path, expected: &[Expected], receipts: &[i64]) {
     assert!(pin_prefix(root, &altered, receipts).is_err());
 
     let held = pin_prefix(root, expected, receipts).unwrap();
+    let pins: Vec<_> = held
+        .paths()
+        .iter()
+        .map(|p| p.with_file_name("pin.lock"))
+        .collect();
     let path = held.paths().last().unwrap().clone();
+    let rejected = || {
+        assert!(pin_prefix(root, expected, receipts).is_err());
+        for pin in &pins {
+            // A second shared read would not detect a leaked reader.
+            super::spool::existing_lock(pin)
+                .unwrap()
+                .try_lock()
+                .unwrap();
+        }
+    };
     let lab = CanonicalParquetReader::default();
     let row = |i| lab.read_range(&path, i, 1).unwrap().remove(0);
     let first = row(0);
     let last = row(1);
     let original = fs::read(&path).unwrap();
+    for pin in &pins {
+        assert!(matches!(
+            super::spool::existing_lock(pin).unwrap().try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+    }
     drop(held);
     let mut columns = last.columns().to_vec();
     columns[8] = Arc::new(StringArray::from(vec![if expected.last().unwrap().sell {
@@ -152,10 +178,10 @@ pub(super) fn corrupt(root: &Path, expected: &[Expected], receipts: &[i64]) {
             writer.write(batch).unwrap();
         }
         writer.close().unwrap();
-        assert!(pin_prefix(root, expected, receipts).is_err());
+        rejected();
     }
     fs::remove_file(&path).unwrap();
-    assert!(pin_prefix(root, expected, receipts).is_err());
+    rejected();
     fs::write(&path, original).unwrap();
     assert!(pin_prefix(root, expected, receipts).is_ok());
 }

@@ -148,6 +148,10 @@ pub fn pin_prefix(root: &Path, expected: &[Expected], receipts: &[i64]) -> io::R
 }
 
 #[cfg(test)]
+mod archive;
+#[cfg(test)]
 mod oracle;
+#[cfg(test)]
+mod startup;
 #[cfg(test)]
 mod tests;

@@ -329,28 +329,32 @@ async fn run_bound<const VARIABLE: bool>(
         ..Default::default()
     };
     let producer = Producer(shared.clone());
-    let owner = shared.clone();
-    let path = root.to_owned();
-    let writer_identity = identity.clone();
-    let (ready, start) = tokio::sync::oneshot::channel();
-    let task = tokio::task::spawn_blocking(move || {
-        // A dropped run can leave this closure queued in the blocking pool.
-        // Once initialization starts, never roll back a reserved epoch.
-        if ready.is_closed() {
-            return Ok(());
-        }
-        let writer = storage::Writer::new(&path, writer_identity, owner.limits, Start::Fresh)?;
-        if ready.send(()).is_err() {
-            return Ok(());
-        }
-        let result = owner.write(writer);
-        drop(active);
-        result
-    });
     let mut report = live_trades::Report::default();
     let mut reason = Retirement::Closed;
-    if start.await.is_ok() {
-        let acquisition = live_trades::run_with::<Binance, _, _, 1>(
+    let mut task = None;
+    let acquisition = async {
+        let owner = shared.clone();
+        let path = root.to_owned();
+        let writer_identity = identity.clone();
+        let (ready, start) = tokio::sync::oneshot::channel();
+        task = Some(tokio::task::spawn_blocking(move || {
+            // Stop or cancellation can leave this closure queued. Once
+            // initialization starts, never roll back a reserved epoch.
+            if ready.is_closed() {
+                return Ok(());
+            }
+            let writer = storage::Writer::new(&path, writer_identity, owner.limits, Start::Fresh)?;
+            if ready.send(()).is_err() {
+                return Ok(());
+            }
+            let result = owner.write(writer);
+            drop(active);
+            result
+        }));
+        if start.await.is_err() {
+            return;
+        }
+        let result = live_trades::run_with::<Binance, _, _, 1>(
             config,
             [settings],
             &mut report,
@@ -363,23 +367,25 @@ async fn run_bound<const VARIABLE: bool>(
                     false
                 }
             },
-        );
-        // Drop the socket before closing the producer and awaiting final seal.
-        let result = tokio::select! {
-            biased;
-            reason=stop=>Err(reason),
-            result=acquisition=>Ok(result),
-        };
-        match result {
-            Err(stop) => reason = stop,
-            Ok(Err(e)) if reason == Retirement::Closed => {
-                reason = Retirement::Protocol(e.to_string())
-            }
-            _ => {}
+        )
+        .await;
+        if let Err(e) = result
+            && reason == Retirement::Closed
+        {
+            reason = Retirement::Protocol(e.to_string());
         }
+    };
+    // Stop wins before spawn and drops the startup receiver or socket
+    // before closing the producer. Always join a submitted writer.
+    tokio::select! {
+        biased;
+        stopped = stop => reason = stopped,
+        () = acquisition => {}
     }
     drop(producer);
-    if let Err(e) = task.await.map_err(io::Error::other)? {
+    if let Some(task) = task
+        && let Err(e) = task.await.map_err(io::Error::other)?
+    {
         reason = Retirement::Sink(e.to_string());
     }
     let mut state = shared.state.lock().unwrap();
