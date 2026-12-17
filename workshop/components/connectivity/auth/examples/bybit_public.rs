@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+const SCHEMA: &str = "marketforge.bybit.public/2";
 const MAX_BODY: usize = 64 * 1024;
 const MAX_REPORT: usize = 2 * MAX_BODY + 8192;
 const DOCS: &str = "97c75d6e812e21728a9f5819ed11b4719b965043";
@@ -270,6 +271,46 @@ fn read_bounded(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+// B02 signals ready just before submission, then reports response headers.
+// The end includes reading the entire bounded body. None of these marks
+// measures a packet timestamp or the time spent inside the venue.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Timing {
+    setup_ns: u64,
+    headers_ns: u64,
+    body_ns: u64,
+    request_ns: u64,
+}
+
+impl Timing {
+    fn measure(
+        sent: Instant,
+        ready: Option<Instant>,
+        headers: Option<Instant>,
+        received: Instant,
+    ) -> io::Result<Self> {
+        let ready = ready.ok_or_else(|| io::Error::other("missing request readiness"))?;
+        let headers = headers.ok_or_else(|| io::Error::other("missing response headers"))?;
+        let nanos = |start, end: Instant| {
+            end.checked_duration_since(start)
+                .and_then(|d| u64::try_from(d.as_nanos()).ok())
+                .ok_or_else(|| io::Error::other("invalid observation timing"))
+        };
+        Ok(Self {
+            setup_ns: nanos(sent, ready)?,
+            headers_ns: nanos(ready, headers)?,
+            body_ns: nanos(headers, received)?,
+            request_ns: nanos(ready, received)?,
+        })
+    }
+
+    fn consistent(&self, elapsed_ns: u64) -> bool {
+        self.headers_ns.checked_add(self.body_ns) == Some(self.request_ns)
+            && self.setup_ns.checked_add(self.request_ns) == Some(elapsed_ns)
+    }
+}
+
 // Evidence identity only. A matching local digest cannot authenticate its own report.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -284,6 +325,16 @@ struct Report {
     instrument: Record,
 }
 
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Assessment {
+    qualified: bool,
+    delta_ms: u64,
+    // Required even when the clock is unqualified and uncertainty is null.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    uncertainty_ms: Option<u64>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
@@ -291,7 +342,9 @@ struct Record {
     elapsed_us: u64,
     elapsed_ns: u64,
     finished_offset_ns: u64,
-    g01_clock: Option<Value>,
+    timing: Timing,
+    g01_clock: Option<Assessment>,
+    request_clock: Option<Assessment>,
     get: String,
     http_status: u16,
     outcome: String,
@@ -311,27 +364,27 @@ fn verify(report: &Report, probe: Probe, bytes: &[u8], fields: &Value) -> io::Re
     };
     let request = probe.request().map_err(io::Error::other)?;
     let header: Header = serde_json::from_slice(bytes)?;
-    let expected_clock = match probe {
-        Probe::Time => {
-            let sent = Instant::now();
-            let received = sent
-                .checked_add(Duration::from_nanos(row.elapsed_ns))
-                .ok_or_else(|| io::Error::other("invalid elapsed time"))?;
-            Some(time_check(sent, received, header.time, fields)?)
-        }
-        Probe::Spot => None,
+    let check = |ns| time_check(Duration::from_nanos(ns), header.time, fields);
+    let (cold, request_only) = match probe {
+        Probe::Time => (
+            Some(check(row.elapsed_ns)?),
+            Some(check(row.timing.request_ns)?),
+        ),
+        Probe::Spot => (None, None),
     };
     if row.sent_unix_ms == 0
         || row.elapsed_us != row.elapsed_ns / 1000
         || row.finished_offset_ns < row.elapsed_ns
-        || row.g01_clock != expected_clock
+        || !row.timing.consistent(row.elapsed_ns)
+        || row.g01_clock != cold
+        || row.request_clock != request_only
         || report
             .instrument
             .finished_offset_ns
             .checked_sub(report.instrument.elapsed_ns)
             .and_then(|start| start.checked_sub(report.clock.finished_offset_ns))
             .is_none_or(|pause| pause < 1_000_000_000)
-        || report.schema != "marketforge.bybit.public/1"
+        || report.schema != SCHEMA
         || report.environment != "BybitTestnet"
         || report.scope != "spot/BTCUSDT"
         || report.docs_revision != DOCS
@@ -357,7 +410,12 @@ fn replay(dir: &Path, samples: bool) -> io::Result<bool> {
     } else {
         let bytes = read_bounded(&dir.join("report.json"), MAX_REPORT)?;
         let shape: Value = serde_json::from_slice(&bytes)?;
-        if !shape["clock"].is_object() || !shape["instrument"].is_object() {
+        if !shape["clock"]["g01_clock"].is_object()
+            || !shape["clock"]["request_clock"].is_object()
+            || ["clock", "instrument"]
+                .iter()
+                .any(|key| !shape[*key]["timing"].is_object())
+        {
             return Err(io::Error::other("invalid report shape"));
         }
         let report: Report = serde_json::from_slice(&bytes)?;
@@ -385,23 +443,25 @@ fn replay(dir: &Path, samples: bool) -> io::Result<bool> {
 
 // A conservative local check. Both timestamps should fit the same
 // request interval, allowing for the millisecond representation.
-fn time_check(sent: Instant, received: Instant, ms: u64, fields: &Value) -> io::Result<Value> {
+fn time_check(elapsed: Duration, ms: u64, fields: &Value) -> io::Result<Assessment> {
     let ns = fields["timeNano"]
         .as_str()
         .ok_or_else(|| io::Error::other("missing timeNano"))?;
     let delta_ms = ms.abs_diff(timestamp(ns).map_err(io::Error::other)? / 1_000_000);
     // Reconstruct a completed interval for offline replay. G01 rejects
     // future instants, and the original monotonic origin is process-local.
-    let elapsed = received - sent;
     let end = Instant::now();
     let start = end
         .checked_sub(elapsed)
         .ok_or_else(|| io::Error::other("invalid duration"))?;
     let sample = Clock::from_sample(BybitTestnet, start, end, ms)
         .ok()
-        .filter(|_| u128::from(delta_ms) <= (received - sent).as_nanos().div_ceil(1_000_000));
-    Ok(json!({"delta_ms":delta_ms,"qualified":sample.is_some(),
-              "uncertainty_ms":sample.map(|c|c.uncertainty_ms())}))
+        .filter(|_| u128::from(delta_ms) <= elapsed.as_nanos().div_ceil(1_000_000));
+    Ok(Assessment {
+        delta_ms,
+        qualified: sample.is_some(),
+        uncertainty_ms: sample.map(|c| c.uncertainty_ms()),
+    })
 }
 
 // One attempt per public route. Keep transport failure, HTTP refusal,
@@ -414,13 +474,23 @@ async fn observe(
 ) -> io::Result<Value> {
     let req = probe.request().map_err(io::Error::other)?;
     let mut row = json!({"get":req.uri().to_string(),"outcome":"unavailable"});
+    let mut ready = None;
+    let mut headers = None;
     let mut status = None;
     let utc = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?;
     let sent = Instant::now();
     let response = client
-        .execute_observed_status(req, || {}, |s| status = Some(s), || {})
+        .execute_observed_status(
+            req,
+            || ready = Some(Instant::now()),
+            |s| {
+                headers = Some(Instant::now());
+                status = Some(s);
+            },
+            || {},
+        )
         .await;
     let received = Instant::now();
     row["sent_unix_ms"] = json!(utc.as_millis());
@@ -452,8 +522,22 @@ async fn observe(
     row["server_time_ms"] = json!(header.as_ref().map(|h| h.time));
     match inspect(probe, status, body) {
         Ok(fields) => {
+            let timing = match Timing::measure(sent, ready, headers, received) {
+                Ok(timing) => timing,
+                Err(error) => {
+                    row["outcome"] = json!("unverified");
+                    row["error"] = json!(error.to_string());
+                    return Ok(row);
+                }
+            };
+            row["timing"] = json!(timing);
             if let (Probe::Time, Some(h)) = (probe, header) {
-                row["g01_clock"] = time_check(sent, received, h.time, &fields)?;
+                row["g01_clock"] = json!(time_check(received - sent, h.time, &fields)?);
+                row["request_clock"] = json!(time_check(
+                    Duration::from_nanos(timing.request_ns),
+                    h.time,
+                    &fields
+                )?);
             }
             save(dir, probe.file(), body)?;
             row["file"] = json!(probe.file());
@@ -488,7 +572,7 @@ async fn capture(dir: &Path) -> io::Result<bool> {
     };
     let complete = spot["outcome"] == "observed";
     let report = json!({
-        "schema":"marketforge.bybit.public/1","environment":"BybitTestnet",
+        "schema":SCHEMA,"environment":"BybitTestnet",
         "scope":"spot/BTCUSDT","docs_revision":DOCS,"executable_sha256":executable,
         "clock":clock,"instrument":spot,"observations_complete":complete
     });

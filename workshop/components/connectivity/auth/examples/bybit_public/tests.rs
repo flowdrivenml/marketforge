@@ -139,9 +139,9 @@ async fn clock_disagreement_and_excess_rtt_prevent_qualification() {
     let ms = t["time"].as_u64().unwrap();
     tokio::time::advance(Duration::from_millis(12)).await;
     let check = |m| {
-        time_check(start, Instant::now(), m, fields).unwrap()["qualified"]
-            .as_bool()
+        time_check(Instant::now() - start, m, fields)
             .unwrap()
+            .qualified
     };
     assert!(check(ms));
     assert!(check(ms + 12));
@@ -152,34 +152,92 @@ async fn clock_disagreement_and_excess_rtt_prevent_qualification() {
 }
 
 #[test]
+fn setup_and_complete_response_have_separate_clock_checks() {
+    let t = clock();
+    let ms = t["time"].as_u64().unwrap();
+    let start = Instant::now();
+    let ready = start + Duration::from_millis(600);
+    let headers = ready + Duration::from_millis(100);
+    let finish = ready + Duration::from_millis(200);
+    let phases = Timing::measure(start, Some(ready), Some(headers), finish).unwrap();
+    assert!(phases.consistent(800_000_000));
+    assert_eq!(phases.setup_ns, 600_000_000);
+    assert_eq!(phases.headers_ns, 100_000_000);
+    assert_eq!(phases.body_ns, 100_000_000);
+    let check = |duration, stamp| time_check(duration, stamp, &t["result"]).unwrap();
+    assert!(!check(finish - start, ms).qualified);
+    let request = Duration::from_nanos(phases.request_ns);
+    assert_eq!(check(request, ms).uncertainty_ms, Some(101));
+    assert!(!check(request, ms + 201).qualified);
+
+    // Timely headers cannot rescue a late body. Do not truncate to milliseconds.
+    for (ns, expected) in [(500_000_000, true), (500_000_001, false)] {
+        let finish = ready + Duration::from_nanos(ns);
+        let phases = Timing::measure(start, Some(ready), Some(headers), finish).unwrap();
+        let request = Duration::from_nanos(phases.request_ns);
+        assert_eq!(check(request, ms).qualified, expected);
+    }
+}
+
+#[test]
+fn reject_missing_or_unordered_transport_marks_and_overflow() {
+    let a = Instant::now();
+    let b = a + Duration::from_nanos(1);
+    assert!(Timing::measure(a, None, Some(b), b).is_err());
+    assert!(Timing::measure(a, Some(a), None, b).is_err());
+    assert!(Timing::measure(b, Some(a), Some(b), b).is_err());
+    assert!(Timing::measure(a, Some(b), Some(a), b).is_err());
+    assert!(Timing::measure(a, Some(a), Some(b), a).is_err());
+    let mut phases = Timing::measure(a, Some(a), Some(a), b).unwrap();
+    phases.headers_ns = u64::MAX;
+    assert!(!phases.consistent(1));
+    phases.headers_ns = 0;
+    phases.setup_ns = u64::MAX;
+    assert!(!phases.consistent(0));
+}
+
+#[test]
 fn replay_requires_matching_bytes_even_when_terms_are_unchanged() {
     fn record(p: Probe, v: Value) -> Value {
         let raw = v.to_string();
         let mut row = json!({"sent_unix_ms":1,"elapsed_ns":1000001,"elapsed_us":1000,
+            "timing":{"setup_ns":500001,"headers_ns":400000,"body_ns":100000,"request_ns":500000},
             "finished_offset_ns":1000001,"get":p.request().unwrap().uri().to_string(),"http_status":200,
             "outcome":"observed","file":p.file(),"bytes":raw.len(),"sha256":sha256(raw.as_bytes()),
             "fields":inspect(p,200,raw.as_bytes()).unwrap(),"retCode":0,"server_time_ms":v["time"]});
         match p {
             Probe::Time => {
-                row["g01_clock"] = json!({"qualified":true,"uncertainty_ms":1,"delta_ms":0})
+                row["g01_clock"] = json!({"qualified":true,"uncertainty_ms":1,"delta_ms":0});
+                row["request_clock"] = row["g01_clock"].clone();
             }
             Probe::Spot => row["finished_offset_ns"] = json!(1002000002),
         }
         row
     }
-    let mut report: Report = serde_json::from_value(json!({
-        "schema":"marketforge.bybit.public/1","executable_sha256":"synthetic","environment":"BybitTestnet",
+    let fixture = json!({
+        "schema":SCHEMA,"executable_sha256":"synthetic","environment":"BybitTestnet",
         "scope":"spot/BTCUSDT","docs_revision":DOCS,"observations_complete":true,
         "clock":record(Probe::Time,clock()),"instrument":record(Probe::Spot,spot())
-    }))
-    .unwrap();
+    });
+    let ambiguous = fixture.to_string().replace(
+        r#""qualified":true"#,
+        r#""qualified":false,"qualified":true"#,
+    );
+    assert!(serde_json::from_str::<Report>(&ambiguous).is_err());
+    let mut report: Report = serde_json::from_value(fixture).unwrap();
     let time = clock().to_string();
     let expected = inspect(Probe::Time, 200, time.as_bytes()).unwrap();
     let check_time = |r: &Report| verify(r, Probe::Time, time.as_bytes(), &expected);
     check_time(&report).unwrap();
-    report.clock.g01_clock.as_mut().unwrap()["qualified"] = json!(false);
+    report.clock.g01_clock.as_mut().unwrap().qualified = false;
     assert!(check_time(&report).is_err());
-    report.clock.g01_clock.as_mut().unwrap()["qualified"] = json!(true);
+    report.clock.g01_clock.as_mut().unwrap().qualified = true;
+    report.clock.request_clock.as_mut().unwrap().uncertainty_ms = Some(2);
+    assert!(check_time(&report).is_err());
+    report.clock.request_clock.as_mut().unwrap().uncertainty_ms = Some(1);
+    report.clock.timing.headers_ns += 1;
+    assert!(check_time(&report).is_err());
+    report.clock.timing.headers_ns -= 1;
     report.clock.elapsed_ns += 1;
     assert!(check_time(&report).is_err());
     report.clock.elapsed_ns -= 1;
@@ -188,6 +246,12 @@ fn replay_requires_matching_bytes_even_when_terms_are_unchanged() {
     let check = |r: &Report, s: &str| verify(r, Probe::Spot, s.as_bytes(), &fields);
     check(&report, &raw).unwrap();
     assert!(check(&report, &raw.replace("OK", "Ok")).is_err());
+    report.instrument.timing.setup_ns -= 1;
+    assert!(check(&report, &raw).is_err());
+    report.instrument.timing.setup_ns += 1;
+    report.instrument.request_clock = report.clock.request_clock.clone();
+    assert!(check(&report, &raw).is_err());
+    report.instrument.request_clock = None;
     report.instrument.http_status = 403;
     assert!(check(&report, &raw).is_err());
     report.instrument.http_status = 200;

@@ -56,6 +56,26 @@ round-trip time rounded up to milliseconds. The latter is a conservative
 local consistency check. It cannot certify clock accuracy or authorize
 use in a later request.
 
+Report schema `marketforge.bybit.public/2` retains the full cold
+`elapsed_ns` for `g01_clock`. Each accepted response also records
+monotonic durations under `timing`.
+
+| Field | Interval |
+| --- | --- |
+| `setup_ns` | Before B02 execution through transport readiness, including connection setup |
+| `headers_ns` | Ready callback immediately before submission through HTTP status callback |
+| `body_ns` | Status callback through return of the complete bounded body |
+| `request_ns` | Readiness through return, including headers and body |
+
+Require `headers_ns + body_ns == request_ns` and
+`setup_ns + request_ns == elapsed_ns`. Missing or reversed marks
+invalidate the observation. The separate `clock.request_clock`
+diagnostic applies the same 500 ms limit and timestamp consistency
+check to `request_ns`. It includes scheduling and transfer time.
+It cannot override `g01_clock`, qualify a previous sample, measure
+venue processing in isolation or grant entry to §B. Replay schema 1
+with its original executable. Its setup time cannot be recovered.
+
 Retain a copy of the exact executable outside Git alongside the
 observation. After a complete observation, replay with that executable
 and record hashes independently, including the executable itself.
@@ -74,8 +94,8 @@ does not determine exchange availability.
 
 Replay verifies the route, HTTP success, venue code, scope, document pin,
 accepted fields, length and SHA-256 of both bodies. Require the exact
-executable digest, monotonic spacing and a matching clock assessment
-reconstructed from recorded elapsed nanoseconds. Each body is bounded
+executable digest, monotonic spacing, consistent phase sums and both
+clock assessments reconstructed from recorded durations. Each body is bounded
 at 64 KiB and the combined report at 136 KiB. Replay cannot authenticate
 the report itself or remeasure elapsed time. With `--samples DIR` the same
 two filenames are decoded offline without a report, assuming HTTP 200.
