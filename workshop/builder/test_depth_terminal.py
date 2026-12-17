@@ -39,8 +39,10 @@ impl Diagnostics {
 """
 
 
-def test_terminal_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    spec = paired("prefix", limit=1)
+@pytest.mark.parametrize("single", [False, True])
+def test_terminal_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, single: bool) -> None:
+    pair = paired("prefix", limit=1)
+    spec = pair.ordinary.model_copy(update={"placement": "writer"}) if single else pair
     files = compile.sources(spec)
     files["src/diagnostics.rs"] = _HELD
     # Observe the actual Prefix on both sides of synchronous revocation.
@@ -71,12 +73,12 @@ def test_terminal_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
             [exe, peer, "10000", "1"], cwd="/", env={}, stderr=subprocess.PIPE
         ) as child:
             try:
-                peers = accept(listener, stack, (0, 1))
+                peers = accept(listener, stack, (0,) if single else (0, 1))
                 peers[0].ws.sendall(ack(0) + data(0, 10, -1))
                 _, errors = child.communicate(timeout=5)
                 assert child.returncode == 1 and errors.splitlines() == [
                     b"revoked 0",
-                    b"revoked 1",
+                    *([] if single else [b"revoked 1"]),
                     b'Error: "stream 0: terminal diagnostic refused"',
                 ], errors
             finally:

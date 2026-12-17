@@ -42,13 +42,13 @@ def _consumer(spec: Depth, venue: str, context: str) -> str:
             _=>false,
         }}
     }}))?;"""
-    setup, session = _session(spec, venue, context, paired=False)
+    setup, session = _session(spec, venue, context, queued=False)
     return f"{setup}runtime.block_on({session})?;"
 
 
-def _session(spec: Depth, venue: str, context: str, *, paired: bool) -> tuple[str, str]:
+def _session(spec: Depth, venue: str, context: str, *, queued: bool) -> tuple[str, str]:
     store, constructor = _book(spec, context)
-    write = "report" if paired else "writeln"
+    write = "report" if queued else "writeln"
     rest = ", Some(&mut owner), &mut allowance" if spec.snapshot else ""
     setup = ""
     query = "let analytics=();"
@@ -97,8 +97,8 @@ def _session(spec: Depth, venue: str, context: str, *, paired: bool) -> tuple[st
 
 
 def emit_depth(spec: Depth | DepthPair) -> str:
-    if isinstance(spec, DepthPair):
-        return _pair(spec)
+    if isinstance(spec, DepthPair) or spec.placement == "writer":
+        return _queued(spec)
     venue = {"gate": "GateIo", "bitget-usdc": "Bitget"}.get(spec.venue, spec.venue.title())
     p, price = _field(spec.price)
     q, quantity = _field(spec.quantity)
@@ -155,15 +155,21 @@ fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
 """
 
 
-def _pair(pair: DepthPair) -> str:
-    spec = pair.ordinary
+def _queued(selection: Depth | DepthPair) -> str:
+    spec = selection.members[0]
     p, price = _field(spec.price)
     q, quantity = _field(spec.quantity)
     setup, session = _session(
-        spec, "Okx", f"marketforge_integrity::Binding<'a,{p},{q}>", paired=True
+        spec, "Okx", f"marketforge_integrity::Binding<'a,{p},{q}>", queued=True
     )
-    ordinary, rpi = pair.members
-    return f"""// Generated ordinary and RPI depth diagnostic
+    title = "ordinary"
+    prepare = f"let ordinary = prepare(0, {rust_literal(spec.feed)})?;"
+    execute = "ordinary"
+    if isinstance(selection, DepthPair):
+        title += " and RPI"
+        prepare += f"\n    let rpi = prepare(1, {rust_literal(selection.members[1].feed)})?;"
+        execute = "async { tokio::try_join!(ordinary, rpi) }"
+    return f"""// Generated {title} depth diagnostic
 mod diagnostics;
 pub mod live_depth;
 use live_depth::{{Config, Event}};
@@ -224,8 +230,7 @@ fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
             Ok(())
         }})
     }};
-    let ordinary = prepare(0, {rust_literal(ordinary.feed)})?;
-    let rpi = prepare(1, {rust_literal(rpi.feed)})?;
+    {prepare}
     runtime.block_on(async move {{
         let result = tokio::select! {{
             biased;
@@ -233,7 +238,7 @@ fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
                 done??;
                 return Err("diagnostic writer stopped".into());
             }}
-            r = async {{ tokio::try_join!(ordinary, rpi) }} => r,
+            r = {execute} => r,
         }};
         let drain = output.drain(None).await;
         result?;

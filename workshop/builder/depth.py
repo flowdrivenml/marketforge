@@ -21,7 +21,11 @@ class Units(_DepthInput):
     tick: StrictInt | None = Field(default=None, gt=0, le=2**63 - 1)
 
 
+Placement = Literal["inline", "writer"]
+
+
 class Depth(_DepthInput):
+    placement: Placement = Field(default="inline", exclude_if=lambda value: value == "inline")
     limits: Limits = Field(default=Limits(), exclude_if=Limits.unconstrained)
     venue: Literal["bitget", "bitget-usdc", "binance", "bybit", "gate", "okx"]
     market: Literal["spot", "linear", "inverse"]
@@ -55,8 +59,32 @@ class Depth(_DepthInput):
     def features(self) -> str:
         return "live-depth" if self.snapshot else "live-depth-ws"
 
+    @property
+    def supports_writer(self) -> bool:
+        # Only the ordinary synthetic OKX prefix fixture has single-owner controls.
+        return (
+            self.venue == "okx"
+            and self.market == "spot"
+            and self.feed == "books"
+            and self.encoding == "json"
+            and self.depth == 400
+            and self.interval_ms == 100
+            and self.symbol == "X"
+            and self.revision == 7
+            and self.native == "base"
+            and self.price == self.quantity == Units(scale=2)
+            and self.storage == "btree"
+            and self.capacity == 400
+            and self.changes
+            and self.analytics == "prefix"
+            and self.quote_scale == 2
+            and self.snapshot is None
+        )
+
     @model_validator(mode="after")
     def compatible(self) -> Self:
+        if self.placement == "writer" and not self.supports_writer:
+            raise ValueError("Dedicated writer requires the ordinary OKX prefix fixture")
         if self.storage == "none":
             if self.changes or self.analytics != "none" or self.capacity is not None:
                 raise ValueError("observation cannot supply book capabilities")
@@ -96,6 +124,8 @@ class DepthPair(_DepthInput):
     @model_validator(mode="after")
     def compatible(self) -> Self:
         d = self.ordinary
+        if d.placement != "inline":
+            raise ValueError("Single output placement cannot override paired output")
         if not d.limits.unconstrained():
             raise ValueError("Specify aggregate limits on DepthPair only")
         if (
@@ -124,7 +154,9 @@ class DepthPair(_DepthInput):
 def _select(spec: Depth) -> dict[str, Binding]:
     try:
         inventory = Inventory(
-            depth=spec.model_dump_json(exclude={"require_verified", "frame_limit", "limits"})
+            depth=spec.model_dump_json(
+                exclude={"require_verified", "frame_limit", "limits", "placement"}
+            )
         )
     except subprocess.CalledProcessError as e:
         if e.stderr.strip().startswith("Error:"):

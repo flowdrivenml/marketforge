@@ -139,6 +139,7 @@ class Plan(Record):
     execution: Literal[
         "one Tokio connection owner, inline borrowed frames, generation 0",
         "one loopback Tokio owner, inline callback, generation 1",
+        "one loopback Tokio owner, dedicated diagnostic writer, generation 1",
         "two loopback Tokio owners, inline callbacks, generation 1",
         "two loopback Tokio connection owners, inline borrowed frames, generation 0",
     ] = "one Tokio connection owner, inline borrowed frames, generation 0"
@@ -620,6 +621,8 @@ async def resolve(
             entry="live_depth::observe" if first.storage == "none" else "live_depth::run",
             execution="two loopback Tokio owners, inline callbacks, generation 1"
             if paired
+            else "one loopback Tokio owner, dedicated diagnostic writer, generation 1"
+            if first.placement == "writer"
             else "one loopback Tokio owner, inline callback, generation 1",
             consumer="FnMut(Event) -> bool",
             admission="D08 current, invalidate on exit",
