@@ -35,7 +35,7 @@ from workshop.registry.store import Connection
 
 
 def _check_loopback(peer: str) -> None:
-    """Match the multi-connection executable's literal IPv4 or bracketed IPv6 peer."""
+    """Match the local executable's literal IPv4 or bracketed IPv6 peer."""
     host, _, port = peer.rpartition(":")
     if not (port.isascii() and port.isdecimal() and 0 < int(port) <= 65535):
         raise ValueError("Expected a nonzero loopback port")
@@ -58,7 +58,7 @@ class Artifact:
     cpu: host_cpu.Cpu | None = None
 
     def command(self, peer: str, *, http: str | None = None) -> tuple[str, ...]:
-        """Multi-connection diagnostics require one literal loopback listener."""
+        """Explicit trade allocations and depth pairs require one literal loopback listener."""
         if self.cpu is not None:
             host_cpu.preflight(self.cpu)
         spec = self.plan.specification
@@ -70,7 +70,7 @@ class Artifact:
             raise ValueError("Executable changed after validation")
         if (isinstance(spec, Depth) and spec.snapshot is not None) != (http is not None):
             raise ValueError("HTTP peer must match the selected recovery mode")
-        if isinstance(spec, Trades) and len(spec.groups) > 1:
+        if isinstance(spec, Trades) and spec.loopback_only:
             _check_loopback(peer)
         return (str(self.executable), peer, str(spec.ack_ms), limit, *([http] if http else []))
 

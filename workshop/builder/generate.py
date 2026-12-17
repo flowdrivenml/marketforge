@@ -86,8 +86,9 @@ def _decoder(scale: int | None, signed: bool) -> str:
     return f"marketforge_numerical::FixedPointDecoder::new({scale}, {domain})?"
 
 
-def _configuration(encoding: str, multiple_connections: bool) -> str:
-    if multiple_connections:
+def _configuration(encoding: str, spec: Trades) -> str:
+    if spec.loopback_only:
+        factory = "|| " if len(spec.groups) > 1 else ""
         return f"""    let addr: std::net::SocketAddr = peer.parse()?;
     if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%') {{
         return Err("expected a loopback peer with nonzero port".into());
@@ -97,7 +98,7 @@ def _configuration(encoding: str, multiple_connections: bool) -> str:
     if ack_timeout.is_zero() || frame_limit == Some(0) {{
         return Err("expected positive acknowledgment timeout and frame limit".into());
     }}
-    let config = || Config {{
+    let config = {factory}Config {{
         peer: Some(addr),
         encoding: {encoding},
         frame_limit,
@@ -227,7 +228,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {{
     let [peer, ack, limit] = args.as_slice() else {{
         return Err("expected PEER ACK_MS FRAME_LIMIT".into());
     }};
-{_configuration(encoding, len(groups) > 1)}
+{_configuration(encoding, spec)}
     let market = Market::{spec.market.title()};
     let settings = [
 {chr(10).join(settings)}
