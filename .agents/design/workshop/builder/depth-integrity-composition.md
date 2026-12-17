@@ -317,7 +317,7 @@ A stale view must remain unavailable throughout a failed reacquisition.
 
 ## 11. Returning to incremental delivery
 
-**Proposed in Batch 32.** A replacement recovered under §10 starts a
+**Implemented H08.4.** A replacement recovered under §10 starts a
 new authoritative book within the same generation. Its first ordinary
 delta must apply to the replacement, publish the next ordinal and
 expose the effective change and totals of that version. A close while
@@ -331,3 +331,26 @@ can retry selected failures or follow an externally supplied generation
 watch. The generated D13 export declares one loopback generation.
 Changing that contract requires a choice of owner and explicit semantics
 for fencing, retries, allowances, versioning and evidence.
+
+### 11.1 Reconnect ownership decision (pending)
+
+The [native reconstructed run](../../../../engine/src/live/live_depth.rs)
+defaults to generation one and zero retries. With internal retries it
+increments the generation, restarts the stream and reacquires authority.
+Its publication cap spans attempts. A supplied active-generation watch
+fences a single attempt and excludes internal retries. Observation-only
+runs reject retries. The [native independent RPI
+control](../../../../engine/src/live/tests/live_depth.rs) keeps the RPI
+owner live while ordinary depth reconnects.
+
+| Decision | Supervisor-owned fresh runs | Versioned reconstructed-depth retry contract |
+|---|---|---|
+| Identity and lifetime | A supervisor owns attempt identity above each existing one-generation receipt. Record that outer identity even if a fresh executable again reports generation one and ordinal one. | D13 explicitly opts into a bounded retry count and backoff. Each socket owner increments its generation before admitting data and starts fresh publication versions. |
+| Admission and allowance | A supervisor classifies causes and controls per-run caps plus cumulative retry, publication and HTTP budgets across launches. | Pin eligible native transport, heartbeat and specified integrity failures; retain the cumulative publication cap and define HTTP allowance lifetime explicitly. Verification must cover exhaustion across attempts. |
+| Retirement | Fence and retire the failed run, cancel pending HTTP and drain output before transferring authority. Independent owners need independent restart scope. | Invalidate before resubscription, retire old transport and HTTP futures, fence queued output by generation and verify peer independence. The external watch and internal retry remain mutually exclusive. |
+| Evidence | Each release preserves its original scope. Cross-run lifecycle evidence would additionally bind the supervisor, restart policy and ordered subjects. | Introduce a versioned declaration, plans, assessment and exact multi-generation cases covering refusal and successful retry. Old receipts remain readable with one-generation meaning. |
+
+Either option requires user approval before changing Builder, Runner or
+the [one-generation declaration](../../../../workshop/components/declarations/examples/registry/depth.rs).
+The cap-three handoff measures neither retry behavior nor readiness
+after a new connection.

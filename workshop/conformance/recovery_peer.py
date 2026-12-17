@@ -62,6 +62,8 @@ type Scenario = Script | Initial | bybit_reset.Reset
 def script(name: str) -> Scenario:
     if name in bybit_reset.SCRIPTS:
         return bybit_reset.SCRIPTS[name]
+    if name in bybit_reset.HANDOFF:
+        return bybit_reset.HANDOFF[name]
     if name in INITIAL:
         return INITIAL[name]
     if name not in SCRIPTS:
@@ -128,13 +130,14 @@ def _bridge(
 
 
 def _reset(
+    name: str,
     scenario: bybit_reset.Reset,
     ws: socket.socket,
     stream: BinaryIO,
     http: socket.socket,
     lines: Queue[str],
     start: int,
-) -> str:
+) -> list[str]:
     def bridge(image: bybit_reset.Position, delta: bybit_reset.Position) -> None:
         assert lines.get(timeout=WAIT) == f"recovering {STREAM}"
         with http.accept()[0] as peer:
@@ -156,10 +159,20 @@ def _reset(
     assert lines.get(timeout=WAIT) == f"invalidated {STREAM}"
     if scenario.image is None:
         assert lines.get(timeout=WAIT) == f"recovering {STREAM}"
+        if name == "replacement_close":
+            with http.accept()[0] as peer:
+                expect_request(peer, bybit_reset.ROUTE)
+                ws.sendall(frame(b"", 8))
+                assert receive(stream, 8) == b""
+                assert peer.recv(1) == b""
     else:
         assert scenario.delta is not None
         bridge(scenario.image, scenario.delta)
-    return first
+    trace = [first]
+    if name == "incremental_handoff":
+        trace.append(_publication(lines.get(timeout=WAIT), 2, start, bybit=True))
+        ws.sendall(bybit_reset.delta((3, 35), bid="7"))
+    return trace
 
 
 def _initial(
@@ -206,15 +219,17 @@ def _publication(
     line: str, ordinal: int, start: int, *, capacity: bool = False, bybit: bool = False
 ) -> str:
     """Check both sides independently of direct/prefix agreement, ignoring only receipt jitter."""
-    assert line.startswith(f"published {STREAM} recovered=true header=Some(Header {{ ")
+    incremental = bybit and ordinal == 3
+    recovered = "false" if incremental else "true"
+    assert line.startswith(f"published {STREAM} recovered={recovered} header=Some(Header {{ "), line
     if bybit:
         assert 'exchange: Bybit, market: Spot, name: "orderbook.full", symbol: "X"' in line, line
         # Engine sequence constrains the bridge but is absent from the published header.
-        last, bid = (12, 200) if ordinal == 1 else (2, 500)
+        last, bid = {1: (12, 200), 2: (2, 500), 3: (3, 700)}[ordinal]
         assert (
             f"sequence: Sequence {{ first: None, last: Some({last}), previous: None }}" in line
         ), line
-        assert "source_ns: Some(70000000)" in line
+        assert f"source_ns: Some({71000000 if incremental else 70000000})" in line, line
     else:
         first, last, bid = (9, 11, 300) if ordinal == 1 else (16, 17, 500)
         if capacity:
@@ -237,9 +252,16 @@ def _publication(
             "quote_scale: 2, complete: false }"
         )
 
+    changes = (
+        "Some([Change { side: Bid, price: 1000, "
+        "before: Some(Level { price: 1000, quantity: 500, metadata: () }), "
+        "after: Some(Level { price: 1000, quantity: 700, metadata: () }) }])"
+        if incremental
+        else "None"
+    )
     assert line.endswith(
         f"bid=Present(Level {{ price: 1000, quantity: {bid}, metadata: () }}) "
-        "ask=Present(Level { price: 1200, quantity: 400, metadata: () }) changes=None "
+        f"ask=Present(Level {{ price: 1200, quantity: 400, metadata: () }}) changes={changes} "
         f"analytics=({liquidity(1000, bid)}, {liquidity(1200, 400)})"
     ), line
     return line[: receipt.start()] + line[receipt.end() :]
@@ -255,7 +277,7 @@ def check_termination(script: Scenario, status: int, stderr: bytes) -> None:
     if script.error is None:
         assert (status, stderr) == (0, b""), (status, stderr)
         return
-    if isinstance(script, Initial):
+    if isinstance(script, Initial) or script.error == "Transport(Closed)":
         assert status == 1 and stderr == f"Error: {script.error}\n".encode(), (status, stderr)
         return
     transmission = "Some(NotSent)" if script.image is None else "None"
@@ -324,7 +346,7 @@ def run(artifact: Artifact, name: str) -> tuple[str, ...]:
                     ws.settimeout(WAIT)
                     upgrade(ws, stream)
                     if isinstance(scenario, bybit_reset.Reset):
-                        trace = [_reset(scenario, ws, stream, http, lines, start)]
+                        trace = _reset(name, scenario, ws, stream, http, lines, start)
                     else:
                         trace = _binance(name, scenario, ws, stream, http, lines, start)
                     status = child.wait(timeout=WAIT)

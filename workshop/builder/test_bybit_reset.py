@@ -108,3 +108,24 @@ async def test_reset_evidence(tmp_path: Path) -> None:
         assert error.outcome == Outcome.EXECUTION_ERROR
     (lookup,) = await session.evaluate(*args, reuse=True, recheck=_unchanged)
     assert lookup.outcome == Outcome.EXECUTION_ERROR and not lookup.reused
+
+
+@pytest.mark.asyncio
+async def test_recovery_handoff() -> None:
+    session = Session()
+    plans = (
+        await resolve(bybit_reset.handoff_fixture("direct")),
+        await resolve(bybit_reset.handoff_fixture("prefix")),
+    )
+    old = await resolve(bybit_fixture("direct")), await resolve(bybit_fixture("prefix"))
+    await verify(*old, session, cases=("reset",), reuse=False)
+    assert all(r.outcome == Outcome.NOT_VERIFIED for r in await verify(*plans, session, reuse=True))
+    with pytest.raises(ValueError, match="supported"):
+        await verify(*plans, session, cases=("reset",), reuse=False)
+    report = await complete(*plans, session)
+    assert tuple(r.scope.name for r in report.results) == (
+        "incremental_handoff",
+        "replacement_close",
+    )
+    assert report.complete, [(r.outcome, r.detail) for r in report.results]
+    assert all(r.reused for r in (await complete(*plans, session)).results)
