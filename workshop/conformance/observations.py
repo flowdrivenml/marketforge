@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Hashable
 from dataclasses import dataclass, replace
+from threading import Event
 
 from workshop.builder.artifact import Artifact
 from workshop.builder.inputs import file_digest
@@ -48,6 +49,31 @@ class Observation[T]:
     reused: bool = False
 
 
+async def run_peer[T](observe: Callable[[T, Event], Observation[T]], case: T) -> Observation[T]:
+    cancelled = Event()
+
+    def worker() -> Observation[T]:
+        if cancelled.is_set():
+            raise asyncio.CancelledError
+        return observe(case, cancelled)
+
+    # A Task wrapping to_thread can itself be cancelled at Runner shutdown.
+    # Only the private executor future tracks the actual peer lifetime.
+    active = asyncio.get_running_loop().run_in_executor(None, worker)
+    try:
+        return await asyncio.shield(active)
+    except asyncio.CancelledError:
+        cancelled.set()
+        while not active.done():
+            try:
+                await asyncio.wait((active,))
+            except asyncio.CancelledError:
+                continue
+        if not active.cancelled():
+            active.exception()
+        raise
+
+
 class Ledger[T: Hashable]:
     """Only completed, rechecked observations in this session can supply a pass."""
 
@@ -66,7 +92,7 @@ class Ledger[T: Hashable]:
     async def _check(
         self,
         scopes: Callable[[], tuple[T, ...]],
-        observe: Callable[[T], Observation[T]],
+        observe: Callable[[T, Event], Observation[T]],
         *,
         reuse: bool,
         recheck: Callable[[], Awaitable[None]],
@@ -75,7 +101,7 @@ class Ledger[T: Hashable]:
         pending: list[Observation[T]] = []
         if not reuse:
             for case in before:
-                pending.append(await asyncio.to_thread(observe, case))
+                pending.append(await run_peer(observe, case))
             if before != await asyncio.to_thread(scopes):
                 raise ValueError("Verification scope changed")
         await recheck()

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import platform
 import socket
 import subprocess
 import sys
@@ -181,6 +182,8 @@ async def test_recovery_evidence(tmp_path: Path, initial: bool) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("initial", [False, True])
 async def test_interrupt_stalled_recovery(initial: bool) -> None:
+    # Resolve the lazy processor field before intercepting peer launches.
+    _ = platform.uname().processor
     session = Session()
     make = initial_fixture if initial else fixture
     direct = await build(await resolve(make("direct")))

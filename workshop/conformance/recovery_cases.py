@@ -6,7 +6,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from threading import Event, Lock
+from threading import Event
 from typing import Literal
 
 from workshop.builder import artifact, depth_peers
@@ -150,21 +150,9 @@ class Session(Ledger[Case]):
                 for name in names
             )
 
-        # Ledger runs observations in worker threads. Let a bounded active peer
-        # close its listeners and reap its child before cancellation escapes.
-        cancelled = Event()
-        active = Lock()
-
-        def observe(case: Case) -> Result:
-            with active:
-                if cancelled.is_set():
-                    raise asyncio.CancelledError
-                return _observe(case, direct, prefix, cancelled)
-
-        try:
-            return await self._check(scopes, observe, reuse=reuse, recheck=recheck)
-        except asyncio.CancelledError:
-            cancelled.set()
-            await asyncio.to_thread(active.acquire)
-            active.release()
-            raise
+        return await self._check(
+            scopes,
+            lambda case, cancelled: _observe(case, direct, prefix, cancelled),
+            reuse=reuse,
+            recheck=recheck,
+        )

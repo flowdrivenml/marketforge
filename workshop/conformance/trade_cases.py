@@ -191,7 +191,7 @@ class Session(Ledger[Case]):
             raise RuntimeError("Trade verification requires assertions")
         return await self._check(
             lambda: self.suite.scopes(a, profile, names, driver, adapter, helper),
-            lambda case: observe(case, driver, a.executable),
+            lambda case, _: observe(case, driver, a.executable),
             reuse=reuse,
             recheck=recheck,
         )
