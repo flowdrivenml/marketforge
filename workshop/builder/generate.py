@@ -66,10 +66,16 @@ def _check_roles(plan: Plan, roles: dict[str, tuple[str, str]]) -> None:
         raise ValueError("Unsupported static composition")
     for role, binding in roles.items():
         declaration = plan.nodes[role].candidate.binding.declaration
+        spec = plan.specification
+        version = (
+            "2"
+            if isinstance(spec, DepthPair) and spec.reconnect and role.endswith(".session")
+            else "1"
+        )
         if (
             (declaration.implementation, declaration.constructor) != binding
-            or declaration.version != "1"
-            or declaration.revision != "1"
+            or declaration.version != version
+            or declaration.revision != version
         ):
             raise ValueError(f"Unsupported implementation for {role}")
 
