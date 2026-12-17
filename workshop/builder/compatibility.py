@@ -138,6 +138,13 @@ def assess_graph(
         node = occurrence.node
         if node is None:
             continue
+        declared = set(node.candidate.binding.declaration.requirements)
+        missing = sorted(declared - node.requirements.keys())
+        extra = sorted(node.requirements.keys() - declared)
+        if missing or extra:
+            raise ValueError(f"{role}: missing findings {missing}, undeclared findings {extra}")
+        if node.revision != node.candidate.revision or node.identity != node.candidate.identity:
+            raise ValueError(f"{role}: provider revision or identity differs from candidate")
         for requirement, finding in node.requirements.items():
             seen.add(requirement)
             if finding.status == "incompatible" or (
