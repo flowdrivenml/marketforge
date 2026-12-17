@@ -1,7 +1,7 @@
 //! C06 runs this harness once per generated artifact from the Builder tests.
 use super::*;
 use marketforge_numerical::{Decimal, DecimalDecoder};
-use marketforge_trades::normalize::Field;
+use marketforge_trades::normalize::{Details, Field, Output};
 use std::{
     env,
     fmt::Debug,
@@ -37,18 +37,7 @@ async fn serve(peer: TcpListener, symbols: &[&str], encoding: Encoding, case: Sc
         }
         Scenario::Malformed => {
             ws.send(confirm(A)).await.unwrap();
-            let bad = if encoding == SBE {
-                let mut frame = trade(A, SBE).into_data().to_vec();
-                frame[28 + 40 + 32] = 9;
-                Message::binary(frame)
-            } else {
-                Message::text(
-                    trade(A, encoding)
-                        .to_text()
-                        .unwrap()
-                        .replace("12.35", "not-price"),
-                )
-            };
+            let bad = malformed(A, encoding);
             ws.send(bad).await.unwrap();
         }
     }
@@ -99,28 +88,7 @@ async fn compare<D: Field + Debug, const N: usize>(
         assert_eq!((generation, i), (0, N - 1 - expected.len()));
         assert_eq!(batch.sent_ns, Some(16_000_000));
         assert_eq!(batch.settings().instrument(), settings[i].instrument());
-        assert_eq!(batch.frame().trades.len(), 2);
-        let (p, Native(q)) = settings[i].fields();
-        for (k, row) in batch.frame().trades.iter().enumerate() {
-            assert_eq!(
-                p.decimal(row.price).unwrap(),
-                Decimal::new(1234 + k as i64, 2)
-            );
-            assert_eq!(
-                q.decimal(row.quantity).unwrap(),
-                Decimal::new(123 + k as i64, 3)
-            );
-            assert_eq!(row.event_ns, (14 + k as i128) * 1_000_000);
-            assert_eq!(row.side, [Side::Sell, Side::Buy][k]);
-            assert_eq!(
-                row.metadata.id,
-                if encoding == SBE {
-                    Id::Number(1 + k as u64)
-                } else {
-                    Id::Text(["1", "2"][k])
-                }
-            );
-        }
+        check_rows(batch, encoding, &settings[i]);
         expected.push(check_receipt(&format!("{generation} {i} {batch:?}"), start));
         true
     });
@@ -266,4 +234,57 @@ async fn differential() {
         .await
         .unwrap();
     }
+}
+
+fn malformed(symbol: &str, encoding: Encoding) -> Message {
+    if encoding == SBE {
+        let mut frame = trade(symbol, SBE).into_data().to_vec();
+        frame[28 + 40 + 32] = 9;
+        Message::binary(frame)
+    } else {
+        Message::text(
+            trade(symbol, encoding)
+                .to_text()
+                .unwrap()
+                .replace("12.35", "not-price"),
+        )
+    }
+}
+
+fn check_rows<D: Field>(
+    batch: &Output<'_, D, Native<D>, Details<'_>>,
+    encoding: Encoding,
+    selected: &Settings<'_, D, Native<D>>,
+) {
+    assert_eq!(batch.frame().trades.len(), 2);
+    let (p, Native(q)) = selected.fields();
+    for (k, row) in batch.frame().trades.iter().enumerate() {
+        assert_eq!(
+            p.decimal(row.price).unwrap(),
+            Decimal::new(1234 + k as i64, 2)
+        );
+        assert_eq!(
+            q.decimal(row.quantity).unwrap(),
+            Decimal::new(123 + k as i64, 3)
+        );
+        assert_eq!(row.event_ns, (14 + k as i128) * 1_000_000);
+        assert_eq!(row.side, [Side::Sell, Side::Buy][k]);
+        assert_eq!(
+            row.metadata.id,
+            if encoding == SBE {
+                Id::Number(1 + k as u64)
+            } else {
+                Id::Text(["1", "2"][k])
+            }
+        );
+    }
+}
+
+#[path = "dedicated.rs"]
+mod pair;
+
+#[tokio::test]
+#[ignore = "requires two C06 allocations, exercised by workshop/builder/test_artifact.py"]
+async fn dedicated() {
+    pair::compare_allocations().await;
 }
