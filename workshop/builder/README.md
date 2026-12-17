@@ -199,6 +199,34 @@ timeout or limit permits reuse after fresh assessment. For direct trade
 inventory construction use `Inventory(trades=spec.export(owner))` once
 per connection. This projects only the settings accepted by C04.
 
+### Check a shared budget
+
+Pass `Limits` on the top-level `Trades`, `Depth` or `DepthPair` specification.
+The [paired example](#paired-okx-depth) can check both books together.
+
+```python
+from workshop.builder.plan import Limits
+
+bounded = DepthPair(ordinary=ordinary, limits=Limits(sockets=2, book_slots=1600))
+plan = asyncio.run(resolve(bounded))
+report = plan.compatibility
+print(report.sockets, report.book_slots, report.contributions)
+print(report.rejected)
+```
+
+The two owners each reserve 400 levels on each side. A ceiling of 1599
+rejects the pair. A three-symbol hybrid trade selection uses two sockets
+and zero book slots. Omit a ceiling to leave it unconstrained. Zero permits
+no use of that resource. These counts describe configured capacity. They
+cannot establish resident memory, depth coverage or venue quotas.
+
+Inspect `report.occurrences` for ownership and per-role findings and
+`report.edges` for typed relationships. A shared consumer can receive
+events from several owners. Heartbeat feedback is a valid control path.
+Builder checks the requested arrangement without choosing a replacement.
+Changing a ceiling changes selection identity and requires reassessment,
+even when the generated source and executable are reusable.
+
 ## Build a standalone diagnostic executable
 
 Use the plan above from the repository root on Linux with rustup, Cargo,
@@ -268,6 +296,25 @@ actual test driver, fixture, suite, assessment, build and executable hashes.
 These historical records establish only scoped local behavior. Compiled
 plans remain experimental and do not claim native acceptance or deployment
 eligibility.
+
+### Compare portable builds
+
+For an accepted plan, compare the default release with a second build
+that explicitly enables Thin LTO in the private Cargo manifest.
+
+```python
+baseline = asyncio.run(build(plan))
+candidate = asyncio.run(build(plan, profile="thin-lto"))
+print(baseline.assessment, candidate.assessment)
+```
+
+Both use the same host target and ordinary CPU settings. The compiler
+profile separates intermediate caches and build identities even if the
+executable hashes coincide. A failed candidate leaves the baseline intact.
+The [profile checks](test_profiles.py) inspect fresh compiler commands
+and run the fixed Bitget and paired OKX loopback controls against each
+executable. These checks establish behavior only. They provide no timing
+comparison or deployment recommendation.
 
 ## Verification
 

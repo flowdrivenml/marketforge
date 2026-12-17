@@ -520,8 +520,8 @@ Preserve existing Textual testing conventions and shared visual design.
 
 ## 16. Built-in navigation and recorded builds
 
-**Proposed T01 and T06 scope.** The current [shell](../../../forge/tui/app.py)
-owns both area ordering and dispatch. The [workspace principles](#6-interactive-workspace-principles)
+**Implemented T01 and T06.1 scope.** The [navigation registry](../../../forge/tui/navigation.py)
+owns area ordering and destinations. The shell handles transitions. The [workspace principles](#6-interactive-workspace-principles)
 apply to built-in views even when their data lives outside PostgreSQL.
 
 ### 16.1 Navigation contract

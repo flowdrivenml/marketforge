@@ -170,7 +170,7 @@ allocate trial budgets accordingly.
 
 ## 1. Portable candidate evaluation
 
-**Proposed H06 scope.** The current [C06 compiler](../../../../workshop/builder/compile.py)
+**Implemented H06.1.** The current [C06 compiler](../../../../workshop/builder/compile.py)
 uses an isolated release workspace and a restricted environment.
 Compare that exact baseline with one explicit portable Thin LTO candidate.
 The benchmark matrix above illustrates possible settings. Verify actual

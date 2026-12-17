@@ -1,6 +1,6 @@
 # MarketForge Research — Implementation Plan
 
-Status: Planned implementation.
+R01 is implemented in [Forge](../../../forge/lab/projects/__init__.py). Subsequent stages remain planned.
 
 ## 1. Development Contract
 

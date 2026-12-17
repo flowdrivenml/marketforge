@@ -1,6 +1,6 @@
 # Research Projects
 
-Status: Planned architecture.
+Local management is available through R01. Tracking and result comparison remain planned.
 
 ## 1. Workspace Organization
 
@@ -191,7 +191,7 @@ Do not introduce mandatory notebook output stripping or modify existing notebook
 
 ## 8. Local project operations
 
-**Proposed R01 contract.** Resolve `workspace/research/` under the
+**Implemented R01 contract.** Resolve `workspace/research/` under the
 selected [Forge project root](../../../forge/shared/paths.py). A data
 storage override has no effect on user notebooks. Read only direct child
 project descriptors. A missing root is an empty inventory. Leave unmanaged

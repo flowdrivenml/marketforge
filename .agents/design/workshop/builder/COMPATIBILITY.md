@@ -45,7 +45,7 @@ This also establishes the foundation for automated component selection, implemen
 
 ## 1. Admission of fixed compositions
 
-**Proposed H01 scope.** Apply [Builder §§4.3–4.11](DESIGN.md#43-requirement-and-guarantee-matching)
+**Implemented H01.1.** Apply [Builder §§4.3–4.11](DESIGN.md#43-requirement-and-guarantee-matching)
 to the [current planner](../../../../workshop/builder/plan.py). Evaluate
 a caller's explicit composition before construction. A complete answer
 can be a refusal. A resource ceiling never authorizes switching channels,
