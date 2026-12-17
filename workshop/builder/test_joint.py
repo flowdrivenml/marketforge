@@ -13,7 +13,7 @@ from workshop.builder.depth import Depth
 from workshop.builder.joint import JointRequest, Pair, choose, construct
 from workshop.builder.plan import Plan, resolve
 from workshop.builder.test_choice import DENSE, TREE
-from workshop.conformance.paired_depth import paired, run
+from workshop.conformance.paired_depth import Trace, paired, run
 
 BASE = paired("prefix").ordinary
 INLINE = Pair(store=TREE, placement="inline")
@@ -97,6 +97,8 @@ async def test_no_cross_combinations_or_unsupported_fallback() -> None:
         {"base": BASE.model_copy(update={"placement": "writer"})},
         {"nonwaiting": 1},
         {"max_threads": True},
+        {"objective": ("latency",)},
+        {"objective": ("book_slots", "book_slots")},
         {"max_lines": -1},
         {"options": (WRITER.model_copy(update={"placement": "other"}),)},
         *[
@@ -184,3 +186,72 @@ async def test_obsolete_writer_refusal() -> None:
         assert previous.selected == WRITER
     with pytest.raises(ValueError, match="Stale"):
         await construct(previous)
+
+
+@pytest.mark.asyncio
+async def test_resource_objective() -> None:
+    plain = JointRequest(base=BASE, options=(BITMAP, WRITER, UNSUPPORTED), preference=(BITMAP,))
+    legacy = await choose(plain)
+    assert '"objective"' not in legacy.snapshot()
+    request = plain.model_copy(update={"objective": ("book_slots", "writer_threads")})
+    opposite = request.model_copy(update={"objective": ("queue_lines", "book_slots")})
+    traces: list[Trace] = []
+    for query, winner in ((request, WRITER), (opposite, BITMAP)):
+        decision = await choose(query)
+        assert decision.selected == winner and decision.reason == "objective"
+        assert decision.snapshot() != legacy.snapshot()
+        direct = await build(
+            await resolve(
+                winner.store.single(BASE).model_copy(update={"placement": winner.placement})
+            )
+        )
+        artifact = await construct(decision)
+        assert artifact.reused and artifact.assessment == direct.assessment
+        traces.append(run(artifact, "single", members=(0,)))
+    assert traces[0] == traces[1]
+    with pytest.raises(ValueError, match="Stale"):
+        await choose(opposite, imported=(await choose(request)).snapshot())
+    for change, selected in (
+        ({"nonwaiting": True}, WRITER),
+        ({"max_threads": 0}, BITMAP),
+        ({"base": BASE.model_copy(update={"limits": Limits(book_slots=799)})}, None),
+        ({"base": BASE.model_copy(update={"require_verified": ("D13.1",)})}, None),
+    ):
+        assert (await choose(request.model_copy(update=change))).selected == selected
+
+
+@pytest.mark.asyncio
+async def test_resource_ties() -> None:
+    request = JointRequest(base=BASE, options=(BITMAP, INLINE, WRITER), objective=("queue_lines",))
+    assert (await choose(request)).reason == "ambiguous"
+    decision = await choose(request.model_copy(update={"preference": (WRITER, INLINE)}))
+    assert decision.selected == INLINE and decision.reason == "preferred"
+
+
+@pytest.mark.asyncio
+async def test_objective_freshness() -> None:
+    q = JointRequest(base=BASE, options=(BITMAP, WRITER), objective=("book_slots",))
+    decision = await choose(q)
+    assert decision.selected == WRITER
+    assert decision.plan
+    same = q.model_copy(update={"objective": ("book_slots", "writer_threads")})
+    assert (await choose(same)).plan == decision.plan
+    with pytest.raises(ValueError, match="Stale"):
+        await choose(same, imported=decision.snapshot())
+
+    plans: list[Plan] = []
+    for option in decision.alternatives:
+        plan = option.evidence.model_copy(deep=True)
+        if option.option == BITMAP:
+            finding = plan.nodes["session"].requirements["D13.1"]
+            plan.nodes["session"].requirements["D13.1"] = finding.model_copy(
+                update={"reason": "new diagnostic evidence"}
+            )
+        plans.append(plan)
+    with (
+        patch.object(joint, "resolve", AsyncMock(side_effect=plans)),
+        patch.object(joint, "build") as build_spy,
+        pytest.raises(ValueError, match="Stale"),
+    ):
+        await construct(decision)
+    build_spy.assert_not_called()

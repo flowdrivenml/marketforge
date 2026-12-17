@@ -1,7 +1,7 @@
 """Choose an explicitly permitted store and output for one supported prefix book."""
 
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -15,6 +15,8 @@ from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
 from workshop.registry.catalog import Record, digest
 from workshop.registry.store import Connection
+
+type Resource = Literal["book_slots", "writer_threads", "queue_lines"]
 
 
 class Pair(Record):
@@ -30,6 +32,8 @@ class JointRequest(placement.OutputLimits):
     options: tuple[Pair, ...] = Field(min_length=1)
     preference: tuple[Pair, ...] = ()
 
+    objective: tuple[Resource, ...] = Field(default=(), exclude_if=lambda value: not value)
+
     @model_validator(mode="after")
     def consistent(self) -> Self:
         # Check the fixture independently of whether a writer is authorized.
@@ -41,6 +45,8 @@ class JointRequest(placement.OutputLimits):
             self.options
         ):
             raise ValueError("Preferences must be distinct permitted pairs")
+        if len(set(self.objective)) != len(self.objective):
+            raise ValueError("Objective dimensions must be distinct")
         for option in self.options:
             option.store.single(self.base)
         return self
@@ -58,7 +64,7 @@ class Decision(Record):
     request: JointRequest
     alternatives: tuple[Alternative, ...]
     selected: Pair | None
-    reason: Reason
+    reason: Reason | Literal["objective"]
     _resolved_digest: str = ""
 
     def model_post_init(self, context: object) -> None:
@@ -90,6 +96,7 @@ async def choose(
     request = request.model_copy(update={"options": ordered})
     alternatives: list[Alternative] = []
     eligible: list[Pair] = []
+    costs: dict[Pair, tuple[int, ...]] = {}
     findings: dict[str, str] = {}
     resolved: dict[Depth, Plan] = {}
     for option in ordered:
@@ -122,9 +129,26 @@ async def choose(
         if plan.status == "experimental" and not rejected:
             eligible.append(option)
 
-    selected, reason = select(eligible, request.preference)
+            if request.objective:
+                graph = plan.compatibility
+                counts = {
+                    "book_slots": graph.book_slots,
+                    "writer_threads": graph.writer_threads,
+                    "queue_lines": graph.queue_lines,
+                }
+                costs[option] = tuple(counts[key] for key in request.objective)
+
+    ranked = eligible
+    if costs:
+        best = min(costs.values())
+        ranked = [option for option in eligible if costs[option] == best]
+
+    selected, reason = select(ranked, request.preference)
     decision = Decision(
-        request=request, alternatives=tuple(alternatives), selected=selected, reason=reason
+        request=request,
+        alternatives=tuple(alternatives),
+        selected=selected,
+        reason="objective" if len(ranked) == 1 and len(eligible) > 1 else reason,
     )
     if imported is not None and decision.snapshot() != imported:
         raise ValueError("Stale joint decision")
