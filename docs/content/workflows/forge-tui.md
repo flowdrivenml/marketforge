@@ -33,7 +33,7 @@ processing, verification, and storage mutation are explicit actions.
 | Runs | Retained reports, indexed runs, and operations owned by this application |
 | Configs | General application settings and Normalize, Merge, Convert, and Pipeline runtime files |
 | Instances | Historical Builder assessments in the Builds view |
-| Lab | Local research projects, notebooks and JupyterLab launch |
+| Lab | Local research projects, notebooks, snapshots and JupyterLab launch |
 
 Press Ctrl+P to find actions. Registration commands remain in the palette,
 including raw registration and supported recovery. Workflows also has an
@@ -98,6 +98,27 @@ emergency stop. Close it in its own terminal when finished.
 For missing Lab support, unavailable graphical windows or failed launches,
 follow [Open a project](../research/notebooks.md#open-a-project) or retry
 from F2 after correcting the environment. The notebook stays in place.
+
+## Verify a local research snapshot
+
+Press Enter on a project in **Lab → Projects**, then choose **Snapshots**.
+This read-only view lists [local unregistered results](../research/python-api.md#discover-local-snapshots).
+An empty list does not create experiment storage.
+
+Page Down and Page Up browse groups of up to 50 entries. The run and
+status filter applies to the current page. Damaged entries count toward
+the page size, so continue even if a page contains only issues. A partial
+scan warning means some entries were omitted at the 4,096-entry limit.
+Browsing does not read artifact contents.
+
+Press Enter on a run or choose **F2 → Verify snapshot**. Forge rereads
+the manifest and checks the saved artifacts. Review the project and run
+UUIDs, metric values and units, parameters, inputs and artifact digests.
+Changed or unavailable source files appear under **External evidence**.
+Registered inputs remain unchecked against the registry. A verification
+failure indicates the saved run could not be confirmed. If it moved or
+changed, press Escape, refresh with Ctrl+R and check the identity before
+selecting it again.
 
 ## Inspect recorded builds
 
