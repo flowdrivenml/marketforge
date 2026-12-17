@@ -252,3 +252,153 @@ async fn shared_budget_charges_each_scripted_get_including_overlap() {
     assert_eq!(quota.complete, [200, 200]);
     assert!(listener.accept().now_or_never().is_none());
 }
+
+#[tokio::test]
+async fn cancelled_get_preserves_charge_transmission_and_consumed_tail() {
+    let f = fixture();
+    let mut recovery = suspended(Unordered, &f, "c", LIMITS);
+    let mut quota = Quota::default();
+    let (listener, _) = peer().await;
+    let addr = listener.local_addr().unwrap();
+    let mut source = stream::iter([Ok(f.rows["d"].live(30))]).chain(stream::pending());
+    timeout(Duration::from_secs(3), async {
+        tokio::select! {
+            result = recovery.read_native(addr, 1, &mut source, &mut quota) => panic!("{result:?}"),
+            () = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                assert!(head(&mut socket).await.starts_with("GET "));
+            } => {}
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(quota.reservations.len(), 1);
+    assert!(quota.statuses.is_empty());
+    assert_eq!(
+        recovery.failed_transmission(),
+        Some(Transmission::Uncertain)
+    );
+    assert_eq!(recovery.buffered(), 2);
+    assert_eq!(recovery.baseline().unwrap().id, 100);
+    assert!(!recovery.suspension().unwrap().interrupted);
+    recovery.reconnect(4).unwrap();
+    assert!(matches!(
+        recovery.read_native(addr, 1, &mut source, &mut quota).await,
+        Err(Error::Interrupted)
+    ));
+    assert_eq!(quota.reservations.len(), 1);
+    assert_eq!(recovery.suspension().unwrap().generation, 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn native_deadline_retains_suspension_without_reissuing() {
+    let f = fixture();
+    let mut recovery = suspended(Unordered, &f, "c", LIMITS);
+    let before = (recovery.baseline(), recovery.suspension());
+    let mut quota = Quota::default();
+    let (listener, _) = peer().await;
+    let addr = listener.local_addr().unwrap();
+    assert!(matches!(
+        recovery
+            .read_native(addr, 1, &mut stream::pending(), &mut quota)
+            .await,
+        Err(Error::Deadline)
+    ));
+    assert_eq!((recovery.baseline(), recovery.suspension()), before);
+    assert_eq!(quota.reservations.len(), 1);
+    assert!(quota.complete.is_empty());
+}
+
+#[tokio::test]
+async fn refuse_unsupported_binding_or_financial_conflict_before_reservation() {
+    let f = fixture();
+    let mut quota = Quota::default();
+    let (listener, _) = peer().await;
+    let addr = listener.local_addr().unwrap();
+    let mut source = stream::pending();
+    let mut other = Recovery::new(
+        Instrument {
+            symbol: "ETHUSDT",
+            ..SPOT
+        },
+        3,
+        LIMITS,
+    )
+    .unwrap();
+    assert!(matches!(
+        other.read_native(addr, 1, &mut source, &mut quota).await,
+        Err(Error::Binding)
+    ));
+    let mut owner = Recovery::new(SPOT, 3, LIMITS).unwrap();
+    owner.observe(f.rows["c"].live(1)).unwrap();
+    assert_eq!(
+        owner.observe(f.rows["price"].live(2)).unwrap(),
+        Outcome::Suspended
+    );
+    let before = (owner.baseline(), owner.suspension());
+    assert!(matches!(
+        owner.read_native(addr, 1, &mut source, &mut quota).await,
+        Err(Error::State)
+    ));
+    assert_eq!((owner.baseline(), owner.suspension()), before);
+    let mut owner = suspended(Unordered, &f, "c", LIMITS);
+    for invalid in ["127.0.0.1:0", "0.0.0.0:8080"] {
+        assert!(matches!(
+            owner
+                .read_native(invalid.parse().unwrap(), 1, &mut source, &mut quota)
+                .await,
+            Err(Error::Binding)
+        ));
+    }
+    assert!(quota.reservations.is_empty());
+    assert!(listener.accept().now_or_never().is_none());
+}
+
+#[tokio::test]
+async fn native_capacity_limits_distinguish_http_and_lost_live_input() {
+    let f = fixture();
+    let mut quota = Quota::default();
+    let mut owner = suspended(
+        Unordered,
+        &f,
+        "c",
+        Limits {
+            response_bytes: 1,
+            ..LIMITS
+        },
+    );
+    assert!(matches!(
+        read(&mut owner, &mut quota, native_response("[]")).await,
+        Err(Error::Transport(marketforge_http::Failure {
+            cause: marketforge_http::Cause::Capacity,
+            ..
+        }))
+    ));
+    assert_eq!(quota.statuses, [200]);
+    assert!(quota.complete.is_empty());
+    assert!(!owner.suspension().unwrap().interrupted);
+
+    let mut owner = suspended(
+        Unordered,
+        &f,
+        "c",
+        Limits {
+            bytes: size_of::<Observation>(),
+            ..LIMITS
+        },
+    );
+    let (listener, _) = peer().await;
+    let addr = listener.local_addr().unwrap();
+    let mut source = stream::iter([Ok(f.rows["d"].live(3))]);
+    assert!(matches!(
+        owner.read_native(addr, 1, &mut source, &mut quota).await,
+        Err(Error::Buffer)
+    ));
+    assert!(owner.suspension().unwrap().interrupted);
+    assert!(matches!(
+        owner.read_native(addr, 1, &mut source, &mut quota).await,
+        Err(Error::Interrupted)
+    ));
+    assert_eq!(quota.reservations.len(), 2);
+    assert_eq!(owner.baseline().unwrap().id, 100);
+}
