@@ -179,6 +179,47 @@ Acceptance criteria:
 - Missing input and artifact evidence is reported explicitly.
 - Database integration tests use existing isolated testing infrastructure.
 
+### 6.1 Local publication before registration
+
+**Proposed R03.1.** Make artifact publication independently usable from
+a notebook. An explicit local snapshot is **unregistered**. PostgreSQL
+retains sole authority for registered identities, results and relationships.
+A complete directory can support a later registration retry. No implicit
+tracking, background upload, database fallback or local registration index.
+
+Use the [project run layout](PROJECTS.md#1-workspace-organization) under
+the experiments root, keyed by stable project and run UUIDs. A request
+must carry a stable run identity across retries. Capture a versioned
+manifest that binds declared parameters, named scalar metrics with their
+meaning and units, project configuration and applicable source fingerprints,
+exact [R02 inputs](PROJECTS.md#91-exact-selection-through-marketdata)
+and artifact names, sizes and content digests. Preserve integer and decimal
+values without binary-float conversion. Reject nonfinite or ambiguous
+values. Distinguish declared provenance from observed reader evidence.
+A path or a notebook filename cannot identify content. Identify missing
+evidence explicitly. Never silently fingerprint a later revision as the
+one used. Avoid implicit capture of environment variables, credentials,
+notebook outputs or entire financial datasets.
+
+### 6.2 Atomic visibility and retries
+
+Apply [storage publication](../workspace/STORAGE.md#9-artifact-publication)
+within one validated filesystem. Bind the project UUID again before
+writing. Stage owned copies under controlled names, verify exactly the
+bytes committed and publish exclusively. Define a single visibility
+point after all required content is durable. Readers ignore staging
+and report incomplete or altered snapshots. Reject links, traversal,
+special files, duplicate names and destination replacement. Cleanup
+must affect only owned staging files.
+
+An identical retry verifies the complete existing snapshot and returns
+the same identity. Preserve original creation metadata across retries.
+A conflicting payload for the same run, a corrupt artifact or an unrelated
+occupant cannot be repaired by overwriting it. Inspect the snapshot
+independently of the current notebook. Report missing or changed external
+evidence separately from corruption of the published files. Local integrity
+does not establish reproducibility or financial correctness.
+
 ## 7. R04 — Optuna Integration
 
 Add Optuna through an appropriate optional research dependency group.

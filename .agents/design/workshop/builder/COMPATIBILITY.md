@@ -145,3 +145,34 @@ an import or constructing from it, including previously losing choices.
 Use ordinary fresh construction for the winner. The [D11 results](../../../tasks/06-normalization-integrity-and-evaluation/RESULT.md#d11-local-measurement-evidence)
 apply to their own workloads and revisions. No performance ordering
 follows for the pair.
+
+
+## 3. Choosing a trade allocation
+
+**Proposed H02.2 and H03.4.** Use the [fixed subscription rules](DESIGN.md#621-resolving-a-fixed-subscription-set)
+to admit alternatives only after the caller authorizes changing the
+allocation. Keep direct trade requests pinned. A choice request fixes
+ordered subscriptions, endpoint, wire and numerical settings, operational
+limits, proof and budgets. It names a nonempty finite set of layouts
+and can require particular logical positions to have their own socket.
+Validate positions strictly. Preserve the distinction between an invalid
+request and a well-formed option that fails admission.
+
+For two Bitget spot base subscriptions compare one shared socket with
+two dedicated sockets. For three compare the three existing choices of
+isolated position. Never silently add a candidate or permute logical
+positions. Inspect actual [groups](../../../../workshop/builder/plan.py)
+for isolation, including the shared group on a hybrid. Isolation of
+two positions in a three-symbol request can be unsatisfiable. Check
+actual per-owner preparation, requirements, edges and total socket
+cost under one consistent discovery context.
+
+A frame allowance is local to each socket. Moving a subscription can
+change which rows arrive before close, how many callbacks may succeed,
+and which acknowledgements share a deadline. Report these consequences
+with the mapping. Equal logical subscriptions supply no equivalence
+proof across groupings. Never infer exchange quotas or expected rates.
+Apply §2.2 freshness and tie rules to the complete authorized set.
+Only the concrete winner enters ordinary construction. A changed
+preference requires fresh selection even when the same assessment can
+subsequently support an exact verification lookup.

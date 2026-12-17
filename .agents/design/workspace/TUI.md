@@ -608,3 +608,30 @@ workspace logs. Report a window handoff separately from server readiness.
 If no window is available, show the matching CLI invocation. Preserve
 the notebook and allow retry. Navigation, emergency stop and workspace
 shutdown must not wait for or kill a handed-off user session.
+
+## 18. Data to Research
+
+**Proposed T03.** Use the same [row action](../../../forge/tui/data_actions.py)
+selection as Add to Recipe. When the invoked row is marked, use the whole
+ordered basket. Otherwise use that row alone. Snapshot values as well as
+keys because refresh can replace a row under the same ID. Capture the
+source view, root, database purpose and UUID, generation and selected
+project identity. Keep selection stable across intentional steps of the
+dialog. Reject obsolete responses after a registry switch, refresh that
+changes scope, project replacement, cancellation or departure.
+
+Apply [exact selection](../lab/PROJECTS.md#10-reviewed-data-selections)
+in Lab. The screen owns navigation, member and interval choices, project
+and template selection and confirmation. Display every selected scope,
+including file coverage, clock, bounds, destination, template identity
+and generation effects, with bounded pages or scrolling. Keep unsupported
+cases explicit. A partial failure must leave the entire request unpublished.
+
+Run queries and file work away from the UI loop. Check freshness on
+return and again before committing through [the shared renderer](TEMPLATES.md#17-data-bound-notebooks).
+Never hold a write lock during user decisions or database waits. Serialize
+the final local action under workspace ownership. Resolve the project
+again, publish exclusively and surface the committed identity even if a
+later refresh fails. Reconcile interrupted responses by checking the
+destination before retry. Offer navigation to the correct UUID and a
+separate §17 launch action. Creation does not run cells or start a server.

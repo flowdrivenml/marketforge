@@ -260,3 +260,45 @@ not enforce those bounds. A valid interval can return no rows. Preserve
 ordering, integer precision and Arrow decimals. Keep previews bounded
 and larger reads incremental. Leave ownership of file parsing, physical
 predicates and registry transactions with the existing dataset services.
+
+## 10. Reviewed Data selections
+
+**Proposed T03.** A Data row can summarize several files or several
+streams. Transfer an ordered list of exact inputs. Preserve the grouping
+by reviewed row. Every input carries the registry UUID and environment,
+one [registered source](../../../forge/lab/research.py), the expected
+publication where applicable, a stream request and the membership
+evidence that made the selection unambiguous. Include applicable
+fingerprints and the explicit clock and interval. Validate the complete
+list before exposing any of it. Never silently omit an unavailable row.
+
+### 10.1 Inventory to reader
+
+| [Inventory](../../../forge/datasets/workspace_inventory.py) | Resolution through §9.1 |
+|---|---|
+| Normalized | Preserve the publication and exact ordered primary file IDs for the member. Open by file ID and check its publication separately. Require the selected namespace, instrument, exchange, stream and kind on each file. |
+| Merged | Open by publication ID. Resolve one eligible logical member per selection, respecting any existing narrowing. |
+| Converted | Retain the complete indexed output reference, never its displayed abbreviation or the upstream publication as a substitute. Check the expected conversion and member. |
+| Raw | Decline until a reader can reproduce the archive request. |
+
+Use the [inventory vocabulary](../../../forge/datasets/inventory.py).
+Convert decimal instrument ID text exactly. Reject floats, bools and
+missing required identifiers. Normalize kinds with the [dataset vocabulary](../../../forge/datasets/metadata.py).
+Combined describes a container. Require a reproducible trades or depth
+request. Distinguish observed bounds from the requested half-open
+nanosecond interval. Make unbounded ends explicit. Reject unsupported
+filters and check existing bounds before accepting further narrowing.
+Do not infer a total timeline across files. Preserve the reader's ordering
+within each input.
+
+### 10.2 Reopening
+
+Use the [registered reader](../../../forge/datasets/query.py) under the
+expected registry at preview, confirmation and explicit notebook use.
+It can return metadata with incomplete membership. Refuse cases where
+the reader cannot prove scope, including indistinguishable ranks. Ask
+for a choice among distinct reproducible members. Compare the newly
+resolved scope with the approved one before returning bounded R02
+handles. Separate opens provide no cross-file transaction or promise
+that the registry will remain available. No database use during project
+discovery or local notebook browsing.

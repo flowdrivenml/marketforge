@@ -380,3 +380,24 @@ bounded metadata and generation effects during preview. Discovery,
 import and rendering never execute code, evaluate hooks, fetch resources
 or install packages. Record provenance without absolute host paths or
 credentials. Editing or removing a template leaves prior outputs intact.
+
+## 17. Data-bound notebooks
+
+**Proposed T03.** Use §16 for a reviewed [Data selection](../lab/PROJECTS.md#10-reviewed-data-selections).
+Keep the ordered typed inputs separate from scalar template parameters.
+Extend the same render and exclusive publication path. Bind the input
+schema version, complete canonical selection and project UUID to the
+rendered notebook and preview. Include enough data to reopen the
+selection without a TUI session, working-directory guess or transient
+sidecar. Preserve integer precision in serialized data across notebook
+editors. Never embed connection strings, credentials or workstation paths.
+
+Use a dedicated deterministic Python setup cell before any template
+code that consumes the handles. Call the shared Lab reader only on
+explicit cell execution. Keep generated Python structure fixed and
+encode values as data. Reject incompatible kernels, conflicting generated
+cell identities and reserved parameter names. Preserve existing source
+order, template provenance and §7 cleanup. Validate the final document.
+Changing one input, its order, the target, template resolution or
+parameters invalidates confirmation. A template with no Data handoff
+retains its existing CLI and preview semantics.

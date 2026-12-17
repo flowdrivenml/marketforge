@@ -200,3 +200,52 @@ component calls.
 
 Introduce concurrency as a measured optimization rather than
 an inherent property of component composition.
+
+## 11. Diagnostic output placement
+
+**Proposed H04.1.** The [E07 decision](../../../tasks/10-market-state-topologies-and-orders/RESULT.md#e07-operating-decision)
+keeps computation on the current thread. A separate requirement can
+justify isolating output. The single [depth generator](../../../../workshop/builder/generate_depth.py)
+writes to a locked stdout in the session callback. A reader that stops
+consuming can therefore prevent the session from advancing. A caller
+may require callbacks to avoid waiting on that pipe. This is a liveness
+constraint. It supplies no throughput ranking or reason to move book state.
+
+### 11.1 Admission and identity
+
+Start with a freshly revalidated [store decision](COMPATIBILITY.md#22-selection-and-freshness)
+for one reconstructed ordinary OKX spot prefix book. Hold that logical
+choice fixed. Compare only explicitly permitted placements.
+
+| Placement | Additional writer threads | Queued lines | Can wait on stdout in callback |
+|---|---:|---:|---|
+| Inline | 0 | 0 | Yes |
+| Dedicated diagnostic writer | 1 | 4 | No |
+
+Account separately for the line in service. Queue capacity counts
+messages, with no bound on encoded bytes implied. Respect explicit
+ceilings on both resources and any prohibition on callback pipe waits.
+Report each refusal. Resolve a sole survivor or an explicit ordered
+preference among eligible placements. Leave unresolved ties unbuilt.
+
+Keep policy and losers in the decision. Recheck both decisions before
+construction. Bind the concrete placement to the specification, plan
+execution description, generated inputs and assessment. Default singles
+keep their existing inline identity and source. Existing multi-owner
+compositions retain their own policies. Reject single-only overrides
+nested inside pairs. Keep placement out of the native depth constructor
+export. It changes no venue, binding or decoder setting.
+
+### 11.2 Writer lifecycle
+
+Reuse [Diagnostics](../../../../workshop/builder/diagnostics.rs) and
+[paired refusal rules](depth-integrity-composition.md#6-paired-ordinary-and-rpi-authority)
+for the isolated writer. Format one owned line before nonwaiting enqueue.
+Keep borrowed rows, mutable books and analytical authority on the owner.
+Revoke before attempting to report invalidation. Latch refused terminal
+events even if close ignores the callback result. Observe writer exit
+while the session is pending. Release every sender before awaiting the
+existing bounded drain. Success requires successful session termination,
+drain and flush. Preserve the initiating error through cleanup. A slow
+reader can cause explicit failure and lost diagnostics. This contract
+does not guarantee lossless delivery or bound a silent peer's lifetime.
