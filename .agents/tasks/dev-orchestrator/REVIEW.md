@@ -1,5 +1,27 @@
 # Development orchestrator review
 
+## Recovery follow-up
+
+**ACCEPTABLE.** A separate reviewer inspected the coordinator, comparison
+helper, guide and tests for `2250d4d3` against `96cce48b` on local main.
+The supplied patch addressed two edge cases. Regression tests
+failed on the original coordinator and passed after the corrections.
+
+- An ignored file is invisible to the clean-checkout test. Fast-forward
+  now refuses to overwrite it. The collision test checks both the original
+  content and unchanged main, then preserves the file and resumes.
+- Two assignments may restore the starting implementation. A successful
+  empty cumulative comparison now falls back to the last reviewed
+  assignment. Failed Git comparisons and empty individual comparisons
+  still stop without replacing the prior evidence.
+
+The read-only review confirmed that a failed integration remains resumable
+and only a successful empty batch diff triggers one fallback. No required
+corrections remained. The coordinator ran the [checks](RESULT.md) with
+fake providers. Dispatch policy is unchanged.
+
+## Original review
+
 An independent reviewer inspected the isolated implementation and tests
 during development. The coordinator recorded the findings below. The
 review used tasks and testing with the boundaries in
