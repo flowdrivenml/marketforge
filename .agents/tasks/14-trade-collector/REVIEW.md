@@ -1,5 +1,74 @@
 # Batch 14 — Collector review
 
+## E04.3 independent review
+
+**Accepted for offline loopback.** The coordinator reviewed the supplied
+patch, integrated the C04 composition and serialized all Cargo work.
+Separate tracks reviewed protocol and writer ownership, and financial
+replay. The latter prepared the independent Lab oracle in an isolated
+worktree. The coordinator transferred the source, verified it with the
+integrated reader and shared only the test-side financial assertions
+between the old and new fixtures. The worker branch carried no commits
+and was removed along with its worktree. No external service was used.
+
+### Findings and disposition
+
+1. **Unreplayable valid trade.** The protocol reviewer observed that a
+   syntactically valid but unexpected first ID could enter the writer.
+   The new control reproduced acceptance of ID 99. New rows must now
+   extend the prescribed ID, side, event-time, price and base-size trace
+   before C07 mutation. Previously retained identities still pass through
+   the content-aware gate. Wrong IDs, order, side, price, quantity and time
+   fail without consuming the next valid proof. Independent re-review
+   confirmed the correction.
+2. **Receipt evidence.** The financial reviewer identified dependence on
+   the projected timestamp. Receipt evidence now comes from the borrowed
+   C04 batch with a checked conversion and equality check before admission.
+   An altered receipt and a freshly rewritten wrong-side row each fail
+   complete pinned replay. The fixed fixture rejects the loopback binding
+   and vice versa. The independent Lab oracle checks the literal 18-field
+   schema, all nulls, units, scale-28 coefficients, both clocks and exact
+   ordered IDs after counting every file. No manifest supplies expected
+   financial values.
+3. **Concurrency.** Queue ownership and the failure latch change under one
+   short mutex. A claimed row remains charged through append. No encoding
+   or filesystem operation holds this mutex. The held-writer peer verifies
+   the exact Pong before either capacity refusal. The active-generation
+   watch wakes an idle connection after sink failure. The writer returns
+   the committed frontier even when the tail fails.
+4. **Earlier pending regressions.** The process test now requires SIGKILL
+   and successful reaping at reader and writer interruption. The Lab range
+   at offset 1 reads IDs 2–5 across groups 2, 2 and 1 and verifies exact
+   decimal coefficients. Both passed here with cached dependencies.
+
+### Limits
+
+The public library entry point accepts only literal loopback peers.
+Its seven-position test trace, receipt evidence and clock controls do
+not establish arbitrary live replay. An interrupted or failed write can
+leave an accepted tail outside the committed prefix. No cross-generation
+coverage, crash durability, external acquisition or performance claim.
+The supplied earlier review below records the state before this run.
+
+## E04.2 follow-up at 851b769f
+
+Scoped review of the [offline assignment](02-spool-lifecycle.md) found
+no blocking defect under the documented private Linux fixture assumptions.
+The writer and retention code use inventory before segment pins. Replay
+validates original manifest bytes and releases incomplete selections.
+
+Two test gaps remain pending integrated verification. The interruption
+test discarded termination results, so an unrelated exit could stand in
+for the intended interruption. Check SIGKILL and successful reaping at
+both interruption points. The existing 2, 2, 1 row-group test counted
+Arrow rows. Also check the Lab range starting at offset 1 through the
+tail, with IDs 2–5 and exact price and base coefficients.
+
+The [next assignment](03-loopback-handoff.md) addresses a separate
+integration boundary. The five-position replay contract assumes fixed
+receipt times. C04 supplies actual receive timestamps. Preserve both
+semantics when integrating the writer.
+
 ## E04.2 spool lifecycle
 
 Independent tracks audited the supplied writer, strict manifest reader,

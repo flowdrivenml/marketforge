@@ -1,5 +1,129 @@
 # Batch 14 — Offline collector results
 
+## E04.3 loopback handoff
+
+**Completed offline on local main.** [Assignment](03-loopback-handoff.md) ·
+[Independent review](REVIEW.md) · [Composition](../../../engine/src/collector/README.md#optional-loopback-handoff)
+
+### Identity and scope
+
+- Original baseline and previous implementation `851b769f193f4c78575c29b6f63a3ccde3704ff0`.
+- Supplied patch SHA-256 `76be6375cdf552afafcb698efb9a69219eea19574c071d750e5572e9bf47b98f`.
+- Separate workflow commit `00ee04c68f9ef1d8e51740c0d3a77f3ea4c6676d`.
+- Tested and integrated implementation `2073f942f0c5e457807445b88f568587cba7395a`. Local CHANGES.diff
+  covers the requested baseline through that commit, including the separate
+  workflow changes. This execution has no subsequent revision attachment.
+  Attachment size 93,791 bytes, SHA-256
+  `f4966467904d2e793db1fadb8fea735fe14bc1d635a6561dbf76e4fe554748c9`.
+  Reverse application checked against the implementation index.
+
+The optional collector reuses C04 delivery, projection, C07 and the E04.2
+writer on a blocking worker. The CLI remains the fixed offline fixture.
+The input boundary rejects absent and non-loopback sockets before opening
+the spool. A bounded handoff counts claimed and queued rows until append
+returns. Expected loopback IDs and financial terms are fixed separately
+from callback receipt evidence. The seven-row run sealed five rows by
+size, one on an injected idle deadline and one on shutdown. The first
+file held row groups 2, 2 and 1. Lab counted every file before selecting
+pinned ranges. No historical schema changes.
+
+### Observations
+
+One isolated release run with a single test thread. Each peer sent one
+early row, excluded from admission. Complete and failed-seal cases each
+suppressed one duplicate. The failure injected an occupied manifest
+path (OS error 17). No uncommitted row appeared in the readback.
+
+| Retirement | Accepted | Committed | Lab | Peak rows | Peak bytes | Max lag ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Peer close | 7 | 7 | 7 | 6 | 2268 | 1.271601 |
+| Admission conflict | 1 | 1 | 1 | 1 | 393 | 0.644906 |
+| Idle seal failure | 6 | 5 | 5 | 6 | 2268 | 0.889045 |
+| Event capacity | 2 | 2 | 2 | 2 | 768 | 42.705675 |
+| Byte capacity | 2 | 2 | 2 | 2 | 768 | 41.350602 |
+
+Lag is monotonic time from accepted admission immediately before enqueue
+until the writer observes publication after append or seal. Peak bytes
+cover owned slots and strings. Scheduling affects these observations.
+Held-writer cases deliberately delay progress. No throughput or latency
+target is inferred. Financial coverage remains unknown and durability false.
+
+### Verification
+
+Linux x86_64, Rust and Cargo 1.94.1, frozen Cargo and cached dependencies.
+All final commands below exited 0. Both profiles include debug and release.
+
+| Command or selection | Evidence |
+| --- | --- |
+| `bash scripts/engine/testing/check_components.sh` | 140 per profile on input, 147 per profile integrated, zero ignored. Python G08 oracle passed 60 controls |
+| `cargo test --frozen -p marketforge-collector` | 22 unit/process and 6 Lab cases per profile without loopback |
+| Same with `--features loopback` in runner | 29 unit/process and 6 Lab per profile, including forced SIGKILL and Lab offset regression |
+| `cargo test --frozen -p marketforge-collector --release --features loopback --lib loopback::tests -- --nocapture --test-threads=1` | 7 passed. Also repeated in debug |
+| `cargo test --frozen -p marketforge-live --no-default-features --features live-trades --test live_trades` | 22 per profile. Generated differential driver ignored here and exercised by Builder |
+| `forge/.venv/bin/python -m pytest -q workshop/builder/test_artifact.py workshop/builder/test_depth.py` | 47 passed with offline Cargo |
+| `cargo fmt --all -- --check`, scoped Clippy with `--no-deps -- -D warnings`, Rustdoc | Collector default and loopback, Clippy also on Live projection and HTTP example |
+| `cargo tree --frozen -e normal,build,features` by package and selection, standalone release startup | Default Live, live-trades and live-depth excluded Engine, collector and Parquet. Both collector graphs excluded historical, Auth, execution and database dependencies. Only loopback enabled WebSocket. Both CLIs stayed offline |
+| Zensical, `docs/check_links.py`, local reference and Git whitespace checks | 158 site pages and task-scoped changes passed |
+
+Existing Engine dead-code and pytest-asyncio loop-scope warnings remain.
+No native acquisition or credential, database, production or deployment
+verification. The input review below is historical and its dependency
+blocker did not recur here.
+
+### Workflow and reference resolution
+
+The repository policies for all five skills parsed with implicit invocation
+enabled. Names, AGENTS selection entries, declared reference files and
+implementer TOML were checked locally. Explicit selection and inferred
+scope agreed for tasks execution, testing standard, Git local and
+documentation Development. This verifies repository configuration and
+manual resolution in this session. Automatic host invocation in a new
+session was not independently exercised.
+
+Tasks used architecture, execution, review and artifacts. Testing used
+design, lifecycle, integration, replay, resource accounting, Rust and
+Python. Git used branching, commits and integration. Documentation used
+authoring, Development and Zensical. No optimization or publication
+workflow was selected. No subsystem index was available under the relevant
+Live directories. The linked sections in the [assignment](03-loopback-handoff.md#boundaries)
+resolved under `.agents/design/live/` at the baseline.
+
+- `infrastructure/collector-implementation.md` §§1–5 and
+  `infrastructure/recording-bootstrap.md` §§2–4.
+- `networking/subscription-protocol.md` §6 and
+  `normalization/trade-normalization.md` §§3 and 6.
+- `integrity/trade-liquidation-integrity.md` §§3, 4.4, 5 and 8 and
+  `observability/instrumentation.md` §5.
+- `infrastructure/bootstrap-lifecycle.md` §§1–2 remain outside scope.
+
+## E04.3 input boundary and E04.2 follow-up
+
+**Partial.** [Assignment](03-loopback-handoff.md) · [Review](REVIEW.md).
+Base `851b769f193f4c78575c29b6f63a3ccde3704ff0`. Linux x86_64,
+Rust 1.100.1, frozen Cargo in a review workspace. The tested
+[projection suite](../../../engine/src/live/tests/collector_projection.rs)
+has Git blob `030b793ae2fcf85d9c3ca657116d0df37eb7bd5b`.
+
+The literal loopback peer sent one early frame and three confirmed frames.
+The typed callback projected two owned trades and suppressed one duplicate.
+The lower distinct ID survived. The test stops before a writer handoff.
+No external service, financial coverage or durability claim.
+
+- Frozen Live `collector_projection` test with `--no-default-features
+  --features collector-projection` passed all five in debug and release.
+  Scoped Clippy with warnings denied and both package format checks passed.
+  Default Live, live-trades and live-depth normal and build graphs excluded
+  Engine, collector and Parquet.
+- The other portable component selections passed 107 cases per profile.
+  Standalone `rustc --test` on the spool passed seven at optimization levels
+  0 and 3. The G08 Python oracle passed 60 controls.
+- Frozen collector tests exited 101 in both profiles. The first uncached
+  dependency was `adler2 2.0.1`. The termination helper passed isolated
+  kill and early-exit controls. Rerun the integrated interruption and Lab
+  range checks with cached dependencies before accepting the changes.
+
+The following results describe the earlier revisions.
+
 ## E04.2 spool lifecycle
 
 [Assignment](02-spool-lifecycle.md) · [Review](REVIEW.md) · [Collector usage](../../../engine/src/collector/README.md)
