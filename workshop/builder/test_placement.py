@@ -179,3 +179,46 @@ async def test_off_grid_revokes(store: choice.Store) -> None:
             published, invalidated = output.decode().splitlines()
             check_publication(published, 0, 1, True, start)
             assert invalidated == "invalidated StreamId { subscription: 0, generation: 1 }"
+
+
+@pytest.mark.asyncio
+async def test_writer_limits_and_cache() -> None:
+    direct = BASE.model_copy(update={"placement": "writer"})
+    first = await build(await resolve(direct))
+    bounded = direct.model_copy(update={"limits": Limits(writer_threads=2, queue_lines=5)})
+    second = await build(await resolve(bounded))
+    assert second.reused and first.build == second.build
+    assert first.plan.identity != second.plan.identity and first.assessment != second.assessment
+    refused = direct.model_copy(update={"limits": Limits(writer_threads=0)})
+    with pytest.raises(ValueError, match="Imported"):
+        await resolve(refused, imported=second.plan.snapshot())
+    with pytest.raises(ValueError, match="aggregate writer_threads"):
+        await build(await resolve(refused))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("queue_lines", "max_lines"), [(3, 4), (4, 3)])
+async def test_stricter_output_limit(queue_lines: int, max_lines: int) -> None:
+    base = BASE.model_copy(update={"limits": Limits(queue_lines=queue_lines)})
+    book = await choice.choose(choice.BookRequest(base=base, options=(TREE,)))
+    options = tuple(joint.Pair(store=TREE, placement=p) for p in BOTH.options)
+    for nonwaiting in (False, True):
+        request = OutputRequest(
+            options=BOTH.options, preference=("writer",), max_lines=max_lines, nonwaiting=nonwaiting
+        )
+        staged = await place(book, request)
+        combined = await joint.choose(
+            joint.JointRequest(
+                base=base,
+                options=options,
+                preference=(options[1],),
+                max_lines=max_lines,
+                nonwaiting=nonwaiting,
+            )
+        )
+        assert staged.selected == (None if nonwaiting else "inline")
+        assert combined.selected == (None if nonwaiting else options[0])
+        assert staged.plan == combined.plan
+        assert next(a.rejected for a in staged.alternatives if a.placement == "writer")
+        assert next(a.rejected for a in combined.alternatives if a.option == options[1])
+    assert (await place(book, OutputRequest(options=("writer",), max_lines=max_lines))).plan is None

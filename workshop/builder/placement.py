@@ -7,6 +7,7 @@ from pydantic import ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from workshop.builder import choice
 from workshop.builder.artifact import Artifact, build
+from workshop.builder.compatibility import Limits, output_cost
 from workshop.builder.compile import Profile
 from workshop.builder.depth import Depth, Placement
 from workshop.builder.plan import Plan, resolve
@@ -45,9 +46,11 @@ class Alternative(Record):
     rejected: tuple[str, ...]
 
 
-def assess(request: OutputLimits, placement: Placement) -> Alternative:
-    threads, lines = (1, 4) if placement == "writer" else (0, 0)
-    reasons: list[str] = []
+def assess(
+    request: OutputLimits, placement: Placement, limits: Limits | None = None
+) -> Alternative:
+    threads, lines = output_cost(queued=placement == "writer")
+    reasons = list(limits.output_rejections(threads, lines)) if limits is not None else []
     if request.nonwaiting and placement == "inline":
         reasons.append("callback can wait on stdout")
     if request.max_threads is not None and threads > request.max_threads:
@@ -91,7 +94,8 @@ async def place(
         or base.specification.placement != "inline"
     ):
         raise ValueError("Expected an ordinary single OKX prefix book decision")
-    alternatives = tuple(assess(request, p) for p in request.options)
+    limits = base.specification.limits
+    alternatives = tuple(assess(request, p, limits) for p in request.options)
     eligible: list[Placement] = [a.placement for a in alternatives if not a.rejected]
     selected, reason = choice.select(eligible, request.preference)
 

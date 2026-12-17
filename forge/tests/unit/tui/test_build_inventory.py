@@ -143,6 +143,9 @@ def test_unsafe_fields_and_incomplete_scan(tmp_path: Path, monkeypatch: pytest.M
             detail(tmp_path, key)
     for key in (
         publish(tmp_path, limits={"sockets": True}),
+        publish(tmp_path, limits={"writer_threads": False}),
+        publish(tmp_path, limits={"queue_lines": -1}),
+        publish(tmp_path, limits={"unknown": 2}),
         publish(tmp_path, roles=("[link]",)),
         publish(tmp_path, selection="x" * 64),
     ):

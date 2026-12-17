@@ -175,7 +175,7 @@ def _limits(spec: Document) -> str:
         return ""
     fields: list[str] = []
     for name, count in sorted(_object(spec["limits"]).items()):
-        if name not in ("sockets", "book_slots"):
+        if name not in ("sockets", "book_slots", "writer_threads", "queue_lines"):
             raise ValueError("Unknown limit")
         if count is not None:
             if type(count) is not int or count < 0 or count.bit_length() > 256:
