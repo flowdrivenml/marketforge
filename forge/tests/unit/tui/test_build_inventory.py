@@ -148,3 +148,25 @@ def test_unsafe_fields_and_incomplete_scan(tmp_path: Path, monkeypatch: pytest.M
     assert result.total == 2 and result.issues == ("trades scan incomplete",)
     (tmp_path / "target/workshop/depth").symlink_to(tmp_path / "target/workshop/trades")
     assert "depth store unavailable" in scan(tmp_path).issues
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("artifact", "../" + "a" * 64 + "-" + "b" * 64),
+        ("artifact", "A" * 64 + "-" + "b" * 64),
+        ("compiled", 1),
+        ("plan", []),
+        ("composition", "verified"),
+    ],
+)
+def test_digest_alone_cannot_validate_assessment(tmp_path: Path, field: str, value: object) -> None:
+    valid = publish(tmp_path)
+    receipt: dict[str, object] = json.loads(_receipt(tmp_path, valid).read_bytes())
+    changed = _encode({**receipt, field: value})
+    invalid = Key(valid.kind, hashlib.sha256(changed).hexdigest())
+    _receipt(tmp_path, invalid).write_bytes(changed)
+    row = detail(tmp_path, invalid)
+    assert row.error in ("Invalid metadata", "Inconsistent assessment")
+    assert not row.build and not row.selection
+    assert [r.key for r in scan(tmp_path).rows if not r.error] == [valid]
