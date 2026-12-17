@@ -1,0 +1,162 @@
+"""Resolve only explicitly authorized Bitget spot connection layouts."""
+
+from pathlib import Path
+from typing import Literal, Self
+
+from pydantic import ConfigDict, Field, StrictInt, model_validator
+
+from workshop.builder.artifact import Artifact, build
+from workshop.builder.compile import Profile
+from workshop.builder.plan import Hybrid, Plan, Trades, resolve
+from workshop.conformance.catalog import CatalogVerification
+from workshop.conformance.evidence import canonical
+from workshop.registry.catalog import Record
+from workshop.registry.store import Connection
+
+type Layout = Literal["one_connection", "dedicated"] | Hybrid
+
+
+class TradeRequest(Record):
+    """Base fixes all settings except allocation. Positions refer to logical subscriptions."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    base: Trades
+    options: tuple[Layout, ...] = Field(min_length=1)
+    require_isolated: tuple[StrictInt, ...] = ()
+    preference: tuple[Layout, ...] = ()
+
+    @model_validator(mode="after")
+    def consistent(self) -> Self:
+        subs = self.base.subscriptions
+        if (
+            self.base.feed != "bitget"
+            or self.base.market != "spot"
+            or len(subs) not in (2, 3)
+            or any(s.native != "base" for s in subs)
+        ):
+            raise ValueError("Expected two or three Bitget spot base subscriptions")
+        if len(set(self.options)) != len(self.options):
+            raise ValueError("Duplicate trade layout")
+        if len(set(self.preference)) != len(self.preference) or not set(self.preference) <= set(
+            self.options
+        ):
+            raise ValueError("Preferences must be distinct permitted layouts")
+        positions = self.require_isolated
+        if len(set(positions)) != len(positions) or any(not 0 <= i < len(subs) for i in positions):
+            raise ValueError("Expected distinct logical subscription positions")
+        for layout in self.options:
+            if isinstance(layout, Hybrid) != (len(subs) == 3):
+                raise ValueError("Layout incompatible with subscription count")
+        return self
+
+
+class Owner(Record):
+    """One allowance across all positions on this socket, with a local acknowledgment clock."""
+
+    positions: tuple[int, ...]
+    frame_limit: int | None
+    ack_ms: int
+
+
+class Alternative(Record):
+    option: Layout
+    plan: Plan
+    owners: tuple[Owner, ...]
+    isolated: tuple[int, ...]
+    rejected: tuple[str, ...]
+
+    @property
+    def sockets(self) -> int:
+        return self.plan.compatibility.sockets
+
+
+class Decision(Record):
+    request: TradeRequest
+    alternatives: tuple[Alternative, ...]
+    selected: Layout | None
+    reason: Literal["unique", "preferred", "ambiguous", "incompatible"]
+
+    @property
+    def plan(self) -> Plan | None:
+        return next((a.plan for a in self.alternatives if a.option == self.selected), None)
+
+    def snapshot(self) -> str:
+        for alternative in self.alternatives:
+            alternative.plan.snapshot()
+        return canonical(self.model_dump(mode="json"))
+
+
+async def choose(
+    request: TradeRequest,
+    *,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+    imported: str | None = None,
+) -> Decision:
+    request = TradeRequest.model_validate(request, strict=True)
+    ordered = tuple(
+        sorted(request.options, key=lambda o: str(o.isolated) if isinstance(o, Hybrid) else o)
+    )
+    positions = tuple(sorted(request.require_isolated))
+    request = request.model_copy(update={"options": ordered, "require_isolated": positions})
+    alternatives: list[Alternative] = []
+    eligible: list[Layout] = []
+    evidence: dict[str, str] = {}
+    for option in ordered:
+        spec = Trades.model_validate(
+            request.base.model_copy(update={"allocation": option}), strict=True
+        )
+        plan = await resolve(spec, db=db, catalog=catalog)
+        if alternatives and plan.inputs != alternatives[0].plan.inputs:
+            raise ValueError("Trade inputs changed across alternatives")
+        # A binding identity alone does not cover capabilities or evidence.
+        for node in plan.nodes.values():
+            report = canonical(node.model_dump(mode="json"))
+            if evidence.setdefault(node.identity, report) != report:
+                raise ValueError("Conflicting trade evidence across alternatives")
+        owners = tuple(
+            Owner(positions=group, frame_limit=spec.frame_limit, ack_ms=spec.ack_ms)
+            for group in spec.groups
+        )
+        isolated = tuple(group[0] for group in spec.groups if len(group) == 1)
+        rejected = plan.rejected + tuple(
+            f"subscription {i}: requires an isolated socket" for i in positions if i not in isolated
+        )
+        alternatives.append(
+            Alternative(
+                option=option, plan=plan, owners=owners, isolated=isolated, rejected=rejected
+            )
+        )
+        if plan.status == "experimental" and not rejected:
+            eligible.append(option)
+
+    selected: Layout | None = next((o for o in request.preference if o in eligible), None)
+    if not eligible:
+        reason = "incompatible"
+    elif len(eligible) == 1:
+        selected, reason = eligible[0], "unique"
+    elif selected is not None:
+        reason = "preferred"
+    else:
+        reason = "ambiguous"
+    decision = Decision(
+        request=request, alternatives=tuple(alternatives), selected=selected, reason=reason
+    )
+    if imported is not None and decision.snapshot() != imported:
+        raise ValueError("Stale trade decision")
+    return decision
+
+
+async def construct(
+    decision: Decision,
+    *,
+    profile: Profile = "release",
+    store: Path | None = None,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+) -> Artifact:
+    fresh = await choose(decision.request, db=db, catalog=catalog, imported=decision.snapshot())
+    plan = fresh.plan
+    if plan is None:
+        raise ValueError(f"No selected layout: {fresh.reason}")
+    return await build(plan, profile=profile, store=store, db=db, catalog=catalog)
