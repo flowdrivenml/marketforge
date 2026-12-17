@@ -9,6 +9,7 @@ import pytest
 
 from workshop.builder.artifact import build
 from workshop.builder.depth_peers import probe_timeout, trade_close
+from workshop.builder.inputs import ROOT
 from workshop.builder.plan import resolve
 from workshop.builder.test_artifact import BASE as TRADES
 from workshop.builder.test_depth import BASE as DEPTH
@@ -28,6 +29,10 @@ async def test_probe_timeout() -> None:
             "marketforge-live",
             "--features",
             "live-trades,live-depth",
+            # Trade-only test drivers also build the unhashed Live executable.
+            # Keep the dual-feature control stable while generated builds run.
+            "--target-dir",
+            str(ROOT / "target/workshop/session-timing"),
             "--message-format=json",
         ],
         text=True,
