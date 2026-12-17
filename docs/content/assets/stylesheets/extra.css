@@ -10,6 +10,7 @@
   --mf-cyan: #7ddcff;
   --mf-surface: #202335;
   --mf-border: #414868;
+  --mf-notice: #e0af68;
   --color-background: 26 27 38;
   --color-background-subtle: 32 35 53;
   --color-backdrop: 16 17 26;
@@ -30,6 +31,7 @@
   --mf-cyan: #006381;
   --mf-surface: #f3f5fc;
   --mf-border: #cdd3e7;
+  --mf-notice: #8b600d;
   --color-background-subtle: 243 245 252;
   --color-foreground: 36 40 59;
   --md-default-bg-color: #fff;
@@ -118,8 +120,8 @@ body:has(> div:empty:focus) > :is(.md-header, .md-tabs, .md-container) {
   text-decoration-thickness: 2px;
 }
 
-.md-typeset blockquote {
-  border-inline-start: 3px solid var(--mf-lavender);
+[dir] .md-typeset blockquote {
+  border-inline-start: 3px solid var(--mf-notice);
   color: var(--md-default-fg-color);
   padding: 0.3rem 0.9rem;
 }
