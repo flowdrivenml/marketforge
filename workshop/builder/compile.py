@@ -1,10 +1,12 @@
 """Materialize a standalone local Cargo workspace for the selected composition."""
 
 import hashlib
+import logging
 import os
 import subprocess
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 import tomlkit
 
@@ -14,6 +16,17 @@ from workshop.builder.generate_depth import emit_depth
 from workshop.builder.inputs import ROOT, file_digest
 from workshop.builder.plan import Trades
 from workshop.registry.catalog import Record, digest
+
+Profile = Literal["release", "thin-lto"]
+
+
+def _settings(profile: Profile) -> dict[str, dict[str, str]]:
+    if profile == "release":
+        return {}
+    if profile == "thin-lto":
+        return {"release": {"lto": "thin"}}
+    raise ValueError(f"Unknown compiler profile: {profile!r}")
+
 
 BINARY = "generated-trades"
 _CRATES = (
@@ -135,6 +148,14 @@ def sources(spec: Trades | Depth | DepthPair) -> dict[str, bytes]:
     return files
 
 
+def profile_sources(spec: Trades | Depth | DepthPair, profile: Profile) -> dict[str, bytes]:
+    settings = _settings(profile)
+    files = sources(spec)
+    if settings:
+        files["Cargo.toml"] += tomlkit.dumps({"profile": settings}).encode()
+    return files
+
+
 def fingerprints(files: dict[str, bytes]) -> dict[str, str]:
     return {path: hashlib.sha256(data).hexdigest() for path, data in files.items()}
 
@@ -171,7 +192,7 @@ def _environment(root: Path) -> dict[str, str]:
 
 def _output(root: Path, tool: str, *args: str) -> str:
     env = _environment(root)
-    return subprocess.run(
+    result = subprocess.run(
         (env.get(tool.upper(), tool), *args),
         check=True,
         capture_output=True,
@@ -179,7 +200,10 @@ def _output(root: Path, tool: str, *args: str) -> str:
         timeout=600,
         env=env,
         cwd=root,
-    ).stdout.strip()
+    )
+    if tool == "cargo" and args[0] == "build":
+        logging.getLogger(__name__).debug("%s", result.stderr)
+    return result.stdout.strip()
 
 
 class Compiler(Record):
@@ -188,10 +212,10 @@ class Compiler(Record):
     target: str
     tools: dict[str, str]
     environment: str
-    profile: str = "release"
+    profile: Profile = "release"
 
     @classmethod
-    def host(cls, root: Path) -> "Compiler":
+    def host(cls, root: Path, profile: Profile = "release") -> "Compiler":
         rustc = _output(root, "rustc", "-Vv")
         (target,) = (s.removeprefix("host: ") for s in rustc.splitlines() if s.startswith("host: "))
         env = _environment(root)
@@ -211,6 +235,7 @@ class Compiler(Record):
             target=target,
             tools=tools,
             environment=digest(env),
+            profile=profile,
         )
 
 
@@ -240,13 +265,15 @@ def _pins(path: Path) -> set[tuple[str, str, str, str]]:
     }
 
 
-def prepare(root: Path, spec: Trades | Depth | DepthPair) -> Recipe:
-    files = sources(spec)
+def prepare(
+    root: Path, spec: Trades | Depth | DepthPair, *, profile: Profile = "release"
+) -> Recipe:
+    files = profile_sources(spec, profile)
     for name, contents in files.items():
         dest = root / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(contents)
-    compiler = Compiler.host(root)
+    compiler = Compiler.host(root, profile)
     lock = root / "Cargo.lock"
     lock.write_bytes(_local(Path("Cargo.lock")))
     tree = (
@@ -277,11 +304,19 @@ def prepare(root: Path, spec: Trades | Depth | DepthPair) -> Recipe:
 
 
 def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
+    manifest = root / "Cargo.toml"
+    settings = _settings(recipe.compiler.profile)
+    if (
+        file_digest(manifest) != recipe.files["Cargo.toml"]
+        or tomllib.loads(manifest.read_text()).get("profile", {}) != settings
+    ):
+        raise ValueError("Manifest conflicts with compiler profile")
     target = recipe.compiler.target
     _output(
         root,
         "cargo",
         "build",
+        *(("--verbose",) if logging.getLogger(__name__).isEnabledFor(logging.DEBUG) else ()),
         "--offline",
         "--locked",
         "--release",
