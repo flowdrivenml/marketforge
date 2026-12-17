@@ -310,3 +310,26 @@ the intended ignored test ran for this invocation. Zero matches, an
 unknown selector, a missing completion record or a stale binary cannot
 supply a pass. Recheck before returning reused evidence. Lookup may
 resolve and build but must never start a peer.
+
+## 4. Explicit shared trio
+
+**Proposed H03.6.** Extend [allocation choice](COMPATIBILITY.md#3-choosing-a-trade-allocation)
+with `shared_trio` for exactly three distinct Bitget spot publicTrade
+native-base symbols in one encoding with compatible decoder types.
+Preserve `one_connection` for one or two. Require explicit permission
+for this three-position failure domain. Any requested isolated position
+rules it out. Never infer permission from a one-socket ceiling.
+
+Bind one ordered group `((0, 1, 2),)` through discovery, generation,
+receipt and inspection. Scope the [registry extension](../../../../workshop/components/declarations/examples/registry/trades.rs)
+to this route. Reuse one typed [C04 owner](../../../../engine/src/live/live_trades.rs)
+with three bindings. Local indices equal logical positions, including
+SBE index two. Keep frame admission atomic. Confirmation can arrive in
+any order. One busy symbol can consume the shared allowance before the
+last confirmation, which must leave the session incomplete. Use one
+deadline policy and report for the group.
+
+Enforce loopback in both the launcher and generated executable even
+though the socket count is one. Existing hybrid and dedicated evidence
+cannot cover this allocation. No inference about venue limits, throughput
+or production suitability follows from the diagnostic.

@@ -208,3 +208,27 @@ consistent discovery inputs and findings for repeated identical bindings
 across alternatives. Recheck even rejected stores before constructing
 the winner. Keep the chosen plan and assessment identical to direct
 resolution of that concrete configuration on the same inputs.
+
+## 5. Ordered store permissions for paired books
+
+**Proposed H01.4 and H02.4.** Extend §2.1 only for explicit ordered
+permissions. A caller may guarantee a tick domain for ordinary liquidity
+without making that guarantee for RPI. Keep the existing uniform
+[store choice](../../../../workshop/builder/choice.py) intact. Offer
+a separate paired choice over complete (ordinary, RPI) alternatives.
+Do not accept a uniform request that can silently discard an override.
+Reject duplicate permissions and preferences outside the permitted set.
+Use §2.2 for ties, freshness and the full comparison including losers.
+
+For example, permit a 401-level ordinary bitmap on 900–1300 step 1 with
+a 400-level RPI BTree, and the same bitmap on both. Charge two sockets
+and respectively 1,602 and 1,604 level slots. At 1,602 only the first
+fits. At 1,601 refuse both even though an unlisted pair of trees would
+fit. Swapping stores is a distinct permission with equal resource cost.
+A tie needs an explicit preference to produce a winner.
+
+Resolve each role against its own native binding and declared domain.
+Check storage kind and coordinates even at equal capacity. Keep shared
+instrument, representations, analytics, publication settings and
+aggregate limits. Follow [paired generation](depth-integrity-composition.md#64-role-specific-stores)
+for identity and lifetime. This extension supplies no ranking evidence.

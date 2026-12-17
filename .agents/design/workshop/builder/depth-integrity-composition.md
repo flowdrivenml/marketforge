@@ -155,6 +155,26 @@ Require both limits, successful terminal reporting and successful drain
 for exit zero. Output can be lost on failure. Printed records are historical
 diagnostics and never confer query authority.
 
+### 6.4 Role-specific stores
+
+**Proposed H01.4 and H02.4.** Permit a narrow exception to §6.1
+under [explicit permissions](COMPATIBILITY.md#5-ordered-store-permissions-for-paired-books).
+In the concrete paired specification keep `ordinary` unchanged.
+An optional sibling `rpi_store` contains exactly `storage`, `capacity`
+and `grid` in the existing Store representation, with null for a
+non-dense grid. Canonicalize equal stores to absence. Preserve old
+serialized inputs and generated sources in that case. Apply the
+override only to the derived RPI member before native selection.
+
+Bind both roles through dispatch, compatibility, assessment and cache
+validation. Generate two static store constructions in the
+[paired runner](../../../../workshop/builder/generate_depth.py).
+Keep independent books and the existing shared writer. A price outside
+one owner's dense grid says nothing about the other's domain. Check each
+trace against its own single-book control and preserve §§6.2–6.3 on
+failure. Reject mixed pairs at the uniform §7 verifier boundary before
+running peers or returning evidence.
+
 ## 7. Reusing paired verification
 
 **Implemented H05.1.** Limit the claim to the selected §6 pair and the
@@ -267,3 +287,30 @@ A peer Close during the wait also precludes publication. For both
 failures require recovering then invalidation, the corresponding cause,
 cancellation of the request and no retry. Avoid waiting for a Pong after
 a terminal event. Use bounded observations and cleanup on every path.
+
+## 10. Bybit full recovery after an update ID reset
+
+**Proposed H08.3.** Use the [native bridge control](../../../../workshop/components/recovery/tests/bridges.rs)
+and [integrity rules](../../../../workshop/components/integrity/src/bridge.rs)
+independently of generated output. For spot `orderbook.full` at 200 ms
+with no WebSocket depth, request the 10,000-level image from
+`/v5/market/full_orderbook?category=spot&symbol=X`. Each request costs
+one. Confirm the selected route and policy through D10. Stay on one
+subscription throughout. Apply §§7–8 for evidence and bounded fencing.
+
+Use pairs in `(u, seq)` order. Fence a matching buffered delta before
+returning image (12, 30). After publication send reset (1, 34).
+Require invalidation before reacquisition. The engine sequence sets a
+floor even though the update counter can restart. Across independent
+scripts exercise the following outcomes.
+
+| Replacement after reset | Required result |
+|---|---|
+| (2, 34) with matching delta | Recover with changed quantities at ordinal two in generation one, then revoke at the publication limit. |
+| (20, 33) with matching delta | Reject as unmatched even though the update counter advanced. |
+| Image (2, 34) with only (3, 34) buffered | Reject as unmatched. Equal engine sequence alone does not establish a bridge. |
+| One weight unit already spent out of one | Refuse before issuing a second request. |
+
+Check recovering and terminal events, full replacement without incremental
+changes and both exact analytics. Never count the reset as a publication.
+A stale view must remain unavailable throughout a failed reacquisition.

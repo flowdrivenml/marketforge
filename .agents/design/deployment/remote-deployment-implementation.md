@@ -19,6 +19,39 @@ mf deploy <target> <instance> --rollback <release-id>
 
 Use versioned TOML target profiles under Forge's existing configuration root. Define the SSH host alias, remote layout root, expected architecture, Rust target triple, libc/ABI baseline, required CPU features, and minimum writable disk space. Resolve the service identity and artifact from the selected instance. Use the profile to declare requirements and the probe to verify them. Keep credentials and arbitrary shell commands out of profiles.
 
+### 1.1 Offline target requirements and supplied facts
+
+**Proposed L01.1.** Separate configuration from observation before
+adding transport. Read a named v1 TOML profile from `targets/<name>.toml`
+under [Forge configuration](../../../forge/shared/paths.py). Use a
+single validated identifier and bounded regular-file reads without
+following directory or file links. Reject unknown keys, duplicate or
+ill-typed values and unsupported versions. Keep the SSH alias inert.
+Allow only an alias token and a normalized absolute non-root Linux
+layout path. Reject command fragments, credentials and option-like names.
+Report invalid fields without echoing sensitive values.
+
+Limit this fixture to Linux x86_64, `x86_64-unknown-linux-gnu` and
+glibc. Declare a minimum major.minor ABI, a set of Linux CPU flags and
+minimum writable bytes at the layout. Under [deployment ownership](remote-deployment.md#target-profile-and-build)
+a deployment needs service identity. For this stage follow §1 and take
+instance identity and artifact requirements separately. Defer association
+with enrolled services to the actual deployment interface.
+
+Compare explicit synthetic observations against both profile and artifact
+requirements. Match architecture, OS and ABI family exactly. Compare
+version components numerically, enforce both minima and require all
+required flags on every online processor with complete coverage. Use
+[Linux flag names](../workshop/builder/compiler-tuning.md#2-explicit-local-cpu-requirements).
+Require a writable matching layout and sufficient space. Give stable
+field-level reasons for missing and contradictory facts. Only complete
+agreement permits a conclusion of compatibility with the supplied facts.
+
+Keep volatile observations separate from canonical requirements.
+Do not infer remote capabilities from the workstation or treat supplied
+data as a probe, release authorization or a reusable readiness result.
+The actual CLI plan in §1 still requires a read-only probe.
+
 ## 2. Build and release
 
 Start with one Linux architecture and one pinned build environment matching the VM's userspace baseline. Build on the workstation with the locked Rust toolchain and dependency resolution. If Workshop cannot yet resolve a deployable graph, use an explicit build and artifact mapping for the VM fixture. Switch to the actual Builder interface when available.

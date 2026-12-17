@@ -287,6 +287,31 @@ detail. External drift on a structurally valid result remains a separate
 finding. Reject invalid prepared content before exposing a destination.
 No repair, migration or claim of provenance authenticity follows.
 
+### 6.5 Selected project source evidence
+
+**Proposed R03.4.** A notebook can depend on helpers outside the
+notebook file. Allow the caller of [prepare](../../../forge/lab/tracking/__init__.py)
+to name an explicit set of source files relative to the project,
+strictly beneath `src/`. Accept canonical relative slash-separated
+names only. Reject duplicates, absolute names, traversal, backslashes,
+empty segments, links, special files and ambiguous or stale project
+bindings. Reuse [file fingerprinting](../../../forge/lab/tracking/files.py)
+including directory safety and change detection. Never walk the source
+tree, import helpers or infer a dependency closure.
+
+Record each digest and size in v1 `evidence_at_preparation` under
+`project/src/...`. Order is immaterial. Omission or an empty selection
+preserves the original payload. A different selection or changed bytes
+on fresh preparation affect identity. Publishing a prepared result keeps
+its original evidence even if the helper later disappears. Distinguish
+an identical retry from a new payload under an occupied run ID.
+
+Use the current project root at inspection. Report changed, missing and
+unavailable evidence separately from snapshot integrity. Listing reads
+no helper contents. Fingerprints establish the bytes observed at
+preparation only. They neither archive code nor establish what executed.
+Keep local results unregistered.
+
 ## 7. R04 — Optuna Integration
 
 Add Optuna through an appropriate optional research dependency group.

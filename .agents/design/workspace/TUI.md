@@ -607,6 +607,33 @@ Mark unsupported shapes, contradictory indices and invalid references
 explicitly without guessing a topology. Never weaken envelope checks
 or confuse absent evidence with a verified requirement.
 
+### 16.5 Comparing recorded builds
+
+**Proposed T06.3.** Within Instances → Builds let the user pin a
+baseline, choose another assessment of the same kind and explicitly
+compare or clear. Bind the baseline to the inventory root and full
+[assessment key](../../../forge/tui/build_inventory.py). Preserve it
+across paging and filtering in that root. Invalidate it on root change.
+Reopen both records under §16.2 on comparison, off the UI loop.
+Discard stale replies after either selection, root or view changes.
+A damaged or missing side invalidates the comparison. Never substitute
+the currently highlighted row or trust a prior successful read.
+
+Compare assessment, selection, build recipe and recorded executable
+digests separately. Show profile and target, composition, ordered
+bindings, wiring, limits, output and findings by occurrence. Preserve
+repeated candidate identities. Distinguish added and removed roles from
+fields unavailable on older assessments. Equal missing data cannot
+prove equality. Use typed fields only for derived explanations.
+
+Recognize [shared trios](../workshop/builder/dispatch-specialization.md#4-explicit-shared-trio)
+and [role-specific stores](../workshop/builder/depth-integrity-composition.md#64-role-specific-stores)
+under their exact shapes. A legacy pair uses the ordinary store twice.
+Keep §16.4 validation and show both domains even at equal capacity.
+Provide a bounded summary and navigable detail. This is historical
+metadata. Do not rank builds, infer current eligibility, execute code
+or look up live evidence.
+
 ## 17. Local Lab sessions
 
 **Implemented T02.** Append Lab after Instances with Projects and Notebooks.
