@@ -65,7 +65,7 @@ Do not assume dispatch cost increases linearly with branch count.
 ## 1. Trade diagnostics
 
 **Default allocation.** The [trade planner](../../../../workshop/builder/plan.py)
-selects one or two subscriptions. By default the [generator](../../../../workshop/builder/generate.py)
+selects one or two subscriptions for a single connection. The [generator](../../../../workshop/builder/generate.py)
 emits one call to [C04](../../../../engine/src/live/live_trades.rs).
 After both subscriptions confirm, either can consume the entire connection's
 frame allowance. If the limit arrives with a reply still pending, C04
@@ -138,11 +138,14 @@ invocation and establishes no recovery or persistence contract for Live.
 
 ### 1.3 Hybrid trade diagnostics
 
-**Proposed.** For the [three-symbol selection](DESIGN.md#622-one-isolated-subscription-in-a-set-of-three),
-generate one two-binding and one single-binding [C04 session](../../../../engine/src/live/live_trades.rs).
-Use the two-connection peer, runtime, cancellation and writer rules in
-§1.2. Both calls take the same positive acknowledgment timeout and the
-same optional frame limit. Each connection owns its protocol state and
+**Implemented for experimental loopback diagnostics.** For the
+[three-symbol selection](DESIGN.md#622-one-isolated-subscription-in-a-set-of-three),
+the [generator](../../../../workshop/builder/generate.py) emits one
+`run::<Bitget, _, _, 2>` and one `run::<Bitget, _, _, 1>` call to
+[C04](../../../../engine/src/live/live_trades.rs). The two-connection peer,
+runtime, cancellation and writer rules in §1.2 apply. Both calls take
+the same positive acknowledgment timeout and optional frame limit.
+Each connection owns its protocol state and
 counts its own successful callbacks. Keep the two-binding request intact.
 Use its existing JSON projection or SBE classifier and the matching
 settings in local order.
@@ -165,7 +168,7 @@ a reversal on their shared socket. Interleaving with B remains unconstrained.
 
 ### 1.4 Hybrid completion and failures
 
-**Proposed.** The shared allowance covers the sum of A and C callbacks.
+The shared allowance covers the sum of A and C callbacks.
 Once both have confirmed, A alone can exhaust it. B can still consume
 its own allowance. If C is pending when A reaches the limit, C04 has
 already delivered A's final complete frame before returning `Incomplete`.
@@ -181,6 +184,11 @@ Use the information each C04 result actually carries.
 | `Incomplete`, correlation, decode, transport or consumer failure without an index | Report the cause, owner and membership. Avoid attributing a shared failure to a particular symbol without evidence. |
 | Output failure | Apply §1.2 to both sessions. Keep a writer error distinct from a session refusal. |
 
+The [hybrid peer](../../../../engine/src/live/tests/combined/hybrid.rs)
+checks these outcomes against handwritten sessions. With B isolated,
+the summaries start with `connection=0 subscriptions=[0, 2]` and
+`connection=1 subscriptions=[1]`. A rejection of C reports
+`connection 0 subscriptions [0, 2]: subscription 2: Rejected(1)`.
 The [C04 report](../../../../engine/src/live/live_trades.rs) aggregates
 across the connection. Its totals cannot establish per-symbol early rows,
 processing times or coverage. Keep the established summary and error

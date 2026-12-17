@@ -995,11 +995,11 @@ mandatory check fails.
 
 The [planner](../../../../workshop/builder/plan.py) uses `Trades.groups`
 for local selection, wiring and generation. `one_connection` preserves
-the original role names. With `dedicated`, the owner prefixes each socket
-role and the two projections report their logical destinations explicitly.
+the original role names. With two connections, the owner prefixes each
+socket role and the two projections report their logical destinations explicitly.
 The exporter receives only the settings for its own connection. Recheck
-common build inputs across exports. Resolve existing trade specifications
-again because the canonical snapshot now includes the allocation.
+common build inputs across exports. Resolve trade specifications again
+if their snapshots predate the allocation field.
 
 The grouping changes generated calls and therefore belongs to composition
 and build identity (§§10.2–10.6). Operational limits remain runtime inputs
@@ -1010,24 +1010,28 @@ allocation, venue capacity or performance ranking.
 
 #### 6.2.2 One isolated subscription in a set of three
 
-**Proposed for loopback trade diagnostics.** A caller with two connections
-can reserve one frame allowance for a selected symbol and let the other
+**Implemented for [experimental loopback diagnostics](../../../../workshop/builder/README.md#isolate-one-of-three-symbols).**
+A caller with two connections can reserve one frame allowance for a
+selected symbol and let the other
 two symbols share the second allowance. A single shared allowance can
 be exhausted by one busy symbol. Three dedicated connections exceed
 the caller's budget. This is an explicit hybrid allocation under §2.3.
 The budget describes this diagnostic, independent of any venue limit.
 
-Extend the existing allocation choice with a structured hybrid selection
-carrying one required zero-based logical position. Accept exactly three
-distinct Bitget spot `publicTrade` symbols with the common encoding,
+The [planner](../../../../workshop/builder/plan.py) accepts
+`allocation=Hybrid(isolated=1)` as the structured value `{"isolated":1}`.
+The required zero-based logical position is a strict integer from 0 to 2.
+This choice requires exactly three distinct Bitget spot `publicTrade`
+symbols with the common encoding,
 decoder types and native base quantities of the [dedicated pair](dispatch-specialization.md#1-trade-diagnostics).
-Check these conditions across the entire selection before partitioning.
-Keep the existing string choices, defaults and arities. An extra symbol
+Resolution revalidates the entire selection, including nested copies,
+before serialization can coerce a Boolean to an integer. The existing
+string choices, defaults and arities remain unchanged. An extra symbol
 alone never selects hybrid operation.
 
-Give owner 0 the remaining pair in specification order and owner 1 the
-selected singleton. Derive this partition once through the same mapping
-used by resolution and generation. For an isolated position of 1, the
+`Trades.groups` gives owner 0 the remaining pair in specification order
+and owner 1 the selected singleton. Resolution and generation use this
+same mapping. For an isolated position of 1, the
 groups are `((0, 2), (1,))`. The two independent index spaces matter even
 when the numbers happen to agree.
 
@@ -1044,10 +1048,10 @@ choices. Fresh import and evidence checks still apply to every occurrence,
 including repeated uses of one candidate. A matching plan shape cannot
 override a change in [source inputs](../../../../workshop/builder/inputs.py).
 
-Keep the [trade export](../../../../workshop/components/declarations/examples/registry/trades.rs)
-strict. Use one projection of the specification to the exporter's inputs
-for discovery and any direct inventory construction. Send only the local
-subscriptions with the C04 feed, market, encoding and operational settings.
+Discovery and direct inventory construction use `Trades.export(owner)`
+for the strict [trade export](../../../../workshop/components/declarations/examples/registry/trades.rs).
+It sends only the local subscriptions with the C04 feed, market, encoding,
+acknowledgment timeout and frame limit.
 Allocation, frame capacity requirements and proof requirements belong to
 Builder. Validate each actual group through C04, including the combined
 request and its limits. A successful export for each symbol in isolation

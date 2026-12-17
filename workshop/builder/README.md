@@ -41,7 +41,7 @@ and wire unit for each real selection. Missing scales select Decimal. The
 [CLI](../../engine/src/live/trade_command.rs) uses Decimal with nonnegative
 price, signed size and a positive frame limit. The planner covers the
 diagnostic `live_trades::run` path, catalog endpoints, WebPKI defaults,
-one or two subscriptions on one feed, generation zero and synchronous
+one or two subscriptions per connection, generation zero and synchronous
 borrowed consumption. Full frame rejection retires the connection. Gate
 derivatives require signed sizes. All subscriptions share concrete decoder
 types, while scales, domains and instruments stay per subscription.
@@ -57,8 +57,8 @@ stay distinct from financial output. Planning and compilation are separate opera
 
 ## Choose the trade connections
 
-The default `allocation="one_connection"` puts all selected symbols on
-one socket. Its frame limit counts successful callbacks across that socket.
+The default `allocation="one_connection"` puts one or two symbols on one
+socket. Its frame limit counts successful callbacks across that socket.
 After both replies arrive, two BTCUSDT frames can consume a limit of two
 before the first ETHUSDT trade. Reaching the limit while a reply is still
 pending fails the session.
@@ -99,6 +99,60 @@ order. A session error identifies the logical subscription and stops
 the other session. Both share the four-frame output queue and its
 shutdown rules. A frame limit supplies no elapsed-time bound.
 
+### Isolate one of three symbols
+
+With three distinct Bitget spot symbols, use `Hybrid` to choose which
+symbol gets its own connection. This example adds SOLUSDT to the original
+selection and reserves the second connection for ETHUSDT.
+
+```python
+from workshop.builder.artifact import build
+from workshop.builder.plan import Hybrid
+
+third = Subscription(
+    symbol="SOLUSDT",
+    revision=6,
+    native="base",
+    price_scale=6,
+    quantity_scale=7,
+    signed_size=False,
+)
+hybrid = spec.model_copy(
+    update={
+        "subscriptions": (*spec.subscriptions, third),
+        "allocation": Hybrid(isolated=1),
+        "frame_limit": 2,
+    }
+)
+hybrid_plan = asyncio.run(resolve(hybrid))
+assert hybrid.groups == ((0, 2), (1,))
+mixed = asyncio.run(build(hybrid_plan))
+print(mixed.command("127.0.0.1:8080"))
+```
+
+`isolated` takes the integer position 0, 1 or 2 in the original order.
+The snapshot stores `{"isolated":1}` for this example. The dedicated
+pair's encoding, decoder, base quantity and loopback restrictions apply.
+Each instrument retains its own revision, scales and field domains.
+The command takes one literal loopback address, a positive acknowledgment
+timeout and an optional positive limit applied independently per socket.
+
+Connection 0 requests BTCUSDT and SOLUSDT together, in that order.
+SOLUSDT can confirm and deliver first. Its diagnostic index is 2 and
+its SBE header keeps local index 1. Once both confirm, BTCUSDT alone
+can exhaust their shared limit. Connection 1 still has its own two
+frames. Each socket preserves frame order across all its symbols.
+
+On joint success the writer prints two summaries in connection order,
+starting with `connection=0 subscriptions=[0, 2]` and then
+`connection=1 subscriptions=[1]`. Frames, rows, early rows and processing
+time are totals for that connection. Reaching the shared limit with a
+reply pending delivers the last complete frame, then fails with
+`Incomplete`. A session failure cancels unfinished work and suppresses
+both summaries. For example, `connection 0 subscriptions [0, 2]: subscription 2: Rejected(1)`
+identifies both the logical symbol and the local reply index. An error
+without an index identifies the connection and its members.
+
 ## Requirements and proof
 
 Invalid settings or conflicting typed exports raise errors. Use
@@ -137,10 +191,13 @@ have their own hashes. Imported snapshots must exactly match fresh
 canonical output, including evidence UUIDs. The identity and snapshot
 accessors reject nested edits to settings or findings after resolution.
 Resolve a fresh plan to change a selection.
-Trade snapshots now include `allocation`. Resolve older specifications
-again before importing or building. Changing the allocation changes the
-generated source and build identity. Changing only the operational
-timeout or limit permits reuse after fresh assessment.
+The two string allocations keep their snapshot shapes. Resolve again
+after a change to the participating Rust inputs, including Live test
+sources. Changing the allocation or moving the isolated symbol changes
+the generated source and build identity. Changing only the operational
+timeout or limit permits reuse after fresh assessment. For direct trade
+inventory construction use `Inventory(trades=spec.export(owner))` once
+per connection. This projects only the settings accepted by C04.
 
 ## Build a standalone diagnostic executable
 
@@ -224,7 +281,10 @@ The non-database suite builds eight single-connection Bitget spot
 selections covering JSON and SBE, one and two subscriptions, Decimal
 and fixed fields. Five [paired runs](../../engine/src/live/tests/combined/dedicated.rs)
 cover both encodings and representations plus reversed fixed-point
-JSON symbols. The [pytest driver](test_artifact.py) explicitly selects
+JSON symbols. Five [hybrid runs](../../engine/src/live/tests/combined/hybrid.rs)
+isolate ETHUSDT in all four combinations and BTCUSDT in fixed-point JSON.
+They check partial confirmation, shared frame order and limits, local
+indices, error attribution and cancellation. The [pytest driver](test_artifact.py) explicitly selects
 the [artifact-dependent Rust tests](../../engine/src/live/tests/combined/generated.rs)
 that ordinary Cargo runs ignore. The harness compares frames, early
 rows, malformed tails, rejection and Close against handwritten C04,
