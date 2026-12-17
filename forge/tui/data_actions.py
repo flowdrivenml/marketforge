@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from forge.historical.archives.storage.files import disk
 from forge.shared.database.connection import database_environment, pinned_registry
-from forge.tui import data_recipes
+from forge.tui import data_recipes, research
 from forge.tui.actions import Action, Field
 from forge.tui.clipboard import plain
 from forge.tui.controller import document
@@ -65,6 +65,7 @@ def row_actions(self: ForgeApp, row: Row | None, anchor: tuple[int, int] | None)
             ),
             "Copy Row": partial(self.copy_dashboard_id, plain(row.value)),
             "Copy Identifier": partial(self.copy_dashboard_id, identity),
+            "Use in Research": research.Handoff(self, row).start,
         }
         if view in {"Normalized", "Merged"}:
             more["Physical partitions"] = partial(

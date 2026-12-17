@@ -102,6 +102,7 @@ async def test_data_mouse_selection_and_menu(
             "Copy Selected Text",
             "Copy Row",
             "Copy Identifier",
+            "Use in Research",
             "More Actions",
         )
         assert menu.menu_anchor is not None

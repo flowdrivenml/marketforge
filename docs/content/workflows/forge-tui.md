@@ -473,8 +473,8 @@ producing run when recorded.
 ### Add to Recipe
 
 Right-click a Data row or press **F2**. **Add to Recipe** comes first, followed
-by **Inspect**, **Copy Selected Text**, **Copy Row**, **Copy Identifier**, and
-**More Actions**. The last menu holds relevant actions such as browsing
+by **Inspect**, **Copy Selected Text**, **Copy Row**, **Copy Identifier**,
+**Use in Research**, and **More Actions**. The last menu holds relevant actions such as browsing
 normalization profiles, reviewing deduplication, inspecting partitions or
 lineage, and verifying indexed outputs.
 
@@ -497,6 +497,34 @@ action.
 | Normalized | **Merge**. Forge pins the chosen stream's registered primary-file IDs and exact publication generations. Files with ambiguous stream scope are blocked. |
 | Merged | **Conversion**. Forge binds one committed source publication. A replacement requires explicit review, a matching committed interval, and compatible reference streams. |
 | Converted | No current recipe consumes an indexed Conversion output. **Add to Recipe** explains the blocker and offers inspection and reference copying. Use **More Actions** for sampling, lineage, and verification. |
+
+### Use in Research
+
+In **Data**, press **F2** or right-click a registered Normalized, Merged,
+or Converted row and choose **Use in Research**. A marked row uses all marks
+in selection order, including marks on other pages. An unmarked row uses
+only that row. Normalize Raw archives first. Create a project in **Lab**
+if you don't have one yet.
+
+1. Choose one exact stream for each row, then the Lab project and notebook
+   template. Forge skips pickers with only one option. Search by stream,
+   project UUID or qualified template name to narrow the results.
+2. Enter a new notebook name without the extension. Choose the clock and
+   optional start (inclusive) and end (exclusive) in nanoseconds for each
+   stream. Blank bounds leave that side open. Keep existing clock restrictions
+   and narrow any previously requested interval. Enter template parameters
+   as JSON values, such as `"ETHUSDT"`, `42`, `2.0` or `true`.
+3. Select **Preview**. Scroll through the registry identity, selected
+   streams and file scope, intervals, template fingerprint, parameters,
+   destination and cell count. **Back** cancels without writing.
+4. Choose **Create** once. Forge checks every input again before creating
+   the notebook. Missing files, changed inputs or an existing destination
+   block creation. After an interruption check **Lab → Notebooks** under
+   the displayed project UUID before retrying.
+
+Choose **View notebooks** to locate the new file or **Stay in Data**.
+Creation runs no cells. Use **F2 → Open in JupyterLab** separately, then
+run the [generated setup cell](../research/notebooks.md) when ready.
 
 ### Copy text
 
