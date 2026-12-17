@@ -150,3 +150,25 @@ detail. The detail carries the batch UUID, position and observation time.
 The scope retains the case's exact assessment and recipe references,
 which identify the original bindings, toolchain and dependency graph.
 Historical reads have no effect on a fresh session or Registry eligibility.
+
+### Inspect receipts for a current shared trio
+
+Use the Builder inspection entry with a freshly resolved shared-trio
+plan and up to 256 distinct receipts from checked publications.
+
+```python
+from workshop.builder.shared_trio_history import inspect
+
+report = await inspect(plan, connection, receipts, profile="release")
+for obligation in report.obligations:
+    for attempt in obligation.attempts:
+        print(obligation.case.name, attempt.receipt.id,
+              attempt.observation.outcome, attempt.observation.observed_ns)
+```
+
+Obligations follow suite order. Attempts under each obligation and the
+valid receipts in `report.outside` follow supplied order. An empty
+attempt list means that the supplied set lacks a match. Missing records
+or a broken receipt raise an error. Inspection rechecks current inputs
+after reading the records. It can prepare a local build and starts zero
+peers. A new verification session still requires its own observations.
