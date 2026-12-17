@@ -13,6 +13,7 @@ from workshop.builder.depth import DepthPair, Units
 from workshop.builder.inputs import Inputs
 from workshop.builder.plan import Finding, Plan, resolve
 from workshop.builder.test_depth import CASES
+from workshop.builder.test_proof import verified
 from workshop.conformance.evidence import Outcome, Scope
 from workshop.registry.catalog import Binding, Candidate, Inventory
 from workshop.registry.store import Connection
@@ -177,14 +178,15 @@ async def test_pair_veto(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stream
     async def findings(
         candidate: Candidate, db: Connection | None, cases: tuple[Scope, ...]
     ) -> dict[str, Finding]:
-        result = Finding(status="verified", reason="passed")
+        requirements = candidate.binding.declaration.requirements
         if candidate.identity == failed:
             result = Finding(
                 status="incompatible",
                 reason="failed current case",
                 evidence={UUID(int=1): ("case", Outcome.FAILED)},
             )
-        return dict.fromkeys(candidate.binding.declaration.requirements, result)
+            return dict.fromkeys(requirements, result)
+        return {key: verified(candidate, key) for key in requirements}
 
     monkeypatch.setattr(plan, "_findings", findings)
     rejected = await resolve(PAIR)
