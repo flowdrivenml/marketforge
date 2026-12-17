@@ -314,3 +314,20 @@ def test_inventory_issues(project: Research) -> None:
     with pytest.raises(FileNotFoundError):
         inspect(project, good)
     assert not discover(project).summaries
+
+
+def test_disappearing_run(project: Research) -> None:
+    lost, retained = uuid4(), uuid4()
+    saved = publish(project, prepare(project, lost, metrics={}))
+    publish(project, prepare(project, retained, metrics={}))
+    directory = files.directory
+
+    def remove_before_open(parent: int, name: str):
+        if name == str(lost):
+            shutil.rmtree(saved.directory)
+        return directory(parent, name)
+
+    with patch.object(files, "directory", side_effect=remove_before_open):
+        page = discover(project)
+    assert [s.run_id for s in page.summaries] == [retained]
+    assert [issue.entry for issue in page.issues] == [str(lost)]

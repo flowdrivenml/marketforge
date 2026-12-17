@@ -85,6 +85,28 @@ def test_differences(study: StudyDefinition) -> None:
         decision = compare(study, different)
         assert decision.outcome == "incompatible"
         assert decision.differences == tuple(sorted([key, "trial_ceiling"]))
+    for group, field, value in (
+        ("objectives", "direction", "maximize"),
+        ("objectives", "meaning", "Maximum absolute price error"),
+        ("objectives", "unit", "EUR"),
+        ("objectives", "revision", "2"),
+        ("inputs", "dataset", "synthetic@2"),
+        ("partitions", "start_ns", study.partitions[0].start_ns + 1),
+        ("partitions", "end_ns", study.partitions[0].end_ns - 1),
+    ):
+        data = json.loads(study.export())
+        data[group][0][field] = value
+        data["trial_ceiling"] = 30
+        decision = compare(study, StudyDefinition.load(json.dumps(data)))
+        assert decision.outcome == "incompatible"
+        assert decision.differences == (f"{group}[0].{field}", "trial_ceiling")
+    for bound in ("start", "end"):
+        data = json.loads(study.export())
+        data["inputs"][0]["selection"][bound] += 1
+        data["trial_ceiling"] = 30
+        decision = compare(study, StudyDefinition.load(json.dumps(data)))
+        assert decision.outcome == "incompatible"
+        assert decision.differences == (f"inputs[0].selection.{bound}", "trial_ceiling")
     data = json.loads(study.export())
     data["objectives"][0].update(direction="maximize", unit="EUR", meaning="private")
     data["inputs"][0]["selection"]["end"] += 1
