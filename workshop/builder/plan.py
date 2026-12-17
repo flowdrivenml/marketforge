@@ -40,11 +40,39 @@ class Trades(Record):
     market: Literal["spot", "linear", "inverse"]
     encoding: Literal["json", "sbe"]
     subscriptions: tuple[Subscription, ...] = Field(min_length=1, max_length=2)
+    allocation: Literal["one_connection", "dedicated"] = "one_connection"
     ack_ms: StrictInt = 10000
     frame_limit: StrictInt | None = None
     # Consumer constraints on the resolved providers.
     frame_bytes: StrictInt = Field(default=1, gt=0)
     require_verified: tuple[str, ...] = ()
+
+    @property
+    def groups(self) -> tuple[tuple[int, ...], ...]:
+        """Logical subscription indices in local C04 order for each socket."""
+        if self.allocation == "one_connection":
+            return (tuple(range(len(self.subscriptions))),)
+        if (
+            self.feed != "bitget"
+            or self.market != "spot"
+            or len(self.subscriptions) != 2
+            or any(s.native != "base" for s in self.subscriptions)
+        ):
+            raise ValueError("Dedicated allocation requires two Bitget spot base subscriptions")
+        left, right = self.subscriptions
+        # The single-binding exports cannot detect cross-connection conflicts.
+        if left.symbol == right.symbol:
+            raise ValueError("duplicate dedicated subscription")
+        for a, b in (
+            (left.price_scale, right.price_scale),
+            (left.quantity_scale, right.quantity_scale),
+        ):
+            if (a is None) != (b is None):
+                raise ValueError("conflicting decimal and fixed specializations")
+        return ((0,), (1,))
+
+    def connection_role(self, owner: int, role: str) -> str:
+        return f"{owner}.{role}" if self.allocation == "dedicated" else role
 
 
 class Finding(Record):
@@ -81,6 +109,7 @@ class Plan(Record):
     execution: Literal[
         "one Tokio connection owner, inline borrowed frames, generation 0",
         "one loopback Tokio owner, inline callback, generation 1",
+        "two loopback Tokio connection owners, inline borrowed frames, generation 0",
     ] = "one Tokio connection owner, inline borrowed frames, generation 0"
     consumer: Literal[
         "FnMut(u64, usize, &Output<Price, Native<Size>, Details>) -> bool", "FnMut(Event) -> bool"
@@ -117,7 +146,9 @@ class Plan(Record):
         return canonical(self._checked())
 
 
-def _select(bindings: Iterable[Binding], spec: Trades) -> dict[str, Binding]:
+def _select(
+    bindings: Iterable[Binding], spec: Trades, owner: int, group: tuple[int, ...]
+) -> dict[str, Binding]:
     rows = list(bindings)
 
     def one(contract: str, config: Values | None = None) -> Binding:
@@ -148,12 +179,13 @@ def _select(bindings: Iterable[Binding], spec: Trades) -> dict[str, Binding]:
         if canonical(classifier.configuration) != canonical(requests.configuration):
             raise ValueError("SBE classifier must use the active subscription plan")
         selected["classifier"] = classifier
+    selected = {spec.connection_role(owner, role): binding for role, binding in selected.items()}
     limit = socket.capabilities.get("single_frame_payload_limit")
     if type(limit) is not int or limit < spec.frame_bytes:
         raise ValueError(f"socket frame requirement {spec.frame_bytes} exceeds {limit}")
     if (
         canonical(requests.configuration) != canonical(acknowledgments.configuration)
-        or requests.capabilities.get("fixed_count") != len(spec.subscriptions)
+        or requests.capabilities.get("fixed_count") != len(group)
         or acknowledgments.capabilities.get("absolute_deadlines") is not True
         or heart.configuration["endpoint"] != requests.configuration["endpoint"]
         or fused.capabilities.get("atomic_frame") is not True
@@ -164,9 +196,8 @@ def _select(bindings: Iterable[Binding], spec: Trades) -> dict[str, Binding]:
     items = TypeAdapter(list[Values])
     selections = items.validate_python(fused.configuration["selections"])
     instruments = items.validate_python(fused.configuration["instruments"])
-    for i, (selection, instrument, s) in enumerate(
-        zip(selections, instruments, spec.subscriptions, strict=True)
-    ):
+    for i, selection, instrument in zip(group, selections, instruments, strict=True):
+        s = spec.subscriptions[i]
         if (
             selection["symbol"] != s.symbol
             or instrument["revision"] != s.revision
@@ -214,7 +245,11 @@ def _select(bindings: Iterable[Binding], spec: Trades) -> dict[str, Binding]:
     return dict(sorted(selected.items()))
 
 
-def _wires(spec: Trades) -> tuple[Wire, ...]:
+def _wires(spec: Trades, owner: int, group: tuple[int, ...]) -> Iterable[Wire]:
+    def role(name: str) -> str:
+        return spec.connection_role(owner, name)
+
+    index = f"local 0 to logical {group[0]}" if spec.allocation == "dedicated" else "index"
     links = [
         ("requests", "socket", "text subscribe"),
         ("heartbeat", "socket", "optional text probe"),
@@ -228,7 +263,7 @@ def _wires(spec: Trades) -> tuple[Wire, ...]:
         ("projection", "heartbeat", "JSON control or validated activity"),
         ("projection", "ack", "unconsumed JSON control"),
         ("ack", "consumer", "subscription accepted"),
-        ("projection", "consumer", "generation, index, borrowed atomic Output"),
+        ("projection", "consumer", f"generation, {index}, borrowed atomic Output"),
     ]
     if spec.encoding == "sbe":
         links.extend(
@@ -237,33 +272,51 @@ def _wires(spec: Trades) -> tuple[Wire, ...]:
                 ("classifier", "projection", "index, borrowed group and root fields"),
             ]
         )
-    for i in range(len(spec.subscriptions)):
-        links.extend(
-            [
-                (f"{i}.feed", "requests", "experimental endpoint and schema"),
-                (f"{i}.feed", "projection", "route and template"),
-                (f"{i}.price", "projection", "nonnegative price"),
-                (f"{i}.quantity", "projection", "wire quantity"),
-            ]
+    for provider, consumer, value in links:
+        yield Wire(
+            provider=role(provider),
+            consumer=role(consumer) if consumer != "consumer" else consumer,
+            value=value,
         )
-    return tuple(Wire(provider=a, consumer=b, value=v) for a, b, v in links)
+    for i in group:
+        yield Wire(
+            provider=f"{i}.feed",
+            consumer=role("requests"),
+            value="experimental endpoint and schema",
+        )
+        yield Wire(provider=f"{i}.feed", consumer=role("projection"), value="route and template")
+        yield Wire(provider=f"{i}.price", consumer=role("projection"), value="nonnegative price")
+        yield Wire(provider=f"{i}.quantity", consumer=role("projection"), value="wire quantity")
 
 
 def _inspect(spec: Trades) -> tuple[Inputs, dict[str, Binding]]:
+    groups = spec.groups
     before = current()
-    try:
-        inventory = Inventory(
-            trades=spec.model_dump_json(exclude={"frame_bytes", "require_verified"})
+    bindings: dict[str, Binding] = {}
+    for owner, group in enumerate(groups):
+        local = spec.model_copy(
+            update={"subscriptions": tuple(spec.subscriptions[i] for i in group)}
         )
-    except subprocess.CalledProcessError as e:
-        if e.stderr.strip().startswith("Error:"):
+        try:
+            inventory = Inventory(
+                trades=local.model_dump_json(
+                    exclude={"allocation", "frame_bytes", "require_verified"}
+                )
+            )
+            bindings.update(_select(inventory, spec, owner, group))
+        except subprocess.CalledProcessError as e:
+            if e.stderr.strip().startswith("Error:"):
+                raise ValueError(
+                    f"incompatible C04 settings for {spec.feed} connection {owner}: {e.stderr.strip()}"
+                ) from e
+            raise
+        except ValueError as e:
+            raise ValueError(f"{spec.feed} connection {owner}: {e}") from e
+        if current() != before:
             raise ValueError(
-                f"incompatible C04 settings for {spec.feed}: {e.stderr.strip()}"
-            ) from e
-        raise
-    if current() != before:
-        raise ValueError("C04 source or build inputs changed during discovery")
-    return before, _select(inventory, spec)
+                f"C04 source or build inputs changed during discovery of connection {owner}"
+            )
+    return before, bindings
 
 
 async def _findings(
@@ -378,6 +431,9 @@ async def resolve(
                 requirements=findings,
             )
         node = nodes[role] = cache[candidate.identity]
+        # Capabilities are claims about a binding and excluded from its identity.
+        if canonical(node.candidate.binding.capabilities) != canonical(binding.capabilities):
+            raise ValueError(f"{role}: conflicting capabilities for the same binding")
         for requirement, finding in node.requirements.items():
             seen.add(requirement)
             if finding.status == "incompatible" or (
@@ -415,13 +471,24 @@ async def resolve(
             rejected=tuple(rejected),
         )
     else:
+        dispatch = "dedicated" if len(spec.subscriptions) == 1 else "two indexed subscriptions"
+        if spec.allocation == "dedicated":
+            dispatch = "two dedicated subscriptions"
         plan = Plan(
             specification=spec,
             inputs=inputs,
             nodes=nodes,
-            wiring=_wires(spec),
-            dispatch="static venue and decoder types, "
-            + ("dedicated" if len(spec.subscriptions) == 1 else "two indexed subscriptions"),
+            wiring=tuple(
+                wire
+                for owner, group in enumerate(spec.groups)
+                for wire in _wires(spec, owner, group)
+            ),
+            execution=(
+                "two loopback Tokio connection owners, inline borrowed frames, generation 0"
+                if spec.allocation == "dedicated"
+                else "one Tokio connection owner, inline borrowed frames, generation 0"
+            ),
+            dispatch=f"static venue and decoder types, {dispatch}",
             status="incompatible" if rejected else "experimental",
             rejected=tuple(rejected),
         )
