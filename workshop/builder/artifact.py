@@ -9,17 +9,19 @@ import tempfile
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 from uuid import uuid4
 
 from workshop.builder.compile import (
     Compiler,
+    Profile,
     Recipe,
     compile_release,
     fingerprints,
     prepare,
-    sources,
+    profile_sources,
 )
 from workshop.builder.depth import Depth, DepthPair
 from workshop.builder.generate import validate
@@ -119,9 +121,11 @@ def _validate(folder: Path, recipe: Recipe) -> str:
     return sha
 
 
-def _stage(store: Path, staging: Path, plan: Plan) -> tuple[Recipe, str, bool]:
+def _stage(
+    store: Path, staging: Path, plan: Plan, *, profile: Profile = "release"
+) -> tuple[Recipe, str, bool]:
     source = staging / "source"
-    recipe = prepare(source, plan.specification)
+    recipe = prepare(source, plan.specification, profile=profile)
     entries = list(store.glob(f"{recipe.identity}-*"))
     if entries:
         if len(entries) != 1:
@@ -159,10 +163,10 @@ def _publish(source: Path, final: Path) -> None:
 
 
 def _commit(
-    store: Path, staging: Path, plan: Plan, recipe: Recipe, sha: str, reused: bool
+    store: Path, staging: Path, plan: Plan, recipe: Recipe, sha: str, reused: bool, profile: Profile
 ) -> Artifact:
     spec = plan.specification
-    expected = fingerprints(sources(spec))
+    expected = fingerprints(profile_sources(spec, profile))
     if isinstance(spec, DepthPair):
         spec = spec.ordinary
     inputs = (
@@ -172,7 +176,7 @@ def _commit(
     )
     if (
         expected != {k: v for k, v in recipe.files.items() if k != "Cargo.lock"}
-        or Compiler.host(staging / "source") != recipe.compiler
+        or Compiler.host(staging / "source", profile) != recipe.compiler
         or inputs != plan.inputs
     ):
         raise ValueError("Compilation inputs changed during construction")
@@ -208,6 +212,7 @@ async def build(
     db: Connection | None = None,
     catalog: CatalogVerification | None = None,
     store: Path | None = None,
+    profile: Profile = "release",
 ) -> Artifact:
     """Only return a binary in the context of a freshly accepted plan."""
     if store is None:
@@ -224,7 +229,8 @@ async def build(
             staging = Path(directory) / "artifact"
             # Runner shutdown cancels every Task, including a shielded to_thread
             # Task. Keep a private executor Future tied to actual completion.
-            worker = asyncio.get_running_loop().run_in_executor(None, _stage, store, staging, fresh)
+            stage = _stage if profile == "release" else partial(_stage, profile=profile)
+            worker = asyncio.get_running_loop().run_in_executor(None, stage, store, staging, fresh)
             try:
                 recipe, sha, reused = await asyncio.shield(worker)
             except asyncio.CancelledError:
@@ -241,6 +247,7 @@ async def build(
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 report = {
                     "plan": fresh.identity,
+                    "profile": profile,
                     "bindings": {k: v.identity for k, v in fresh.nodes.items()},
                     "error": type(exc).__name__,
                     "diagnostic": str(exc.stderr)[-16384:],
@@ -248,4 +255,4 @@ async def build(
                 (store / f"failure-{uuid4()}.json").write_text(canonical(report))
                 raise
             checked = await resolve(fresh.specification, db=db, catalog=catalog, imported=imported)
-            return _commit(store, staging, checked, recipe, sha, reused)
+            return _commit(store, staging, checked, recipe, sha, reused, profile)
