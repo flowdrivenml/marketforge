@@ -504,3 +504,6 @@ pub(super) async fn compare_allocations() {
         _ => panic!(),
     }
 }
+
+#[path = "okx_pair.rs"]
+mod okx_pair;

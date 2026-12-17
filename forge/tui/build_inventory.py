@@ -245,12 +245,6 @@ def _trade_topology(spec: Document) -> Topology | None:
             or any(sub.get("native") != "base" for sub in subscriptions)
         ):
             raise _InvalidDetail("Unsupported shared trio")
-        for field in ("price_scale", "quantity_scale"):
-            scales = [sub.get(field) for sub in subscriptions]
-            if any(value is not None for value in scales) and not all(
-                type(value) is int and 0 <= value <= 28 for value in scales
-            ):
-                raise _InvalidDetail("Inconsistent shared decoder")
         groups = (indices,)
         layout = "shared_trio"
     elif (allocation == "dedicated" and len(indices) == 2) or (
@@ -269,10 +263,28 @@ def _trade_topology(spec: Document) -> Topology | None:
         raise _InvalidDetail("Unsupported allocation or subscription count")
     if len(set(symbols)) != len(symbols) or spec.keys() & {"ordinary", "placement", "rpi_store"}:
         raise _InvalidDetail("Contradictory trade specification")
-    if len(groups) > 1 and (
-        ("feed" in spec and spec["feed"] != "bitget")
-        or ("market" in spec and spec["market"] != "spot")
-        or any("native" in sub and sub["native"] != "base" for sub in subscriptions)
+    okx_pair = (
+        allocation == "dedicated"
+        and spec.get("feed") == "okx"
+        and spec.get("encoding") == "json"
+        and spec.get("market") == "spot"
+        and all(sub.get("native") == "base" for sub in subscriptions)
+    )
+    if allocation == "shared_trio" or okx_pair:
+        for field in ("price_scale", "quantity_scale"):
+            scales = [sub.get(field) for sub in subscriptions]
+            if any(value is not None for value in scales) and not all(
+                type(value) is int and 0 <= value <= 28 for value in scales
+            ):
+                raise _InvalidDetail("Inconsistent trade decoder")
+    if (
+        len(groups) > 1
+        and not okx_pair
+        and (
+            ("feed" in spec and spec["feed"] != "bitget")
+            or ("market" in spec and spec["market"] != "spot")
+            or any("native" in sub and sub["native"] != "base" for sub in subscriptions)
+        )
     ):
         raise _InvalidDetail("Unsupported multi-owner trade specification")
     limit = ""

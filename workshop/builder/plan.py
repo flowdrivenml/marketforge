@@ -74,6 +74,16 @@ class Trades(_TradeInput):
     frame_bytes: StrictInt = Field(default=1, gt=0)
     require_verified: tuple[str, ...] = ()
 
+    @property
+    def okx_pair(self) -> bool:
+        return (
+            self.feed == "okx"
+            and self.market == "spot"
+            and self.encoding == "json"
+            and len(self.subscriptions) == 2
+            and all(s.native == "base" for s in self.subscriptions)
+        )
+
     @model_validator(mode="after")
     def check_allocation(self) -> Self:
         count = len(self.subscriptions)
@@ -84,7 +94,7 @@ class Trades(_TradeInput):
 
         hybrid = isinstance(self.allocation, Hybrid)
         if (
-            self.feed != "bitget"
+            (self.feed != "bitget" and not (self.allocation == "dedicated" and self.okx_pair))
             or self.market != "spot"
             or count != (2 if self.allocation == "dedicated" else 3)
             or any(s.native != "base" for s in self.subscriptions)
@@ -95,7 +105,9 @@ class Trades(_TradeInput):
                 raise ValueError("Shared trio requires three Bitget spot base subscriptions")
             if self.allocation == "dedicated_trio":
                 raise ValueError("Dedicated trio requires three Bitget spot base subscriptions")
-            raise ValueError("Dedicated allocation requires two Bitget spot base subscriptions")
+            raise ValueError(
+                "Dedicated allocation requires two Bitget spot base subscriptions or two OKX spot JSON trades"
+            )
 
         # Local C04 exports cannot detect conflicts across connections.
         seen: set[str] = set()
