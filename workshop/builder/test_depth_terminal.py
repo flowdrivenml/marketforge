@@ -55,6 +55,7 @@ def test_terminal_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
             assert!(prefix.last_publication().is_none());
             eprintln!("revoked {}", id.subscription);""",
     )
+
     # Compile a private fixture without publishing a C06 artifact or assessment.
     def fixture_sources(selection: object) -> dict[str, bytes]:
         assert selection == spec

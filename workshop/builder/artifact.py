@@ -58,7 +58,7 @@ class Artifact:
         spec = self.plan.specification
         if isinstance(spec, DepthPair):
             _check_loopback(peer)
-            spec = spec.ordinary
+            spec = DepthPair.model_validate(spec, strict=True).ordinary
         limit = "none" if spec.frame_limit is None else str(spec.frame_limit)
         if file_digest(self.executable) != self.sha256:
             raise ValueError("Executable changed after validation")

@@ -5,6 +5,7 @@ import json
 import shutil
 import socket
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,12 @@ def test_pair_arguments(artifact: Artifact) -> None:
             artifact.command(bad)
     with pytest.raises(ValueError, match="HTTP"):
         artifact.command("[::1]:1", http="[::1]:2")
+    for setting, value in (("ack_ms", 0), ("frame_limit", 0), ("frame_limit", 2**64)):
+        invalid = PAIR.ordinary.model_copy(update={setting: value})
+        pair = PAIR.model_copy(update={"ordinary": invalid})
+        edited = artifact.plan.model_copy(update={"specification": pair})
+        with pytest.raises(ValueError, match=setting):
+            replace(artifact, plan=edited).command("[::1]:1")
     with socket.create_server(("127.0.0.1", 0)) as listener:
         listener.setblocking(False)
         local = f"127.0.0.1:{listener.getsockname()[1]}"
