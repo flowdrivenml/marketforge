@@ -189,6 +189,17 @@ async def test_combined_measured_prefix(synthetic: Path) -> None:
     assert (spec.ack_ms, spec.frame_limit) == (10000, 1)
     pinned = await resolve(spec)
     assert pinned == decision.plan
+    assert decision.plan is not None
+    links = [e for e in decision.plan.compatibility.edges if e.consumer == "consumer"]
+    assert [(e.provider, e.owner, e.kind, e.uses) for e in links] == [
+        (
+            "session",
+            0,
+            "data",
+            {"best": "committed_book", "prefix": "versioned_totals_with_coverage"},
+        ),
+        ("session", 0, "lifecycle", {"best": "revocation", "prefix": "revocation"}),
+    ]
     assert decision.evidence and all(b * 10 < a * 9 for a, b in decision.evidence.p99_ns)
     artifact = await construct(decision)
     explicit = await build(pinned)
