@@ -1,4 +1,4 @@
-"""Consume an existing E08 campaign for a single generated-arm comparison."""
+"""Compare generated arms at each requested depth rate in one audited E08 campaign."""
 
 import hashlib
 from pathlib import Path
@@ -31,6 +31,15 @@ class Contrast(Record):
     p99_ns: tuple[tuple[int, int], ...]
     signal: Literal["lower", "higher", "inconclusive"]
 
+    @property
+    def reason(self) -> str:
+        """Explain the raw-time signal without changing archived contrast identities."""
+        if self.signal == "lower":
+            return "Prefix completion p99 was below 90% of direct in all three pairs"
+        if self.signal == "higher":
+            return "Prefix completion p99 exceeded 110% of direct in all three pairs"
+        return "The three pairs did not all clear the same strict threshold"
+
 
 def recipe_identity(case: str, arm: str) -> str:
     from workshop.benchmarking.composition.build import projected_recipe
@@ -40,6 +49,10 @@ def recipe_identity(case: str, arm: str) -> str:
 
 
 def contrast(directory: Path, rate: Rate) -> Contrast:
+    return contrasts(directory, (rate,))[0]
+
+
+def contrasts(directory: Path, rates: tuple[Rate, ...]) -> tuple[Contrast, ...]:
     from workshop.benchmarking import matched
     from workshop.benchmarking.composition.run import eligible, host_identity
 
@@ -51,38 +64,43 @@ def contrast(directory: Path, rate: Rate) -> Contrast:
     manifest = matched.Manifest.model_validate_json(manifest_bytes)
     if manifest.host != host_identity() or manifest.flags != "release locked offline":
         raise ValueError("Inapplicable E08 host or release settings")
-    if rate not in (1000, 10000):
+    if not rates or len(set(rates)) != len(rates) or any(r not in (1000, 10000) for r in rates):
         raise ValueError("Unsupported E08 depth rate")
     completion_p99: dict[matched.Cell, tuple[int, ...]] = {}
     samples, _ = matched.audit(root, commit, completion_p99=completion_p99)
     for binary in manifest.builds:
         if recipe_identity(binary.case, binary.arm) != binary.recipe:
             raise ValueError(f"Inapplicable projected E08 recipe for {binary.binary}")
-    arms: list[Arm] = []
-    for case in ("bybit-direct", "bybit-prefix"):
-        cell = (case, "generated", rate)
-        scope, measurement = samples[cell]
-        artifacts = measurement.artifacts
-        if artifacts is None or artifacts.sha256["manifest.json"] != manifest_hash:
-            raise ValueError("Campaign changed during audit")
-        artifacts.observations()
-        trials = tuple(t.sha256 for t in manifest.trials if t.cell == cell)
-        arms.append(Arm(scope=scope, artifacts=artifacts, trials=trials))
-    pairs = tuple(
-        zip(
-            completion_p99["bybit-direct", "generated", rate],
-            completion_p99["bybit-prefix", "generated", rate],
-            strict=True,
+
+    def at_rate(rate: Rate) -> Contrast:
+        arms: list[Arm] = []
+        for case in ("bybit-direct", "bybit-prefix"):
+            cell = (case, "generated", rate)
+            scope, measurement = samples[cell]
+            artifacts = measurement.artifacts
+            if artifacts is None or artifacts.sha256["manifest.json"] != manifest_hash:
+                raise ValueError("Campaign changed during audit")
+            artifacts.observations()
+            trials = tuple(t.sha256 for t in manifest.trials if t.cell == cell)
+            arms.append(Arm(scope=scope, artifacts=artifacts, trials=trials))
+        pairs = tuple(
+            zip(
+                completion_p99["bybit-direct", "generated", rate],
+                completion_p99["bybit-prefix", "generated", rate],
+                strict=True,
+            )
         )
-    )
+        return Contrast(
+            campaign=UUID(root.name),
+            rate=rate,
+            direct=arms[0],
+            prefix=arms[1],
+            p99_ns=pairs,
+            signal=matched.direction(pairs),
+        )
+
+    results = tuple(at_rate(rate) for rate in rates)
     eligible(root)
     if revision() != commit or file_digest(manifest_file) != manifest_hash:
         raise ValueError("Checkout or campaign changed during audit")
-    return Contrast(
-        campaign=UUID(root.name),
-        rate=rate,
-        direct=arms[0],
-        prefix=arms[1],
-        p99_ns=pairs,
-        signal=matched.direction(pairs),
-    )
+    return results

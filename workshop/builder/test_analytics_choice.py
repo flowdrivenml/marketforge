@@ -260,3 +260,47 @@ async def test_combined_measured_prefix(synthetic: Path) -> None:
         with pytest.raises(ValueError, match="Invalid artifact"):
             await choose(request(synthetic, options=("direct",)))
         cached.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_two_rate_construction(synthetic: Path) -> None:
+    q = request(synthetic, rate="both")
+    for rate in (1000, 10000):
+        slow(synthetic, "bybit-direct", rate)
+    with patch.object(matched, "audit", wraps=matched.audit) as audited:
+        decision = await choose(q)
+        audited.assert_called_once()
+    assert (decision.selected, decision.reason) == ("prefix", "measured")
+    low, high = decision.evidence, decision.second_rate_evidence
+    assert low and high and low.rate == 1000 and high.rate == 10000
+    assert low.signal == high.signal == "lower" and low.campaign == high.campaign
+    assert "below 90%" in low.reason and high.reason == low.reason
+    assert not set(low.direct.trials) & set(high.direct.trials)
+    pinned = await build(await resolve(q.specification("prefix")))
+    actual = await construct(decision)
+    assert actual.reused and actual.assessment == pinned.assessment and actual.build == pinned.build
+    assert actual.plan.compatibility == pinned.plan.compatibility
+
+    slow(synthetic, "bybit-direct", 10000)
+    assert (await choose(q)).selected == decision.selected
+    with patch.object(choice, "build") as cached:
+        with pytest.raises(ValueError, match="Stale"):
+            await construct(decision)
+        cached.assert_not_called()
+    for _ in range(2):
+        slow(synthetic, "bybit-prefix", 10000)
+    result = await choose(q)
+    assert (result.selected, result.reason) == ("direct", "inconclusive")
+    assert result.second_rate_evidence and result.second_rate_evidence.signal == "inconclusive"
+    with pytest.raises(ValueError, match="Stale"):
+        await choose(q, imported=decision.snapshot())
+    slow(synthetic, "bybit-prefix", 10000)
+    split = await choose(q)
+    assert split.second_rate_evidence and split.second_rate_evidence.signal == "higher"
+    assert (split.selected, split.reason) == ("direct", "inconclusive")
+    for _ in range(2):
+        slow(synthetic, "bybit-prefix", 1000)
+    direct = await choose(q)
+    assert (direct.selected, direct.reason) == ("direct", "measured")
+    single = await choose(request(synthetic))
+    assert "second_rate_evidence" not in single.snapshot()

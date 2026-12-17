@@ -3,9 +3,9 @@
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
-from workshop.benchmarking.analytics import Contrast, Mode, Rate, contrast
+from workshop.benchmarking.analytics import Contrast, Mode, Rate, contrasts
 from workshop.benchmarking.composition.specs import BYBIT_TOTALS
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.compatibility import Limits
@@ -21,7 +21,7 @@ class Request(Record):
     model_config = ConfigDict(revalidate_instances="always")
     options: tuple[Mode, ...]
     baseline: Mode
-    rate: Rate
+    rate: Rate | Literal["both"]
     limits: Limits = Limits()
     require_verified: tuple[str, ...] = ()
     campaign: Path | None = None
@@ -50,6 +50,9 @@ class Decision(Record):
     request: Request
     alternatives: tuple[Alternative, ...]
     evidence: Contrast | None
+    second_rate_evidence: Contrast | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     selected: Mode | None
     reason: Literal["incompatible", "unique", "measured", "absent", "inconclusive"]
 
@@ -94,24 +97,27 @@ async def choose(
         alternatives.append(Alternative(option=mode, plan=plan))
         if plan.status == "experimental" and not plan.rejected:
             eligible.append(mode)
-    evidence = contrast(request.campaign, request.rate) if request.campaign else None
+    rates: tuple[Rate, ...] = (1000, 10000) if request.rate == "both" else (request.rate,)
+    reports = contrasts(request.campaign, rates) if request.campaign else ()
+    signals = {report.signal for report in reports}
     if not eligible:
         selected, reason = None, "incompatible"
     elif len(eligible) == 1:
         selected, reason = eligible[0], "unique"
-    elif evidence is None:
+    elif not reports:
         selected, reason = request.baseline, "absent"
-    elif evidence.signal == "inconclusive":
+    elif len(signals) != 1 or "inconclusive" in signals:
         selected, reason = request.baseline, "inconclusive"
     else:
         selected, reason = (
-            ("direct" if evidence.signal == "higher" else "prefix"),
+            ("direct" if "higher" in signals else "prefix"),
             "measured",
         )
     decision = Decision(
         request=request,
         alternatives=tuple(alternatives),
-        evidence=evidence,
+        evidence=reports[0] if reports else None,
+        second_rate_evidence=reports[1] if len(reports) == 2 else None,
         selected=selected,
         reason=reason,
     )

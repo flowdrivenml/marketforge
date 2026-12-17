@@ -117,3 +117,9 @@ strictly above 110% select direct. Other valid comparisons use the
 baseline when both qualify. Construction repeats discovery and auditing
 before using the ordinary release artifact. The synthetic selector
 tests exercise this policy. They provide no timing claim about a host.
+
+Use `rate="both"` to require the same mode to win at 1,000 and 10,000
+frames/s. The request audits the campaign once. Inspect `decision.evidence`
+for the 1,000 frames/s contrast and `decision.second_rate_evidence` for
+10,000. Each retains its own three raw pairs, trial identities and signal.
+A split direction or an inconclusive rate retains the admitted baseline.
