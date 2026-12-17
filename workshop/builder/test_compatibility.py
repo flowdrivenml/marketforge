@@ -6,13 +6,14 @@ from pathlib import Path
 import pytest
 
 from workshop.builder.artifact import build
-from workshop.builder.depth import Depth, DepthPair
+from workshop.builder.depth import Depth, DepthPair, Store
 from workshop.builder.generate import emit
 from workshop.builder.generate_depth import emit_depth
 from workshop.builder.plan import Limits, Plan, Trades, resolve
 from workshop.builder.test_allocation import PAIR, TRIO
 from workshop.builder.test_depth import BRIDGE, OBS
 from workshop.builder.test_depth_resolution import PAIR as DENSE
+from workshop.conformance.paired_depth import paired
 
 BOOK = DENSE.ordinary.model_copy(update={"grid": None, "capacity": 400, "storage": "btree"})
 BOOKS = DepthPair(ordinary=BOOK)
@@ -103,7 +104,7 @@ async def test_limits_change_assessment_only() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", [-1, False, 1.0, "2"])
 async def test_revalidate_limits(value: object) -> None:
-    for field in ("book_slots", "sockets"):
+    for field in ("book_slots", "sockets", "writer_threads", "queue_lines"):
         with pytest.raises(ValueError):
             Limits.model_validate({field: value})
         invalid = Limits().model_copy(update={field: value})
@@ -169,3 +170,48 @@ async def test_proof_scope() -> None:
         "1.session D13.1: Registry evidence not requested",
         "aggregate sockets: 2 exceeds 1",
     )
+
+
+def test_legacy_limits() -> None:
+    assert Limits(sockets=1).model_dump() == {"sockets": 1, "book_slots": None}
+    assert Limits(book_slots=0).model_dump() == {"book_slots": 0, "sockets": None}
+    assert Limits(queue_lines=0).model_dump() == {
+        "sockets": None,
+        "book_slots": None,
+        "queue_lines": 0,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "spec",
+    [
+        paired("prefix").ordinary.model_copy(update={"placement": "writer"}),
+        BOOKS,
+        DepthPair(ordinary=DENSE.ordinary, rpi_store=Store(storage="btree", capacity=400)),
+        TRIO.model_copy(update={"allocation": "shared_trio"}),
+        TRIO,
+        TRIO.model_copy(update={"allocation": "dedicated_trio"}),
+    ],
+)
+async def test_one_writer_per_executable(spec: Trades | Depth | DepthPair) -> None:
+    code = emit(spec) if isinstance(spec, Trades) else emit_depth(spec)
+    assert code.count("diagnostics::Diagnostics::start()") == 1
+    for limits, rejected in (
+        (Limits(writer_threads=1, queue_lines=4), ()),
+        (Limits(writer_threads=0), ("aggregate writer_threads: 1 exceeds 0",)),
+        (Limits(queue_lines=3), ("aggregate queue_lines: 4 exceeds 3",)),
+    ):
+        result = await resolve(spec.model_copy(update={"limits": limits}))
+        report = result.compatibility
+        assert (report.writer_threads, report.queue_lines) == (1, 4)
+        assert result.rejected == report.rejected == rejected
+
+
+@pytest.mark.asyncio
+async def test_inline_zero_budget() -> None:
+    spec = BOOK.model_copy(update={"limits": Limits(writer_threads=0, queue_lines=0)})
+    assert "diagnostics::Diagnostics::start()" not in emit_depth(spec)
+    report = (await resolve(spec)).compatibility
+    assert (report.writer_threads, report.queue_lines) == (0, 0)
+    assert not report.rejected

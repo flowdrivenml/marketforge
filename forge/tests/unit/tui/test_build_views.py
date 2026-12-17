@@ -225,7 +225,7 @@ async def test_stale_inspection(
 @pytest.mark.parametrize("size", [(80, 24), (138, 40)])
 async def test_compare_navigation(tmp_path: Path, size: tuple[int, int]) -> None:
     for i in range(51):
-        publish(tmp_path, selection=f"{i:064x}")
+        publish(tmp_path, selection=f"{i:064x}", limits={"writer_threads": 0, "queue_lines": i})
     before = await asyncio.to_thread(snapshot, tmp_path)
     app = workspace(tmp_path)
     async with app.run_test(size=size) as pilot:
@@ -257,6 +257,8 @@ async def test_compare_navigation(tmp_path: Path, size: tuple[int, int]) -> None
         area = app.screen.query_one("#detail-text", TextArea)
         assert first.key.digest in area.text and last.key.digest in area.text
         assert "Selection  Changed" in area.text
+        assert "Limits  Changed" in area.text
+        assert area.text.count("writer_threads=0") == 2 and "queue_lines=" in area.text
         area.focus()
         await pilot.press("pagedown")
         await pilot.pause()

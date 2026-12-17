@@ -14,9 +14,29 @@ class Limits(Record):
 
     sockets: StrictInt | None = Field(default=None, ge=0)
     book_slots: StrictInt | None = Field(default=None, ge=0)
+    writer_threads: StrictInt | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
+    queue_lines: StrictInt | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
 
     def unconstrained(self) -> bool:
-        return self.sockets is None and self.book_slots is None
+        return all(
+            value is None
+            for value in (self.sockets, self.book_slots, self.writer_threads, self.queue_lines)
+        )
+
+    def output_rejections(self, threads: int, lines: int) -> tuple[str, ...]:
+        return tuple(
+            f"aggregate {name}: {total} exceeds {limit}"
+            for name, total, limit in (
+                ("writer_threads", threads, self.writer_threads),
+                ("queue_lines", lines, self.queue_lines),
+            )
+            if limit is not None and total > limit
+        )
+
+
+def output_cost(*, queued: bool) -> tuple[int, int]:
+    """Diagnostics::start reserves one thread and four entries per executable."""
+    return (1, 4) if queued else (0, 0)
 
 
 class Finding(Record):
@@ -65,6 +85,8 @@ class Compatibility(Record):
     contributions: tuple[Contribution, ...]
     sockets: int
     book_slots: int
+    writer_threads: int
+    queue_lines: int
     limits: Limits
     require_verified: tuple[str, ...]
     rejected: tuple[str, ...]
@@ -77,6 +99,8 @@ def assess_graph(
     contributions: list[Contribution],
     limits: Limits,
     require_verified: tuple[str, ...],
+    *,
+    queued: bool,
 ) -> Compatibility:
     for edge in edges:
         source = occurrences[edge.provider]
@@ -113,6 +137,8 @@ def assess_graph(
     ):
         if limit is not None and total > limit:
             rejected.append(f"aggregate {name}: {total} exceeds {limit}")
+    threads, lines = output_cost(queued=queued)
+    rejected.extend(limits.output_rejections(threads, lines))
     return Compatibility(
         occurrences=occurrences,
         edges=tuple(edges),
@@ -120,6 +146,8 @@ def assess_graph(
         sockets=sockets,
         book_slots=slots,
         limits=limits,
+        writer_threads=threads,
+        queue_lines=lines,
         require_verified=require_verified,
         rejected=tuple(rejected),
     )

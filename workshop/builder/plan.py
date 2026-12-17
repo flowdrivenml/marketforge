@@ -550,7 +550,15 @@ def _compatibility(
     # unconstrained imports requiring proof from more than one provider.
     ordered = {role: occurrences[role] for role in nodes}
     ordered.update(occurrences)
-    return assess_graph(ordered, edges, wiring, contributions, spec.limits, spec.require_verified)
+    return assess_graph(
+        ordered,
+        edges,
+        wiring,
+        contributions,
+        spec.limits,
+        spec.require_verified,
+        queued=not isinstance(spec, Depth) or spec.placement == "writer",
+    )
 
 
 async def resolve(
