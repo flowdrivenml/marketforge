@@ -251,6 +251,8 @@ class ForgeApp(App[str]):
         self.version = 0
         self.local_detail_version = 0
         self.local_page_version = 0
+        self.build_root = context.paths.root
+        self.build_baseline: build_inventory.Key | None = None
         self.lab_project: str | None = None
         self.lab_paths = context.paths
         self.root_screen = self.screen_stack[0] if self.screen_stack else None
@@ -760,6 +762,9 @@ class ForgeApp(App[str]):
                     self.select_lab(None)
                 rows, more, issues = local.rows, local.more, local.issues
             elif area == "Instances":
+                if self.build_root != root:
+                    self.build_baseline = None
+                    self.build_root = root
                 size = self.page_size()
                 records = await disk(
                     build_inventory.scan, root, query=search, page=offset // size, size=size
@@ -1374,6 +1379,7 @@ class ForgeApp(App[str]):
             row
             or self.related(row)
             or self.area in {"Data", "Runs", "Catalogue", "Workflows", "Lab"}
+            or (self.area == "Instances" and self.build_baseline is not None)
         )
 
     @on(DataTable.RowHighlighted, "#results, #overview-results")
@@ -1398,25 +1404,70 @@ class ForgeApp(App[str]):
             else:
                 self.open_row(row)
 
-    async def inspect_build(self, row: Row, record: build_inventory.Build) -> None:
-        if self.local_page_version != self.version:
+    def current_build(self, row: Row) -> bool:
+        return (
+            self.area == "Instances"
+            and self.local_page_version == self.version
+            and self.build_root == self.context.paths.root
+            and self.state.rows.get(row.id) is row
+            and self.state.selection == row.id
+        )
+
+    def pin_build(self, row: Row | None) -> None:
+        if row is not None:
+            if (
+                not self.current_build(row)
+                or not isinstance(row.value, build_inventory.Build)
+                or row.value.error
+            ):
+                self.notify("Refresh and choose a valid assessment.")
+                return
+            self.build_baseline = row.value.key
+            self.notify(f"Pinned {row.value.key.kind} {row.value.key.digest[:12]}")
+        else:
+            self.build_baseline = None
+            self.notify("Baseline cleared")
+        self.local_detail_version += 1
+
+    @work(exit_on_error=False)
+    async def compare_build(self, row: Row) -> None:
+        if self.build_baseline and isinstance(row.value, build_inventory.Build):
+            await self.inspect_build(row, row.value, self.build_baseline)
+
+    async def inspect_build(
+        self, row: Row, record: build_inventory.Build, baseline: build_inventory.Key | None = None
+    ) -> None:
+        if not self.current_build(row):
             return
         self.local_detail_version += 1
         request = self.local_detail_version
         root, version = self.context.paths.root, self.version
-        fresh = await disk(build_inventory.detail, root, record.key)
+        if baseline:
+            title = "Compare recorded builds"
+            try:
+                pair = await disk(build_inventory.compare, root, baseline, record.key)
+            except ValueError as exc:
+                message = (
+                    f"Comparison unavailable · {exc}\nRefresh with Ctrl+R or pin a new baseline."
+                )
+                failed = True
+            else:
+                message = build_views.comparison(*pair)
+                failed = False
+        else:
+            title = "Recorded build"
+            fresh = await disk(build_inventory.detail, root, record.key)
+            message = build_views.describe(fresh)
+            failed = bool(fresh.error)
         if (
             request != self.local_detail_version
             or version != self.version
             or root != self.context.paths.root
             or self.screen != self.root_screen
-            or self.state.selection != row.id
-            or self.state.rows.get(row.id) is not row
+            or not self.current_build(row)
         ):
             return
-        self.push_screen(
-            Detail("Recorded build", build_views.describe(fresh), raw=True, error=bool(fresh.error))
-        )
+        self.push_screen(Detail(title, message, raw=True, error=failed))
 
     async def inspect_row(self, row: Row) -> None:
         if self.area == "Lab":
@@ -3983,6 +4034,27 @@ class ForgeApp(App[str]):
         *,
         anchor: tuple[int, int] | None = None,
     ) -> None:
+        if self.area == "Instances":
+            builds: dict[str, Callable[[], object]] = {}
+            baseline = self.build_baseline
+            if row and isinstance(row.value, build_inventory.Build):
+                builds["Inspect"] = partial(self.open_row, row)
+                if not row.value.error:
+                    builds["Pin baseline"] = partial(self.pin_build, row)
+                    if (
+                        baseline
+                        and baseline.kind == row.value.key.kind
+                        and baseline != row.value.key
+                    ):
+                        builds["Compare with baseline"] = partial(self.compare_build, row)
+            if baseline:
+                builds["Clear baseline"] = partial(self.pin_build, None)
+            if builds:
+                title = (
+                    f"Baseline · {baseline.kind} {baseline.digest[:12]}" if baseline else "Builds"
+                )
+                self.show_data_actions(title, builds, anchor=anchor)
+            return
         if self.area == "Lab":
             if self.view == "Snapshots":
                 if row:

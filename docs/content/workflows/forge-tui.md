@@ -137,11 +137,12 @@ Escape and Ctrl+R to refresh after a build or a metadata error.
 
 **Derived topology** maps the saved specification to connection owners.
 For trades, match each logical subscription to its owner and local index.
-Two subscriptions on one owner share a frame limit. With three dedicated
+Two subscriptions or an explicit shared trio on one owner share a frame limit. With three dedicated
 owners each has a separate allowance and uses local index zero. For single
 depth builds, check whether output runs inline or through a writer. Paired
 ordinary and RPI books have independent publication limits. Keep their
-liquidity and publication order separate.
+liquidity and publication order separate. Check the capacity and price grid
+under each owner. Configured slots count both sides of each book.
 
 Follow a wire by role name, even when two roles have the same component
 identity. A callback can have no registry node. Check each requirement’s
@@ -154,6 +155,23 @@ An incomplete scan reports only the available subset. The reader examines
 up to 4,096 directory entries and 512 assessments per store. Metadata checks
 do not verify the binary, establish current compatibility or authorize a
 deployment. Plans refused before construction have no assessment here.
+
+### Compare recorded builds
+
+1. Highlight a valid build and choose **F2 Actions → Pin baseline**.
+   The Actions menu shows the store and a short digest. The baseline
+   stays pinned across searches and pages in this project.
+2. Select another assessment in the same store and choose
+   **F2 Actions → Compare with baseline**. Forge rereads both assessments
+   and their manifests. If either is missing or damaged, refresh with
+   **Ctrl+R** and choose valid records.
+3. Check the selection, recipe and executable digests separately. A
+   changed assessment can still reference the same executable. Compare
+   owner groups, limits and findings by role. **Unavailable** means the
+   records lack enough detail for that comparison.
+4. Use **Page Down** for the full baseline and selected details. Press
+   **Escape** to return to the table. Use **F2 Actions → Clear baseline**
+   to finish or pin another build to replace the baseline.
 
 ## Overview
 

@@ -9,7 +9,7 @@ import pytest
 
 from forge.tui import build_inventory as inventory
 from forge.tui.build_inventory import Key, detail, scan
-from forge.tui.build_views import describe
+from forge.tui.build_views import comparison, describe
 
 
 def _encode(obj: object) -> bytes:
@@ -25,6 +25,7 @@ def publish(
     kind: str = "trades",
     *,
     profile: str = "release",
+    executable: str = "b" * 64,
     selection: str = "a" * 64,
     roles: tuple[str, ...] = ("0.feed",),
     limits: dict[str, object] | None = None,
@@ -32,7 +33,7 @@ def publish(
 ) -> Key:
     recipe = {"compiler": {"profile": profile, "target": "x86_64-unknown-linux-gnu"}}
     build = hashlib.sha256(_encode(recipe)).hexdigest()
-    exe = "b" * 64
+    exe = executable
     artifact = f"{build}-{exe}"
     directory = root / "target/workshop" / kind / artifact
     directory.mkdir(parents=True, exist_ok=True)
@@ -342,3 +343,137 @@ def test_malformed_details(tmp_path: Path, kind: str, fields: dict[str, object])
     _receipt(tmp_path, bad).write_bytes(data)
     assert "Metadata error" in describe(detail(tmp_path, bad))
     assert [row.key for row in scan(tmp_path).rows if not row.error] == [good]
+
+
+def shared_trio() -> dict[str, object]:
+    return dict(
+        trades("shared_trio", 3),
+        feed="bitget",
+        market="spot",
+        encoding="sbe",
+        subscriptions=[{"symbol": symbol, "native": "base"} for symbol in "ABC"],
+    )
+
+
+def test_compare_owners_and_findings(tmp_path: Path) -> None:
+    base = publish(
+        tmp_path, specification=shared_trio(), roles=("0.feed", "1.feed", "2.feed", "socket")
+    )
+    for layout in ("dedicated_trio", {"isolated": 1}):
+        selected = publish(
+            tmp_path,
+            specification=dict(trades(layout, 3), frame_limit=10),
+            nodes={
+                "0.feed": {"identity": "c" * 64, "requirements": {"book": {"status": "verified"}}},
+                "1.feed": {"identity": "c" * 64, "requirements": {"book": {"status": "declared"}}},
+                "0.socket": {"identity": "c" * 64, "requirements": {}},
+            },
+        )
+        text = comparison(*inventory.compare(tmp_path, base, selected))
+        for line in (
+            "Assessment  Changed",
+            "Selection  Same",
+            "Build recipe  Same",
+            "Executable digest  Same",
+            "Layout  Changed",
+            "Ordered symbols  Same",
+            "Instrument revisions  Unavailable",
+            "Owner groups  Changed",
+            "Per-owner limit  Changed",
+            "Logical 2 → local 2  C",
+            "0.feed  Identity Same · Findings Changed",
+            "1.feed  Identity Same · Findings Same",
+            "socket  Removed",
+            "0.socket  Added",
+            "Wiring  Unavailable",
+        ):
+            assert line in text
+    older = publish(tmp_path, profile="thin-lto", executable="f" * 64)
+    text = comparison(*inventory.compare(tmp_path, base, older))
+    for line in (
+        "Topology  Unavailable",
+        "Build recipe  Changed",
+        "Executable digest  Changed",
+        "Compiler profile  Changed",
+    ):
+        assert line in text
+
+
+def test_compare_paired_grids(tmp_path: Path) -> None:
+    spec = {
+        "ordinary": dict(
+            ORDINARY, revision=7, capacity=401, storage="dense-linear", grid=[900, 1300, 1]
+        )
+    }
+    uniform = publish(tmp_path, "depth", specification=spec)
+    store = dict(storage="dense-linear", capacity=401, grid=[1000, 1400, 1])
+    mixed = publish(tmp_path, "depth", specification=dict(spec, rpi_store=store))
+    text = comparison(*inventory.compare(tmp_path, uniform, mixed))
+    assert "Book stores  Changed" in text
+    assert "Instrument revisions  Same" in text and "books-rpi X@7" in text
+    assert text.count("Grid 900–1300 step 1") == 3 and text.count("Grid 1000–1400 step 1") == 1
+    tree = dict(storage="btree", capacity=400, grid=None)
+    other = publish(tmp_path, "depth", specification=dict(spec, rpi_store=tree))
+    assert "btree capacity 400" in describe(detail(tmp_path, other))
+    assert "Configured book slots  1602" in describe(detail(tmp_path, other))
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        None,
+        {"storage": "btree", "capacity": 400},
+        {"storage": "btree", "capacity": 400, "grid": [1, 400, 1]},
+        {"storage": "vec-linear", "capacity": 399, "grid": None},
+        {"storage": "dense-linear", "capacity": 400, "grid": [1, 401, 1]},
+        {"storage": "dense-bitmap", "capacity": 400, "grid": [1, 400, True]},
+        {"storage": "vec-linear", "capacity": 400, "grid": None, "extra": True},
+        {"storage": "btree", "capacity": 400, "grid": None},
+    ],
+)
+def test_bad_rpi_override(tmp_path: Path, override: object) -> None:
+    key = publish(
+        tmp_path,
+        "depth",
+        specification={"ordinary": dict(ORDINARY, capacity=400), "rpi_store": override},
+    )
+    assert detail(tmp_path, key).error
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"market": "linear"},
+        {"feed": "other"},
+        {"encoding": None},
+        {"subscriptions": [dict(symbol=s, native="base") for s in "AB"]},
+        {
+            "subscriptions": [
+                dict(symbol=s, native="base", price_scale=1 if s == "A" else None) for s in "ABC"
+            ]
+        },
+        {"subscriptions": [dict(symbol=s, native="base") for s in "ABA"]},
+    ],
+)
+def test_bad_shared_trio(tmp_path: Path, change: dict[str, object]) -> None:
+    key = publish(tmp_path, specification={**shared_trio(), **change})
+    assert detail(tmp_path, key).error
+
+
+def test_reopen_both_sides(tmp_path: Path) -> None:
+    base = publish(tmp_path)
+    other = publish(tmp_path, profile="thin-lto")
+    left, right = inventory.compare(tmp_path, base, other)
+    for invalid in (base, publish(tmp_path, "depth"), Key("trades", "../a")):
+        with pytest.raises(ValueError):
+            inventory.compare(tmp_path, base, invalid)
+    folder = tmp_path / "target/workshop/trades" / f"{right.build}-{right.executable}"
+    (folder / "manifest.json").write_text("{}")
+    with pytest.raises(ValueError, match="Selected"):
+        inventory.compare(tmp_path, base, other)
+    _receipt(tmp_path, base).write_bytes(_receipt(tmp_path, other).read_bytes())
+    with pytest.raises(ValueError, match="Baseline.*digest mismatch"):
+        inventory.compare(tmp_path, left.key, right.key)
+    _receipt(tmp_path, base).unlink()
+    with pytest.raises(ValueError, match="Baseline.*unavailable"):
+        inventory.compare(tmp_path, left.key, right.key)

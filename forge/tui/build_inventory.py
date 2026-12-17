@@ -27,6 +27,13 @@ class Key:
 
 
 @dataclass(frozen=True)
+class BookStore:
+    storage: str
+    capacity: int | None
+    grid: tuple[int, int, int] | None = None
+
+
+@dataclass(frozen=True)
 class Topology:
     layout: str
     symbols: tuple[str, ...]
@@ -34,6 +41,8 @@ class Topology:
     output: str
     ack_ms: int | None
     limit: str
+    stores: tuple[BookStore, ...] = ()
+    revisions: tuple[int | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -208,6 +217,15 @@ def _topology(kind: str, spec: Document) -> Topology | None:
     return _depth_topology(spec)
 
 
+def _revision(binding: Document) -> int | None:
+    if "revision" not in binding:
+        return None
+    revision = binding["revision"]
+    if type(revision) is not int or not 0 <= revision < 2**64:
+        raise _InvalidDetail("Invalid instrument revision")
+    return revision
+
+
 def _trade_topology(spec: Document) -> Topology | None:
     subscriptions = [_object(item) for item in _list(spec["subscriptions"], 3)]
     symbols = tuple(_token(item["symbol"]) for item in subscriptions)
@@ -219,6 +237,22 @@ def _trade_topology(spec: Document) -> Topology | None:
     if allocation == "one_connection" and len(indices) in (1, 2):
         groups = (indices,)
         layout = "one_connection"
+    elif allocation == "shared_trio" and len(indices) == 3:
+        if (
+            spec.get("feed") != "bitget"
+            or spec.get("market") != "spot"
+            or spec.get("encoding") not in ("json", "sbe")
+            or any(sub.get("native") != "base" for sub in subscriptions)
+        ):
+            raise _InvalidDetail("Unsupported shared trio")
+        for field in ("price_scale", "quantity_scale"):
+            scales = [sub.get(field) for sub in subscriptions]
+            if any(value is not None for value in scales) and not all(
+                type(value) is int and 0 <= value <= 28 for value in scales
+            ):
+                raise _InvalidDetail("Inconsistent shared decoder")
+        groups = (indices,)
+        layout = "shared_trio"
     elif (allocation == "dedicated" and len(indices) == 2) or (
         allocation == "dedicated_trio" and len(indices) == 3
     ):
@@ -233,7 +267,7 @@ def _trade_topology(spec: Document) -> Topology | None:
         layout = f"hybrid (isolated {isolated})"
     else:
         raise _InvalidDetail("Unsupported allocation or subscription count")
-    if len(set(symbols)) != len(symbols) or "ordinary" in spec or "placement" in spec:
+    if len(set(symbols)) != len(symbols) or spec.keys() & {"ordinary", "placement", "rpi_store"}:
         raise _InvalidDetail("Contradictory trade specification")
     if len(groups) > 1 and (
         ("feed" in spec and spec["feed"] != "bitget")
@@ -245,7 +279,40 @@ def _trade_topology(spec: Document) -> Topology | None:
     if "frame_limit" in spec:
         limit = "unlimited" if spec["frame_limit"] is None else str(_positive(spec["frame_limit"]))
     ack = _positive(spec["ack_ms"]) if "ack_ms" in spec else None
-    return Topology(layout, symbols, groups, "diagnostic writer", ack, limit)
+    return Topology(
+        layout,
+        symbols,
+        groups,
+        "diagnostic writer",
+        ack,
+        limit,
+        revisions=tuple(map(_revision, subscriptions)),
+    )
+
+
+def _book_store(depth: Document, *, minimum: int, required: bool) -> BookStore:
+    name = _token(depth["storage"])
+    if name not in ("btree", "vec-linear", "vec-binary", "dense-linear", "dense-bitmap"):
+        raise _InvalidDetail("Unsupported book storage")
+    grid = depth.get("grid")
+    if not required and "capacity" not in depth and grid is None:
+        return BookStore(name, None)
+    capacity = _positive(depth["capacity"])
+    if not minimum <= capacity <= (2**63 - 1) // 128:
+        raise _InvalidDetail("Invalid book capacity")
+    if name.startswith("dense-"):
+        lo, hi, step = (_positive(n) for n in _list(grid, 3))
+        if (
+            max(lo, hi, step) >= 2**63
+            or lo % step
+            or hi % step
+            or (hi - lo) // step + 1 != capacity
+        ):
+            raise _InvalidDetail("Invalid dense grid")
+        return BookStore(name, capacity, (lo, hi, step))
+    if grid is not None:
+        raise _InvalidDetail("Unexpected book grid")
+    return BookStore(name, capacity)
 
 
 def _depth_topology(spec: Document) -> Topology:
@@ -262,7 +329,8 @@ def _depth_topology(spec: Document) -> Topology:
             "native": "base",
         }
         if (
-            spec.keys() - {"ordinary", "limits"}
+            spec.keys() - {"ordinary", "limits", "rpi_store"}
+            or "rpi_store" in depth
             or any(type(depth.get(k)) is not type(v) or depth[k] != v for k, v in expected.items())
             or depth.get("storage") in (None, "none")
             or depth.get("snapshot") is not None
@@ -270,6 +338,16 @@ def _depth_topology(spec: Document) -> Topology:
             or depth.get("placement", "inline") != "inline"
         ):
             raise _InvalidDetail("Unsupported ordinary/RPI specification")
+        ordinary = _book_store(depth, minimum=400, required="rpi_store" in spec)
+        rpi = ordinary
+        if "rpi_store" in spec:
+            override = _object(spec["rpi_store"])
+            if override.keys() != {"storage", "capacity", "grid"}:
+                raise _InvalidDetail("Invalid RPI override")
+            rpi = _book_store(override, minimum=400, required=True)
+            if rpi == ordinary:
+                raise _InvalidDetail("Redundant RPI override")
+        stores = (ordinary, rpi)
         layout = "ordinary/RPI pair"
         symbols = ("books", "books-rpi")
         groups = ((0,), (1,))
@@ -277,31 +355,31 @@ def _depth_topology(spec: Document) -> Topology:
     else:
         depth = spec
         if (
-            "subscriptions" in spec
+            "rpi_store" in spec
+            or "subscriptions" in spec
             or "allocation" in spec
             or spec.get("venue") not in ("bitget", "bitget-usdc", "binance", "bybit", "gate", "okx")
             or spec.get("placement", "inline") not in ("inline", "writer")
         ):
             raise _InvalidDetail("Unsupported depth layout")
+        stores = (
+            ()
+            if depth.get("storage") == "none"
+            else (_book_store(depth, minimum=1, required=False),)
+        )
         layout = "single depth"
         symbols = (_token(depth["feed"]),)
         groups = ((0,),)
         output = _token(depth.get("placement", "inline"))
-    if depth.get("storage") not in (
-        "none",
-        "btree",
-        "dense-linear",
-        "dense-bitmap",
-        "vec-linear",
-        "vec-binary",
-    ):
-        raise _InvalidDetail("Unsupported book storage")
     symbol = _token(depth["symbol"])
     symbols = tuple(f"{name} {symbol}" for name in symbols)
-    layout += f" ({_token(depth['storage'])})"
+    if "rpi_store" not in spec:
+        layout += f" ({_token(depth['storage'])})"
     limit = str(_positive(depth["frame_limit"])) if "frame_limit" in depth else ""
     ack = _positive(depth["ack_ms"]) if "ack_ms" in depth else None
-    return Topology(layout, symbols, groups, output, ack, limit)
+    return Topology(
+        layout, symbols, groups, output, ack, limit, stores, (_revision(depth),) * len(symbols)
+    )
 
 
 def _references(finding: Document, requirement: str) -> tuple[str, ...]:
@@ -464,6 +542,24 @@ def detail(root: Path, key: Key) -> Build:
             return _load(store, key)
     except OSError:
         return Build(key, "Store unavailable")
+
+
+def compare(root: Path, baseline: Key, selected: Key) -> tuple[Build, Build]:
+    """Reopen two distinct assessments under one directory handle."""
+    if baseline == selected or baseline.kind != selected.kind or baseline.kind not in _KINDS:
+        raise ValueError("Choose two different assessments in the same store.")
+    for key in (baseline, selected):
+        if not re.fullmatch(_DIGEST, key.digest):
+            raise ValueError("Invalid assessment key")
+    try:
+        with _store(root, baseline.kind) as store:
+            left, right = _load(store, baseline), _load(store, selected)
+    except OSError as exc:
+        raise ValueError("Store unavailable") from exc
+    for side, record in (("Baseline", left), ("Selected", right)):
+        if record.error:
+            raise ValueError(f"{side} {record.key.digest} · {record.error}")
+    return left, right
 
 
 def scan(root: Path, *, query: str = "", page: int = 0, size: int = 25) -> Page:
