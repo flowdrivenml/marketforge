@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 
 from workshop.builder import compile
+from workshop.builder.choice import Store
 from workshop.builder.inputs import ROOT
+from workshop.builder.test_choice import DENSE, TREE
 from workshop.builder.test_depth_pair import accept, ack, data, paired
 
 # Hold one accepted publication without reading it until both futures stop.
@@ -39,10 +41,15 @@ impl Diagnostics {
 """
 
 
-@pytest.mark.parametrize("single", [False, True])
-def test_terminal_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, single: bool) -> None:
+@pytest.mark.parametrize(
+    "store", [None, TREE, DENSE, Store(storage="dense-linear", capacity=401, grid=DENSE.grid)]
+)
+def test_terminal_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: Store | None
+) -> None:
     pair = paired("prefix", limit=1)
-    spec = pair.ordinary.model_copy(update={"placement": "writer"}) if single else pair
+    single = store is not None
+    spec = store.single(pair.ordinary).model_copy(update={"placement": "writer"}) if store else pair
     files = compile.sources(spec)
     files["src/diagnostics.rs"] = _HELD
     # Observe the actual Prefix on both sides of synchronous revocation.

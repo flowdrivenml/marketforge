@@ -1,11 +1,12 @@
 """Joint admission, discovery freshness and concrete single-book controls."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from workshop.builder import joint
 from workshop.builder.artifact import build
+from workshop.builder.choice import Store
 from workshop.builder.compatibility import Limits
 from workshop.builder.compile import sources
 from workshop.builder.depth import Depth
@@ -18,7 +19,8 @@ BASE = paired("prefix").ordinary
 INLINE = Pair(store=TREE, placement="inline")
 BITMAP = Pair(store=DENSE, placement="inline")
 WRITER = Pair(store=TREE, placement="writer")
-UNSUPPORTED = Pair(store=DENSE, placement="writer")
+DENSE_WRITER = Pair(store=DENSE, placement="writer")
+UNSUPPORTED = Pair(store=Store(storage="vec-binary", capacity=400), placement="writer")
 BOTH = JointRequest(base=BASE, options=(INLINE, BITMAP))
 NONWAITING = JointRequest(
     base=BASE,
@@ -30,28 +32,32 @@ NONWAITING = JointRequest(
 )
 
 
+@pytest.mark.parametrize("tree,bitmap", [(INLINE, BITMAP), (WRITER, DENSE_WRITER)])
 @pytest.mark.asyncio
-async def test_limits_and_preference() -> None:
+async def test_limits_and_preference(tree: Pair, bitmap: Pair) -> None:
+    request = JointRequest(
+        base=BASE.model_copy(update={"limits": Limits(book_slots=802)}), options=(tree, bitmap)
+    )
     for slots, reason in ((799, "incompatible"), (800, "unique"), (802, "ambiguous")):
         base = BASE.model_copy(update={"limits": Limits(sockets=1, book_slots=slots)})
-        decision = await choose(BOTH.model_copy(update={"base": base}))
+        decision = await choose(request.model_copy(update={"base": base}))
         assert decision.reason == reason
-        assert decision.selected == (INLINE if slots == 800 else None)
+        assert decision.selected == (tree if slots == 800 else None)
         reports = {a.option: a.evidence.compatibility for a in decision.alternatives}
-        assert reports[INLINE].book_slots == 800 and reports[BITMAP].book_slots == 802
+        assert reports[tree].book_slots == 800 and reports[bitmap].book_slots == 802
         for report in reports.values():
             assert report.sockets == 1
             assert bool(report.rejected) == (report.book_slots > slots)
     with pytest.raises(ValueError, match="ambiguous"):
-        await construct(await choose(BOTH))
-    preferred = BOTH.model_copy(update={"preference": (BITMAP, INLINE)})
+        await construct(await choose(request))
+    preferred = request.model_copy(update={"preference": (bitmap, tree)})
     winner = await choose(preferred)
-    assert winner.reason == "preferred" and winner.selected == BITMAP
-    reordered = preferred.model_copy(update={"options": BOTH.options[::-1]})
+    assert winner.reason == "preferred" and winner.selected == bitmap
+    reordered = preferred.model_copy(update={"options": request.options[::-1]})
     assert await choose(reordered, imported=winner.snapshot()) == winner
     with pytest.raises(ValueError, match="Stale"):
         await choose(
-            preferred.model_copy(update={"preference": (BITMAP,)}), imported=winner.snapshot()
+            preferred.model_copy(update={"preference": (bitmap,)}), imported=winner.snapshot()
         )
 
 
@@ -63,10 +69,10 @@ async def test_no_cross_combinations_or_unsupported_fallback() -> None:
     alternatives = {a.option: a for a in decision.alternatives}
     assert len(alternatives) == 2
     assert "wait" in alternatives[INLINE].rejected[0]
-    dense = alternatives[UNSUPPORTED]
-    assert "unsupported" in dense.rejected[0]
-    assert dense.evidence == await resolve(DENSE.single(BASE))
-    assert (dense.output.threads, dense.output.lines) == (1, 4)
+    vector = alternatives[UNSUPPORTED]
+    assert "unsupported" in vector.rejected[0]
+    assert vector.evidence == await resolve(UNSUPPORTED.store.single(BASE))
+    assert (vector.output.threads, vector.output.lines) == (1, 4)
     pinned = await choose(JointRequest(base=BASE, options=(UNSUPPORTED,)))
     assert pinned.plan is None
     zero = BASE.model_copy(update={"limits": Limits(sockets=0)})
@@ -96,7 +102,7 @@ async def test_no_cross_combinations_or_unsupported_fallback() -> None:
         *[
             {
                 "options": (
-                    UNSUPPORTED.model_copy(
+                    DENSE_WRITER.model_copy(
                         update={"store": DENSE.model_copy(update={"grid": grid})}
                     ),
                 )
@@ -167,3 +173,14 @@ async def test_direct_equivalence_and_cache(option: Pair) -> None:
             assert all(a.rejected for a in denied.alternatives)
             with pytest.raises(ValueError, match="incompatible"):
                 await construct(denied)
+
+
+@pytest.mark.asyncio
+async def test_obsolete_writer_refusal() -> None:
+    request = JointRequest(base=BASE, options=(WRITER, DENSE_WRITER))
+    # Reproduce the earlier BTree-only admission policy on the same inputs.
+    with patch.object(Depth, "supports_writer", property(lambda spec: spec.storage == "btree")):
+        previous = await choose(request)
+        assert previous.selected == WRITER
+    with pytest.raises(ValueError, match="Stale"):
+        await construct(previous)

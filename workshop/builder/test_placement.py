@@ -1,19 +1,33 @@
 """One real single-owner session and two distinct output contracts."""
 
 import json
+import time
 
 import pytest
 
-from workshop.builder import choice
+from workshop.builder import choice, joint
 from workshop.builder.artifact import build
+from workshop.builder.compatibility import Limits
 from workshop.builder.compile import sources
 from workshop.builder.depth import DepthPair
+from workshop.builder.depth_peers import frame
 from workshop.builder.placement import OutputRequest, construct, place
 from workshop.builder.plan import resolve
-from workshop.conformance.paired_depth import WAIT, ack, data, paired, process, run
+from workshop.builder.test_choice import DENSE, TREE
+from workshop.conformance.paired_depth import (
+    WAIT,
+    ack,
+    arg,
+    check_publication,
+    data,
+    paired,
+    process,
+    run,
+)
 
 BASE = paired("prefix").ordinary
-BOOK = choice.BookRequest(base=BASE, options=(choice.Store(storage="btree", capacity=400),))
+LINEAR = choice.Store(storage="dense-linear", capacity=401, grid=DENSE.grid)
+BOOK = choice.BookRequest(base=BASE, options=(TREE,))
 BOTH = OutputRequest(options=("inline", "writer"))
 
 
@@ -64,9 +78,10 @@ async def test_scope() -> None:
         DepthPair(ordinary=BASE.model_copy(update={"placement": "writer"}))
 
 
+@pytest.mark.parametrize("store", [TREE, DENSE, LINEAR])
 @pytest.mark.asyncio
-async def test_output_equivalence() -> None:
-    book = await choice.choose(BOOK)
+async def test_output_equivalence(store: choice.Store) -> None:
+    book = await choice.choose(choice.BookRequest(base=BASE, options=(store,)))
     request = OutputRequest(options=BOTH.options, nonwaiting=True, max_threads=1, max_lines=4)
     selected = await place(book, request)
     assert selected.selected == "writer" and selected.reason == "unique"
@@ -80,8 +95,28 @@ async def test_output_equivalence() -> None:
         json.loads(writer.assessment.read_bytes())["plan"]["specification"]["placement"] == "writer"
     )
     assert (await construct(selected)).reused and (await choice.construct(book)).reused
-    assert "src/diagnostics.rs" not in sources(BASE)
+    direct = store.single(BASE).model_copy(update={"placement": "writer"})
+    direct_plan = await resolve(direct)
+    assert writer.plan == direct_plan
+    explicit = await build(direct_plan)
+    assert explicit.reused and explicit.assessment == writer.assessment
+    with pytest.raises(ValueError, match="override"):
+        DepthPair(ordinary=direct)
+    assert "src/diagnostics.rs" not in sources(store.single(BASE))
+    option = joint.Pair(store=store, placement="writer")
+    only = joint.JointRequest(base=BASE, options=(option,), nonwaiting=True)
+    decision = await joint.choose(only)
+    assert decision.plan == writer.plan
+    combined = await joint.construct(decision)
+    assert combined.reused and combined.assessment == writer.assessment
+    if store.grid:
+        tight = BASE.model_copy(update={"limits": Limits(book_slots=801)})
+        for change in ({"base": tight}, {"max_threads": 0}, {"max_lines": 3}):
+            refused = await joint.choose(only.model_copy(update=change))
+            with pytest.raises(ValueError, match="incompatible"):
+                await joint.construct(refused)
     queued = sources(writer.plan.specification)
+    assert queued == sources(direct)
     assert "src/diagnostics.rs" in queued
     assert b"try_send" in queued["src/main.rs"] and b"books-rpi" not in queued["src/main.rs"]
     assert run(inline, "single", members=(0,)) == run(writer, "single", members=(0,))
@@ -95,9 +130,10 @@ async def test_output_equivalence() -> None:
         await construct(denied)
 
 
+@pytest.mark.parametrize("store", [TREE, DENSE, LINEAR])
 @pytest.mark.asyncio
-async def test_blocked_pipe() -> None:
-    spec = BASE.model_copy(update={"placement": "writer", "frame_limit": 2000})
+async def test_blocked_pipe(store: choice.Store) -> None:
+    spec = store.single(BASE).model_copy(update={"placement": "writer", "frame_limit": 2000})
     artifact = await build(await resolve(spec))
     with process(artifact, (0,)) as (peers, child):
         peers[0].ws.sendall(ack(0) + data(0, 10, -1))
@@ -108,3 +144,38 @@ async def test_blocked_pipe() -> None:
             pass
         assert child.wait(timeout=WAIT) == 1 and child.stderr
         assert b"stream 0: Backpressure" in child.stderr.read()
+
+
+@pytest.mark.parametrize("store", [DENSE, LINEAR])
+@pytest.mark.asyncio
+async def test_off_grid_revokes(store: choice.Store) -> None:
+    # The better bid is representable at scale two but falls between slots.
+    base = store.model_copy(update={"grid": (800, 1600, 2)}).single(BASE)
+    update = frame(
+        json.dumps(
+            {
+                "arg": arg(0),
+                "action": "update",
+                "data": [
+                    {
+                        "asks": [],
+                        "bids": [["10.01", "3", "0", "3"]],
+                        "ts": "11",
+                        "seqId": 11,
+                        "prevSeqId": 10,
+                    }
+                ],
+            }
+        )
+    )
+    for placement in ("inline", "writer"):
+        spec = base.model_copy(update={"placement": placement})
+        artifact = await build(await resolve(spec))
+        start = time.time_ns()
+        with process(artifact, (0,)) as (peers, child):
+            peers[0].ws.sendall(ack(0) + data(0, 10, -1) + update)
+            output, error = child.communicate(timeout=WAIT)
+            assert child.returncode == 1 and b"Integrity(Mutation(InvalidPrice))" in error, error
+            published, invalidated = output.decode().splitlines()
+            check_publication(published, 0, 1, True, start)
+            assert invalidated == "invalidated StreamId { subscription: 0, generation: 1 }"

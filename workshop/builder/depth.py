@@ -73,8 +73,10 @@ class Depth(_DepthInput):
             and self.revision == 7
             and self.native == "base"
             and self.price == self.quantity == Units(scale=2)
-            and self.storage == "btree"
-            and self.capacity == 400
+            and (
+                (self.storage == "btree" and self.capacity == 400)
+                or self.storage in ("dense-linear", "dense-bitmap")
+            )
             and self.changes
             and self.analytics == "prefix"
             and self.quote_scale == 2
