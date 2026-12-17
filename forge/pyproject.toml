@@ -54,6 +54,7 @@ only-include = [
   "catalog",
   "historical",
   "datasets",
+  "deployment",
   "orchestration",
   "storage",
   "features",
