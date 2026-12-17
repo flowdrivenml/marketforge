@@ -1,4 +1,4 @@
-"""Choose an explicitly permitted store and output for one ordinary OKX prefix book."""
+"""Choose an explicitly permitted store and output for one supported prefix book."""
 
 from pathlib import Path
 from typing import Self
@@ -33,9 +33,8 @@ class JointRequest(placement.OutputLimits):
     @model_validator(mode="after")
     def consistent(self) -> Self:
         # Check the fixture independently of whether a writer is authorized.
-        fixture = self.base.model_copy(update={"storage": "btree", "capacity": 400, "grid": None})
-        if self.base.placement != "inline" or not fixture.supports_writer:
-            raise ValueError("Expected the ordinary single OKX prefix fixture")
+        if self.base.placement != "inline" or not self.base.writer_fixture:
+            raise ValueError("Expected a supported single prefix fixture")
         if len(set(self.options)) != len(self.options):
             raise ValueError("Duplicate store and placement pair")
         if len(set(self.preference)) != len(self.preference) or not set(self.preference) <= set(

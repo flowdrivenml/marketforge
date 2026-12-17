@@ -93,7 +93,7 @@ async def place(
         or not base.specification.supports_writer
         or base.specification.placement != "inline"
     ):
-        raise ValueError("Expected an ordinary single OKX prefix book decision")
+        raise ValueError("Expected an ordinary single prefix book decision with supported output")
     limits = base.specification.limits
     alternatives = tuple(assess(request, p, limits) for p in request.options)
     eligible: list[Placement] = [a.placement for a in alternatives if not a.rejected]
