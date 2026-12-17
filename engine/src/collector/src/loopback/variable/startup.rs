@@ -95,7 +95,7 @@ fn queued(reason: Retirement, mode: Start) {
             timeout(delay, started).await.unwrap().unwrap();
             let h = Arc::new(Handoff::new(8, 8192));
             let (tx, stop) = oneshot::channel();
-            let run = capture_with_start(&root, addr, identity(), h.clone(), stop, mode);
+            let run = capture(&root, addr, identity(), h.clone(), stop, mode);
             tokio::pin!(run);
             assert!(futures_util::poll!(run.as_mut()).is_pending());
             retire(tx, &reason);
@@ -120,7 +120,7 @@ async fn cancelled_after_reservation_joins_without_connecting_or_reusing_epoch()
     for (epoch, reason) in [(2, Retirement::Stopped), (3, Retirement::StopSenderDropped)] {
         let h = Arc::new(Handoff::new(8, 8192));
         let (tx, stop) = oneshot::channel();
-        let run = capture_with_start(root, addr, identity(), h.clone(), stop, Start::Restart);
+        let run = capture(root, addr, identity(), h.clone(), stop, Start::Restart);
         tokio::pin!(run);
         // Block reservation through the first poll. Then keep readiness
         // unpolled until both the reservation and stop are observable.

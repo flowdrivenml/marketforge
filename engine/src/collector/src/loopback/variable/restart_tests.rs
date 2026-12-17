@@ -94,7 +94,8 @@ async fn restart_refusals_do_not_connect_or_move_staging() {
 async fn empty_restart_keeps_files_and_locks_and_resets_admission() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    assert_eq!(exercise(root, Case::Idle).await.epoch, Some(1));
+    let first = exercise(root, Case::Idle).await;
+    assert_eq!(first.epoch, Some(1));
     let segment = root.join("committed/1/1");
     let snapshot = || {
         let mut files = vec![root.join("writer.lock"), root.join("inventory.lock")];
@@ -154,6 +155,7 @@ async fn empty_restart_keeps_files_and_locks_and_resets_admission() {
             );
             assert_eq!(out.max_commit_lag, None);
             assert_eq!(fs::read_dir(root.join("committed/2")).unwrap().count(), 0);
+            assert!(pin_prefix(root, &trace()[..1], &first.receipts).is_err());
         } else {
             assert_eq!(out.reason, Retirement::Admission);
             assert_eq!((out.accepted, out.committed, out.suppressed), (1, 1, 1));
@@ -193,10 +195,7 @@ async fn evidence_limit_applies_independently_to_each_epoch() {
             ));
         };
         let (_, result) = timeout(LIMIT, async {
-            tokio::join!(
-                peer,
-                capture_with_start(root, addr, identity(), h.clone(), stop, mode)
-            )
+            tokio::join!(peer, capture(root, addr, identity(), h.clone(), stop, mode))
         })
         .await
         .unwrap();

@@ -4,6 +4,8 @@ use marketforge_websocket::Message;
 use std::fs;
 use tokio::{net::TcpListener, time::timeout};
 
+mod epochs;
+
 pub(super) fn catalog(name: &str) -> InstrumentCatalog {
     InstrumentCatalog::load(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -118,7 +120,7 @@ async fn reject_foreign_authority_before_any_effect() {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Case {
+pub(super) enum Case<'a> {
     Complete,
     Uninterrupted,
     Held,
@@ -128,10 +130,10 @@ pub(super) enum Case {
     Idle,
     SenderDropped,
     Failure,
-    Interrupt,
+    Interrupt(&'a Path),
 }
 
-pub(super) async fn exercise(root: &Path, case: Case) -> Outcome {
+async fn drive(root: &Path, case: Case<'_>, start: Start) -> Outcome {
     let peer_data = trace();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -191,16 +193,14 @@ pub(super) async fn exercise(root: &Path, case: Case) -> Outcome {
             }
             h.until(|s| s.outcome.accepted == 6 && s.charged == 0).await;
             assert_eq!(h.state.lock().unwrap().outcome.committed, 5);
-            if case == Case::Interrupt {
-                fs::write(
-                    root.join("receipts.json"),
-                    serde_json::to_vec(&h.state.lock().unwrap().outcome.receipts).unwrap(),
-                )
-                .unwrap();
+            if let Case::Interrupt(evidence) = case {
+                let receipts = h.state.lock().unwrap().outcome.receipts.clone();
+                fs::write(evidence, serde_json::to_vec(&receipts).unwrap()).unwrap();
                 std::process::exit(86);
             }
             if case == Case::Failure {
-                fs::create_dir(root.join("staging/1/2/manifest.json")).unwrap();
+                let epoch = h.state.lock().unwrap().outcome.epoch.unwrap();
+                fs::create_dir(root.join(format!("staging/{epoch}/2/manifest.json"))).unwrap();
             } else {
                 if case == Case::Complete {
                     ws.send(frame(&peer_data[0])).await.unwrap();
@@ -227,7 +227,10 @@ pub(super) async fn exercise(root: &Path, case: Case) -> Outcome {
         ));
     };
     let (_, result) = timeout(Duration::from_secs(8), async {
-        tokio::join!(peer, capture(root, Some(addr), source, h.clone(), stop))
+        tokio::join!(
+            peer,
+            capture(root, Some(addr), source, h.clone(), stop, start)
+        )
     })
     .await
     .unwrap();
@@ -261,11 +264,25 @@ pub(super) async fn exercise(root: &Path, case: Case) -> Outcome {
         Case::SenderDropped => assert_eq!(out.reason, Retirement::StopSenderDropped),
         Case::Failure => {
             assert!(matches!(out.reason, Retirement::Sink(_)));
-            assert!(!root.join("committed/1/2").exists());
-            assert!(pin_prefix(root, &peer_data[..6], &out.receipts).is_err());
+            assert!(
+                !root
+                    .join(format!("committed/{}/2", out.epoch.unwrap()))
+                    .exists()
+            );
         }
         _ => assert_eq!(out.reason, Retirement::Stopped),
     }
+    out
+}
+
+pub(super) async fn exercise(root: &Path, case: Case<'_>) -> Outcome {
+    let out = drive(root, case, Start::Fresh).await;
+    assert_eq!(out.epoch, Some(1));
+    let peer_data = trace();
+    if case == Case::Failure {
+        assert!(pin_prefix(root, &peer_data[..6], &out.receipts).is_err());
+    }
+    let n = out.committed as usize;
     let receipts = &out.receipts[..n];
     let layout: Option<&[usize]> = match case {
         Case::Complete => Some(&[5, 3, 2]),
@@ -305,41 +322,10 @@ async fn variable_refusal() {
 
 #[test]
 fn interrupted_tail_is_invisible_to_a_fresh_reader() {
-    use std::{env, process::Command, thread};
-    const CHILD: &str = "MARKETFORGE_E044_INTERRUPT";
-    if let Some(path) = env::var_os(CHILD) {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(exercise(Path::new(&path), Case::Interrupt));
-        panic!("child failed to interrupt");
-    }
+    epochs::child_if_requested();
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let mut child = Command::new(env::current_exe().unwrap())
-        .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
-        .env(CHILD, root)
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(12);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert_eq!(status.code(), Some(86));
-            break;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            child.wait().unwrap();
-            panic!("interruption fixture deadline");
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    let receipts: Vec<i64> =
-        serde_json::from_slice(&fs::read(root.join("receipts.json")).unwrap()).unwrap();
-    assert_eq!(receipts.len(), 6);
-    assert!(root.join("staging/1/2").is_dir());
-    assert!(!root.join("committed/1/2").exists());
+    let root = &temp.path().join("spool");
+    let receipts = epochs::interrupted_run(temp.path());
     let expected = trace();
     assert!(pin_prefix(root, &expected[..6], &receipts).is_err());
     assert_eq!(
@@ -409,7 +395,10 @@ async fn replay_archive(trace: archive::Trace) {
         ));
     };
     let (_, result) = timeout(Duration::from_secs(8), async {
-        tokio::join!(peer, capture(root, Some(addr), source, h.clone(), stop))
+        tokio::join!(
+            peer,
+            capture(root, Some(addr), source, h.clone(), stop, Start::Fresh)
+        )
     })
     .await
     .unwrap();

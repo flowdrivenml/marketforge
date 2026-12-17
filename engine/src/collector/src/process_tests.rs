@@ -8,9 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MODE: &str = "MARKETFORGE_E042_PROCESS_MODE";
+pub(crate) const MODE: &str = "MARKETFORGE_E042_PROCESS_MODE";
 
-struct Peer(Child);
+pub(crate) struct Peer(Child);
 impl Drop for Peer {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -30,15 +30,19 @@ fn until(mut ready: impl FnMut() -> bool) {
 }
 
 impl Peer {
-    fn start(root: &Path, mode: &str) -> Self {
-        let mut peer = Self(
+    pub(crate) fn spawn(root: &Path, mode: &str) -> Self {
+        Self(
             Command::new(env::current_exe().unwrap())
                 .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
                 .env(MODE, mode)
                 .current_dir(root)
                 .spawn()
                 .unwrap(),
-        );
+        )
+    }
+
+    pub(crate) fn start(root: &Path, mode: &str) -> Self {
+        let mut peer = Self::spawn(root, mode);
         until(|| {
             assert!(
                 peer.0.try_wait().unwrap().is_none(),
@@ -49,14 +53,14 @@ impl Peer {
         peer
     }
     // A panic or an early normal exit must not count as an abrupt interruption.
-    fn interrupt(mut self) {
+    pub(crate) fn interrupt(mut self) {
         assert!(self.0.try_wait().unwrap().is_none());
         self.0.kill().unwrap();
         let status = self.0.wait().unwrap();
         assert_eq!(status.signal(), Some(9), "expected SIGKILL, got {status}");
     }
 
-    fn finish(mut self) {
+    pub(crate) fn finish(mut self) {
         until(|| match self.0.try_wait().unwrap() {
             None => false,
             Some(status) => {
@@ -67,10 +71,10 @@ impl Peer {
     }
 }
 
-fn signal(name: &str) {
+pub(crate) fn signal(name: &str) {
     fs::File::create_new(name).unwrap();
 }
-fn await_signal(name: &str) {
+pub(crate) fn await_signal(name: &str) {
     until(|| Path::new(name).exists());
 }
 

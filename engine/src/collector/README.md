@@ -185,31 +185,66 @@ The reader checks the full committed prefix in epoch 1 before returning
 paths. The evidence stays with the caller. This synthetic binding provides
 no native authority, coverage remains unknown and durability is false.
 
+### Restart an independent run
+
+Use `variable::run` for the first capture and `variable::restart` for
+each subsequent capture. Both take the same arguments. Await the prior
+writer's exit and supply a new stop receiver. Restart requires the original
+binding and at least one reservation. Writer contention or a malformed
+reservation sequence prevents connection. The [writer lifecycle](#writer-lifetime-and-restart)
+also applies to variable capture. Payload validation happens on replay.
+
+Check `Outcome.reason` even when the future returns `Ok`. A sink refusal
+before reservation leaves `Outcome.epoch` empty. Once reserved, the epoch
+is reported even if startup stops or staging creation fails. Keep receipts
+with their epoch. Only the first `committed` receipts describe published
+rows. A writer that exits abruptly may leave fewer rows than it admitted.
+Restart detaches its unfinished staging and never reuses a reservation.
+
+Each run gets a fresh admission window, queue and 32-row allowance. The
+v1 binding retains generation 7. Use the writer epoch and local position
+together to identify a stored observation. The same trade ID can occur
+in multiple runs, even with different content. Storage order across runs
+provides no evidence of financial continuity.
+
 ## Independent variable replay
 
-Construct a [variable::Reader](src/loopback/variable/reader.rs) with the
-same trusted catalogue and synthetic declaration. A fresh process can
-call `discover(root)`, select an ordered subset and call
-`pin(root, &selection)` without the peer trace or a receipt file.
-Hold the returned handle until all Lab readers of `paths()` close.
-The original fixed fixture APIs retain their own binding.
+Construct a [variable::Reader](src/loopback/variable/reader.rs) with
+the same trusted catalogue and synthetic declaration. Choose the policy
+before discovery.
 
-The variable reader accepts epoch 1 and at most 32 rows. Each selection
-exposes its inclusive collector-local `positions()`. Pass candidates to
-`retire(root, &candidates)` in discovery order. Retirement skips pinned
-segments and follows the fixed fixture's locking and cleanup rules.
-Rediscover after retirement and preserve gaps. A missing interval gives
-no evidence about trades outside the selected segments.
+| Constructor | Accepted inventory |
+|---|---|
+| `Reader::new` | Epoch 1 only. Like `variable::pin_prefix`, this refuses even an empty second epoch. |
+| `Reader::multi_epoch` | One or more contiguous reservations, including empty ones. Positions are bounded at 32 in each epoch. |
+
+A fresh process can call `discover(root)`, select a nonempty ordered
+subset and call `pin(root, &selection)` without the peer trace or a receipt
+file. Hold the returned handle until all Lab readers of `paths()` close.
+For each selection in order, consume one pinned path for each count from
+`file_rows()`. Advance through the segment's inclusive `positions()` as
+you read. Retain the epoch and ordinal alongside these coordinates.
+Discovery scales with inventory size. Each pinned segment holds one
+descriptor until release.
+
+Pass candidates to `retire(root, &candidates)` in discovery order.
+Retirement skips pinned segments and follows the fixed fixture's locking
+and cleanup rules. Rediscover after retirement and preserve gaps. The
+[process tests](src/loopback/variable/tests/epochs.rs) replay five rows
+from an interrupted writer and ten from its successor. Removing the
+second run's middle segment leaves positions 1–5 in the first epoch and
+1–5 and 9–10 in the second.
 
 Before exposing any paths the reader validates the schema, [spot fields](src/loopback/variable/rows.rs),
 exact decimal representability and manifest ID endpoints. Lab locates ranges
 by row group, so replay checks the footer against each flat column count
 and the decoded rows in each group as well as the file total. IDs must be
-unique within the selected rows. Neither ID order nor cross-clock order
-is required. A plausible changed value can still pass these checks.
-Use `variable::pin_prefix` with independent rows and C04 receipts when
-exact equality with the source matters. Run that check before retention
-removes any part of the prefix.
+unique among selected rows of the same epoch, including across gaps.
+Neither ID order nor cross-clock order is required. A plausible changed
+value can still pass these checks. For exact equality compare independent
+peer rows and C04 receipts by epoch and position before retention. The
+[Lab oracle](src/loopback/variable/oracle.rs) demonstrates this comparison
+across runs. Use `variable::pin_prefix` for a single complete prefix.
 
 ## Archived spot replay
 

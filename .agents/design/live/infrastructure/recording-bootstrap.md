@@ -1,8 +1,9 @@
 # Recording and State Initialization
 
 The [offline trade collector](../../../../engine/src/collector/README.md)
-implements a subset of the recording design. Public capture and the
-initialization procedure below remain pending.
+implements rolling trade segments, explicit restart, pinned replay and
+retention on private fixture spools. Public capture and the initialization
+procedure below remain pending.
 
 ## 1. Objective
 
@@ -88,6 +89,8 @@ Coordinate replay range selection and pin acquisition with retention so deletion
 
 ### 4.1 Reading across writer epochs
 
+The [variable reader](collector-implementation.md#41-variable-replay-across-epochs)
+implements this contract for the offline spot fixture.
 Keep three kinds of evidence separate when a replay spans a restart.
 
 | Evidence | What a reader can establish |

@@ -21,7 +21,7 @@ fn coefficient(value: Decimal) -> String {
     digits
 }
 
-fn check(batch: &RecordBatch, i: usize, row: &Expected, receipt: i64) {
+fn matches_row(batch: &RecordBatch, i: usize, row: &Expected, receipt: i64) -> bool {
     assert_eq!(batch.schema().as_ref(), &schema());
     for (j, column) in batch.columns().iter().enumerate() {
         assert_eq!(column.is_null(i), matches!(j, 7 | 11..=17), "column {j}");
@@ -51,12 +51,47 @@ fn check(batch: &RecordBatch, i: usize, row: &Expected, receipt: i64) {
             .value(i)
             .to_string()
     };
-    assert_eq!((int(0), int(1), int(3)), (row.event_ns, receipt, 4));
+    assert_eq!(int(3), 4);
     assert_eq!((text(2), text(4), text(5)), ("binance", "BTCUSDT", STREAM));
-    assert_eq!(text(6), row.id.to_string());
-    assert_eq!(text(8), if row.sell { "sell" } else { "buy" });
-    assert_eq!(raw(9), coefficient(row.price));
-    assert_eq!(raw(10), coefficient(row.quantity));
+    (int(0), int(1)) == (row.event_ns, receipt)
+        && text(6) == row.id.to_string()
+        && text(8) == if row.sell { "sell" } else { "buy" }
+        && raw(9) == coefficient(row.price)
+        && raw(10) == coefficient(row.quantity)
+}
+
+/// Check independently captured inputs at their original coordinates,
+/// even if an earlier segment has been retired. Report the first mismatch.
+pub(super) fn check_epochs(
+    held: &crate::Pinned,
+    selection: &[crate::Selection],
+    runs: &[(u64, &[Expected], &[i64])],
+) -> Result<usize, (u64, u64)> {
+    let lab = CanonicalParquetReader::new(3).unwrap();
+    let mut paths = held.paths().iter();
+    let mut count = 0;
+    for segment in selection {
+        let (_, expected, receipts) = runs.iter().find(|r| r.0 == segment.epoch).unwrap();
+        assert_eq!(expected.len(), receipts.len());
+        let mut positions = segment.positions();
+        for rows in segment.file_rows() {
+            let before = count;
+            for batch in lab.read_range(paths.next().unwrap(), 0, rows).unwrap() {
+                for i in 0..batch.num_rows() {
+                    let position = positions.next().unwrap();
+                    let j = position as usize - 1;
+                    if !matches_row(&batch, i, &expected[j], receipts[j]) {
+                        return Err((segment.epoch, position));
+                    }
+                    count += 1;
+                }
+            }
+            assert_eq!(count - before, rows as usize);
+        }
+        assert!(positions.next().is_none());
+    }
+    assert!(paths.next().is_none());
+    Ok(count)
 }
 
 pub(super) fn verify(
@@ -119,7 +154,10 @@ pub(super) fn verify(
         );
         for batch in lab.read_range(path, 0, count as u64).unwrap() {
             for i in 0..batch.num_rows() {
-                check(&batch, i, &expected[index], receipts[index]);
+                assert!(
+                    matches_row(&batch, i, &expected[index], receipts[index]),
+                    "unexpected trade at index {index}"
+                );
                 index += 1;
             }
         }

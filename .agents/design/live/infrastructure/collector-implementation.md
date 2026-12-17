@@ -67,10 +67,10 @@ Collector-local positions establish storage order within an epoch. Native feed e
 
 ### 3.1 Restart of a variable fixture
 
-**Proposed extension.** The [spool](../../../../engine/src/collector/src/spool.rs)
-already supports explicit restart for the deterministic fixture. The
-variable writer currently requires a fresh root. Keep that default. An
-explicit restart starts one independent acquisition in an initialized,
+The [variable writer](../../../../engine/src/collector/src/loopback/variable.rs)
+reuses the deterministic fixture's [spool implementation](../../../../engine/src/collector/src/spool.rs)
+with a distinct binding. `variable::run` requires a fresh root.
+`variable::restart` starts one independent acquisition in an initialized,
 matching private spool. Never infer restart from a nonempty directory.
 
 Resolve the binding in §1.1 and require a literal loopback address with a nonzero port
@@ -88,8 +88,9 @@ signals readiness. Keep the queue lock out of filesystem operations.
 | Stop or sender loss before submission, or while initialization is queued | Suppress startup when cancellation is observed before opening. Await submitted work on cooperative shutdown. Once initialization starts, a reservation may survive cancellation. |
 | Retirement or sink failure after admission | Drain the accepted prefix on retirement. Stop on sink failure and report it even if stop races it. Only successful publication advances the committed position. |
 
-Use the writer's actual epoch to associate each completed run with its
-positions and receipts. A refusal before reservation has no new epoch.
+The writer records `Outcome.epoch` when it creates the reservation,
+before staging setup. Use this epoch to associate each completed run with
+its positions and receipts. A refusal before reservation has no new epoch.
 Each run owns a new gate, handoff and timing evidence. Keep the current
 limits of eight events across the queue and writer, 8192 charged bytes
 and 32 accepted rows per run. Start segment ordinals and accepted positions
@@ -106,11 +107,11 @@ Retention takes the inventory lock and attempts an exclusive pin lock on each ca
 
 ### 4.1 Variable replay across epochs
 
-**Proposed extension.** Select multi-epoch behavior explicitly for
-discovery, pinning and retirement. Preserve the existing single-epoch
-[variable reader](../../../../engine/src/collector/src/loopback/variable/reader.rs)
-and complete-prefix checks, including refusal of an extra empty epoch.
-Keep the v1 manifest and canonical Parquet schema unchanged.
+The [variable reader](../../../../engine/src/collector/src/loopback/variable/reader.rs)
+offers `Reader::multi_epoch` for discovery, pinning and retirement.
+`Reader::new` and the complete-prefix oracle still refuse an extra empty
+epoch. Both modes use the same v1 manifest and canonical Parquet schema.
+Pair each selection's `file_rows()` with the next entries in `Pinned::paths()`.
 
 Apply [recording §4.1](recording-bootstrap.md#41-reading-across-writer-epochs).
 Use numeric epoch and ordinal order, then manifest file and physical row

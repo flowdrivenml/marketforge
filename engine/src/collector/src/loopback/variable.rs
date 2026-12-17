@@ -77,7 +77,15 @@ pub async fn run(
     stop: oneshot::Receiver<()>,
 ) -> io::Result<Outcome> {
     let source = resolve(catalog, declaration)?;
-    capture(root, peer, source, Arc::new(Handoff::new(8, 8192)), stop).await
+    capture(
+        root,
+        peer,
+        source,
+        Arc::new(Handoff::new(8, 8192)),
+        stop,
+        Start::Fresh,
+    )
+    .await
 }
 
 /// Start an independent acquisition in an initialized, matching private spool.
@@ -91,7 +99,7 @@ pub async fn restart(
     stop: oneshot::Receiver<()>,
 ) -> io::Result<Outcome> {
     let source = resolve(catalog, declaration)?;
-    capture_with_start(
+    capture(
         root,
         peer,
         source,
@@ -103,16 +111,6 @@ pub async fn restart(
 }
 
 async fn capture(
-    root: &Path,
-    peer: Option<SocketAddr>,
-    source: Identity,
-    shared: Arc<Handoff>,
-    stop: oneshot::Receiver<()>,
-) -> io::Result<Outcome> {
-    capture_with_start(root, peer, source, shared, stop, Start::Fresh).await
-}
-
-async fn capture_with_start(
     root: &Path,
     peer: Option<SocketAddr>,
     source: Identity,
