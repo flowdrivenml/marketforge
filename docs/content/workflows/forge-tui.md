@@ -33,6 +33,7 @@ processing, verification, and storage mutation are explicit actions.
 | Runs | Retained reports, indexed runs, and operations owned by this application |
 | Configs | General application settings and Normalize, Merge, Convert, and Pipeline runtime files |
 | Instances | Historical Builder assessments in the Builds view |
+| Lab | Local research projects, notebooks and JupyterLab launch |
 
 Press Ctrl+P to find actions. Registration commands remain in the palette,
 including raw registration and supported recovery. Workflows also has an
@@ -73,6 +74,31 @@ the equivalent quoted CLI invocation for use outside the app. Copy value
 requests clipboard transfer through the terminal. If terminal or tmux clipboard
 forwarding is disabled, the displayed text remains selectable.
 
+## Manage local research
+
+Go to **Lab → Projects** or use Ctrl+P and search for **Go to Lab Projects**.
+Browse by name or UUID. Unmanaged folders stay untouched. Inspect a
+conflict with F2 and resolve duplicate UUIDs before continuing. Discovery
+is local and limited to 4,096 directory entries per listing.
+
+Choose **New project**, type a name, preview its directory and confirm.
+Press Enter on a project to browse its **Notebooks**. Choose **New notebook**
+for an empty Python notebook. Enter the name without the extension.
+Preview the target before creation. The filter selects the new item.
+Clear it to see other entries. Enter on a notebook shows its location.
+Use Ctrl+R after moving a project or creating a notebook outside Forge.
+
+To work in JupyterLab, select a project or notebook and choose **F2 →
+Open in JupyterLab**. Confirm the project root. Forge requests a separate
+Linux Ghostty window with the current Python environment. Check that window
+for server status and keep access URLs private. Creation and browsing never
+execute cells. The session remains independent of Forge shutdown and
+emergency stop. Close it in its own terminal when finished.
+
+For missing Lab support, unavailable graphical windows or failed launches,
+follow [Open a project](../research/notebooks.md#open-a-project) or retry
+from F2 after correcting the environment. The notebook stays in place.
+
 ## Inspect recorded builds
 
 Open **Instances → Builds** or search for **Go to Instances Builds** with
@@ -102,8 +128,7 @@ free space on the data-root filesystem, and UTC time. A successful registry
 check verifies identity as well as connectivity. The full verified identity
 is available in the monitoring bar’s tooltip. Use **Ctrl+E** to switch environments.
 
-Outside Instances, the clock updates every second, host metrics every two seconds, and registry
-and disk checks every 20 seconds. Host CPU and available-memory sampling use
+The clock updates every second, host metrics every two seconds and disk checks every 20 seconds. Registry checks run every 20 seconds outside Instances and Lab. Host CPU and available-memory sampling use
 Linux host counters. Unsupported metrics show a dash. Narrow layouts show RAM
 as a percentage. CPU and RAM at 90% or higher, and disk free space below 10%,
 are highlighted in yellow. At wider sizes, Instrument Universe stacks above Data Storage, while Market Data Availability stacks above Recent Activity. Each panel sizes to its own content. At narrow widths, the two stacks flow vertically.
