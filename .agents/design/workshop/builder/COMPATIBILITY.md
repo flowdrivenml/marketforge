@@ -315,3 +315,22 @@ Never silently convert rejected evidence into absence. Preserve §6
 consistency and §2.2 freshness across both plans and the evidence.
 Keep provenance on the decision. Selecting the same concrete plan
 keeps its normal recipe. No benchmark or optimizer runs during selection.
+
+### 8.1 Agreement across declared rates
+
+**Proposed in Batch 32.** A caller operating at both supported depth
+rates can require a winner to satisfy §8 independently at each rate.
+Retain two applicability scopes and their original ordered comparisons
+from one audited campaign. If either comparison is inconclusive, or
+the directions differ, retain the admitted explicit baseline. This
+conjunction assigns no relative weight to either workload. A caller
+requesting one rate keeps the existing decision and identity.
+
+## 9. Native subscription payload ceilings
+
+**Proposed in Batch 32.** For the fixed trade choices in §3, measure
+a caller's outbound byte ceiling on each native subscription text emitted
+by one owner. Use the ordered request strings exported by the native
+preparation path. The limit applies before ranking and is distinct from
+the socket's inbound frame capacity and the owner's callback allowance.
+Do not infer venue policy or rewrite the message to satisfy a limit.

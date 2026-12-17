@@ -314,3 +314,20 @@ scripts exercise the following outcomes.
 Check recovering and terminal events, full replacement without incremental
 changes and both exact analytics. Never count the reset as a publication.
 A stale view must remain unavailable throughout a failed reacquisition.
+
+## 11. Returning to incremental delivery
+
+**Proposed in Batch 32.** A replacement recovered under §10 starts a
+new authoritative book within the same generation. Its first ordinary
+delta must apply to the replacement, publish the next ordinal and
+expose the effective change and totals of that version. A close while
+the replacement is outstanding must retire the old authority without
+publishing a replacement. Scope these checks to the actual publication
+limit and script.
+
+Reconnect ownership remains open for generated depth. Native
+[reconstructed sessions](../../../../engine/src/live/live_depth.rs)
+can retry selected failures or follow an externally supplied generation
+watch. The generated D13 export declares one loopback generation.
+Changing that contract requires a choice of owner and explicit semantics
+for fencing, retries, allowances, versioning and evidence.

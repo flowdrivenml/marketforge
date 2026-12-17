@@ -270,6 +270,17 @@ erase session history or turn an observation into a different verdict.
 Reading history never seeds a new session, promotes a binding or changes
 an assessment. Cross-session reuse needs a separate applicability policy.
 
+### 11.2 Inspecting historical case applicability
+
+**Proposed in Batch 32.** An inspection can compare supplied receipts
+with the exact obligations derived by the current suite. Report every
+matching attempt, its outcome and time, and which supplied receipts fall
+outside the current scope. An obligation with no supplied match says
+nothing about other records in storage. Inspecting receipts has no
+effect on Ledger history or peer scheduling. Before a historical pass
+can suppress execution, the authority of the archive and the treatment
+of omitted or superseded adverse evidence require a separate decision.
+
 ## 12. Evidence Validity
 
 Reassess affected evidence when changes alter:
