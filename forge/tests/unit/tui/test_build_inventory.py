@@ -9,6 +9,7 @@ import pytest
 
 from forge.tui import build_inventory as inventory
 from forge.tui.build_inventory import Key, detail, scan
+from forge.tui.build_views import describe
 
 
 def _encode(obj: object) -> bytes:
@@ -27,6 +28,7 @@ def publish(
     selection: str = "a" * 64,
     roles: tuple[str, ...] = ("0.feed",),
     limits: dict[str, object] | None = None,
+    **plan_fields: object,
 ) -> Key:
     recipe = {"compiler": {"profile": profile, "target": "x86_64-unknown-linux-gnu"}}
     build = hashlib.sha256(_encode(recipe)).hexdigest()
@@ -43,6 +45,7 @@ def publish(
         "nodes": dict.fromkeys(roles, node),
         "status": "experimental",
         "composition": "unverified",
+        **plan_fields,
     }
     data = _encode(
         {
@@ -170,3 +173,172 @@ def test_digest_alone_cannot_validate_assessment(tmp_path: Path, field: str, val
     assert row.error in ("Invalid metadata", "Inconsistent assessment")
     assert not row.build and not row.selection
     assert [r.key for r in scan(tmp_path).rows if not r.error] == [valid]
+
+
+def trades(allocation: object, count: int) -> dict[str, object]:
+    return {
+        "allocation": allocation,
+        "subscriptions": [{"symbol": symbol} for symbol in "ABC"[:count]],
+        "ack_ms": 1250,
+        "frame_limit": 9,
+    }
+
+
+@pytest.mark.parametrize(
+    ("allocation", "groups"),
+    [
+        ("one_connection", ((0,),)),
+        ("one_connection", ((0, 1),)),
+        ("dedicated", ((0,), (1,))),
+        ({"isolated": 0}, ((1, 2), (0,))),
+        ({"isolated": 1}, ((0, 2), (1,))),
+        ({"isolated": 2}, ((0, 1), (2,))),
+        ("dedicated_trio", ((0,), (1,), (2,))),
+    ],
+)
+def test_mapping(tmp_path: Path, allocation: object, groups: tuple[tuple[int, ...], ...]) -> None:
+    key = publish(tmp_path, specification=trades(allocation, sum(map(len, groups))))
+    record = detail(tmp_path, key)
+    assert record.topology and record.topology.groups == groups
+    text = describe(record)
+    assert "Frame limit per owner  9" in text
+    assert "timeout per owner (ms)  1250" in text
+    for owner, group in enumerate(groups):
+        scope = "shared" if len(group) > 1 else "independent"
+        assert f"Owner {owner}  {scope} allowance" in text
+        for local, logical in enumerate(group):
+            assert f"Logical {logical} → local {local}  {'ABC'[logical]}" in text
+
+
+ORDINARY = {
+    "venue": "okx",
+    "market": "spot",
+    "feed": "books",
+    "encoding": "json",
+    "depth": 400,
+    "interval_ms": 100,
+    "native": "base",
+    "symbol": "X",
+    "storage": "btree",
+    "frame_limit": 2,
+}
+
+
+def test_depth_and_legacy(tmp_path: Path) -> None:
+    for placement in ("inline", "writer"):
+        spec = ORDINARY if placement == "inline" else dict(ORDINARY, placement=placement)
+        text = describe(detail(tmp_path, publish(tmp_path, "depth", specification=spec)))
+        assert f"Output  {placement}" in text and "Stream 0  books X" in text
+        assert "Publication limit per owner  2" in text
+    legacy = describe(detail(tmp_path, publish(tmp_path)))
+    assert "Topology unavailable" in legacy and "Case references unavailable" in legacy
+    assert "0.feed declared" in legacy
+    unlimited = publish(tmp_path, specification=dict(trades("one_connection", 1), frame_limit=None))
+    assert "Frame limit per owner  unlimited" in describe(detail(tmp_path, unlimited))
+
+
+RESULT = "01234567-aaaa-bbbb-cccc-0123456789ab"
+
+
+def test_references(tmp_path: Path) -> None:
+    scope = {
+        "requirement": "B03.1",
+        "case": "[bold]text[/bold]",
+        "configuration": {"private": "hidden"},
+    }
+    digest = hashlib.sha256(_encode(scope)).hexdigest()
+    finding = {
+        "cases": [scope],
+        "status": "unresolved",
+        "reason": "missing proof",
+        "evidence": {RESULT: [digest, "execution_error"]},
+    }
+    node = {
+        "identity": "c" * 64,
+        "requirements": {"B03.1": finding, "B01.1": {"status": "verified"}},
+    }
+    key = publish(
+        tmp_path,
+        nodes={"projection": node},
+        wiring=[{"provider": "projection", "consumer": "consumer", "value": "literal"}],
+    )
+    text = describe(detail(tmp_path, key))
+    for value in (
+        digest,
+        RESULT,
+        "execution_error",
+        "B03.1  unresolved",
+        "missing proof",
+        "B01.1  verified",
+        "[bold]text[/bold]",
+        "consumer (callback)",
+    ):
+        assert value in text
+    assert "hidden" not in text and "projection verified" not in text
+
+
+@pytest.mark.parametrize(
+    ("kind", "fields"),
+    [
+        ("trades", {"specification": trades("future", 2)}),
+        ("trades", {"specification": trades("dedicated", 3)}),
+        ("trades", {"specification": trades("dedicated_trio", 2)}),
+        ("trades", {"specification": trades("one_connection", 3)}),
+        ("trades", {"specification": trades({"isolated": True}, 3)}),
+        ("trades", {"specification": trades({"isolated": 3}, 3)}),
+        ("trades", {"specification": dict(trades("dedicated", 2), frame_limit=False)}),
+        (
+            "trades",
+            {
+                "specification": trades("dedicated", 2),
+                "nodes": {
+                    "2.socket": {
+                        "identity": "c" * 64,
+                        "requirements": {"book": {"status": "declared"}},
+                    }
+                },
+            },
+        ),
+        (
+            "trades",
+            {
+                "specification": trades({"isolated": 0}, 3),
+                "nodes": dict.fromkeys(
+                    ("0.feed", "0.requests"),
+                    {"identity": "c" * 64, "requirements": {"book": {"status": "declared"}}},
+                ),
+                "wiring": [{"provider": "0.feed", "consumer": "0.requests"}],
+            },
+        ),
+        ("trades", {"wiring": [{"provider": "0.feed", "consumer": "absent"}]}),
+        ("trades", {"execution": "too long" * 100}),
+        ("trades", {"dispatch": "line\nbreak"}),
+        (
+            "trades",
+            {
+                "nodes": {
+                    "socket": {
+                        "identity": "a" * 64,
+                        "requirements": {
+                            "B": {"status": "verified", "evidence": {RESULT: ["a" * 64, "passed"]}}
+                        },
+                    }
+                }
+            },
+        ),
+        ("depth", {"specification": {"ordinary": dict(ORDINARY, market="linear")}}),
+        ("depth", {"specification": {"ordinary": dict(ORDINARY, placement="writer")}}),
+        ("depth", {"specification": dict(ORDINARY, placement="future")}),
+        ("depth", {"specification": {"ordinary": dict(ORDINARY, storage="future")}}),
+    ],
+)
+def test_malformed_details(tmp_path: Path, kind: str, fields: dict[str, object]) -> None:
+    good = publish(tmp_path, kind)
+    path = _receipt(tmp_path, good)
+    receipt = json.loads(path.read_bytes())
+    receipt["plan"].update(fields)
+    data = _encode(receipt)
+    bad = Key(kind, hashlib.sha256(data).hexdigest())
+    _receipt(tmp_path, bad).write_bytes(data)
+    assert "Metadata error" in describe(detail(tmp_path, bad))
+    assert [row.key for row in scan(tmp_path).rows if not row.error] == [good]

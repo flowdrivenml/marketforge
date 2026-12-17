@@ -27,6 +27,38 @@ class Key:
 
 
 @dataclass(frozen=True)
+class Topology:
+    layout: str
+    symbols: tuple[str, ...]
+    groups: tuple[tuple[int, ...], ...]
+    output: str
+    ack_ms: int | None
+    limit: str
+
+
+@dataclass(frozen=True)
+class Finding:
+    requirement: str
+    status: str
+    reason: str
+    references: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Role:
+    name: str
+    identity: str
+    findings: tuple[Finding, ...]
+
+
+@dataclass(frozen=True)
+class Wire:
+    provider: str
+    consumer: str
+    value: str
+
+
+@dataclass(frozen=True)
 class Build:
     key: Key
     error: str = ""
@@ -40,6 +72,11 @@ class Build:
     profile: str = ""
     target: str = ""
     gaps: tuple[str, ...] = ()
+    topology: Topology | None = None
+    execution: str = ""
+    dispatch: str = ""
+    wiring: tuple[Wire, ...] = ()
+    occurrences: tuple[Role, ...] = ()
 
     def matches(self, query: str) -> bool:
         fields = (
@@ -132,27 +169,236 @@ def _limits(spec: Document) -> str:
         if name not in ("sockets", "book_slots"):
             raise ValueError("Unknown limit")
         if count is not None:
-            if type(count) is not int or count < 0:
+            if type(count) is not int or count < 0 or count.bit_length() > 256:
                 raise ValueError("Invalid limit")
             fields.append(f"{name}={count}")
     return ", ".join(fields)
 
 
-def _roles(nodes: Document) -> tuple[tuple[str, ...], tuple[str, ...]]:
+class _InvalidDetail(ValueError):
+    """Fixed diagnostics safe to present alongside the assessment key."""
+
+
+def _list(value: object, maximum: int) -> list[object]:
+    if not isinstance(value, list):
+        raise _InvalidDetail("Invalid collection")
+    items = cast(list[object], value)
+    if len(items) > maximum:
+        raise _InvalidDetail("Oversized collection")
+    return items
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str) or not 1 <= len(value) <= 256 or not value.isprintable():
+        raise _InvalidDetail("Invalid display text")
+    return value
+
+
+def _positive(value: object) -> int:
+    if type(value) is not int or not 0 < value < 2**64:
+        raise _InvalidDetail("Invalid allowance")
+    return value
+
+
+def _topology(kind: str, spec: Document) -> Topology | None:
+    if spec.keys() <= {"limits"}:
+        return None
+    if kind == "trades":
+        return _trade_topology(spec)
+    return _depth_topology(spec)
+
+
+def _trade_topology(spec: Document) -> Topology | None:
+    subscriptions = [_object(item) for item in _list(spec["subscriptions"], 3)]
+    symbols = tuple(_token(item["symbol"]) for item in subscriptions)
+    indices = tuple(range(len(symbols)))
+    if "allocation" not in spec:
+        return None
+    allocation = spec["allocation"]
+    groups: tuple[tuple[int, ...], ...]
+    if allocation == "one_connection" and len(indices) in (1, 2):
+        groups = (indices,)
+        layout = "one_connection"
+    elif (allocation == "dedicated" and len(indices) == 2) or (
+        allocation == "dedicated_trio" and len(indices) == 3
+    ):
+        groups = tuple((i,) for i in indices)
+        layout = str(allocation)
+    elif isinstance(allocation, dict) and len(indices) == 3:
+        hybrid = cast(Document, allocation)
+        isolated = hybrid.get("isolated")
+        if hybrid.keys() != {"isolated"} or type(isolated) is not int or isolated not in indices:
+            raise _InvalidDetail("Invalid isolated index")
+        groups = (tuple(i for i in indices if i != isolated), (isolated,))
+        layout = f"hybrid (isolated {isolated})"
+    else:
+        raise _InvalidDetail("Unsupported allocation or subscription count")
+    if len(set(symbols)) != len(symbols) or "ordinary" in spec or "placement" in spec:
+        raise _InvalidDetail("Contradictory trade specification")
+    if len(groups) > 1 and (
+        ("feed" in spec and spec["feed"] != "bitget")
+        or ("market" in spec and spec["market"] != "spot")
+        or any("native" in sub and sub["native"] != "base" for sub in subscriptions)
+    ):
+        raise _InvalidDetail("Unsupported multi-owner trade specification")
+    limit = ""
+    if "frame_limit" in spec:
+        limit = "unlimited" if spec["frame_limit"] is None else str(_positive(spec["frame_limit"]))
+    ack = _positive(spec["ack_ms"]) if "ack_ms" in spec else None
+    return Topology(layout, symbols, groups, "diagnostic writer", ack, limit)
+
+
+def _depth_topology(spec: Document) -> Topology:
+    groups: tuple[tuple[int, ...], ...]
+    if "ordinary" in spec:
+        depth = _object(spec["ordinary"])
+        expected = {
+            "venue": "okx",
+            "market": "spot",
+            "feed": "books",
+            "encoding": "json",
+            "depth": 400,
+            "interval_ms": 100,
+            "native": "base",
+        }
+        if (
+            spec.keys() - {"ordinary", "limits"}
+            or any(type(depth.get(k)) is not type(v) or depth[k] != v for k, v in expected.items())
+            or depth.get("storage") in (None, "none")
+            or depth.get("snapshot") is not None
+            or "limits" in depth
+            or depth.get("placement", "inline") != "inline"
+        ):
+            raise _InvalidDetail("Unsupported ordinary/RPI specification")
+        layout = "ordinary/RPI pair"
+        symbols = ("books", "books-rpi")
+        groups = ((0,), (1,))
+        output = "inline callbacks, shared diagnostic writer"
+    else:
+        depth = spec
+        if (
+            "subscriptions" in spec
+            or "allocation" in spec
+            or spec.get("venue") not in ("bitget", "bitget-usdc", "binance", "bybit", "gate", "okx")
+            or spec.get("placement", "inline") not in ("inline", "writer")
+        ):
+            raise _InvalidDetail("Unsupported depth layout")
+        layout = "single depth"
+        symbols = (_token(depth["feed"]),)
+        groups = ((0,),)
+        output = _token(depth.get("placement", "inline"))
+    if depth.get("storage") not in (
+        "none",
+        "btree",
+        "dense-linear",
+        "dense-bitmap",
+        "vec-linear",
+        "vec-binary",
+    ):
+        raise _InvalidDetail("Unsupported book storage")
+    symbol = _token(depth["symbol"])
+    symbols = tuple(f"{name} {symbol}" for name in symbols)
+    layout += f" ({_token(depth['storage'])})"
+    limit = str(_positive(depth["frame_limit"])) if "frame_limit" in depth else ""
+    ack = _positive(depth["ack_ms"]) if "ack_ms" in depth else None
+    return Topology(layout, symbols, groups, output, ack, limit)
+
+
+def _references(finding: Document, requirement: str) -> tuple[str, ...]:
+    cases: dict[str, str] = {}
+    for item in _list(finding.get("cases", []), 32):
+        case = _object(item)
+        if case["requirement"] != requirement:
+            raise _InvalidDetail("Invalid case requirement")
+        cases[_digest(case)] = _text(case["case"])
+    refs = [f"Case {name}  {digest}" for digest, name in cases.items()]
+    evidence = _object(finding.get("evidence", {}))
+    if len(evidence) > 64:
+        raise _InvalidDetail("Oversized evidence")
+    for result, value in sorted(evidence.items()):
+        _token(result, r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+        digest, outcome = _list(value, 2)
+        if _token(digest, _DIGEST) not in cases or outcome not in (
+            "passed",
+            "failed",
+            "not_verified",
+            "not_applicable",
+            "execution_error",
+        ):
+            raise _InvalidDetail("Invalid evidence reference")
+        refs.append(f"Result {result}  {outcome}  {digest}")
+    return tuple(refs)
+
+
+def _roles(nodes: Document) -> tuple[tuple[Role, ...], tuple[str, ...]]:
     if not 1 <= len(nodes) <= 128:
-        raise ValueError("Invalid role inventory")
+        raise _InvalidDetail("Invalid role inventory")
+    roles: list[Role] = []
     gaps: list[str] = []
     for role, value in sorted(nodes.items()):
         _token(role)
         node = _object(value)
-        _token(node["identity"], _DIGEST)
-        statuses = {
-            _token(_object(finding)["status"]) for finding in _object(node["requirements"]).values()
-        }
-        if not statuses <= {"verified", "declared", "unresolved", "incompatible"}:
-            raise ValueError("Invalid finding")
+        identity = _token(node["identity"], _DIGEST)
+        findings: list[Finding] = []
+        for requirement, item in sorted(_object(node["requirements"]).items()):
+            finding = _object(item)
+            status = _token(finding["status"])
+            if status not in ("verified", "declared", "unresolved", "incompatible"):
+                raise _InvalidDetail("Invalid finding")
+            findings.append(
+                Finding(
+                    _token(requirement),
+                    status,
+                    _text(finding["reason"]) if "reason" in finding else "",
+                    _references(finding, requirement),
+                )
+            )
+        statuses = {finding.status for finding in findings}
         gaps.extend(f"{role} {status}" for status in sorted(statuses - {"verified"}))
-    return tuple(sorted(nodes)), tuple(gaps)
+        roles.append(Role(role, identity, tuple(findings)))
+    return tuple(roles), tuple(gaps)
+
+
+def _wires(
+    kind: str, plan: Document, roles: tuple[str, ...], topology: Topology | None
+) -> tuple[Wire, ...]:
+    owners: dict[str, int] = {}
+    sinks = {"consumer"}
+    if topology:
+        multiple = len(topology.groups) > 1
+        if kind == "depth" and multiple:
+            sinks = {"0.consumer", "1.consumer"}
+        # Positions prefix subscription roles. Socket roles instead carry the
+        # physical owner index, omitted for a single connection.
+        position_roles = ("feed", "price", "quantity") if kind == "trades" else ("feed",)
+        connection_roles = (
+            ("socket", "requests", "heartbeat", "projection", "ack", "classifier")
+            if kind == "trades"
+            else ("socket", "session", "snapshot", "consumer")
+        )
+        for owner, group in enumerate(topology.groups):
+            for logical in group:
+                for name in position_roles:
+                    owners[f"{logical}.{name}"] = owner
+            for name in connection_roles:
+                owners[f"{owner}.{name}" if multiple else name] = owner
+        for role in roles:
+            if (
+                re.match(r"-?[0-9]+\.", role)
+                or role.rsplit(".", 1)[-1] in (*position_roles, *connection_roles)
+            ) and role not in owners:
+                raise _InvalidDetail("Invalid role index")
+    wires: list[Wire] = []
+    for item in _list(plan.get("wiring", []), 256):
+        wire = _object(item)
+        provider = _token(wire["provider"])
+        consumer = _token(wire["consumer"])
+        if provider not in roles or (consumer not in roles and consumer not in sinks):
+            raise _InvalidDetail("Invalid wire reference")
+        if provider in owners and consumer in owners and owners[provider] != owners[consumer]:
+            raise _InvalidDetail("Contradictory wire ownership")
+        wires.append(Wire(provider, consumer, _text(wire["value"]) if "value" in wire else ""))
+    return tuple(wires)
 
 
 def _load(store: int, key: Key) -> Build:
@@ -165,8 +411,11 @@ def _load(store: int, key: Key) -> Build:
         composition = _token(receipt["composition"])
         if receipt["compiled"] is not True or composition != plan["composition"]:
             return Build(key, "Inconsistent assessment")
-        roles, gaps = _roles(_object(plan["nodes"]))
-        limits = _limits(_object(plan["specification"]))
+        occurrences, gaps = _roles(_object(plan["nodes"]))
+        roles = tuple(role.name for role in occurrences)
+        spec = _object(plan["specification"])
+        limits = _limits(spec)
+        topology = _topology(key.kind, spec)
         status = _token(plan["status"])
         artifact = _token(receipt["artifact"], rf"{_DIGEST}-{_DIGEST}")
         build, executable = artifact.split("-")
@@ -188,6 +437,11 @@ def _load(store: int, key: Key) -> Build:
             status=status,
             composition=composition,
             roles=roles,
+            topology=topology,
+            execution=_text(plan["execution"]) if "execution" in plan else "",
+            dispatch=_text(plan["dispatch"]) if "dispatch" in plan else "",
+            wiring=_wires(key.kind, plan, roles, topology),
+            occurrences=occurrences,
             limits=limits,
             gaps=gaps,
             profile=_token(compiler["profile"]),
@@ -195,6 +449,8 @@ def _load(store: int, key: Key) -> Build:
         )
     except OSError:
         return Build(key, "Metadata unavailable")
+    except _InvalidDetail as exc:
+        return Build(key, str(exc))
     except (ValueError, KeyError, RecursionError, OverflowError):
         return Build(key, "Invalid metadata")
 
@@ -216,6 +472,8 @@ def scan(root: Path, *, query: str = "", page: int = 0, size: int = 25) -> Page:
         raise ValueError("Invalid page")
     rows: list[Build] = []
     issues: list[str] = []
+    start = page * size
+    total = 0
     needle = query.strip().casefold()
     for kind in _KINDS:
         try:
@@ -231,10 +489,11 @@ def scan(root: Path, *, query: str = "", page: int = 0, size: int = 25) -> Page:
                 for key in keys[:_MAX_RECORDS]:
                     row = _load(store, key)
                     if row.matches(needle):
-                        rows.append(row)
+                        if start <= total < start + size:
+                            rows.append(row)
+                        total += 1
         except FileNotFoundError:
             continue
         except OSError:
             issues.append(f"{kind} store unavailable")
-    start = page * size
-    return Page(tuple(rows[start : start + size]), len(rows), tuple(issues))
+    return Page(tuple(rows), total, tuple(issues))

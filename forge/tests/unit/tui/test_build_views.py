@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 from rich.console import Console
-from textual.widgets import Input, Static
+from textual.widgets import Input, Static, TextArea
 
 from forge.shared.config.models import AppSettings
 from forge.shared.paths import ProjectPaths
 from forge.startup.context import ApplicationContext
-from forge.tests.unit.tui.test_build_inventory import publish
+from forge.tests.unit.tui.test_build_inventory import ORDINARY, publish
 from forge.tui import build_inventory
 from forge.tui.app import ForgeApp
 from forge.tui.build_inventory import Build, Key, Page
@@ -41,7 +41,15 @@ def snapshot(root: Path) -> dict[Path, int]:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [(80, 24), (138, 40)])
 async def test_build_navigation(tmp_path: Path, size: tuple[int, int]) -> None:
-    pair = publish(tmp_path, "depth", roles=("0.socket", "1.socket"), limits={"sockets": 2})
+    pair = publish(
+        tmp_path,
+        "depth",
+        roles=("0.socket", "1.socket"),
+        specification={"limits": {"sockets": 2}, "ordinary": ORDINARY},
+        execution="inline callbacks",
+        dispatch="ordinary and RPI",
+        wiring=[{"provider": "1.socket", "consumer": "1.consumer", "value": "[red]literal[/red]"}],
+    )
     publish(tmp_path)
     publish(tmp_path, selection="c" * 64)
     thin = publish(tmp_path, profile="thin-lto")
@@ -57,6 +65,22 @@ async def test_build_navigation(tmp_path: Path, size: tuple[int, int]) -> None:
         assert isinstance(app.screen, Detail)
         for text in (pair.digest, "1.socket", "sockets=2", "declared", "unverified", "Historical"):
             assert text in app.screen.value_text
+        area = app.screen.query_one("#detail-text", TextArea)
+        assert area.text.count("c" * 64) == 2
+        for value in (
+            "Stream 0  books X",
+            "Stream 1  books-rpi X",
+            "separate liquidity",
+            "inline callbacks",
+            "ordinary and RPI",
+            "1.consumer (callback)",
+            "[red]literal[/red]",
+        ):
+            assert value in area.text
+        area.focus()
+        await pilot.press("pagedown")
+        await pilot.pause()
+        assert area.scroll_y > 0
         await pilot.press("escape")
         if size[0] == 80:
             await pilot.press("ctrl+n")
@@ -87,7 +111,10 @@ async def test_build_navigation(tmp_path: Path, size: tuple[int, int]) -> None:
 
 
 @pytest.mark.asyncio
-async def test_refresh_and_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("size", [(80, 24), (138, 40)])
+async def test_refresh_and_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]
+) -> None:
     calls: list[Path] = []
 
     async def registry(root: Path) -> str:
@@ -96,7 +123,7 @@ async def test_refresh_and_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr("forge.tui.app.selected_registry_id", registry)
     app = workspace(tmp_path)
-    async with app.run_test() as pilot:
+    async with app.run_test(size=size) as pilot:
         await settled(app)
         await app.check_registry().wait()
         assert not calls
@@ -134,7 +161,10 @@ async def test_refresh_and_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.asyncio
-async def test_stale_inspection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("size", [(80, 24), (138, 40)])
+async def test_stale_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]
+) -> None:
     started = threading.Event()
     release = threading.Event()
     newer = Build(Key("depth", "a" * 64), profile="[red]literal[/red]")
@@ -155,7 +185,7 @@ async def test_stale_inspection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(build_inventory, "scan", scan)
     monkeypatch.setattr(build_inventory, "detail", detail)
     app = workspace(tmp_path)
-    async with app.run_test() as pilot:
+    async with app.run_test(size=size) as pilot:
         assert await asyncio.to_thread(started.wait, 3)
         await app.switch("Runs", "Owned")
         await app.switch("Instances")

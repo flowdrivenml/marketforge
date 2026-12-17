@@ -110,9 +110,24 @@ if expected builds are absent.
 Search by assessment, selection, build or executable digest, role or compiler
 profile. Page Down and Page Up browse the matches. Press Enter to reread the
 selected assessment and manifest. Separate rows can share executable bytes.
-The detail shows full identifiers, recorded limits where present, roles and
-verification gaps. Press Escape and Ctrl+R to refresh after a build or a
-metadata error.
+Use Page Down inside the detail to move from the full identifiers and
+recorded execution settings to wiring and requirement findings. Press
+Escape and Ctrl+R to refresh after a build or a metadata error.
+
+**Derived topology** maps the saved specification to connection owners.
+For trades, match each logical subscription to its owner and local index.
+Two subscriptions on one owner share a frame limit. With three dedicated
+owners each has a separate allowance and uses local index zero. For single
+depth builds, check whether output runs inline or through a writer. Paired
+ordinary and RPI books have independent publication limits. Keep their
+liquidity and publication order separate.
+
+Follow a wire by role name, even when two roles have the same component
+identity. A callback can have no registry node. Check each requirement’s
+recorded status and any case or result references. A verification gap
+describes the saved assessment. Missing details in older records give no
+proof either way. A metadata error means the reader could not interpret
+or validate that record.
 
 An incomplete scan reports only the available subset. The reader examines
 up to 4,096 directory entries and 512 assessments per store. Metadata checks
