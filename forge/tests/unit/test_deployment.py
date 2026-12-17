@@ -1,5 +1,7 @@
 """Profile intake and offline compatibility without host inspection."""
 
+import hashlib
+import json
 import os
 import re
 import socket
@@ -14,7 +16,7 @@ from forge.deployment import ArtifactRequirements, Facts, Profile, compare, load
 from forge.shared.paths import ProjectPaths
 
 GUIDE = Path(deployment.__file__).with_name("README.md").read_text()
-TOML, EXAMPLE = re.findall(r"```(?:toml|python)\n(.*?)```", GUIDE, re.DOTALL)
+TOML, EXAMPLE, PINNED = re.findall(r"```(?:toml|python)\n(.*?)```", GUIDE, re.DOTALL)
 
 
 @pytest.fixture
@@ -177,3 +179,148 @@ def test_both_requirements(example: Example) -> None:
     assert compare(profile, other, facts).mismatches == ("artifact.target",)
     reordered = profile.model_copy(update={"cpu_flags": ("sse2", "popcnt")})
     assert Profile.model_validate(reordered).cpu_flags == ("popcnt", "sse2")
+
+
+CPU: dict[str, object] = {
+    "flag": "-Ctarget-cpu=x86-64-v2",
+    "linux_flags": ["pni", "popcnt"],
+    "rust_features": ["popcnt", "sse3"],
+}
+EXE = "d" * 64
+
+
+def canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def receipt(**changes: object) -> tuple[bytes, str]:
+    compiler = {
+        "rustc": "rustc 1.94.1\nhost: x86_64-unknown-linux-gnu",
+        "cargo": "cargo 1.94.1",
+        "tools": {"rustc": "b" * 64},
+        "target": "x86_64-unknown-linux-gnu",
+        "environment": "e" * 64,
+        "profile": "release",
+        **changes,
+    }
+    recipe = {"compiler": compiler, "files": {"src/main.rs": "a" * 64}, "graph": ["demo v1"]}
+    build = hashlib.sha256(canonical(recipe)).hexdigest()
+    return canonical({"recipe": recipe, "build": build, "executable": EXE}), build
+
+
+def derive(
+    raw: bytes, build: str, executable: str = EXE, cpu: dict[str, object] | None = CPU
+) -> ArtifactRequirements:
+    return deployment.from_manifest(
+        raw,
+        build=build,
+        executable=executable,
+        trusted_cpu=cpu,
+        instance="book",
+        min_glibc="2.10",
+        min_writable_bytes=2048,
+    )
+
+
+@pytest.mark.parametrize("profile", ["release", "thin-lto"])
+def test_portable_receipt(example: Example, profile: str) -> None:
+    target, manual, facts = example
+    pinned = derive(*receipt(profile=profile), cpu=None)
+    assert pinned == manual.model_copy(update={"cpu_flags": ()})
+    assert compare(target, pinned, facts).outcome == "compatible"
+    assert compare(target, pinned, facts.model_copy(update={"libc_version": "2.9"})).mismatches == (
+        "libc_version",
+    )
+    assert compare(target, pinned, Facts()).outcome == "incomplete"
+    stricter = target.model_copy(update={"min_writable_bytes": 2049})
+    assert compare(stricter, pinned, facts).mismatches == ("writable_bytes",)
+
+
+def test_pinned_example(example: Example) -> None:
+    profile, manual, facts = example
+    raw, build = receipt(profile="x86-64-v2", cpu=CPU)
+    complete = ("pni", "popcnt", "sse2")
+    scope: dict[str, object] = dict(
+        profile=profile,
+        facts=facts.model_copy(update={"processors": {0: complete, 2: complete[1:]}}),
+        manifest_bytes=raw,
+        retained_build=build,
+        retained_executable=EXE,
+        cpu_contract=CPU,
+    )
+    with (
+        patch.object(os, "open", side_effect=AssertionError),
+        patch.object(subprocess, "Popen", side_effect=AssertionError),
+    ):
+        exec(PINNED, scope)
+    assert scope["pinned"] == manual.model_copy(update={"cpu_flags": ("pni", "popcnt")})
+    assert scope["result"] == deployment.Comparison((), ("processors.2.pni",))
+    with pytest.raises(ValueError):
+        derive(raw, build, cpu=None)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"profile": "native"},
+        {"target": "unknown"},
+        {"rustc": "host: other"},
+        {"secret": "SECRET"},
+        {"tools": {}},
+        {"environment": True},
+        {"cpu": None},
+        {"cpu": CPU},
+        {"profile": "thin-lto", "cpu": CPU},
+        {"profile": "x86-64-v2"},
+        *[
+            {"profile": "x86-64-v2", "cpu": {**CPU, key: value}}
+            for key, value in [
+                ("flag", "SECRET"),
+                ("linux_flags", ["pni"]),
+                ("rust_features", ["sse3"]),
+                ("linux_flags", ["pni", "pni"]),
+                ("rust_features", []),
+            ]
+        ],
+    ],
+)
+def test_invalid_repinned(changes: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="^Invalid pinned build or deployment requirements[.]$"):
+        derive(*receipt(**changes))
+
+
+def test_pins_and_encoding() -> None:
+    raw, build = receipt()
+    for data in (
+        b"SECRET",
+        b" " + raw,
+        raw + b" " * (256 * 1024),
+        raw.replace(b'"profile":', b'"profile":"release","profile":'),
+        raw.replace(b'"release"', b'"thin-lto"'),
+        raw.replace(b'"recipe":', b'"extra":1,"recipe":'),
+        raw.replace(b'"recipe":', b'"missing":'),
+    ):
+        with pytest.raises(ValueError, match="Invalid pinned"):
+            derive(data, build)
+    for pin in ("", "f" * 64):
+        with pytest.raises(ValueError):
+            derive(raw, pin)
+        with pytest.raises(ValueError):
+            derive(raw, build, pin)
+
+
+@pytest.mark.parametrize(
+    ("instance", "abi", "space"),
+    [("", "2.10", 0), ("book", "2.10.1", 0), ("book", "2.10", -1), ("book", "2.10", True)],
+)
+def test_invalid_floors(instance: str, abi: str, space: int) -> None:
+    raw, build = receipt()
+    with pytest.raises(ValueError, match="Invalid pinned"):
+        deployment.from_manifest(
+            raw,
+            build=build,
+            executable=EXE,
+            instance=instance,
+            min_glibc=abi,
+            min_writable_bytes=space,
+        )

@@ -1,5 +1,7 @@
 """Offline target declarations and comparisons against explicitly supplied facts."""
 
+import hashlib
+import json
 import os
 import re
 import stat
@@ -68,6 +70,101 @@ class Profile(_Requirements):
 
 class ArtifactRequirements(_Requirements):
     instance: Token
+
+
+type _Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+type _Text = Annotated[str, Field(min_length=1, max_length=8192)]
+type _Feature = Annotated[str, Field(pattern=r"^[a-z0-9_.-]{1,128}$")]
+
+
+class _Cpu(_Record):
+    flag: Literal["-Ctarget-cpu=x86-64-v2"]
+    rust_features: list[_Feature] = Field(min_length=1, max_length=256)
+    linux_flags: list[_Feature] = Field(min_length=1, max_length=256)
+
+    @field_validator("rust_features", "linux_flags")
+    @classmethod
+    def ordered(cls, names: list[str]) -> list[str]:
+        if sorted(set(names)) != names:
+            raise ValueError("Invalid feature list.")
+        return names
+
+
+class _Compiler(_Record):
+    rustc: _Text
+    cargo: _Text
+    target: Literal["x86_64-unknown-linux-gnu"]
+    tools: dict[_Text, _Digest] = Field(min_length=1, max_length=128)
+    environment: _Digest
+    profile: Literal["release", "thin-lto", "x86-64-v2"]
+    cpu: _Cpu | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class _Recipe(_Record):
+    compiler: _Compiler
+    files: dict[_Text, _Digest] = Field(min_length=1, max_length=4096)
+    graph: list[_Text] = Field(min_length=1, max_length=4096)
+
+
+class _Manifest(_Record):
+    recipe: _Recipe
+    build: _Digest
+    executable: _Digest
+
+
+def _canonical(record: _Record) -> bytes:
+    return json.dumps(record.model_dump(), sort_keys=True, separators=(",", ":")).encode()
+
+
+def from_manifest(
+    raw: bytes,
+    *,
+    build: str,
+    executable: str,
+    instance: str,
+    min_glibc: str,
+    min_writable_bytes: int,
+    trusted_cpu: dict[str, object] | None = None,
+) -> ArtifactRequirements:
+    """Check a canonical receipt against independent pins and explicit deployment floors."""
+    try:
+        if type(raw) is not bytes or len(raw) > 256 * 1024:
+            raise ValueError
+        manifest = _Manifest.model_validate_json(raw)
+        # Exact byte equality also rejects duplicate keys, explicit null CPU and padding.
+        if (
+            type(build) is not str
+            or type(executable) is not str
+            or manifest.build != build
+            or manifest.executable != executable
+            or _canonical(manifest) != raw
+            or hashlib.sha256(_canonical(manifest.recipe)).hexdigest() != build
+        ):
+            raise ValueError
+        compiler = manifest.recipe.compiler
+        hosts = [line[6:] for line in compiler.rustc.splitlines() if line.startswith("host: ")]
+        if hosts != [compiler.target]:
+            raise ValueError
+        if compiler.profile == "x86-64-v2":
+            if compiler.cpu is None or compiler.cpu != _Cpu.model_validate(trusted_cpu):
+                raise ValueError
+            flags = tuple(compiler.cpu.linux_flags)
+        else:
+            if compiler.cpu is not None:
+                raise ValueError
+            flags = ()
+        return ArtifactRequirements(
+            instance=instance,
+            os_name="linux",
+            architecture="x86_64",
+            target=compiler.target,
+            libc="glibc",
+            min_glibc=min_glibc,
+            cpu_flags=flags,
+            min_writable_bytes=min_writable_bytes,
+        )
+    except ValueError:
+        raise ValueError("Invalid pinned build or deployment requirements.") from None
 
 
 class Facts(_Record):
