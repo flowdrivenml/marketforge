@@ -163,7 +163,7 @@ def _session(venue: str, groups: tuple[tuple[int, ...], ...]) -> str:
 
 
 def _summary(groups: tuple[tuple[int, ...], ...]) -> str:
-    if len(groups) == 2:
+    if len(groups) > 1:
         # C04 aggregates early rows and processing time per connection.
         hybrid = any(len(group) > 1 for group in groups)
         labels = [
@@ -173,10 +173,14 @@ def _summary(groups: tuple[tuple[int, ...], ...]) -> str:
             for owner, group in enumerate(groups)
         ]
         lines = r"\n".join(label + " frames={} rows={} early={} ns={}" for label in labels)
-        return f"""|(first, second)| format!(
+        names = ("first", "second", "third")[: len(groups)]
+        fields = ",\n            ".join(
+            f"{name}.frames, {name}.rows, {name}.early_rows, {name}.processing.as_nanos()"
+            for name in names
+        )
+        return f"""|({", ".join(names)})| format!(
             "{lines}",
-            first.frames, first.rows, first.early_rows, first.processing.as_nanos(),
-            second.frames, second.rows, second.early_rows, second.processing.as_nanos())"""
+            {fields})"""
     return """|report| format!(
             "frames={} rows={} early={} ns={}",
             report.frames, report.rows, report.early_rows, report.processing.as_nanos())"""

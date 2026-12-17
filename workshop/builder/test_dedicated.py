@@ -1,4 +1,4 @@
-"""Construction and command boundaries for the two-owner diagnostic."""
+"""Construction and command boundaries for multi-owner diagnostics."""
 
 import asyncio
 import shutil
@@ -25,7 +25,11 @@ HYBRID = Trades(
 )
 
 
-@pytest.fixture(scope="module", params=[PAIR, HYBRID], ids=["dedicated", "hybrid"])
+@pytest.fixture(
+    scope="module",
+    params=[PAIR, HYBRID, HYBRID.model_copy(update={"allocation": "dedicated_trio"})],
+    ids=["dedicated", "hybrid", "trio"],
+)
 def pair(request: pytest.FixtureRequest) -> Artifact:
     return asyncio.run(build(asyncio.run(resolve(request.param))))
 

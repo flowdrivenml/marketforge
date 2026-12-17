@@ -32,9 +32,14 @@ def inspect(a: Artifact) -> None:
     spec = a.plan.specification
     assert isinstance(spec, Trades)
     assert source == emit(spec)
+    if spec.allocation == "dedicated_trio":
+        assert "failure(" not in source and "[index]" not in source
+        for i in range(3):
+            assert source.count(f"config(), [settings[{i}]]") == 1
+            assert f"{{generation}} {i} {{batch:?}}" in source
     if spec.allocation != "one_connection":
         hybrid = isinstance(spec.allocation, Hybrid)
-        assert source.count("run::<Bitget, _, _, 1>") == (1 if hybrid else 2)
+        assert source.count("run::<Bitget, _, _, 1>") == (1 if hybrid else len(spec.groups))
         assert source.count("run::<Bitget, _, _, 2>") == (1 if hybrid else 0)
         assert "run::<Bitget, _, _, 3>" not in source and "try_join!" in source
         assert '"catalog"' not in source and "is_loopback()" in source
@@ -78,6 +83,8 @@ def peer(
     case = "generated::dedicated" if shared else "generated::differential"
     if isinstance(spec.allocation, Hybrid):
         case = "generated::hybrid"
+    elif spec.allocation == "dedicated_trio":
+        case = "generated::dedicated_trio"
     env = {
         "MARKETFORGE_GENERATED_TRADES": str(a.executable),
         "C06_BINDING": binding,
@@ -104,6 +111,12 @@ def peer(
             groups=spec.groups,
             dedicated=file_digest("engine/src/live/tests/combined/dedicated.rs"),
             hybrid=file_digest("engine/src/live/tests/combined/hybrid.rs"),
+        )
+    elif spec.allocation == "dedicated_trio":
+        report.update(
+            groups=spec.groups,
+            dedicated=file_digest("engine/src/live/tests/combined/dedicated.rs"),
+            trio=file_digest("engine/src/live/tests/combined/trio.rs"),
         )
     if shared is not None:
         env["C06_SHARED_TRADES"] = str(shared.executable)

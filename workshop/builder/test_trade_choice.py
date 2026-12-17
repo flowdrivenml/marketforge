@@ -9,7 +9,7 @@ from workshop.builder import trade_choice
 from workshop.builder.artifact import build
 from workshop.builder.generate import emit
 from workshop.builder.plan import Hybrid, Limits, Plan, Trades, resolve
-from workshop.builder.test_artifact import peer, selection
+from workshop.builder.test_artifact import inspect, peer, selection
 from workshop.builder.trade_choice import TradeRequest, choose, construct
 
 SHARED = "one_connection"
@@ -108,6 +108,9 @@ async def test_hybrid_membership() -> None:
         {"options": ()},
         {"options": (PAIR, PAIR)},
         {"options": HYBRIDS},
+        {"options": ("dedicated_trio",)},
+        {"base": TRIO, "options": ("dedicated_trio", PAIR)},
+        {"base": TRIO, "options": HYBRIDS, "preference": ("dedicated_trio",)},
         {"base": TRIO},
         {"preference": (PAIR, PAIR)},
         {"preference": HYBRIDS},
@@ -164,3 +167,62 @@ async def test_stale_and_conflicting_evidence(monkeypatch: pytest.MonkeyPatch) -
     b.nodes["socket"].candidate.binding.capabilities["changed"] = True
     with pytest.raises(ValueError, match="modified"):
         await construct(decision)
+
+
+@pytest.mark.parametrize("encoding", ["json", "sbe"])
+@pytest.mark.parametrize("fixed", [False, True])
+@pytest.mark.asyncio
+async def test_trio_release(encoding: Literal["json", "sbe"], fixed: bool) -> None:
+    base = selection(encoding, fixed, 3, isolated=1)
+    request = TradeRequest(
+        base=base, options=(HYBRIDS[1], "dedicated_trio"), require_isolated=(0, 2)
+    )
+    selected = await choose(request)
+    assert selected.selected == "dedicated_trio" and selected.reason == "unique"
+    explicit = base.model_copy(update={"allocation": "dedicated_trio"})
+    assert selected.plan == await resolve(explicit)
+    artifact = await construct(selected)
+    inspect(artifact)
+    direct = await build(await resolve(explicit))
+    assert direct.reused and direct.assessment == artifact.assessment
+    hybrid = await build(await resolve(base))
+    assert hybrid.build != artifact.build and hybrid.assessment != artifact.assessment
+    assert (await build(await resolve(base))).reused
+    peer(artifact, "fixed3" if fixed else "decimal3")
+
+
+@pytest.mark.asyncio
+async def test_trio_budget_and_freshness() -> None:
+    base = TRIO.model_copy(update={"limits": Limits(sockets=3)})
+    request = TradeRequest(base=base, options=(*HYBRIDS, "dedicated_trio"), require_isolated=(1, 2))
+    tight = base.model_copy(update={"limits": Limits(sockets=2)})
+    refused = await choose(request.model_copy(update={"base": tight}))
+    assert refused.reason == "incompatible"
+    assert refused.alternatives[-1].rejected == ("aggregate sockets: 3 exceeds 2",)
+    absent = await choose(request.model_copy(update={"options": HYBRIDS}))
+    assert absent.reason == "incompatible"
+    decision = await choose(request)
+    assert decision.selected == "dedicated_trio" and decision.reason == "unique"
+    winner = decision.alternatives[-1]
+    assert winner.sockets == 3 and winner.isolated == (0, 1, 2)
+    assert [(o.positions, o.frame_limit, o.ack_ms) for o in winner.owners] == [
+        ((0,), 2, 10000),
+        ((1,), 2, 10000),
+        ((2,), 2, 10000),
+    ]
+    first, *others = decision.alternatives
+    stale = first.model_copy(update={"rejected": ()})
+    with pytest.raises(ValueError, match="Stale"):
+        await construct(decision.model_copy(update={"alternatives": (stale, *others)}))
+
+
+@pytest.mark.asyncio
+async def test_trio_tie_and_proof() -> None:
+    request = TradeRequest(base=TRIO, options=("dedicated_trio", HYBRIDS[1]), require_isolated=(1,))
+    assert (await choose(request)).reason == "ambiguous"
+    preferred = await choose(request.model_copy(update={"preference": ("dedicated_trio",)}))
+    assert preferred.reason == "preferred" and preferred.selected == "dedicated_trio"
+    mandatory = TRIO.model_copy(update={"require_verified": ("B03.1",)})
+    blocked = await choose(request.model_copy(update={"base": mandatory}))
+    assert blocked.reason == "incompatible"
+    assert all(any("B03.1" in r for r in a.rejected) for a in blocked.alternatives)
