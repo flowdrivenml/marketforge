@@ -2,7 +2,7 @@
 
 import asyncio
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, StrictBool, StrictInt, TypeAdapter, model_validator
@@ -227,66 +227,118 @@ def _select(
             raise ValueError(f"{contract} requires one exact binding, found {len(matches)}")
         return matches[0]
 
-    socket = one("websocket.transport")
-    requests = one("subscription.requests")
-    acknowledgments = one("subscription.acknowledgments")
-    heart = one("heartbeat")
-    fused = one("trades.fused")
-    selected = {
-        "socket": socket,
-        "requests": requests,
-        "ack": acknowledgments,
-        "heartbeat": heart,
-        "projection": fused,
-    }
-    if spec.encoding == "sbe":
-        classifier = one("subscription.classify")
-        if canonical(classifier.configuration) != canonical(requests.configuration):
-            raise ValueError("SBE classifier must use the active subscription plan")
-        selected["classifier"] = classifier
-    selected = {spec.connection_role(owner, role): binding for role, binding in selected.items()}
+    selected: dict[str, Binding] = {}
+
+    def provider(role: str, contract: str, config: Values | None) -> Binding:
+        selected[role] = one(contract, config)
+        return selected[role]
+
+    _trade_providers(spec, owner, group, provider)
+    return dict(sorted(selected.items()))
+
+
+def _trade_providers(
+    spec: Trades,
+    owner: int,
+    group: tuple[int, ...],
+    provider: Callable[[str, str, Values | None], Binding],
+) -> None:
+    def connection(name: str, contract: str) -> Binding:
+        return provider(spec.connection_role(owner, name), contract, None)
+
+    def check(role: str, field: str, actual: object, expected: object) -> None:
+        if canonical(actual) != canonical(expected):
+            raise ValueError(f"connection {owner} {role}: mismatched {field}")
+
+    socket = connection("socket", "websocket.transport")
     limit = socket.capabilities.get("single_frame_payload_limit")
     if type(limit) is not int or limit < spec.frame_bytes:
         raise ValueError(f"socket frame requirement {spec.frame_bytes} exceeds {limit}")
-    if (
-        canonical(requests.configuration) != canonical(acknowledgments.configuration)
-        or requests.capabilities.get("fixed_count") != len(group)
-        or acknowledgments.capabilities.get("absolute_deadlines") is not True
-        or heart.configuration["endpoint"] != requests.configuration["endpoint"]
-        or fused.capabilities.get("atomic_frame") is not True
-        or fused.capabilities.get("borrowed") is not True
-        or fused.configuration["selections"] != requests.configuration["selections"]
-    ):
-        raise ValueError("incompatible subscription, heartbeat or fused projection binding")
+    requests = connection("requests", "subscription.requests")
+    config = requests.configuration
+    ack = connection("ack", "subscription.acknowledgments")
+    heart = connection("heartbeat", "heartbeat")
+    fused = connection("projection", "trades.fused")
+    check("requests", "fixed_count", requests.capabilities.get("fixed_count"), len(group))
+    check(
+        "requests",
+        "ack_timeout",
+        config.get("ack_timeout"),
+        {"secs": spec.ack_ms // 1000, "nanos": (spec.ack_ms % 1000) * 1000000},
+    )
+    check("ack", "configuration", ack.configuration, config)
+    check("ack", "absolute_deadlines", ack.capabilities.get("absolute_deadlines"), True)
+    endpoint = config.get("endpoint")
+    if not isinstance(endpoint, str) or not endpoint:
+        raise ValueError(f"connection {owner} requests: missing endpoint")
+    check("heartbeat", "endpoint", heart.configuration.get("endpoint"), endpoint)
+    for capability in ("atomic_frame", "borrowed"):
+        check("projection", capability, fused.capabilities.get(capability), True)
+    if spec.encoding == "sbe":
+        classifier = connection("classifier", "subscription.classify")
+        check("classifier", "request group", classifier.configuration, config)
+        check("classifier", "template", classifier.capabilities.get("template"), True)
+    check(
+        "projection",
+        "decoder",
+        fused.configuration.get("decoder"),
+        "text" if spec.encoding == "json" else "binary_selected",
+    )
+    check(
+        "projection",
+        "request group",
+        fused.configuration.get("selections"),
+        config.get("selections"),
+    )
     items = TypeAdapter(list[Values])
-    selections = items.validate_python(fused.configuration["selections"])
-    instruments = items.validate_python(fused.configuration["instruments"])
+    selections = items.validate_python(config.get("selections"))
+    instruments = items.validate_python(fused.configuration.get("instruments"))
+    check("requests", "selection count", len(selections), len(group))
+    check("projection", "instrument count", len(instruments), len(group))
     for i, selection, instrument in zip(group, selections, instruments, strict=True):
-        s = spec.subscriptions[i]
-        if (
-            selection["symbol"] != s.symbol
-            or instrument["revision"] != s.revision
-            or instrument["native"] != s.native
-        ):
-            raise ValueError(f"subscription {i} instrument mismatch")
-        feed = one("exchanges.websocket", TypeAdapter(Values).validate_python(selection["feed"]))
-        data = TypeAdapter(Values).validate_python(feed.configuration["data"])
-        if (
-            data["format"] != spec.encoding
-            or feed.configuration["market"] != spec.market
-            or feed.capabilities["control"] != {"format": "json"}
-        ):
-            raise ValueError(f"subscription {i} incompatible feed or controls")
-        selected[f"{i}.feed"] = feed
+        sub = spec.subscriptions[i]
+        check(f"{i}.feed", "symbol", selection.get("symbol"), sub.symbol)
+        check(
+            f"{i}.feed",
+            "product",
+            selection.get("product"),
+            "usdc-futures" if spec.feed == "bitget-usdc" else None,
+        )
+        check(f"{i}.projection", "revision", instrument.get("revision"), sub.revision)
+        check(f"{i}.projection", "native", instrument.get("native"), sub.native)
+        feed = provider(
+            f"{i}.feed",
+            "exchanges.websocket",
+            TypeAdapter(Values).validate_python(selection.get("feed")),
+        )
+        data = TypeAdapter(Values).validate_python(feed.configuration.get("data"))
+        check(f"{i}.feed", "format", data.get("format"), spec.encoding)
+        check(f"{i}.feed", "market", feed.configuration.get("market"), spec.market)
+        exchange = spec.feed.split("-")[0]
+        check(
+            f"{i}.feed",
+            "exchange",
+            feed.configuration.get("exchange"),
+            "gateio" if exchange == "gate" else exchange,
+        )
+        name = {
+            "binance-trade": "trade",
+            "binance-aggregate": "aggTrade",
+            "okx": "trades",
+            "gate": "trades",
+            "okx-all": "trades-all",
+        }.get(spec.feed, "publicTrade")
+        check(f"{i}.feed", "name", feed.configuration.get("name"), name)
+        check(f"{i}.feed", "control", feed.capabilities.get("control"), {"format": "json"})
         for field, scale, signed in [
-            ("price", s.price_scale, False),
-            ("quantity", s.quantity_scale, s.signed_size),
+            ("price", sub.price_scale, False),
+            ("quantity", sub.quantity_scale, sub.signed_size),
         ]:
-            config: Values = {"domain": "signed" if signed else "non_negative"}
+            settings: Values = {"domain": "signed" if signed else "non_negative"}
             if scale is not None:
-                config["scale"] = scale
-            numeric = one("numerical.decode", config)
-            # Match the entire B07 projection used by Settings::new.
+                settings["scale"] = scale
+            role = f"{i}.{field}"
+            numeric = provider(role, "numerical.decode", settings)
             projection = numeric.declaration.model_dump(
                 include={
                     "implementation",
@@ -301,13 +353,8 @@ def _select(
             projection.update(
                 configuration=numeric.configuration, capabilities=numeric.capabilities
             )
-            if (
-                canonical(projection) != canonical(instrument[field])
-                or numeric.capabilities["negative_inputs"] is not signed
-            ):
-                raise ValueError(f"subscription {i} incompatible {field} decoder")
-            selected[f"{i}.{field}"] = numeric
-    return dict(sorted(selected.items()))
+            check(role, "projection", instrument.get(field), projection)
+            check(role, "negative_inputs", numeric.capabilities.get("negative_inputs"), signed)
 
 
 def _wires(spec: Trades, owner: int, group: tuple[int, ...]) -> Iterable[Wire]:
@@ -544,21 +591,21 @@ def _compatibility(
         occurrences["consumer"] = Occurrence(owner=None, node=None)
         for owner, group in enumerate(spec.groups):
             socket = spec.connection_role(owner, "socket")
-            bind(owner, socket, "websocket.transport")
+
+            def provider(
+                role: str, contract: str, config: Values | None, owner: int = owner
+            ) -> Binding:
+                binding = bind(owner, role, contract)
+                if config is not None and canonical(binding.configuration) != canonical(config):
+                    raise ValueError(f"connection {owner} {role}: mismatched configuration")
+                return binding
+
+            _trade_providers(spec, owner, group, provider)
             contributions.append(Contribution(role=socket, sockets=1))
             requests = spec.connection_role(owner, "requests")
-            request = bind(owner, requests, "subscription.requests").configuration
             ack = spec.connection_role(owner, "ack")
-            bind(owner, ack, "subscription.acknowledgments")
             heartbeat = spec.connection_role(owner, "heartbeat")
-            bind(owner, heartbeat, "heartbeat")
             projection = spec.connection_role(owner, "projection")
-            fused = bind(owner, projection, "trades.fused").configuration
-            selections = TypeAdapter(list[Values]).validate_python(request["selections"])
-            if request["selections"] != fused["selections"] or [
-                s["symbol"] for s in selections
-            ] != [spec.subscriptions[i].symbol for i in group]:
-                raise ValueError(f"{projection}: mismatched request group")
             edges.extend(
                 (
                     Edge(owner=owner, provider=requests, consumer=socket, kind="control"),
@@ -579,20 +626,15 @@ def _compatibility(
             data = socket
             if spec.encoding == "sbe":
                 data = spec.connection_role(owner, "classifier")
-                if bind(owner, data, "subscription.classify").configuration != request:
-                    raise ValueError(f"{data}: mismatched request group")
                 edges.append(Edge(owner=owner, provider=socket, consumer=data, kind="data"))
             edges.append(Edge(owner=owner, provider=data, consumer=projection, kind="data"))
             for logical in group:
                 feed = f"{logical}.feed"
-                bind(owner, feed, "exchanges.websocket")
                 edges.append(
                     Edge(owner=owner, provider=feed, consumer=requests, kind="configuration")
                 )
                 for field in ("feed", "price", "quantity"):
                     role = f"{logical}.{field}"
-                    if field != "feed":
-                        bind(owner, role, "numerical.decode")
                     edges.append(
                         Edge(owner=owner, provider=role, consumer=projection, kind="configuration")
                     )
