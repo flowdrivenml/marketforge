@@ -547,3 +547,76 @@ The [loopback comparisons](test_depth_pair.py) run both retirement orders
 against individual releases and check failure attribution. Run them with
 `python -m pytest -c forge/pyproject.toml -q -s workshop/builder/test_depth_pair.py`.
 The printed case records refer to local artifacts in `target/workshop/depth/`.
+
+### Choosing diagnostic output
+
+For the ordinary OKX prefix fixture, first choose the book. Then decide
+whether callbacks may wait for stdout. Run the following examples from
+the repository root in an async Python session with the Forge dev group.
+They build local releases and use only synthetic loopback peers.
+
+```python
+from workshop.builder import choice, placement
+from workshop.conformance.paired_depth import paired, run
+
+book = await choice.choose(choice.BookRequest(
+    base=paired("prefix").ordinary,
+    options=(choice.Store(storage="btree", capacity=400),),
+))
+both = ("inline", "writer")
+direct = await placement.place(book, placement.OutputRequest(options=both, max_threads=0))
+request = placement.OutputRequest(
+    options=both, nonwaiting=True, max_threads=1, max_lines=4,
+)
+queued = await placement.place(book, request)
+inline = await placement.construct(direct)
+writer = await placement.construct(queued)
+assert run(inline, "single", members=(0,)) == run(writer, "single", members=(0,))
+```
+
+Inline remains the default. The writer needs one thread and four queue
+slots. A full queue fails the session. Drain the pipe through shutdown
+and check the exit status as for pairs. Book processing stays on one
+owner. With both options feasible, supply a preference or inspect the
+ambiguous decision. With no feasible option construction refuses, even
+if the executable is cached.
+
+### Choosing and verifying trade layouts
+
+Authorize only acceptable layouts. Each connection owns its own frame
+limit and acknowledgment deadline. With two symbols, use
+`("one_connection", "dedicated")` to consider shared and separate sockets.
+For three symbols, name the allowed singleton positions explicitly.
+Positions are zero-based in the original subscription order.
+
+```python
+from workshop.builder import trade_choice
+from workshop.builder.hybrid_verification import verify
+from workshop.builder.plan import Hybrid
+from workshop.conformance.hybrid_cases import Session
+from workshop.conformance.trade_driver import selection
+
+trade = trade_choice.TradeRequest(
+    base=selection("sbe", True, 3, isolated=2),
+    options=(Hybrid(isolated=0), Hybrid(isolated=2)),
+    require_isolated=(2,),
+)
+decision = await trade_choice.choose(trade)
+current = await trade_choice.choose(trade, imported=decision.snapshot())
+assert current.plan is not None
+session = Session()
+cases = ("RejectShared", "ExpireShared")
+observed = await verify(current.plan, session, cases=cases, reuse=False)
+hits = await verify(current.plan, session, cases=cases, reuse=True)
+assert all(hit.reused for hit in hits)
+```
+
+Inspect `decision.alternatives` for ownership and refusal reasons.
+Recheck the whole choice before using its plan. Here the second shared
+member is position 1. Expiry uses a 500 ms acknowledgment timeout.
+Lookup may build and validate local artifacts but never runs a peer.
+Missing coverage stays unverified. Only exact successful observations
+in the same session can be reused. The independent Rust comparison
+requires an exact synthetic fixture and a portable release or Thin LTO
+profile. Neither layout selection nor these checks rank performance or
+establish production eligibility.

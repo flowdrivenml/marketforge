@@ -263,7 +263,7 @@ predicates and registry transactions with the existing dataset services.
 
 ## 10. Reviewed Data selections
 
-**Proposed T03.** A Data row can summarize several files or several
+**Implemented T03.** A Data row can summarize several files or several
 streams. Transfer an ordered list of exact inputs. Preserve the grouping
 by reviewed row. Every input carries the registry UUID and environment,
 one [registered source](../../../forge/lab/research.py), the expected

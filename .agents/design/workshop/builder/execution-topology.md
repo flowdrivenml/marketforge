@@ -203,7 +203,7 @@ an inherent property of component composition.
 
 ## 11. Diagnostic output placement
 
-**Proposed H04.1.** The [E07 decision](../../../tasks/10-market-state-topologies-and-orders/RESULT.md#e07-operating-decision)
+**Implemented H04.1.** The [E07 decision](../../../tasks/10-market-state-topologies-and-orders/RESULT.md#e07-operating-decision)
 keeps computation on the current thread. A separate requirement can
 justify isolating output. The single [depth generator](../../../../workshop/builder/generate_depth.py)
 writes to a locked stdout in the session callback. A reader that stops

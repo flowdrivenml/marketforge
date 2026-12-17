@@ -211,7 +211,7 @@ Concrete code-generation and dispatch-selection mechanisms remain TBD.
 
 ## 2. Hybrid verification scope
 
-**Proposed H05.2.** Verify a concrete synthetic Bitget hybrid through the
+**Implemented H05.2.** Verify a concrete synthetic Bitget hybrid through the
 [handwritten comparison](../../../../engine/src/live/tests/combined/hybrid.rs).
 Keep the existing aggregate entry point for regression use. An individual
 observation requires an explicitly selected scenario, evidence that the

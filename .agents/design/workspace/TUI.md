@@ -611,7 +611,7 @@ shutdown must not wait for or kill a handed-off user session.
 
 ## 18. Data to Research
 
-**Proposed T03.** Use the same [row action](../../../forge/tui/data_actions.py)
+**Implemented T03.** Use the same [row action](../../../forge/tui/data_actions.py)
 selection as Add to Recipe. When the invoked row is marked, use the whole
 ordered basket. Otherwise use that row alone. Snapshot values as well as
 keys because refresh can replace a row under the same ID. Capture the

@@ -149,7 +149,7 @@ follows for the pair.
 
 ## 3. Choosing a trade allocation
 
-**Proposed H02.2 and H03.4.** Use the [fixed subscription rules](DESIGN.md#621-resolving-a-fixed-subscription-set)
+**Implemented H02.2 and H03.4.** Use the [fixed subscription rules](DESIGN.md#621-resolving-a-fixed-subscription-set)
 to admit alternatives only after the caller authorizes changing the
 allocation. Keep direct trade requests pinned. A choice request fixes
 ordered subscriptions, endpoint, wire and numerical settings, operational

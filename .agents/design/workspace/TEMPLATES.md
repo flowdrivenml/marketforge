@@ -383,7 +383,7 @@ credentials. Editing or removing a template leaves prior outputs intact.
 
 ## 17. Data-bound notebooks
 
-**Proposed T03.** Use §16 for a reviewed [Data selection](../lab/PROJECTS.md#10-reviewed-data-selections).
+**Implemented T03.** Use §16 for a reviewed [Data selection](../lab/PROJECTS.md#10-reviewed-data-selections).
 Keep the ordered typed inputs separate from scalar template parameters.
 Extend the same render and exclusive publication path. Bind the input
 schema version, complete canonical selection and project UUID to the

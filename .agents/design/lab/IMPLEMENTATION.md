@@ -1,6 +1,6 @@
 # MarketForge Research — Implementation Plan
 
-R01 is implemented in [Forge](../../../forge/lab/projects/__init__.py). R02 is available through the [notebook API](../../../forge/lab/research.py). Result registration and tracking remain planned.
+R01 is implemented in [Forge](../../../forge/lab/projects/__init__.py). R02 is available through the [notebook API](../../../forge/lab/research.py). R03.1 publishes [local unregistered snapshots](../../../forge/lab/tracking/__init__.py). Database registration and comparison remain planned.
 
 ## 1. Development Contract
 
@@ -181,7 +181,7 @@ Acceptance criteria:
 
 ### 6.1 Local publication before registration
 
-**Proposed R03.1.** Make artifact publication independently usable from
+**Implemented R03.1.** Make artifact publication independently usable from
 a notebook. An explicit local snapshot is **unregistered**. PostgreSQL
 retains sole authority for registered identities, results and relationships.
 A complete directory can support a later registration retry. No implicit
