@@ -1,5 +1,6 @@
 """Exercise project commands with ordinary workspace discovery and no server."""
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -119,7 +120,20 @@ def test_snapshot_commands(workspace: Path, capsys: pytest.CaptureFixture[str]) 
     assert main([*args, "research", "snapshots", "trial", str(ids[1])]) == 0
     assert "[red]price[/red]" in capsys.readouterr().out
     assert before == {p: p.stat().st_mtime_ns for p in research.experiments.rglob("*")}
-    (research.experiments / "runs" / str(ids[0]) / "manifest.json").write_text("{}")
+    path = research.experiments / "runs" / str(ids[0]) / "manifest.json"
+    damaged = json.loads(path.read_bytes())
+    del damaged["sha256"]
+    del damaged["result"]["metrics"]["rate"]["unit"]
+    damaged["sha256"] = hashlib.sha256(
+        json.dumps(damaged, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    path.write_text(json.dumps(damaged, sort_keys=True, separators=(",", ":")))
+    assert main([*query, project]) == 0
+    listing = json.loads(capsys.readouterr().out)
+    assert [s["run_id"] for s in listing["summaries"]] == [str(ids[1])]
+    assert [i["entry"] for i in listing["issues"]] == [str(ids[0])]
+    assert main([*args, "research", "snapshots", project, str(ids[0])]) == 2
+    assert "Cannot verify" in capsys.readouterr().err
     for option in (
         ["bad"],
         [str(uuid4())],

@@ -198,6 +198,29 @@ async def test_inputs(project: Research) -> None:
     assert first["request"] == request.model_dump(mode="json")
     assert first["membership"]["instrument_id"] == ID_BASE
     assert second["registered"] == ref.model_dump(mode="json")
+    # Multi-stream footer summaries need not establish exact extents or counts.
+    declared = json.loads(spec.payload)
+    observed = declared["inputs"][1]["membership"]
+    observed.pop("reconstruction_rows", None)
+    observed.update(
+        matching_rows=None,
+        observed_start_ns=None,
+        observed_end_ns=None,
+        membership_evidence="merge manifest + footer rank statistics",
+    )
+    declared["run_id"] = str(uuid4())
+    nullable = replace(
+        spec, payload=json.dumps(declared, sort_keys=True, separators=(",", ":")).encode()
+    )
+    assert publish(project, nullable).manifest["result"] == declared
+    declared["inputs"][1]["registered"]["file_id"] = 1
+    with pytest.raises(ValueError):
+        publish(
+            project,
+            replace(
+                spec, payload=json.dumps(declared, sort_keys=True, separators=(",", ":")).encode()
+            ),
+        )
 
 
 def test_no_extras(project: Research) -> None:
@@ -331,3 +354,113 @@ def test_disappearing_run(project: Research) -> None:
         page = discover(project)
     assert [s.run_id for s in page.summaries] == [retained]
     assert [issue.entry for issue in page.issues] == [str(lost)]
+
+
+def test_saved_declarations(project: Research) -> None:
+    run = uuid4()
+    prepared = prepare(
+        project,
+        run,
+        metrics={"cost": Metric(value=Decimal("-0.00"), meaning="fee", unit="USD")},
+        parameters={"integer": 2**59, "negative": -0.0, "enabled": True, "text": "True"},
+    )
+    assert json.loads(prepared.payload)["parameters"] == {
+        "integer": {"type": "int", "value": str(2**59)},
+        "negative": {"type": "float", "value": "-0.0"},
+        "enabled": {"type": "bool", "value": "True"},
+        "text": {"type": "str", "value": "True"},
+    }
+    for tag, value in (
+        ("bool", "true"),
+        ("int", "01"),
+        ("Decimal", "NaN"),
+        ("Decimal", "bad"),
+        ("float", "inf"),
+        ("float", "-0"),
+        ("float", "1.00"),
+        ("int", True),
+        ("unknown", "0"),
+    ):
+        result = json.loads(prepared.payload)
+        result["parameters"]["text"] = {"type": tag, "value": value}
+        invalid = json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+        with pytest.raises(ValueError):
+            publish(project, replace(prepared, payload=invalid))
+    assert not project.experiments.exists()
+    saved = publish(project, prepared)
+    assert saved.manifest["result"]["metrics"]["cost"]["value"] == {
+        "type": "Decimal",
+        "value": "-0.00",
+    }
+    manifest = saved.directory / "manifest.json"
+    original = manifest.read_bytes()
+    for change in (
+        {"meaning": ""},
+        {"unit": None},
+        {"value": {"type": "bool", "value": "True"}},
+        {"value": {"type": "str", "value": "1"}},
+        {"extra": 0},
+    ):
+        body = json.loads(original)
+        del body["sha256"]
+        body["result"]["metrics"]["cost"].update(change)
+        body["sha256"] = hashlib.sha256(
+            json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        manifest.write_text(json.dumps(body, sort_keys=True, separators=(",", ":")))
+        with pytest.raises(ValueError):
+            inspect(project, run)
+        assert [issue.entry for issue in discover(project).issues] == [str(run)]
+
+
+def test_input_declarations(project: Research) -> None:
+    pytest.importorskip("pyarrow")
+    build(project.paths.data_root)
+    path = project.paths.data_root / "datasets/merged/501"
+    request = StreamRequest(
+        stream_id="okx.linear.perpetual.BTC-USDT-SWAP.depth",
+        kind="depth",
+        time_field="system_timestamp_ns",
+        start=START + 500,
+        end=START + 501,
+    )
+    depth = project.select(path, request)
+    run = uuid4()
+    prepared = prepare(project, run, metrics={}, inputs=[depth])
+    saved = publish(project, prepared)
+    assert inspect(project, run) == publish(project, prepared) == saved
+    assert saved.manifest["result"]["inputs"][0]["membership"] == depth.membership
+    raw = (saved.directory / "manifest.json").read_bytes()
+    for field, change in (
+        ("request", {"kind": "trades"}),
+        ("request", {"start": True}),
+        ("request", {"end": START}),
+        ("membership", {"matching_rows": False}),
+        ("membership", {"stream_id": "other"}),
+        ("membership", {"reconstruction_rows": -1}),
+        ("membership", {"observed_end_ns": START - 1}),
+        ("membership", {"fingerprint": "bad", "unexpected": None}),
+        ("source", {"local": "root/../escape"}),
+        ("source", {"local": "/tmp/path"}),
+        (
+            "source",
+            {
+                "registered": RegisteredSource(
+                    registry=uuid4(), environment="testing", file_id=5
+                ).model_dump(mode="json")
+            },
+        ),
+    ):
+        body = json.loads(raw)
+        del body["sha256"]
+        record = body["result"]["inputs"][0]
+        (record if field == "source" else record[field]).update(change)
+        body["sha256"] = hashlib.sha256(
+            json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        (saved.directory / "manifest.json").write_text(
+            json.dumps(body, sort_keys=True, separators=(",", ":"))
+        )
+        with pytest.raises(ValueError):
+            inspect(project, run)
+        assert len(discover(project).issues) == 1

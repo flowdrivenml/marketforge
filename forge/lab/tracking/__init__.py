@@ -9,35 +9,177 @@ import time
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from itertools import islice
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from forge.lab import RegisteredSource, Research, ResearchRows, projects
+from forge.lab import RegisteredSource, Research, ResearchRows, StreamRequest, projects
 from forge.lab.tracking import files
 
 type Scalar = str | int | float | Decimal | bool
 _LIMIT = 4 * 1024 * 1024
 
 
-class _Result(BaseModel):
+class _Record(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
+
+
+class _Tag(_Record):
+    type: Literal["bool", "str", "int", "float", "Decimal"]
+    value: str
+
+    @model_validator(mode="after")
+    def canonical(self) -> Self:
+        value = self.value
+        decoded: Scalar
+        match self.type:
+            case "str":
+                return self
+            case "bool":
+                decoded = value == "True"
+            case "int":
+                decoded = int(value)
+            case "float":
+                decoded = float(value)
+            case "Decimal":
+                try:
+                    decoded = Decimal(value)
+                except InvalidOperation as exc:
+                    raise ValueError("Invalid Decimal.") from exc
+        if _number(decoded)["value"] != value:
+            raise ValueError("Noncanonical scalar.")
+        return self
+
+
+class _SavedMetric(_Record):
+    value: _Tag
+    meaning: str = Field(min_length=1)
+    unit: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def numeric(self) -> Self:
+        if self.value.type in ("bool", "str"):
+            raise ValueError("Expected a numeric metric.")
+        return self
+
+
+class _Membership(_Record):
+    stream_id: str
+    data_type: Literal["trades", "depth"]
+    fingerprint: str | None
+    observed_start_ns: int | None
+    observed_end_ns: int | None
+    membership_evidence: Literal[
+        "registry file summary",
+        "normalized manifest / footer",
+        "merge manifest + footer rank statistics",
+        "merge manifest + physical provenance",
+        "merge manifest + physical provenance + registry file summary",
+    ]
+    matching_rows: int | None = Field(ge=0)
+    reconstruction_rows: int | None = Field(default=None, ge=0)
+    stream_rank: int | None = Field(default=None, ge=0, lt=2**32)
+    instrument_id: int | None = None
+    instrument_namespace: str | None = None
+    exchange: str | None = None
+    symbol: str | None = None
+    instrument_type: str | None = None
+    market_category: str | None = None
+    base_asset: str | None = None
+    quote_asset: str | None = None
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        first, last = self.observed_start_ns, self.observed_end_ns
+        if (first, last) != (None, None) and not (
+            first is not None and last is not None and -(2**63) <= first <= last < 2**63
+        ):
+            raise ValueError("Invalid observed timestamp envelope.")
+        if self.reconstruction_rows is not None and (
+            self.matching_rows is None
+            or self.reconstruction_rows > self.matching_rows
+            or (self.data_type == "trades" and self.reconstruction_rows)
+        ):
+            raise ValueError("Invalid reconstruction count.")
+        # Discovery omits unknown identity fields, unlike nullable observations.
+        for key in self.model_fields_set:
+            if not _Membership.model_fields[key].is_required() and getattr(self, key) is None:
+                raise ValueError("Unexpected null stream identity.")
+        return self
+
+
+class _Input(_Record):
+    request: StreamRequest
+    membership: _Membership
+    registered: RegisteredSource | None = None
+    local: str | None = None
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        r, m = self.request, self.membership
+        if self.local is not None and "registered" not in self.model_fields_set:
+            _location(self.local, ("root", "data"))
+        elif self.registered is not None and "local" not in self.model_fields_set:
+            if self.registered.model_fields_set != RegisteredSource.model_fields.keys():
+                raise ValueError("Incomplete registered source.")
+        else:
+            raise ValueError("Expected one input source.")
+        if (
+            r.model_fields_set != StreamRequest.model_fields.keys()
+            or r.stream_id != m.stream_id
+            or r.kind != m.data_type
+            or r.instrument_id is not None
+            and r.instrument_id != m.instrument_id
+            or r.fingerprint is not None
+            and r.fingerprint != m.fingerprint
+            or r.instrument_namespace is not None
+            and m.instrument_namespace is not None
+            and r.instrument_namespace != m.instrument_namespace
+        ):
+            raise ValueError("Inconsistent stream membership.")
+        return self
+
+
+def _location(key: str, roots: tuple[str, ...]) -> None:
+    label, _, name = key.partition("/")
+    if label not in roots or any(
+        part in ("", ".", "..") or "\x00" in part for part in name.split("/")
+    ):
+        raise ValueError("Invalid evidence location.")
+
+
+class _Result(_Record):
     version: Literal[1]
     project_id: UUID
     run_id: UUID
-    parameters: dict[str, dict[str, str]]
-    metrics: dict[str, dict[str, Any]]
-    inputs: list[dict[str, Any]]
+    parameters: dict[str, _Tag]
+    metrics: dict[str, _SavedMetric]
+    inputs: list[_Input]
     evidence_at_preparation: dict[str, str]
     artifacts: dict[str, str]
 
+    @model_validator(mode="after")
+    def validate_files(self) -> Self:
+        for field in (self.artifacts, self.metrics, self.parameters):
+            _names(tuple(field))
+        evidence = self.evidence_at_preparation
+        if "project/project.toml" not in evidence:
+            raise ValueError("Missing project configuration fingerprint.")
+        for key in evidence:
+            _location(key, ("root", "data", "project"))
+        for group in (self.artifacts, evidence):
+            if any(
+                not re.fullmatch(r"sha256:[0-9a-f]{64}:(0|[1-9][0-9]*)", v) for v in group.values()
+            ):
+                raise ValueError("Invalid file digest.")
+        return self
 
-class _Manifest(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
+
+class _Manifest(_Record):
     status: Literal["unregistered"]
     created_ns: int
     result: _Result
@@ -170,7 +312,17 @@ def prepare(
             "artifacts": {name: files.fingerprint(path) for name, path in sources},
         }
     )
+    _validate_payload(payload)
     return Prepared(payload, sources)
+
+
+def _validate_payload(payload: bytes) -> _Result:
+    if len(payload) > _LIMIT:
+        raise ValueError("Oversized result.")
+    result = _Result.model_validate_json(payload)
+    if payload != _encode(result.model_dump(mode="json", exclude_unset=True)):
+        raise ValueError("Noncanonical result.")
+    return result
 
 
 def _manifest(payload: bytes, created_ns: int) -> bytes:
@@ -189,31 +341,16 @@ def _read_manifest(folder: int, project_id: str, run_id: UUID) -> dict[str, Any]
         raw = stream.read(_LIMIT + 1)
     if len(raw) > _LIMIT:
         raise ValueError("Oversized manifest.")
-    _Manifest.model_validate_json(raw)
-    doc: dict[str, Any] = json.loads(raw)
+    model = _Manifest.model_validate_json(raw)
+    doc = model.model_dump(mode="json", exclude_unset=True)
     result = doc["result"]
     if (
         type(result["version"]) is not int
-        or result["version"] != 1
         or result["project_id"] != project_id
         or result["run_id"] != str(run_id)
         or raw != _manifest(_encode(result), doc["created_ns"])
     ):
         raise ValueError("Invalid snapshot identity or digest.")
-    for field in ("artifacts", "metrics", "parameters"):
-        _names(tuple(result[field]))
-    evidence = result["evidence_at_preparation"]
-    if "project/project.toml" not in evidence:
-        raise ValueError("Missing project configuration fingerprint.")
-    for key in evidence:
-        label, _, name = key.partition("/")
-        if label not in {"root", "data", "project"} or any(
-            part in ("", ".", "..") or "\x00" in part for part in name.split("/")
-        ):
-            raise ValueError("Invalid evidence location.")
-    for group in (result["artifacts"], evidence):
-        if any(not re.fullmatch(r"sha256:[0-9a-f]{64}:[0-9]+", value) for value in group.values()):
-            raise ValueError("Invalid file digest.")
     return doc
 
 
@@ -348,14 +485,14 @@ def inspect(project: Research, run_id: UUID) -> Snapshot:
 def publish(project: Research, prepared: Prepared) -> Snapshot:
     """Publish a complete run exclusively or verify an identical retry."""
     current = _current(project)
-    _Result.model_validate_json(prepared.payload)
-    result = json.loads(prepared.payload)
-    run_id = UUID(result["run_id"])
-    if current.id != result["project_id"] or str(run_id) != result["run_id"]:
+    checked = _validate_payload(prepared.payload)
+    run_id = checked.run_id
+    if current.id != str(checked.project_id):
         raise ValueError("Project mismatch.")
     name = str(run_id)
     manifest = _manifest(prepared.payload, time.time_ns())
-    _names(tuple(key for key, _ in prepared.sources))
+    if tuple(key for key, _ in prepared.sources) != tuple(sorted(checked.artifacts)):
+        raise ValueError("Artifact sources disagree with result.")
     with ExitStack() as stack:
         parent = projects.open_directory(stack, project.experiments / "runs", create=True)
         for directory in (
@@ -370,7 +507,7 @@ def publish(project: Research, prepared: Prepared) -> Snapshot:
                 with files.directory(folder, "artifacts") as dest:
                     for key, path in prepared.sources:
                         with files.create(dest, key) as stream:
-                            if files.fingerprint(path, copy_to=stream) != result["artifacts"][key]:
+                            if files.fingerprint(path, copy_to=stream) != checked.artifacts[key]:
                                 raise ValueError("Artifact changed after preparation.")
                     os.fsync(dest)
                 with files.create(folder, "manifest.json") as stream:

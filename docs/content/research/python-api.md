@@ -110,6 +110,14 @@ print(inspect(project, run_id).changes)
   separately from snapshot corruption. The integrity checks detect damage
   but do not authenticate the author.
 
+Preparation, publication, listing and inspection validate the same
+version 1 declarations. A matching digest alone cannot establish that
+a metric is numeric or a recorded stream matches the request. Each input
+must retain exactly one source, the complete request and its membership
+evidence. Observed file timestamps and counts can cover more than the
+requested window. Unknown counts stay unknown. Keep tagged scalar text
+unchanged, including Decimal trailing zeros and signed zeros.
+
 ### Discover local snapshots
 
 `forge.lab.tracking.discover(project, *, offset=0, limit=25)` returns
