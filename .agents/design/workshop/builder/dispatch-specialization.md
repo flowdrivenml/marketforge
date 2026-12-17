@@ -62,6 +62,75 @@ Do not assume dispatch cost increases linearly with branch count.
 - Preserve ordering and financial semantics.
 - Support dedicated, multiplexed and hybrid connection allocation.
 
+## 1. Trade diagnostics
+
+**Current implementation.** The [trade planner](../../../../workshop/builder/plan.py)
+selects one or two subscriptions. The [generator](../../../../workshop/builder/generate.py)
+emits one call to [C04](../../../../engine/src/live/live_trades.rs).
+After both subscriptions confirm, either can consume the entire connection's
+frame allowance. If the limit arrives with a reply still pending, C04
+reports an incomplete session.
+
+**Proposed extension.** A caller who needs independent allowances can
+explicitly request two dedicated connections for two distinct Bitget
+spot `publicTrade` symbols (Builder feed `bitget`). Both use JSON or
+both use SBE schema 1 version 5. Retain the common price and quantity
+decoder types across the pair. Preserve each instrument's revision,
+field domains, scales and native base quantity. Keep the current single
+connection as the default.
+Unsupported requests fail during resolution. Apply [Builder §6.2.1](DESIGN.md#621-resolving-a-fixed-subscription-set).
+
+### 1.1 Dispatch and identity
+
+| Allocation for logical indices 0 and 1 | C04 sessions | Callback identity |
+|---|---|---|
+| One shared connection | One plan of size two | Local indices 0 and 1 identify logical subscriptions 0 and 1. |
+| Two dedicated connections | Two plans of size one | Both emit local index 0. The first configured connection maps it to logical 0, the second to logical 1. |
+
+Generate the mapping at construction. Preserve the acquisition generation,
+which can be zero on both sockets. Neither acceptance order, connection
+arrival order nor generation alone identifies a subscription. Attribute
+indexed errors to their owning connection as well. Preserve frame and row
+order per socket. Interleaving at the diagnostic writer carries no financial
+ordering guarantee across sockets.
+
+Each owner validates only its own traffic. A reply or payload for the
+other symbol cannot confirm a binding or be forwarded to the other owner.
+Keep the [subscription contract](../../live/networking/subscription-protocol.md#61-evidence-of-acceptance),
+request boundaries, [heartbeat](../../live/networking/heartbeat.md#4-implementation-constraints)
+and transport controls local. Use the existing [typed projection](../../../../workshop/components/parsing/trades/src/normalize.rs)
+for JSON and the plan's binary selection for SBE. Keep borrowed frames
+inside the synchronous callback. A malformed later row rejects the frame.
+
+### 1.2 Lifetime of the diagnostic pair
+
+Use the existing command arguments. The dedicated pair accepts one literal
+loopback socket address with a nonzero port. Both connections use that
+listener. Reject missing or invalid arguments, including `catalog`, before
+connecting. Validate at the executable boundary even for direct invocation.
+The existing single-connection entry point retains its current peer contract.
+
+Drive both sessions concurrently on one current-thread runtime. Each
+can deliver after its own confirmation. Apply the acknowledgment timeout
+and optional positive frame limit independently. The limit counts complete
+successful callbacks on that socket. Early data and controls consume no
+allowance. A confirmed peer can close below the limit. The limit promises
+neither a minimum sample nor an elapsed-time bound.
+
+| Observation | Action for this diagnostic |
+|---|---|
+| One C04 session succeeds | Retain its report and continue polling the other. Only two successes permit a summary, with frames, rows, early rows and processing time attributable to each logical subscription. |
+| A session fails | Report the failing logical subscription and C04 cause. Cancel unfinished sibling work promptly, including a stalled read or handshake. Release both sockets. Never claim pair success or retry on a shared connection. |
+| Shared output fails or refuses a frame | Stop the pair. Preserve the existing writer error and backpressure rules. Already emitted frames remain observable. |
+
+Both callbacks share the [existing diagnostic writer](../../../../workshop/builder/diagnostics.rs).
+Use one four-frame queue for the pair. Watch writer exit during acquisition,
+release callback sender copies before draining and retain the one-second
+drain bound. A drain timeout must preserve an earlier consumer
+refusal. A failed drain precludes successful exit. Diagnostics can lose
+accepted output on failure. This failure policy belongs to one diagnostic
+invocation and establishes no recovery or persistence contract for Live.
+
 ## Verification
 
 Compare generated dispatch against equivalent handwritten implementations.

@@ -973,6 +973,32 @@ Generate connection-specific subscription, classification and dispatch logic.
 
 Preserve logical subscription identity independently of physical connection identity.
 
+#### 6.2.1 Resolving a fixed subscription set
+
+**Proposed for generated trade diagnostics.** A logical subscription
+keeps its position in the ordered specification. Each physical connection
+owns an ordered subset. Within that connection, the request plan, decoder
+settings and acknowledgment state use the same local indices. Resolve
+each logical subscription exactly once. Reject ambiguous identities before
+partitioning. Splitting a duplicate across two sockets would hide it from
+both local [subscription plans](../../../../workshop/components/connectivity/subscription/src/lib.rs).
+
+Validate the actual grouping with the [typed preparation path](../../../../engine/src/live/live_trades.rs).
+Two individual requests may differ from one batched request in size,
+correlation and deadline scope. Record the grouping, mapping from local
+to logical indices, concrete bindings and wiring in the resolved plan.
+Identical immutable component evidence can serve multiple occurrences
+within its scope. Each socket still needs its own protocol state. Check
+requirements at every occurrence and reject the entire selection if any
+mandatory check fails.
+
+The grouping changes generated calls and therefore belongs to composition
+and build identity (§§10.2–10.6). Operational limits remain runtime inputs
+when the generated structure is unchanged. Reassess their effects on the
+plan and evidence even on a cache hit. The [trade diagnostic policy](dispatch-specialization.md#1-trade-diagnostics)
+defines the first two-connection case. It supplies no basis for automatic
+allocation, venue capacity or performance ranking.
+
 ### 6.3 Networking Runtime Selection
 
 Resolve compatible networking implementations and runtime requirements.

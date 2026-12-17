@@ -360,3 +360,11 @@ rows, suppressed duplicates, the retirement reason and any unpublished
 tail alongside the step 3 measurements. A valid specification explains
 how to interpret an observation. Financial continuity still requires
 independent feed evidence.
+
+Treat steps 1 and 2 as the offline evidence boundary. Reopen them for
+a demonstrated defect, a changed storage or acquisition contract, or a
+specific requirement from a reader. Replaying a captured payload through
+a synthetic peer can verify local processing but cannot exercise step 3.
+The [pinned reader](#41-variable-replay-across-epochs) exposes usable
+storage observations even while that step is open. Keep this distinction
+when assessing [bootstrap inputs](bootstrap-lifecycle.md#2-bootstrap-inputs).
