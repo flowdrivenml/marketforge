@@ -283,6 +283,54 @@ pub async fn run_observed<V: Profile, P: Field, Q: Quantity, const N: usize>(
     confirmed: impl Confirmations<N>,
     consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
 ) -> Result<()> {
+    run_controlled::<V, P, Q, N>(config, settings, metrics, confirmed, &mut (), consume).await
+}
+
+/// Caller-owned acquisition checks. Record the reason before returning
+/// false so policy retirement can be distinguished from generation loss.
+pub trait InputPolicy {
+    /// Only the unbounded path skips payload measurement and charging.
+    const ACCOUNT_INPUT: bool = true;
+
+    /// Check remaining allowances and time before starting a receive.
+    /// Exact exhaustion takes effect here after successful processing.
+    fn before_receive(&mut self) -> bool;
+
+    /// Check time and charge one complete non-Close payload atomically,
+    /// including empty messages and controls. Reject before classification.
+    fn charge(&mut self, bytes: usize) -> bool;
+
+    /// Check time alone, including during processing of the last payload.
+    fn active(&mut self) -> bool;
+}
+
+impl InputPolicy for () {
+    const ACCOUNT_INPUT: bool = false;
+
+    fn before_receive(&mut self) -> bool {
+        true
+    }
+
+    fn charge(&mut self, _: usize) -> bool {
+        true
+    }
+
+    fn active(&mut self) -> bool {
+        true
+    }
+}
+
+/// Run an observed session until completion, error or a policy check returns
+/// false ([`Error::Retired`]). The caller must also race this future against
+/// its deadline to interrupt pending I/O. Dropping it releases the socket.
+pub async fn run_controlled<V: Profile, P: Field, Q: Quantity, const N: usize>(
+    config: Config,
+    settings: [Settings<'_, P, Q>; N],
+    metrics: &mut impl FrameMetrics,
+    confirmed: impl Confirmations<N>,
+    policy: &mut impl InputPolicy,
+    consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
+) -> Result<()> {
     struct Session<'a, M: FrameMetrics>(&'a mut M);
     impl<M: FrameMetrics> Drop for Session<'_, M> {
         fn drop(&mut self) {
@@ -290,11 +338,12 @@ pub async fn run_observed<V: Profile, P: Field, Q: Quantity, const N: usize>(
         }
     }
     let session = Session(metrics);
-    let result = execute::<V, P, Q, N>(
+    let result = execute::<V, P, Q, N, _>(
         config,
         settings,
         session.0,
         confirmed.observer::<V>(),
+        policy,
         consume,
     )
     .await;
@@ -328,6 +377,8 @@ impl Error {
 
 #[cfg(test)]
 thread_local! {
+    pub static BLOCK_PING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static PINGS_SEEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static BLOCK_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub static CLOSE_DUE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub static CLOSE_SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -336,15 +387,12 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn hold_close_write() {
-    if BLOCK_CLOSE.take() {
-        // Hold the real TCP reply at its first cooperative write.
-        use tokio::task::coop::{consume_budget, has_budget_remaining};
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        while has_budget_remaining() {
-            assert!(std::pin::pin!(consume_budget()).poll(&mut cx).is_ready());
-        }
-        CLOSE_SEEN.set(true);
+fn hold_control_write() {
+    // Hold the real TCP reply at its first cooperative write.
+    use tokio::task::coop::{consume_budget, has_budget_remaining};
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    while has_budget_remaining() {
+        assert!(std::pin::pin!(consume_budget()).poll(&mut cx).is_ready());
     }
 }
 
@@ -387,11 +435,12 @@ impl<V: Profile, const N: usize> Protocol<V, N> {
     }
 }
 
-async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
+async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize, T: InputPolicy>(
     mut config: Config,
     settings: [Settings<'_, P, Q>; N],
     metrics: &mut impl FrameMetrics,
     mut observe: impl FnMut(&Plan<V, N>),
+    policy: &mut T,
     mut consume: impl for<'a> FnMut(u64, usize, &Output<'a, P, Q, Details<'a>>) -> bool,
 ) -> Result<()> {
     let Prepared {
@@ -403,6 +452,9 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
     let generation = config.generation;
     let active = &mut config.active;
     current(active, generation)?;
+    if !policy.active() {
+        return Err(Error::Retired);
+    }
     let mut socket = tokio::select! {
         biased;
         _=retired(active)=>return Err(Error::Retired),
@@ -430,6 +482,9 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
             .begin(request, now, wall()?.as_secs())?
             .to_owned();
         *boundary = socket.input_boundary();
+        if !policy.active() {
+            return Err(Error::Retired);
+        }
         let sent = protocol
             .timers()
             .send(active, socket.send(Message::text(wire)))
@@ -442,6 +497,9 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
     let mut remaining = config.frame_limit;
     loop {
         current(active, generation)?;
+        if !policy.before_receive() {
+            return Err(Error::Retired);
+        }
         protocol.due(&mut socket, active, &mut false, || {}).await?;
         // The two select branches share a stack flag. Relaxed access keeps
         // the future Send without synchronizing with another task.
@@ -456,7 +514,17 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
                 if m.is_close() {
                     closing.store(close_state(expiry, origin.elapsed()),Relaxed);
                     #[cfg(test)]
-                    hold_close_write();
+                    if BLOCK_CLOSE.take() {
+                        hold_control_write();
+                        CLOSE_SEEN.set(true);
+                    }
+                }
+                #[cfg(test)]
+                if m.is_ping() {
+                    PINGS_SEEN.set(PINGS_SEEN.get() + 1);
+                    if BLOCK_PING.take() {
+                        hold_control_write();
+                    }
                 }
             })=>result?,
         };
@@ -475,11 +543,17 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
                 Ok(())
             };
         }
+        if T::ACCOUNT_INPUT && !policy.charge(message.len()) {
+            return Err(Error::Retired);
+        }
         let receipt = metrics.received();
         metrics.signal(Signal::Activity);
         let now = protocol
             .due(&mut socket, active, &mut earlier, || {})
             .await?;
+        if !policy.active() {
+            return Err(Error::Retired);
+        }
         let start = metrics.begin();
         let packet = match &message {
             Message::Ping(_) | Message::Pong(_) => continue,
@@ -506,10 +580,16 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
             .due(&mut socket, active, &mut earlier, || {})
             .await?;
         current(active, generation)?;
+        if !policy.active() {
+            return Err(Error::Retired);
+        }
         match packet {
             Packet::Control(v) => {
                 if protocol.control(now, Input::Json(&v), earlier)? {
                     continue;
+                }
+                if !policy.active() {
+                    return Err(Error::Retired);
                 }
                 protocol
                     .plan
@@ -537,6 +617,9 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize>(
                     _ => return Err(Error::Incomplete),
                 }
                 let call = metrics.calling();
+                if !policy.active() {
+                    return Err(Error::Retired);
+                }
                 if !consume(generation, index, &batch) {
                     return Err(Error::Backpressure);
                 }

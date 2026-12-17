@@ -34,6 +34,8 @@ const LIMIT: Duration = Duration::from_secs(8);
 
 #[path = "support/bitget.rs"]
 mod bitget;
+#[path = "support/input.rs"]
+mod input;
 use bitget::{arg, confirm, setting, trade};
 
 async fn listener(encoding: Encoding) -> (TcpListener, Config) {
