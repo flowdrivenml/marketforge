@@ -1,4 +1,64 @@
-# E04.1 review
+# Batch 14 — Collector review
+
+## E04.2 spool lifecycle
+
+Independent tracks audited the supplied writer, strict manifest reader,
+retention and Lab oracle. The coordinator integrated the shared interfaces,
+implemented coordinated selection and process barriers, and serialized
+builds. Writer and oracle reviewers rechecked the assembled code. No
+blocking finding remains under the private Linux fixture assumptions.
+
+### Findings and disposition
+
+- The patch accepted a nonempty inventory lock. A new staged-sentinel
+  regression failed at restart before correction. Restart and publication
+  now reject damaged lock contents through the same locked check as
+  discovery, replay and retention. Incomplete binding, missing reservations,
+  lock aliases, malformed staging and occupied destinations fail closed.
+- The reviewer identified a possible transient extension of exclusive
+  retention locks across fork. Exclusive and shared locks now use the same
+  explicit unlock-on-drop lease. A child holding the second pin forces
+  shared acquisition to fail after the first. The first is immediately
+  available for exclusive acquisition.
+- A stale snapshot could hide an ineffective payload check. Negative
+  controls now repeat after fresh discovery for changed sides, reordered
+  rows, zero or extra rows and truncation. Both snapshot and content
+  rejection paths pass. Changed manifest bytes, replacement pins, wrong
+  bindings, duplicate keys, positional objects, symlinks, hard links,
+  unexpected members and overlapping positions are rejected.
+- The production fixture check reconstructs the configured trace through
+  the common projection. The independent Lab oracle declares its own
+  schema, raw decimal values, clocks, nulls and native IDs. It counts
+  complete files before range reads and verifies exact epoch paths
+  because identical financial values alone cannot distinguish restarts.
+  A separate writer test verified three row groups of sizes 2, 2 and 1.
+
+### Process evidence and limits
+
+The [synchronized test](../../../engine/src/collector/src/process_tests.rs)
+uses child readiness markers and bounded waits. Two reader processes
+reopened protected rows after concurrent publication and retirement of
+siblings. Killing one left the other protected. Closing the survivor
+allowed retirement. Holding inventory across finalization exposed a
+closed staged segment but no committed directory. Killing the blocked
+writer left that segment for quarantine on restart.
+
+The [retention controls](../../../engine/src/collector/src/retention.rs)
+distinguish contention from occupied trash and cleanup I/O errors.
+An injected cleanup denial checked that inventory was already unlocked.
+A child exited after detachment and before deletion. Restart preserved
+the detached directory without rediscovering it. Queue refusal, terminal
+sink failure and final drain controls still pass.
+
+Only the five-position synthetic format is admitted. Manifest reads are
+bounded to 64 KiB and replay payloads to 1 MiB per file. Inventory scans
+scale with retained entries and epoch reservations. Each selected segment
+uses a descriptor. Locks are advisory and participants must keep pins
+alive until readers close. There is no hostile filesystem protection,
+automatic garbage collection, transactional rollback of multiple renames,
+power-loss durability or financial completeness claim.
+
+## E04.1 review
 
 Independent work covered financial admission, the staged writer and an
 independent Lab oracle. The coordinator audited the patch, integrated the

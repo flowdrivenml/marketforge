@@ -1,6 +1,12 @@
-//! Single-stream offline E04.1 composition. No catalogue or network authority.
+//! Single-stream offline E04 collector. No catalogue or network authority.
+mod manifest;
 #[path = "../../live/collector/projection.rs"]
 mod projection;
+mod replay;
+mod retention;
+pub use replay::{Pinned, Selection, discover, pin};
+pub use retention::{Report, retire};
+mod spool;
 mod storage;
 
 use marketforge_admission::{
@@ -14,9 +20,11 @@ use marketforge_trades::{
     normalize::{Denomination, Exchange, Instrument, Native, Packet, Settings, text},
 };
 use serde::Serialize;
+use spool::Start;
 use std::{collections::VecDeque, io, path::Path};
 
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Identity {
     stream_id: String,
     instrument_id: i64,
@@ -57,7 +65,7 @@ fn charge(row: &Trade) -> usize {
 
 struct Collector {
     identity: Identity,
-    settings: Settings<'static, DecimalDecoder, Native<DecimalDecoder>>,
+    settings: SpotSettings,
     gate: TradeGate<'static, ContentAwareWindow<TradeContent>, Unordered, RejectInvalid>,
     limits: Limits,
     queue: VecDeque<Pending>,
@@ -68,8 +76,50 @@ struct Collector {
     writer: storage::Writer,
 }
 
+type SpotSettings = Settings<'static, DecimalDecoder, Native<DecimalDecoder>>;
+
+impl Identity {
+    fn binding(&self) -> io::Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&("marketforge.spot-fixture/1", self))?)
+    }
+    fn settings(&self) -> io::Result<SpotSettings> {
+        let instrument = Instrument {
+            exchange: Exchange::Binance,
+            market: ROUTE.market,
+            symbol: ROUTE.symbol,
+            revision: self.revision,
+            native: Denomination::Base,
+            contract: None,
+        };
+        let decimal = DecimalDecoder::new(Domain::NonNegative);
+        let settings =
+            Settings::new(ROUTE, instrument, decimal, Native(decimal)).map_err(io::Error::other)?;
+        Ok(settings)
+    }
+    fn project<'a>(
+        &self,
+        settings: SpotSettings,
+        wire: &'a [u8],
+        receipt: i128,
+    ) -> io::Result<(projection::Batch<'a>, Trade)> {
+        let Packet::Data(0, batch) =
+            text::<Binance, _, _, 1>(&[settings], wire, receipt).map_err(io::Error::other)?
+        else {
+            return Err(io::Error::other("expected individual trade"));
+        };
+        let trade = projection::Binding {
+            instrument: settings.instrument(),
+            instrument_id: self.instrument_id,
+            stream_id: &self.stream_id,
+        }
+        .project(&batch)
+        .map_err(io::Error::other)?;
+        Ok((batch, trade))
+    }
+}
+
 impl Collector {
-    fn new(root: &Path, identity: Identity, limits: Limits) -> io::Result<Self> {
+    fn new(root: &Path, identity: Identity, limits: Limits, start: Start) -> io::Result<Self> {
         if identity.instrument_id <= 0
             || identity.stream_id.trim().is_empty()
             || identity.stream_id.len() > 128
@@ -80,22 +130,12 @@ impl Collector {
         {
             return Err(io::Error::other("invalid stream or queue configuration"));
         }
-        let instrument = Instrument {
-            exchange: Exchange::Binance,
-            market: ROUTE.market,
-            symbol: ROUTE.symbol,
-            revision: identity.revision,
-            native: Denomination::Base,
-            contract: None,
-        };
-        let decimal = DecimalDecoder::new(Domain::NonNegative);
-        let settings =
-            Settings::new(ROUTE, instrument, decimal, Native(decimal)).map_err(io::Error::other)?;
+        let settings = identity.settings()?;
         let history = ContentAwareWindow::new(64, 64, Eviction::Fifo)
             .map_err(|e| io::Error::other(format!("admission: {e:?}")))?;
         let gate = TradeGate::new(
             ROUTE,
-            instrument,
+            settings.instrument(),
             identity.generation,
             1,
             history,
@@ -107,7 +147,7 @@ impl Collector {
         queue
             .try_reserve_exact(limits.events)
             .map_err(io::Error::other)?;
-        let writer = storage::Writer::new(root, identity.clone(), limits)?;
+        let writer = storage::Writer::new(root, identity.clone(), limits, start)?;
         Ok(Self {
             identity,
             settings,
@@ -126,18 +166,7 @@ impl Collector {
         if self.stopped || source != &self.identity || wire.len() > 4096 {
             return Err(io::Error::other("closed, foreign or oversized frame"));
         }
-        let Packet::Data(0, batch) =
-            text::<Binance, _, _, 1>(&[self.settings], wire, receipt).map_err(io::Error::other)?
-        else {
-            return Err(io::Error::other("expected individual trade"));
-        };
-        let trade = projection::Binding {
-            instrument: self.settings.instrument(),
-            instrument_id: source.instrument_id,
-            stream_id: &source.stream_id,
-        }
-        .project(&batch)
-        .map_err(io::Error::other)?;
+        let (batch, trade) = source.project(self.settings, wire, receipt)?;
         let bytes = charge(&trade);
         if self.queue.len() + usize::from(self.in_flight.is_some()) >= self.limits.events
             || bytes > self.limits.bytes - self.bytes
@@ -226,8 +255,18 @@ fn wire(id: u64, sell: bool) -> String {
 
 /// Run only in a fresh temporary spool. Returns accepted and committed positions.
 pub fn fixture(root: &Path) -> io::Result<(u64, u64)> {
+    run_fixture(root, Start::Fresh)
+}
+
+/// Repeat the synthetic trace in a new epoch of an initialized fixture spool.
+/// Positions and admission history start over. Never infer cross-epoch coverage.
+pub fn restart_fixture(root: &Path) -> io::Result<(u64, u64)> {
+    run_fixture(root, Start::Restart)
+}
+
+fn run_fixture(root: &Path, start: Start) -> io::Result<(u64, u64)> {
     let source = source();
-    let mut collector = Collector::new(root, source.clone(), LIMITS)?;
+    let mut collector = Collector::new(root, source.clone(), LIMITS, start)?;
     run_trace(&mut collector, &source).map_err(|error| {
         io::Error::new(
             error.kind(),
@@ -241,9 +280,10 @@ pub fn fixture(root: &Path) -> io::Result<(u64, u64)> {
     Ok((collector.accepted, collector.writer.committed()))
 }
 
+const IDS: [u64; 5] = [1, 2, 3, 4, u64::MAX];
 fn run_trace(collector: &mut Collector, source: &Identity) -> io::Result<()> {
-    for (i, id) in [1, 2, 3, 4, u64::MAX].into_iter().enumerate() {
-        let wire = wire(id, i % 2 == 0);
+    for (i, id) in IDS.into_iter().enumerate() {
+        let wire = wire(id, i.is_multiple_of(2));
         collector.admit(source, wire.as_bytes(), RECEIPT + i as i128)?;
         if i % 2 == 1 {
             let now = (i as u64 / 2) * LIMITS.age_ns;
@@ -257,3 +297,6 @@ fn run_trace(collector: &mut Collector, source: &Identity) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod process_tests;

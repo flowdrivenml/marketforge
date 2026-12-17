@@ -1,7 +1,6 @@
-//! Single-owner fixture storage. Rename gives visibility, not crash durability.
-//! The caller supplies an isolated fresh spool, never a recovered inventory.
+//! Offline, single-writer fixture storage. Rename provides atomic visibility.
 use std::{
-    fs::{self, File},
+    fs::File,
     io,
     path::{Path, PathBuf},
 };
@@ -12,7 +11,10 @@ use marketforge_engine::{
 };
 use serde::Serialize;
 
-use crate::{Identity, Limits};
+use crate::{
+    Identity, Limits,
+    spool::{Spool, Start},
+};
 
 #[derive(Serialize)]
 struct Payload {
@@ -55,17 +57,23 @@ impl Segment {
 }
 
 pub(crate) struct Writer {
-    root: PathBuf,
     identity: Identity,
     limits: Limits,
     segment: Option<Segment>,
     ordinal: u64,
     committed: u64,
     clock_ns: u64,
+    // Release the lease after dropping any open segment.
+    spool: Spool,
 }
 
 impl Writer {
-    pub(crate) fn new(root: &Path, identity: Identity, limits: Limits) -> io::Result<Self> {
+    pub(crate) fn new(
+        root: &Path,
+        identity: Identity,
+        limits: Limits,
+        start: Start,
+    ) -> io::Result<Self> {
         if limits.segment_bytes == 0
             || limits.age_ns == 0
             || limits.row_group_bytes == 0
@@ -73,14 +81,10 @@ impl Writer {
         {
             return Err(io::Error::other("invalid segment or Parquet targets"));
         }
-        fs::create_dir_all(root)?;
-        // Fixed epoch for an isolated fixture. Refuse to reuse a spool.
-        for dir in ["staging", "committed"] {
-            fs::create_dir(root.join(dir))?;
-            fs::create_dir(root.join(dir).join("1"))?;
-        }
+        let binding = identity.binding()?;
+        let spool = Spool::open(root, start, &binding)?;
         Ok(Self {
-            root: root.to_owned(),
+            spool,
             identity,
             limits,
             segment: None,
@@ -130,8 +134,7 @@ impl Writer {
                 .ordinal
                 .checked_add(1)
                 .ok_or_else(|| io::Error::other("segment ordinal overflow"))?;
-            let staging = self.root.join("staging/1").join(self.ordinal.to_string());
-            fs::create_dir(&staging)?;
+            let staging = self.spool.stage(self.ordinal)?;
             let parquet = ParquetTradeWriter::new(
                 &staging,
                 ParquetResourceConfig {
@@ -178,7 +181,7 @@ impl Writer {
             return Err(io::Error::other("incorrect finalized segment count"));
         }
         let manifest = serde_json::json!({
-            "version":1,"epoch":1,"ordinal":self.ordinal,
+            "version":1,"epoch":self.spool.epoch,"ordinal":self.ordinal,
             "identity":self.identity,"feed":"BinanceTrade","symbol":"BTCUSDT",
             "granularity":"individual","schema":"trade/1","normalization":"spot-json/1",
             "integrity":"TradeGate/1","coverage":"unknown","durable":false,
@@ -190,11 +193,7 @@ impl Writer {
             File::create_new(s.staging.join("manifest.json"))?,
             &manifest,
         )?;
-        let destination = self.root.join("committed/1").join(self.ordinal.to_string());
-        if destination.try_exists()? {
-            return Err(io::Error::other("occupied committed segment"));
-        }
-        fs::rename(s.staging, destination)?;
+        self.spool.publish(self.ordinal)?;
         self.committed = s.last;
         Ok(())
     }
@@ -204,6 +203,7 @@ impl Writer {
 mod tests {
     use super::*;
     use marketforge_engine::canonical::{EventEnvelope, Exchange, TradeSide};
+    use std::fs;
 
     fn writer(root: &Path) -> Writer {
         Writer::new(
@@ -222,6 +222,7 @@ mod tests {
                 row_group_bytes: 4096,
                 file_bytes: 8192,
             },
+            Start::Fresh,
         )
         .unwrap()
     }
@@ -288,5 +289,45 @@ mod tests {
         assert!(w.tick(31).is_err());
         w.seal().unwrap();
         assert_eq!(w.ordinal, 2);
+    }
+
+    #[test]
+    fn account_multiple_groups_and_finish_the_partial_tail() {
+        use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+        let temp = tempfile::tempdir().unwrap();
+        let mut writer = writer(temp.path());
+        writer.limits.segment_bytes = 8192;
+        writer.limits.row_group_bytes = 512;
+        writer.limits.file_bytes = 1 << 20;
+        for id in 1..=5 {
+            writer.append(trade(id), id, 512, 0).unwrap();
+        }
+        assert_eq!(writer.committed(), 0);
+        writer.seal().unwrap();
+        assert_eq!(writer.committed(), 5);
+        let dir = temp.path().join("committed/1/1");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(
+            manifest["files"],
+            serde_json::json!([{"path":"part-000000.parquet","rows":5}])
+        );
+        let file = File::open(dir.join("part-000000.parquet")).unwrap();
+        let reader = ParquetRecordBatchReaderBuilder::try_new(file).unwrap();
+        let groups: Vec<_> = reader
+            .metadata()
+            .row_groups()
+            .iter()
+            .map(|g| g.num_rows())
+            .collect();
+        assert_eq!(groups, [2, 2, 1]);
+        assert_eq!(
+            reader
+                .build()
+                .unwrap()
+                .map(|b| b.unwrap().num_rows())
+                .sum::<usize>(),
+            5
+        );
     }
 }

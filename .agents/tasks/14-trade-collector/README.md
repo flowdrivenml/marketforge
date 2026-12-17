@@ -57,10 +57,14 @@ before and after integration.
    limitations and independent review. Separate writer and readback
    work once the shared fixture and manifest contract are fixed.
 
+## E04.2 offline spool lifecycle
+
+[Spool lifecycle](02-spool-lifecycle.md) covers restart, reader protection
+and retention. Use its acceptance conditions alongside the E04.1 oracle.
+
 ## Later E04 verification
 
-Keep fixture output in isolated temporary spools until writer exclusion,
-epoch recovery, process-held pins, retention races and crash behavior are
-verified under the collector design. Defer native acquisition, account
+Keep fixture output in isolated temporary spools. See the [results](RESULT.md)
+for process interruption evidence and remaining limits. Defer native acquisition, account
 access, depth, F-stage activation, deployment and performance claims.
 A successful fixture round trip alone does not close E04.

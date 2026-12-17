@@ -14,9 +14,9 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tempfile = "3.27.0"
+parquet = { version = "60", features = ["arrow", "zstd"] }
 
 [dev-dependencies]
 marketforge-engine = { path = "../..", default-features = false, features = ["historical"] }
 arrow-array = "60"
 arrow-schema = "60"
-parquet = { version = "60", features = ["arrow", "zstd"] }

@@ -7,7 +7,7 @@ fn send(c: &mut Collector, id: u64) -> io::Result<Action> {
 #[test]
 fn refused_frames_do_not_reserve_identity_or_positions() {
     let root = tempfile::tempdir().unwrap();
-    let mut c = Collector::new(root.path(), source(), LIMITS).unwrap();
+    let mut c = Collector::new(root.path(), source(), LIMITS, Start::Fresh).unwrap();
     let original = wire(1, true);
     for different in [
         Identity {
@@ -76,7 +76,7 @@ fn refused_frames_do_not_reserve_identity_or_positions() {
 fn queue_and_claim_share_event_and_byte_budget() {
     for by_bytes in [false, true] {
         let root = tempfile::tempdir().unwrap();
-        let mut c = Collector::new(root.path(), source(), LIMITS).unwrap();
+        let mut c = Collector::new(root.path(), source(), LIMITS, Start::Fresh).unwrap();
         send(&mut c, 1).unwrap();
         if by_bytes {
             c.limits.events = 3;
@@ -103,7 +103,7 @@ fn queue_and_claim_share_event_and_byte_budget() {
 #[test]
 fn sink_error_retires_admission_and_preserves_positions() {
     let root = tempfile::tempdir().unwrap();
-    let mut c = Collector::new(root.path(), source(), LIMITS).unwrap();
+    let mut c = Collector::new(root.path(), source(), LIMITS, Start::Fresh).unwrap();
     send(&mut c, 1).unwrap();
     c.drain(0, false).unwrap();
     c.drain(100, false).unwrap();
@@ -115,7 +115,7 @@ fn sink_error_retires_admission_and_preserves_positions() {
     assert!(c.drain(101, true).is_err());
     assert_eq!((c.accepted, c.writer.committed()), (2, 1));
     assert!(!root.path().join("committed/1/2").exists());
-    assert!(Collector::new(root.path(), source(), LIMITS).is_err());
+    assert!(Collector::new(root.path(), source(), LIMITS, Start::Fresh).is_err());
 }
 
 #[test]
@@ -128,6 +128,7 @@ fn logical_size_publishes_only_after_a_complete_frame() {
             segment_bytes: 1,
             ..LIMITS
         },
+        Start::Fresh,
     )
     .unwrap();
     send(&mut c, 1).unwrap();
@@ -144,4 +145,56 @@ fn logical_size_publishes_only_after_a_complete_frame() {
         2
     );
     assert!(root.path().join("committed/1/2/manifest.json").is_file());
+}
+
+#[test]
+fn explicit_selection_rechecks_manifest_pin_and_root_binding() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fixture(root).unwrap();
+    let mut keys = discover(root).unwrap();
+    assert!(pin(root, &[]).is_err());
+    assert!(pin(root, &[keys[0].clone(), keys[0].clone()]).is_err());
+    keys.reverse();
+    assert!(pin(root, &keys).is_err());
+    keys.reverse();
+    let tail = root.join("committed/1/3");
+    let file = tail.join("manifest.json");
+    // A semantic match is insufficient when the retained bytes changed.
+    let mut raw = std::fs::read(&file).unwrap();
+    raw.push(b' ');
+    std::fs::write(&file, raw).unwrap();
+    assert!(pin(root, &keys).is_err());
+    assert!(retire(root, &keys).is_err());
+    let fresh = discover(root).unwrap();
+    let held = pin(root, &fresh).unwrap();
+    let lock = tail.join("pin.lock");
+    std::fs::rename(&lock, root.join("old-pin")).unwrap();
+    std::fs::File::create_new(lock).unwrap();
+    assert!(pin(root, &fresh).is_err());
+    assert!(retire(root, &fresh).is_err());
+    drop(held);
+    let next = discover(root).unwrap();
+    assert_eq!(next.len(), 3);
+    std::fs::write(root.join("writer.lock"), b"foreign spool").unwrap();
+    assert!(discover(root).is_err());
+    assert!(pin(root, &next).is_err());
+    assert!(retire(root, &next).is_err());
+    assert!(tail.is_dir());
+}
+
+#[test]
+fn discovery_rejects_overlapping_positions_even_with_consistent_endpoints() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fixture(root).unwrap();
+    let path = root.join("committed/1/2/manifest.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    record["first"] = 2.into();
+    record["last"] = 3.into();
+    record["first_id"] = "2".into();
+    record["last_id"] = "3".into();
+    std::fs::write(path, record.to_string()).unwrap();
+    assert!(discover(root).is_err());
 }

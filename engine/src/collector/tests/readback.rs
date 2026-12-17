@@ -7,6 +7,7 @@ use std::{
 
 use arrow_array::{Array, Decimal256Array, Int64Array, RecordBatch, StringArray};
 use arrow_schema::{DataType::*, Field, Schema};
+use marketforge_collector::{discover, pin, retire};
 use marketforge_engine::historical::merge::CanonicalParquetReader;
 use parquet::arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder};
 use serde_json::{Value, json};
@@ -93,7 +94,14 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 fn verify(root: &Path) -> Result<(), &'static str> {
-    let epoch = root.join("committed/1");
+    if names(&root.join("committed")) != ["1"] {
+        return Err("epochs");
+    }
+    verify_epoch(root, 1)
+}
+
+fn verify_epoch(root: &Path, epoch_id: u64) -> Result<(), &'static str> {
+    let epoch = root.join("committed").join(epoch_id.to_string());
     if names(&epoch) != ["1", "2", "3"] {
         return Err("segments");
     }
@@ -117,7 +125,7 @@ fn verify(root: &Path) -> Result<(), &'static str> {
             serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         if manifest
             != json!({
-                "version":1,"epoch":1,"ordinal":ordinal,"identity":{
+                "version":1,"epoch":epoch_id,"ordinal":ordinal,"identity":{
                     "stream_id":STREAM,"instrument_id":41,"revision":7,"generation":1
                 },"feed":"BinanceTrade","symbol":"BTCUSDT","granularity":"individual",
                 "schema":"trade/1","normalization":"spot-json/1","integrity":"TradeGate/1",
@@ -128,8 +136,15 @@ fn verify(root: &Path) -> Result<(), &'static str> {
             return Err("manifest");
         }
     }
+    verify_paths(&paths, &[0, 1, 2, 3, 4])
+}
+
+fn verify_paths(paths: &[std::path::PathBuf], indices: &[usize]) -> Result<(), &'static str> {
+    if paths.len() != indices.len() {
+        return Err("path count");
+    }
     // A one-row selection alone would silently hide trailing rows.
-    for path in &paths {
+    for path in paths {
         let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(path).unwrap()).unwrap();
         let count = builder.metadata().file_metadata().num_rows();
         let actual: usize = builder
@@ -142,7 +157,7 @@ fn verify(root: &Path) -> Result<(), &'static str> {
         }
     }
     let reader = CanonicalParquetReader::new(1).unwrap();
-    for (i, path) in paths.iter().enumerate() {
+    for (&i, path) in indices.iter().zip(paths) {
         let batches = reader.read_range(path, 0, 1).unwrap();
         if !matches!(batches.as_slice(), [batch] if matches_row(batch,i)) {
             return Err("row");
@@ -164,6 +179,7 @@ fn reject_extra_missing_reordered_and_modified_rows() {
     let root = temp.path();
     marketforge_collector::fixture(root).unwrap();
     verify(root).unwrap();
+    let selection = discover(root).unwrap();
     let dir = root.join("committed/1/1");
     let path = dir.join("part-000000.parquet");
     let second = dir.join("part-000001.parquet");
@@ -183,16 +199,23 @@ fn reject_extra_missing_reordered_and_modified_rows() {
     for count in [0, 2] {
         write(&batch, count);
         assert_eq!(verify(root), Err("row count"));
+        assert!(pin(root, &discover(root).unwrap()).is_err());
+        assert!(pin(root, &selection).is_err());
     }
     let mut columns = batch.columns().to_vec();
     columns[8] = Arc::new(StringArray::from(vec!["buy"]));
     write(&RecordBatch::try_new(batch.schema(), columns).unwrap(), 1);
     assert_eq!(verify(root), Err("row"));
+    assert!(pin(root, &discover(root).unwrap()).is_err());
+    assert!(pin(root, &selection).is_err());
     fs::copy(&second, &path).unwrap();
     fs::write(&second, original).unwrap();
     assert_eq!(verify(root), Err("row"));
+    assert!(pin(root, &discover(root).unwrap()).is_err());
+    assert!(pin(root, &selection).is_err());
     fs::remove_file(&path).unwrap();
     assert_eq!(verify(root), Err("membership"));
+    assert!(pin(root, &selection).is_err());
 }
 
 #[test]
@@ -201,11 +224,13 @@ fn reject_stale_binding_and_reordered_manifest() {
     let root = temp.path();
     marketforge_collector::fixture(root).unwrap();
     verify(root).unwrap();
+    let selection = discover(root).unwrap();
     let path = root.join("committed/1/2/manifest.json");
     let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let reject = |m: Value| {
         fs::write(&path, m.to_string()).unwrap();
         assert_eq!(verify(root), Err("manifest"));
+        assert!(pin(root, &selection).is_err());
     };
     for (key, value) in [
         ("revision", json!(6)),
@@ -220,4 +245,93 @@ fn reject_stale_binding_and_reordered_manifest() {
     let mut m = original;
     m["files"].as_array_mut().unwrap().reverse();
     reject(m);
+}
+
+#[test]
+fn explicit_restart_preserves_the_original_epoch_and_replays_both() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    assert!(marketforge_collector::restart_fixture(root).is_err());
+    assert_eq!(marketforge_collector::fixture(root).unwrap(), (5, 5));
+    assert!(marketforge_collector::fixture(root).is_err());
+    verify(root).unwrap();
+    assert_eq!(
+        marketforge_collector::restart_fixture(root).unwrap(),
+        (5, 5)
+    );
+    assert_eq!(verify(root), Err("epochs"));
+    assert_eq!(names(&root.join("committed")), ["1", "2"]);
+    let all = discover(root).unwrap();
+    let pinned = pin(root, &all).unwrap();
+    verify_paths(pinned.paths(), &[0, 1, 2, 3, 4, 0, 1, 2, 3, 4]).unwrap();
+    for epoch in [1, 2] {
+        verify_epoch(root, epoch).unwrap();
+    }
+}
+
+#[test]
+fn pinned_ranges_survive_restart_and_noncontiguous_retention() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    marketforge_collector::fixture(root).unwrap();
+    let original = discover(root).unwrap();
+    let held = pin(root, &original[1..2]).unwrap();
+    marketforge_collector::restart_fixture(root).unwrap();
+    let all = discover(root).unwrap();
+    let keys = |entries: &[marketforge_collector::Selection]| {
+        entries
+            .iter()
+            .map(|s| (s.epoch, s.ordinal))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&all), [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)]);
+    let report = retire(root, &all[..4]).unwrap();
+    assert_eq!(keys(&report.blocked), [(1, 2)]);
+    assert_eq!(keys(&report.removed), [(1, 1), (1, 3), (2, 1)]);
+    verify_paths(held.paths(), &[2, 3]).unwrap();
+    assert!(pin(root, &all).is_err());
+
+    let remaining = discover(root).unwrap();
+    assert_eq!(keys(&remaining), [(1, 2), (2, 2), (2, 3)]);
+    let both = pin(root, &remaining).unwrap();
+    let expected = [
+        "1/2/part-000000.parquet",
+        "1/2/part-000001.parquet",
+        "2/2/part-000000.parquet",
+        "2/2/part-000001.parquet",
+        "2/3/part-000000.parquet",
+    ]
+    .map(|p| root.join("committed").join(p));
+    assert_eq!(both.paths(), expected.as_slice());
+    drop(held);
+    assert_eq!(retire(root, &remaining).unwrap().blocked, remaining);
+    verify_paths(both.paths(), &[2, 3, 2, 3, 4]).unwrap();
+    drop(both);
+    assert_eq!(retire(root, &remaining).unwrap().removed, remaining);
+    assert!(discover(root).unwrap().is_empty());
+    assert_eq!(names(&root.join("committed")), ["1", "2"]);
+    marketforge_collector::restart_fixture(root).unwrap();
+    let next = discover(root).unwrap();
+    assert_eq!(keys(&next), [(3, 1), (3, 2), (3, 3)]);
+    assert!(pin(root, &remaining).is_err());
+    let pins = pin(root, &next).unwrap();
+    verify_epoch(root, 3).unwrap();
+    verify_paths(pins.paths(), &[0, 1, 2, 3, 4]).unwrap();
+}
+
+#[test]
+fn truncated_tail_rejects_complete_selection_and_releases_prefix() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    marketforge_collector::fixture(root).unwrap();
+    let all = discover(root).unwrap();
+    let tail = root.join("committed/1/3/part-000000.parquet");
+    let file = File::options().write(true).open(tail).unwrap();
+    file.set_len(file.metadata().unwrap().len() - 1).unwrap();
+    assert!(pin(root, &all).is_err());
+    assert!(pin(root, &discover(root).unwrap()).is_err());
+    for ordinal in 1..=3 {
+        let lock = File::open(root.join(format!("committed/1/{ordinal}/pin.lock"))).unwrap();
+        lock.try_lock().unwrap();
+    }
 }
