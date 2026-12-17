@@ -46,7 +46,9 @@ def _consumer(spec: Depth, venue: str, context: str) -> str:
     return f"{setup}runtime.block_on({session})?;"
 
 
-def _session(spec: Depth, venue: str, context: str, *, queued: bool) -> tuple[str, str]:
+def _session(
+    spec: Depth, venue: str, context: str, *, queued: bool, reconnect: bool = False
+) -> tuple[str, str]:
     store, constructor = _book(spec, context)
     write = "report" if queued else "writeln"
     rest = ", Some(&mut owner), &mut allowance" if spec.snapshot else ""
@@ -58,6 +60,10 @@ def _session(spec: Depth, venue: str, context: str, *, queued: bool) -> tuple[st
     use marketforge_book_analytics::{{Binding,Version}};
     let terms=Binding::new(context, config.id.subscription, {spec.quote_scale}).map_err(|_|"invalid terms")?;
     let mut ordinal=0u64;"""
+        reset = ""
+        if reconnect:
+            setup += "\n    let mut generation=config.id.generation;"
+            reset = "if generation != id.generation { generation=id.generation; ordinal=0; }"
         method = "terms.direct"
         if spec.analytics == "prefix":
             setup += """
@@ -65,7 +71,7 @@ def _session(spec: Depth, venue: str, context: str, *, queued: bool) -> tuple[st
             method = "prefix.publish"
             revoke = "prefix.invalidate();"
         query = f"""
-                let Some(next)=ordinal.checked_add(1) else {{ {revoke} return false }};
+                {reset}let Some(next)=ordinal.checked_add(1) else {{ {revoke} return false }};
                 ordinal=next;
                 let version=Version{{stream:id.subscription,generation:id.generation,ordinal}};
                 let Ok(analytics)={method}(version,book).and_then(|view|
@@ -180,15 +186,29 @@ def _queued(selection: Depth | DepthPair) -> str:
         else ""
     )
 
+    reconnect = isinstance(selection, DepthPair) and selection.reconnect == "native-v2"
+    retry_config = (
+        "reconnects: u16::from(subscription == 0), backoff: Duration::from_millis(1), "
+        if reconnect
+        else ""
+    )
+    cap_guard = f" || limit != {spec.frame_limit}" if reconnect else ""
+    # A rejected retirement fence permanently closes this owner's output.
+    fence_guard = "if refused { return false; } " if reconnect else ""
+
     def owner(member: Depth, name: str) -> str:
         setup, session = _session(
-            member, venue, f"marketforge_integrity::Binding<'a,{p},{q}>", queued=True
+            member,
+            venue,
+            f"marketforge_integrity::Binding<'a,{p},{q}>",
+            queued=True,
+            reconnect=reconnect,
         )
         return f"""    let {name} = |subscription, name: &'static str| -> std::result::Result<_,Box<dyn std::error::Error>> {{
         let config = Config {{
             id: StreamId {{ subscription, generation: 1 }},
             peer: Some(addr), ack_timeout, publication_limit: Some(limit),
-            ..Default::default()
+            {retry_config}..Default::default()
         }};
         let selection = Selection {{
             name, symbol: {rust_literal(spec.symbol)}, depth: {depth},
@@ -207,7 +227,7 @@ def _queued(selection: Depth | DepthPair) -> str:
             let mut refused = false;
             macro_rules! report {{
                 ($out:expr, $($args:tt)*) => {{{{
-                    let sent = $out.try_send(format!($($args)*));
+                    {fence_guard}let sent = $out.try_send(format!($($args)*));
                     refused |= sent.is_err();
                     sent
                 }}}};
@@ -254,7 +274,7 @@ fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
     let ack_timeout = Duration::from_millis(ack.parse()?);
     let limit: usize = limit.parse()?;
     if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%')
-        || ack_timeout.is_zero() || limit == 0 {{
+        || ack_timeout.is_zero() || limit == 0{cap_guard} {{
         return Err("expected loopback peer and positive timeout and limit".into());
     }}{http_guard}
     let catalog = Catalog::load().map_err(|_| "invalid catalog")?;

@@ -27,7 +27,10 @@ class StorePair(Record):
         if not isinstance(base, DepthPair):
             raise ValueError("Ordered stores require a depth pair")
         return DepthPair(
-            ordinary=self.ordinary.single(base.ordinary), rpi_store=self.rpi, limits=base.limits
+            ordinary=self.ordinary.single(base.ordinary),
+            rpi_store=self.rpi,
+            limits=base.limits,
+            reconnect=base.reconnect,
         )
 
 

@@ -162,7 +162,7 @@ class Store(Record):
             raise ValueError("Uniform choice cannot discard the RPI store")
         member = self.single(base.members[0])
         return (
-            DepthPair(ordinary=member, limits=base.limits)
+            DepthPair(ordinary=member, limits=base.limits, reconnect=base.reconnect)
             if isinstance(base, DepthPair)
             else member
         )
@@ -173,6 +173,7 @@ class DepthPair(_DepthInput):
 
     limits: Limits = Field(default=Limits(), exclude_if=Limits.unconstrained)
     ordinary: Depth
+    reconnect: Literal["native-v2"] | None = Field(default=None, exclude_if=lambda v: v is None)
     rpi_store: Store | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
@@ -209,13 +210,16 @@ class DepthPair(_DepthInput):
         return self.ordinary, self.rpi_store.single(rpi) if self.rpi_store else rpi
 
 
-def _select(spec: Depth) -> dict[str, Binding]:
+def _select(spec: Depth, *, reconnect: bool = False) -> dict[str, Binding]:
+    from workshop.conformance.evidence import canonical
+
+    config = spec.model_dump(
+        mode="json", exclude={"require_verified", "frame_limit", "limits", "placement"}
+    )
+    if reconnect:
+        config["v2_publication_cap"] = spec.frame_limit
     try:
-        inventory = Inventory(
-            depth=spec.model_dump_json(
-                exclude={"require_verified", "frame_limit", "limits", "placement"}
-            )
-        )
+        inventory = Inventory(depth=canonical(config))
     except subprocess.CalledProcessError as e:
         if e.stderr.strip().startswith("Error:"):
             raise ValueError(f"incompatible D10 settings: {e.stderr.strip()}") from e
@@ -250,7 +254,11 @@ def inspect_depth(spec: Depth | DepthPair) -> tuple[Inputs, dict[str, Binding]]:
     bindings: dict[str, Binding] = {}
     for stream, member in enumerate(members):
         try:
-            local = _select(member)
+            local = (
+                _select(member, reconnect=True)
+                if isinstance(spec, DepthPair) and spec.reconnect
+                else _select(member)
+            )
             if paired and (
                 local["feed"].configuration.get("name") != member.feed
                 or local["session"].configuration.get("feed") != member.feed

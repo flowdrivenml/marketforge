@@ -504,7 +504,13 @@ async def _findings(
 
 
 def _depth_uses(
-    member: Depth, session: str, sink: str, binding: Binding, feed: Binding
+    member: Depth,
+    session: str,
+    sink: str,
+    binding: Binding,
+    feed: Binding,
+    *,
+    reconnect: bool = False,
 ) -> dict[DepthUse, DepthCondition]:
     book = member.storage != "none"
     uses: dict[DepthUse, DepthCondition] = (
@@ -534,7 +540,15 @@ def _depth_uses(
     check("feed.encoding", data.get("format") if isinstance(data, dict) else None, member.encoding)
     check("representation", binding.declaration.representation, "exact_i64")
     check("constructor", binding.declaration.constructor, "run" if book else "observe")
-    if book and "one loopback generation" not in binding.declaration.constraints:
+    check("session revision", binding.declaration.revision, "2" if reconnect else "1")
+    check("session version", binding.declaration.version, "2" if reconnect else "1")
+    if reconnect:
+        if "bounded native reconnect v2" not in binding.declaration.constraints:
+            raise ValueError(f"{session}: missing v2 reconnect constraint")
+        check("v2_publication_cap", config.get("v2_publication_cap"), member.frame_limit)
+        check("reconnects", config.get("reconnects"), int(member.feed == "books"))
+        check("backoff_ms", config.get("backoff_ms"), 1)
+    elif book and "one loopback generation" not in binding.declaration.constraints:
         raise ValueError(f"{session} -> {sink}: expected one loopback generation")
     # Compare every native input also used by generation. Operational and
     # Builder-only fields are omitted by the D13 inventory adapter.
@@ -649,7 +663,12 @@ def _compatibility(
             bind(stream, socket, "websocket.transport")
             catalog = bind(stream, feed, "exchanges.websocket")
             uses = _depth_uses(
-                member, session, sink, bind(stream, session, "depth.session"), catalog
+                member,
+                session,
+                sink,
+                bind(stream, session, "depth.session"),
+                catalog,
+                reconnect=isinstance(spec, DepthPair) and spec.reconnect is not None,
             )
             contributions.append(Contribution(role=socket, sockets=1))
             if member.capacity is not None:
