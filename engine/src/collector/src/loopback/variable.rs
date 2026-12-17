@@ -1,5 +1,5 @@
 //! Finite synthetic capture. The peer determines trade contents. Only the
-//! peer-side oracle receives the expected trace. Reader uses the spool alone.
+//! peer-side oracle receives the expected trace. Replay resolves its own binding.
 use super::*;
 use marketforge_engine::{
     canonical::{EventEnvelope, Exchange as Venue, TradeSide},
@@ -78,15 +78,7 @@ pub async fn run(
     stop: oneshot::Receiver<()>,
 ) -> io::Result<Outcome> {
     let source = resolve(catalog, declaration)?;
-    capture(
-        root,
-        peer,
-        source,
-        Arc::new(Handoff::new(8, 8192)),
-        stop,
-        Start::Fresh,
-    )
-    .await
+    start_capture(root, peer, source, stop, Start::Fresh).await
 }
 
 /// Start an independent acquisition in an initialized, matching private spool.
@@ -100,13 +92,47 @@ pub async fn restart(
     stop: oneshot::Receiver<()>,
 ) -> io::Result<Outcome> {
     let source = resolve(catalog, declaration)?;
+    start_capture(root, peer, source, stop, Start::Restart).await
+}
+
+impl crate::evidence::Source {
+    /// Start a fresh v2 capture on a literal loopback socket. Await the
+    /// outcome to observe the accepted prefix and any publication failure.
+    pub async fn run(
+        &self,
+        root: &Path,
+        peer: Option<SocketAddr>,
+        stop: oneshot::Receiver<()>,
+    ) -> io::Result<Outcome> {
+        start_capture(root, peer, self.0.clone(), stop, Start::Fresh).await
+    }
+
+    /// Start an independent epoch in a matching v2 spool. Reuse requires
+    /// the entire binding, including the original execution interval.
+    pub async fn restart(
+        &self,
+        root: &Path,
+        peer: Option<SocketAddr>,
+        stop: oneshot::Receiver<()>,
+    ) -> io::Result<Outcome> {
+        start_capture(root, peer, self.0.clone(), stop, Start::Restart).await
+    }
+}
+
+async fn start_capture(
+    root: &Path,
+    peer: Option<SocketAddr>,
+    source: Identity,
+    stop: oneshot::Receiver<()>,
+    start: Start,
+) -> io::Result<Outcome> {
     capture(
         root,
         peer,
         source,
         Arc::new(Handoff::new(8, 8192)),
         stop,
-        Start::Restart,
+        start,
     )
     .await
 }
@@ -186,6 +212,8 @@ pub fn pin_prefix(root: &Path, expected: &[Expected], receipts: &[i64]) -> io::R
     )
 }
 
+#[cfg(test)]
+mod acquisition_tests;
 #[cfg(test)]
 mod archive;
 #[cfg(test)]

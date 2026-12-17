@@ -146,7 +146,11 @@ impl Handoff {
             .received_ns
             .and_then(|t| i64::try_from(t).ok())
             .ok_or(Retirement::Binding)?;
-        if trade.envelope.system_timestamp_ns != Some(receipt) {
+        // Applicability follows exchange execution time, including on
+        // repeated IDs. No refusal here can change the gate or queue.
+        if trade.envelope.system_timestamp_ns != Some(receipt)
+            || !source.allows_event(trade.envelope.event_timestamp_ns)
+        {
             return Err(Retirement::Binding);
         }
         let marketforge_trades::Id::Number(id) = batch.frame().trades[0].metadata.id else {
