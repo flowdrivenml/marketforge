@@ -1,6 +1,6 @@
 """Static D13 diagnostic consumer. No catalog addresses accepted at runtime."""
 
-from workshop.builder.depth import Depth, Units
+from workshop.builder.depth import Depth, DepthPair, Units
 from workshop.builder.generate import rust_literal
 
 
@@ -42,7 +42,13 @@ def _consumer(spec: Depth, venue: str, context: str) -> str:
             _=>false,
         }}
     }}))?;"""
+    setup, session = _session(spec, venue, context, paired=False)
+    return f"{setup}runtime.block_on({session})?;"
+
+
+def _session(spec: Depth, venue: str, context: str, *, paired: bool) -> tuple[str, str]:
     store, constructor = _book(spec, context)
+    write = "report" if paired else "writeln"
     rest = ", Some(&mut owner), &mut allowance" if spec.snapshot else ""
     setup = ""
     query = "let analytics=();"
@@ -67,28 +73,32 @@ def _consumer(spec: Depth, venue: str, context: str) -> str:
                     {revoke}
                     return false
                 }};"""
-    return f"""
+    initialization = f"""
     use marketforge_sdk::depth::{{Side, Best}};
     type Store<'a>={store};
     let book=Store::{constructor};
     {setup}
-    runtime.block_on(live_depth::run::<{venue},_,_,_,{str(spec.changes).lower()}>(
+    """
+    call = f"""live_depth::run::<{venue},_,_,_,{str(spec.changes).lower()}>(
         config,book{rest},|event| {{
         match event {{
             Event::Published{{id,book,recovered,changes}}=>{{
                 {query}
-                writeln!(out,"published {{id:?}} recovered={{recovered}} header={{:?}} bid={{:?}} ask={{:?}} changes={{changes:?}} analytics={{analytics:?}}",
+                {write}!(out,"published {{id:?}} recovered={{recovered}} header={{:?}} bid={{:?}} ask={{:?}} changes={{changes:?}} analytics={{analytics:?}}",
                     book.header(),book.best(Side::Bid),book.best(Side::Ask)).is_ok()
             }},
-            Event::Recovering(id)=>{{{revoke} writeln!(out,"recovering {{id:?}}").is_ok()}},
-            Event::Invalidated(id)=>{{{revoke} writeln!(out,"invalidated {{id:?}}").is_ok()}},
-            Event::Unverified(id)=>{{{revoke} writeln!(out,"unverified {{id:?}}").is_ok()}},
+            Event::Recovering(id)=>{{{revoke} {write}!(out,"recovering {{id:?}}").is_ok()}},
+            Event::Invalidated(id)=>{{{revoke} {write}!(out,"invalidated {{id:?}}").is_ok()}},
+            Event::Unverified(id)=>{{{revoke} {write}!(out,"unverified {{id:?}}").is_ok()}},
             Event::Observation{{..}}=>false,
         }}
-    }}))?;"""
+    }})"""
+    return initialization, call
 
 
-def emit_depth(spec: Depth) -> str:
+def emit_depth(spec: Depth | DepthPair) -> str:
+    if isinstance(spec, DepthPair):
+        return _pair(spec)
     venue = {"gate": "GateIo", "bitget-usdc": "Bitget"}.get(spec.venue, spec.venue.title())
     p, price = _field(spec.price)
     q, quantity = _field(spec.quantity)
@@ -141,5 +151,94 @@ fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
     {recovery}
     {_consumer(spec, venue, f"marketforge_integrity::Binding<'a,{p},{q}>")}
     Ok(())
+}}
+"""
+
+
+def _pair(pair: DepthPair) -> str:
+    spec = pair.ordinary
+    p, price = _field(spec.price)
+    q, quantity = _field(spec.quantity)
+    setup, session = _session(
+        spec, "Okx", f"marketforge_integrity::Binding<'a,{p},{q}>", paired=True
+    )
+    ordinary, rpi = pair.members
+    return f"""// Generated ordinary and RPI depth diagnostic
+mod diagnostics;
+pub mod live_depth;
+use live_depth::{{Config, Event}};
+use marketforge_depth::{{Context,Denomination,StreamId}};
+use marketforge_depth_decoding::*;
+use marketforge_subscription::Okx;
+use std::time::Duration;
+
+fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
+    let args: Vec<_> = std::env::args_os().skip(1)
+        .map(|s| s.into_string().map_err(|_| "non UTF-8 argument"))
+        .collect::<std::result::Result<_,_>>()?;
+    let [peer, ack, limit] = args.as_slice() else {{
+        return Err("expected PEER ACK_MS FRAME_LIMIT".into());
+    }};
+    let addr: std::net::SocketAddr = peer.parse()?;
+    let ack_timeout = Duration::from_millis(ack.parse()?);
+    let limit: usize = limit.parse()?;
+    if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%')
+        || ack_timeout.is_zero() || limit == 0 {{
+        return Err("expected loopback peer and positive timeout and limit".into());
+    }}
+    let catalog = Catalog::load().map_err(|_| "invalid catalog")?;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let mut output = diagnostics::Diagnostics::start()?;
+    let prepare = |subscription, name: &'static str| -> std::result::Result<_,Box<dyn std::error::Error>> {{
+        let config = Config {{
+            id: StreamId {{ subscription, generation: 1 }},
+            peer: Some(addr), ack_timeout, publication_limit: Some(limit),
+            ..Default::default()
+        }};
+        let selection = Selection {{
+            name, symbol: {rust_literal(spec.symbol)}, depth: Some({spec.depth}),
+            interval_ms: Some({spec.interval_ms}), product: None, encoding: Encoding::Json
+        }};
+        let route = Decoder::websocket(&catalog, Exchange::Okx, Market::Spot, selection)?.route();
+        let native = Denomination::Base;
+        let context = Context {{
+            instrument: Instrument {{ route, revision: {spec.revision}, native, contract: None }},
+            price: {price}, quantity: {quantity}, denomination: native
+        }};
+        let out = output.frames.clone();
+        {setup}
+        Ok(async move {{
+            // Delivery::close ignores the callback result during drop.
+            let mut refused = false;
+            macro_rules! report {{
+                ($out:expr, $($args:tt)*) => {{{{
+                    let sent = $out.try_send(format!($($args)*));
+                    refused |= sent.is_err();
+                    sent
+                }}}};
+            }}
+            {session}.await.map_err(|e| format!("stream {{subscription}}: {{e:?}}"))?;
+            if refused {{
+                return Err(format!("stream {{subscription}}: terminal diagnostic refused"));
+            }}
+            Ok(())
+        }})
+    }};
+    let ordinary = prepare(0, {rust_literal(ordinary.feed)})?;
+    let rpi = prepare(1, {rust_literal(rpi.feed)})?;
+    runtime.block_on(async move {{
+        let result = tokio::select! {{
+            biased;
+            done = &mut output.finished => {{
+                done??;
+                return Err("diagnostic writer stopped".into());
+            }}
+            r = async {{ tokio::try_join!(ordinary, rpi) }} => r,
+        }};
+        let drain = output.drain(None).await;
+        result?;
+        drain?;
+        Ok(())
+    }})
 }}
 """

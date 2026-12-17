@@ -8,7 +8,7 @@ from pathlib import Path
 
 import tomlkit
 
-from workshop.builder.depth import Depth
+from workshop.builder.depth import Depth, DepthPair
 from workshop.builder.generate import emit
 from workshop.builder.generate_depth import emit_depth
 from workshop.builder.inputs import ROOT, file_digest
@@ -45,12 +45,15 @@ def _local(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def sources(spec: Trades | Depth) -> dict[str, bytes]:
+def sources(spec: Trades | Depth | DepthPair) -> dict[str, bytes]:
     """Project the production sections only. Reject new build inputs until supported."""
     packages: dict[str, dict[str, list[str]]] = dict(_DIRECT)
     features: dict[str, list[str]] = {}
-    if isinstance(spec, Depth):
+    if isinstance(spec, (Depth, DepthPair)):
         files = {"src/main.rs": emit_depth(spec).encode()}
+        if isinstance(spec, DepthPair):
+            files["src/diagnostics.rs"] = _local(Path("workshop/builder/diagnostics.rs"))
+            spec = spec.ordinary
         modules = ["live_depth.rs", "session.rs"]
         del packages["marketforge-trades"]
         packages.update({"serde_json": {}, "futures-util": {}})
@@ -237,7 +240,7 @@ def _pins(path: Path) -> set[tuple[str, str, str, str]]:
     }
 
 
-def prepare(root: Path, spec: Trades | Depth) -> Recipe:
+def prepare(root: Path, spec: Trades | Depth | DepthPair) -> Recipe:
     files = sources(spec)
     for name, contents in files.items():
         dest = root / name

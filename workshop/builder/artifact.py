@@ -21,7 +21,7 @@ from workshop.builder.compile import (
     prepare,
     sources,
 )
-from workshop.builder.depth import Depth
+from workshop.builder.depth import Depth, DepthPair
 from workshop.builder.generate import validate
 from workshop.builder.inputs import ROOT, current, file_digest
 from workshop.builder.plan import Plan, Trades, resolve
@@ -54,8 +54,11 @@ class Artifact:
     reused: bool
 
     def command(self, peer: str, *, http: str | None = None) -> tuple[str, ...]:
-        """Only deployment parameters are runtime arguments. C04 enforces loopback or catalog."""
+        """Both two-connection modes require one literal loopback listener."""
         spec = self.plan.specification
+        if isinstance(spec, DepthPair):
+            _check_loopback(peer)
+            spec = spec.ordinary
         limit = "none" if spec.frame_limit is None else str(spec.frame_limit)
         if file_digest(self.executable) != self.sha256:
             raise ValueError("Executable changed after validation")
@@ -160,6 +163,8 @@ def _commit(
 ) -> Artifact:
     spec = plan.specification
     expected = fingerprints(sources(spec))
+    if isinstance(spec, DepthPair):
+        spec = spec.ordinary
     inputs = (
         current(spec.features, analytics=spec.analytics != "none")
         if isinstance(spec, Depth)
@@ -206,7 +211,7 @@ async def build(
 ) -> Artifact:
     """Only return a binary in the context of a freshly accepted plan."""
     if store is None:
-        kind = "depth" if isinstance(plan.specification, Depth) else "trades"
+        kind = "depth" if isinstance(plan.specification, (Depth, DepthPair)) else "trades"
         store = ROOT / "target/workshop" / kind
     store = ROOT / store
     imported = plan.snapshot()

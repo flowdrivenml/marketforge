@@ -1,6 +1,6 @@
 """Static Live bindings. No user-supplied Rust fragments."""
 
-from workshop.builder.depth import Depth
+from workshop.builder.depth import Depth, DepthPair
 from workshop.builder.plan import Plan, Trades
 
 _FEEDS = {
@@ -19,7 +19,13 @@ def validate(plan: Plan) -> None:
     """A new provider or declaration revision needs an explicit generation mapping."""
     socket = ("marketforge-websocket", "websocket")
     spec = plan.specification
-    if isinstance(spec, Depth):
+    if isinstance(spec, DepthPair):
+        roles = {}
+        for owner in range(len(spec.members)):
+            roles[f"{owner}.feed"] = ("marketforge-exchanges", "feed")
+            roles[f"{owner}.socket"] = socket
+            roles[f"{owner}.session"] = ("marketforge-live.depth", "run")
+    elif isinstance(spec, Depth):
         roles = {
             "socket": socket,
             "0.feed": ("marketforge-exchanges", "feed"),
