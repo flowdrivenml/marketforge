@@ -1,6 +1,6 @@
 # Proposed decisions and operating limits
 
-**All three gates are pending.** Approval to execute independent tasks alone does not release a gated task. Record the approved scope and any changed limits before starting the corresponding assignment. These proposals refine the [Batch 33 decision briefs](../33-builder-admission-and-evidence/DECISIONS.md).
+**Execution decision recorded before implementation.** The user approved P1 and P2 exactly as specified below and authorized tasks 01–04. P3 and task 05 are deferred. No performance measurements or PGO are authorized.
 
 | Gate | Recommended scope for approval | Consequence and alternative |
 |---|---|---|
