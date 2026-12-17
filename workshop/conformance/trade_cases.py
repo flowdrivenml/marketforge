@@ -42,7 +42,7 @@ Result = Observation[Case]
 
 @dataclass(frozen=True)
 class Suite:
-    layout: Literal["hybrid", "trio"]
+    layout: Literal["hybrid", "trio", "shared_trio"]
     test: str
     expected: dict[str, str]
     source: str
@@ -58,13 +58,18 @@ class Suite:
                 update={"allocation": "dedicated_trio"}
             )
             writers = True
+        elif self.layout == "shared_trio" and spec.allocation == "shared_trio":
+            reference = trade_driver.selection(spec.encoding, fixed, 3, isolated=1).model_copy(
+                update={"allocation": "shared_trio", "frame_limit": 3}
+            )
+            writers = False
         else:
             raise ValueError(f"Expected a {self.layout} allocation")
         if spec != reference.model_copy(
             update={"limits": spec.limits, "require_verified": spec.require_verified}
         ):
             raise ValueError(
-                f"Expected the exact {self.layout} fixture with limit 2 and 10000 ms acknowledgement"
+                f"Expected the exact {self.layout} fixture with limit {reference.frame_limit} and 10000 ms acknowledgement"
             )
         names = tuple(self.expected)
         if writers and spec.encoding == "json" and not fixed:
@@ -101,8 +106,11 @@ class Suite:
                     root / "live_trades.rs",
                     root / "support/bitget.rs",
                     root / "combined/generated.rs",
-                    root / "combined/dedicated.rs",
-                    root / f"combined/{self.layout}.rs",
+                    *(
+                        (root / "combined/dedicated.rs", root / f"combined/{self.layout}.rs")
+                        if self.layout != "shared_trio"
+                        else ()
+                    ),
                 )
             )
         )
@@ -119,7 +127,7 @@ class Suite:
                 spec.encoding,
                 binding,
                 500 if name.startswith("Expire") else 10000,
-                None if name in WRITERS else 1 if name == "PendingCap" else 2,
+                None if name in WRITERS else 1 if name == "PendingCap" else spec.frame_limit,
                 binary,
                 harness,
                 environment,
