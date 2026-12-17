@@ -1,5 +1,73 @@
 # Batch 14 — Collector review
 
+## E04.4 independent review
+
+**Accepted for synthetic loopback only.** Reviewed implementation
+`2bb217b0ea9d28d73ce3ca216565e3acebb255bc`. See [measurements and matrix](RESULT.md).
+The coordinator checked patch applicability, owned the shared binding,
+handoff, integration and all builds. Independent read-only tracks covered
+shutdown and catalogue/admission semantics. A separate worker developed
+the [Lab oracle](../../../engine/src/collector/src/loopback/variable/oracle.rs)
+against agreed peer observations and C04 receipt evidence. The integrated
+copy matched the worker file byte for byte.
+
+- **Confirmed queued cancellation defect.** Applying the test first and
+  running the real collector loopback library filtered by
+  `abandoned_before_writer_start` failed in debug with exit 101.
+  The root existed after cancellation behind a busy blocking worker.
+  The supplied receiver check now prevents queued initialization and
+  passed both profiles. Cancellation during initialization still cannot
+  undo a reserved epoch. Dropping the caller loses the join result.
+- **Shutdown.** Cooperative stop drops acquisition, closes the producer,
+  wakes and joins the writer. Tests observed Pong progress while held,
+  bounded refusal and successful drain. Occupying the final staging
+  destination established that sink failure wins over stop. Added a
+  separate lost-sender control to distinguish that retirement from stop.
+- **Authority and limits.** Catalogue key and units plus an independent
+  declaration precede any socket or spool effects. Unusable peers and
+  missing or incompatible inputs failed closed. Reviewer requests for
+  explicit variable-generation and evidence bounds are covered by
+  rejection of generations 6 and 8, valid admission at 7 and refusal
+  of row 33 with spare queue capacity. The charged byte limit excludes
+  fixed storage and encoder memory. It does not bound process RSS.
+- **Replay.** The inventory lock protects selection until all pins are
+  held. The independent reader checked manifest policy, intervals, row
+  counts, exact scale-28 coefficients, side, nulls and both clocks.
+  Stale receipt and changed expectations failed. Rewriting the last
+  file with altered, reordered, short or extra data and removing it
+  each prevented a prefix result. Restoring it restored replay.
+  No blocking review findings remain within this scope.
+
+### Reference resolution
+
+Used tasks execution, testing standard, Git local and documentation
+Development guidance with the unchanged [E04.3 references](RESULT.md#workflow-and-reference-resolution).
+The [assignment](04-variable-loopback.md#scope-and-references) adds
+canonical representations §§1–2. Checked Shared catalogue and historical
+mapping against the implementation. Catalogue schema version and historical
+row identity provide no terms authority. Collector §5 step 3 remains gated.
+No external service, database, credential or deployment was needed.
+
+## Follow-up review of c6308e68
+
+The [E04.3 assignment](03-loopback-handoff.md) covers a fixed offline
+trace. Independent review of the handoff and replay found no blocking
+issue within that scope. A dropped caller has a separate lifecycle risk.
+
+In [run_with](../../../engine/src/collector/src/loopback.rs), a queued
+blocking task could initialize the spool after its caller dropped the
+start receiver. The proposed guard checks receiver closure before opening
+the writer. The send check remains necessary for cancellation during
+initialization. An epoch already reserved must never be rolled back.
+After admission, dropping the future relinquishes the join result and
+receipt evidence. [E04.4](04-variable-loopback.md) requires an explicit
+stop that awaits the writer and preserves its outcome.
+
+The [catalogue](../../../engine/src/shared/domain/instrument/catalog.rs)
+contains the instrument key and currencies. The caller must independently
+supply applicable canonical ID and terms revision. The offline resolver
+checks consistency only. The new vectors confer no native authority.
+
 ## E04.3 independent review
 
 **Accepted for offline loopback.** The coordinator reviewed the supplied

@@ -1,5 +1,108 @@
 # Batch 14 — Offline collector results
 
+## E04.4 variable loopback
+
+**Completed offline.** [Assignment](04-variable-loopback.md) ·
+[Review](REVIEW.md) · [Reader and stop contract](../../../engine/src/collector/README.md#variable-loopback-trades)
+
+Collector baseline `c6308e68583c5ee3e13fc8b45d2c3556cdfacddb`.
+Work began at `fdd83847da3223175e26aad8697e3545f779ea1b` to preserve the
+intervening unrelated draft. Preflight patch SHA-256
+`b41c90670cc729585f2ce8b23b2ae612be69a4bdbf2c37bf887e195dec62c9e7`.
+Tested implementation `2bb217b0ea9d28d73ce3ca216565e3acebb255bc`.
+Local CHANGES.diff from the actual start through this commit excludes
+the draft and reporting commit. Reverse application checked against the implementation index.
+64,187 bytes, SHA-256
+`04d42f9032cce583cd90ced9092717563e1354114062159787d4503fbf01382f`.
+
+### Observed prefixes
+
+One early row in every case below. Only the ten-row run suppressed a
+duplicate (one). Peak columns show charged events/bytes. Times are maximum
+monotonic milliseconds from acceptance to observed publication for committed
+rows only. Each profile ran the six variable tests serially with output
+enabled. These are single synthetic observations, sensitive to scheduling
+and deliberate writer stalls.
+
+| Scenario | Retirement | Accepted / committed / Lab | Debug peak | Release peak | Debug / release ms |
+| --- | --- | --- | --- | --- | --- |
+| Variable | Stopped | 10 / 10 / 10 | 5/1902 | 6/2280 | 3.682 / 1.247 |
+| Claimed and queued | Stopped | 2 / 2 / 2 | 2/755 | 2/755 | 2.066 / 0.830 |
+| Idle peer | Stopped | 1 / 1 / 1 | 1/378 | 1/378 | 1.423 / 0.573 |
+| Sender lost | StopSenderDropped | 1 / 1 / 1 | 1/378 | 1/378 | 1.314 / 0.635 |
+| Final seal blocked | Sink, OS error 17 | 6 / 5 / 5 | 5/1902 | 6/2280 | 2.028 / 0.451 |
+| Changed retained ID | Admission | 1 / 1 / 1 | 1/378 | 1/378 | 1.635 / 0.386 |
+| Event limit | Capacity | 2 / 2 / 2 | 2/755 | 2/755 | 43.430 / 41.653 |
+| Byte limit | Capacity | 2 / 2 / 2 | 2/755 | 2/755 | 41.945 / 42.369 |
+
+Size, injected idle deadline and cooperative final seal yielded 5, 3 and
+2 rows. First file row groups held 2, 2 and 1 rows. In a separate process
+test the writer exited with code 86 after six admissions. A fresh reader
+verified only five committed rows. No joined outcome exists for this exit.
+
+### Verification
+
+Linux x86_64, Rust 1.94, offline frozen Cargo, serialized builds.
+The earlier partial review below is historical. The local cache supported
+the complete collector here.
+
+- [Component script](../../../scripts/engine/testing/check_components.sh)
+  after preflight and after integration passed 151 then 157 Rust tests
+  per profile. Final counts were 13 + 82 + 7 + 5 + 8 + 36 + 6, including
+  loopback collector and Lab. G08 Python oracle passed.
+- Default collector CLI and 22 library plus 6 integration tests passed per
+  profile. Live trades passed 22 per profile with the generated differential
+  ignored in ordinary runs. Separate C06 Builder trade and depth
+  suites passed all 47 tests, including artifact comparisons.
+- Workspace formatting, scoped Clippy with warnings denied, collector
+  Rustdoc with and without loopback, default Live release startup and
+  normal/build graph checks passed. Ordinary Live default, trades and
+  depth exclude collector, Engine and Parquet. Collector excludes Engine
+  historical, Auth, HTTP, Execution and SQLx at runtime. Default excludes
+  WebSocket too. Existing Engine dead-code and pytest loop-scope warnings remain.
+- Zensical and local site checks passed across 158 pages. Local Markdown
+  references and scoped Git whitespace checked separately.
+
+The CLI and both fixed fixtures retain their contracts. Variable capture
+requires a fresh private epoch and bounded caller evidence. No variable
+restart or retention claim. Coverage unknown, durability false. Native
+capture, continuity, bootstrap, deployment and performance claims remain
+outside this assignment.
+
+## E04.4 input boundary and queued cancellation
+
+**Partial.** [Assignment](04-variable-loopback.md) · [Review](REVIEW.md).
+Collector base `c6308e68583c5ee3e13fc8b45d2c3556cdfacddb`. Tested
+[projection suite](../../../engine/src/live/tests/collector_projection.rs)
+blob `194491e94e07db32e8f3a9aac1788e1742b4604a` with
+[resolver](../../../engine/src/live/collector/spot.rs)
+blob `e66ea84a7e7ca16de8980e9b711fe9d72e573f91`.
+The original projection and the separately declared spot binding both
+passed C04 loopback delivery. The changed-value vector checked trade
+ID 73, buy side, price 98765.43, base size 0.375 and three distinct clocks.
+Catalogue metadata, terms revision, canonical identity and generation
+were tested separately. The binding is synthetic.
+
+Linux x86_64, Rust 1.100.1, frozen Cargo in the review workspace.
+Debug and release test selections below exclude the blocked collector.
+
+| Verification | Result |
+| --- | --- |
+| Frozen Live `collector_projection` test with `collector-projection` | 8 passed per profile |
+| HTTP example, Auth and G08 component selections | 107 passed per profile |
+| Standalone `rustc --test` on spool.rs | 7 passed at each of optimization levels 0 and 3 |
+| G08 Python oracle | 60 controls passed |
+| Cargo fmt for Live and collector, scoped Live projection Clippy, three disabled Live graphs | Passed |
+
+A reduced Tokio test using the real spool reproduced a directory created
+after pre-start cancellation. The guard prevented it at both optimization
+levels. The full loopback collector test command exited 101 in both
+profiles because the local cache lacks `adler2 2.0.1`. Run the integrated
+regression with cached dependencies. Variable persistence, cooperative
+stop and independent variable replay remain pending.
+
+The following results refer to earlier implementations.
+
 ## E04.3 loopback handoff
 
 **Completed offline on local main.** [Assignment](03-loopback-handoff.md) ·
