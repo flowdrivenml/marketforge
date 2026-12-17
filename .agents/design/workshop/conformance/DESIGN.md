@@ -241,6 +241,35 @@ Store large fixtures, logs and detailed artifacts externally with reproducible r
 
 Preserve historical verification results. Do not overwrite previous evidence with subsequent runs.
 
+### 11.1 Recording checked composition attempts
+
+**Proposed H05.6.** Record exact observations through the existing
+[B09 results](../../../../forge/shared/database/sql/core/0025_workshop_conformance.sql)
+only on explicit request. Preserve §§9.1–9.2. Capture the ordered new
+observations accepted by the session after all rechecks. An earlier
+failure can determine the reported verdict after a later pass. A warm
+error may have no reuse flag. Neither the verdict nor that flag
+identifies what actually ran.
+
+Use a versioned composition scope distinct from component requirements.
+Bind the precise suite, case, expected result, effective invocation,
+ordered subjects and controls, assessment and executable digests,
+revision and build provenance, harness, fixture and environment. Use
+exact references for large inputs. Keep observation time distinct
+from storage time and separate from case applicability. A comparison
+of multiple releases is one observation with multiple subjects.
+Never represent it as a pass on one component or invent a component
+verification binary to satisfy [Registry matching](../../../../workshop/registry/evidence.py).
+
+Keep the archive operation separate from evaluating peers. Append a
+checked set atomically and return its result identities in order.
+Preserve each attempted outcome and bounded diagnostic. Lookup,
+reused results, missing obligations and discarded pending work supply
+no new rows. Report storage errors independently. A failed write cannot
+erase session history or turn an observation into a different verdict.
+Reading history never seeds a new session, promotes a binding or changes
+an assessment. Cross-session reuse needs a separate applicability policy.
+
 ## 12. Evidence Validity
 
 Reassess affected evidence when changes alter:

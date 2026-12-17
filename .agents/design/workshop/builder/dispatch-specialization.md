@@ -333,3 +333,37 @@ Enforce loopback in both the launcher and generated executable even
 though the socket count is one. Existing hybrid and dedicated evidence
 cannot cover this allocation. No inference about venue limits, throughput
 or production suitability follows from the diagnostic.
+
+### 4.1 Individual shared scenarios
+
+**Proposed H05.7.** The [aggregate comparison](../../../../engine/src/live/tests/combined/generated.rs)
+already exercises a single group of three. Use those same six scenarios
+for explicit case selection under §§2–2.2. Bind one owner, logical order
+0, 1, 2 and a shared limit of three with 10,000 ms for acknowledgment.
+The dedicated trio's limit of two and its writer cases do not apply.
+
+In `Short` all three confirmations precede a trade on the third symbol
+and a normal Close. In `Exhausted` only the third is confirmed and its
+three delivered frames exhaust the allowance. Require `Incomplete` and
+no success report in the latter case. Keep JSON cross-row and SBE
+foreign-group refusals distinct in scope. Exact evidence requires the
+selected comparison to finish. A successful aggregate invocation alone
+cannot fill [session coverage](../conformance/DESIGN.md#92-completing-an-existing-local-suite).
+
+## 5. Two OKX trade subscriptions
+
+**Proposed H03.7.** Apply §§1–1.2 and [allocation choice](COMPATIBILITY.md#3-choosing-a-trade-allocation)
+to exactly two distinct OKX spot JSON `trades` symbols with native base
+quantities. Preserve the existing single connection. Allow two dedicated
+loopback connections only by explicit selection. Keep the existing
+per-field decoder type constraints and each symbol's own terms.
+
+Use the [native requests](../../../../workshop/components/connectivity/subscription/src/lib.rs)
+for each actual group. Both singleton owners can issue request ID
+`"1"`. Correlate a successful [reply](../../../../workshop/components/connectivity/subscription/src/control.rs)
+by that socket's string ID and matching argument. A valid reply for
+the other socket supplies no acceptance. On a shared request, accepting
+one argument leaves the other pending. Preserve native rejection scope,
+including request-level errors. Never correlate by accept order or a
+process-wide ID map. A dedicated error at local zero can still belong to
+logical position one.

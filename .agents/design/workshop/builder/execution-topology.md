@@ -299,3 +299,23 @@ costs without adding unconditional serialized fields. Explicit ceilings
 bind selection and assessment even when loose. Equivalent generated
 sources keep the same build recipe. Report rejected dimensions with
 actual and allowed values. Historical readers must retain zero limits.
+
+### 11.5 Output during Bybit reset recovery
+
+**Proposed H04.4.** Extend §§11.1–11.4 to the prefix member of the
+[Bybit full recovery fixture](depth-integrity-composition.md#10-bybit-full-recovery-after-an-update-id-reset).
+Use its BTree with 10,000 slots per side, one or two weight units,
+two publications and the 3,000 ms acknowledgment deadline. Keep the
+WebSocket depth absent. The HTTP image size is a separate setting.
+Both peers are local and each invocation owns one generation.
+
+Allow explicit isolation of stdout while acquisition and reconstruction
+remain on the same owner. Keep the D09 allowance, replay bounds and
+exact failure causes. On reset invalidate before retrying HTTP, even
+when reporting can fail. The writer must also be observed while a
+response is outstanding. Do not retain a borrowed view across enqueue
+or report success before terminal delivery and drain.
+
+This addresses pipe waits in a recovery callback. It provides no
+evidence for additional computational workers. The existing inline
+direct and prefix verification scopes cannot cover a writer executable.
