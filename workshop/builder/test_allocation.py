@@ -11,7 +11,7 @@ import pytest
 from workshop.builder import plan
 from workshop.builder.artifact import build
 from workshop.builder.inputs import Inputs
-from workshop.builder.plan import Finding, Subscription, Trades, resolve
+from workshop.builder.plan import Finding, Hybrid, Subscription, Trades, resolve
 from workshop.conformance.evidence import Outcome, Scope
 from workshop.registry.catalog import Binding, Candidate, Inventory
 from workshop.registry.store import Connection
@@ -26,6 +26,17 @@ PAIR = Trades(
     encoding="json",
     subscriptions=(BTC, ETH),
     allocation="dedicated",
+    ack_ms=1234,
+)
+
+
+SOL = Subscription(symbol="SOLUSDT", revision=9, native="base", price_scale=6, quantity_scale=7)
+TRIO = Trades(
+    feed="bitget",
+    market="spot",
+    encoding="json",
+    subscriptions=(BTC, ETH, SOL),
+    allocation=Hybrid(isolated=1),
     ack_ms=1234,
 )
 
@@ -154,10 +165,140 @@ async def test_invalid_pair(changes: dict[str, object], reason: str) -> None:
         await resolve(PAIR.model_copy(update=changes))
 
 
+@pytest.mark.parametrize(
+    ("position", "groups"),
+    [(0, ((1, 2), (0,))), (1, ((0, 2), (1,))), (2, ((0, 1), (2,)))],
+)
+@pytest.mark.parametrize("encoding", ["json", "sbe"])
+@pytest.mark.asyncio
+async def test_hybrid_bindings(
+    position: int, groups: tuple[tuple[int, ...], ...], encoding: Literal["json", "sbe"]
+) -> None:
+    spec = TRIO.model_copy(update={"allocation": Hybrid(isolated=position), "encoding": encoding})
+    resolved = await resolve(spec)
+    assert spec.groups == groups
+    assert resolved.status == "experimental" and not resolved.rejected
+    assert json.loads(resolved.snapshot())["specification"]["allocation"] == {"isolated": position}
+    endpoint = "wss://ws.bitget.com/v3/ws/public" + ("/sbe" if encoding == "sbe" else "")
+    links = {(wire.provider, wire.consumer) for wire in resolved.wiring}
+    for owner, group in enumerate(groups):
+        prefix = f"{owner}."
+        request = resolved.nodes[prefix + "requests"].candidate.binding
+        local = [spec.subscriptions[i] for i in group]
+        assert request.capabilities["fixed_count"] == len(group)
+        assert request.configuration["requests_at_epoch"] == subscribe(*(s.symbol for s in local))
+        assert request.configuration["endpoint"] == endpoint
+        assert request.configuration["ack_timeout"] == {"secs": 1, "nanos": 234000000}
+        assert (
+            resolved.nodes[prefix + "ack"].candidate.binding.configuration == request.configuration
+        )
+        heart = resolved.nodes[prefix + "heartbeat"].candidate.binding.configuration
+        assert heart["endpoint"] == endpoint
+        assert heart["application_interval_and_timeout"] == [
+            {"secs": 30, "nanos": 0},
+            {"secs": 5, "nanos": 0},
+        ]
+        assert (prefix + "classifier" in resolved.nodes) == (encoding == "sbe")
+        projection = prefix + "projection"
+        (mapping,) = (
+            w.value
+            for w in resolved.wiring
+            if w.provider == projection and w.consumer == "consumer"
+        )
+        for index, logical in enumerate(group):
+            assert f"local {index} to logical {logical}" in mapping
+            sub = spec.subscriptions[logical]
+            assert resolved.nodes[f"{logical}.price"].candidate.binding.configuration == {
+                "domain": "non_negative",
+                "scale": sub.price_scale,
+            }
+            assert resolved.nodes[f"{logical}.quantity"].candidate.binding.configuration == {
+                "domain": "signed" if sub.signed_size else "non_negative",
+                "scale": sub.quantity_scale,
+            }
+            assert {dst for src, dst in links if src == f"{logical}.feed"} == {
+                prefix + "requests",
+                projection,
+            }
+            for field in ("price", "quantity"):
+                assert {dst for src, dst in links if src == f"{logical}.{field}"} == {projection}
+
+
+@pytest.mark.asyncio
+async def test_hybrid_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    resolved = await resolve(TRIO)
+    original = Inventory.__iter__
+
+    def reversed_rows(inventory: Inventory) -> Iterator[Binding]:
+        return reversed(list(original(inventory)))
+
+    monkeypatch.setattr(Inventory, "__iter__", reversed_rows)
+    snapshot = resolved.snapshot()
+    assert (await resolve(TRIO, imported=snapshot)).snapshot() == snapshot
+    for changed in (
+        TRIO.model_copy(update={"allocation": Hybrid(isolated=0)}),
+        TRIO.model_copy(update={"subscriptions": (SOL, ETH, BTC)}),
+    ):
+        assert (await resolve(changed)).identity != resolved.identity
+        with pytest.raises(ValueError, match="Imported"):
+            await resolve(changed, imported=snapshot)
+    with pytest.raises(ValueError, match="Imported"):
+        await resolve(TRIO, imported=snapshot.replace('"isolated":1', '"isolated":0'))
+    with pytest.raises(ValueError, match="Imported"):
+        await resolve(TRIO.model_copy(update={"ack_ms": 2000}), imported=snapshot)
+
+
+@pytest.mark.parametrize("value", [True, False, 1.0, 1.5, "1", -1, 3])
+@pytest.mark.asyncio
+async def test_invalid_isolated_position(value: object) -> None:
+    with pytest.raises(ValueError, match="isolated"):
+        Hybrid.model_validate({"isolated": value})
+    edited = Hybrid(isolated=1).model_copy(update={"isolated": value})
+    with pytest.raises(ValueError, match="isolated"):
+        await resolve(TRIO.model_copy(update={"allocation": edited}))
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"allocation": {}}, "isolated"),
+        ({"allocation": "one_connection"}, "at most two"),
+        ({"allocation": "dedicated"}, "two Bitget"),
+        ({"subscriptions": (BTC, ETH)}, "three Bitget"),
+        ({"feed": "bitget-usdc"}, "three Bitget"),
+        ({"market": "linear"}, "three Bitget"),
+        ({"subscriptions": (BTC, ETH, SOL.model_copy(update={"native": "quote"}))}, "base"),
+        ({"subscriptions": (BTC, ETH, SOL.model_copy(update={"symbol": "BTCUSDT"}))}, "duplicate"),
+        ({"subscriptions": (BTC, ETH, SOL.model_copy(update={"symbol": "ETHUSDT"}))}, "duplicate"),
+        (
+            {"subscriptions": (BTC, ETH.model_copy(update={"price_scale": None}), SOL)},
+            "specializations",
+        ),
+        (
+            {"subscriptions": (BTC, ETH, SOL.model_copy(update={"quantity_scale": None}))},
+            "specializations",
+        ),
+        (
+            {"subscriptions": (BTC, ETH, SOL.model_copy(update={"price_scale": 29}))},
+            "connection 0.*scale",
+        ),
+        (
+            {"subscriptions": (BTC, ETH.model_copy(update={"price_scale": 29}), SOL)},
+            "connection 1.*scale",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_invalid_hybrid(changes: dict[str, object], reason: str) -> None:
+    with pytest.raises(ValueError, match=reason):
+        await resolve(TRIO.model_copy(update=changes))
+
+
 @pytest.mark.parametrize("count", [0, 2])
 @pytest.mark.asyncio
+@pytest.mark.parametrize("spec", [PAIR, TRIO], ids=["dedicated", "hybrid"])
 async def test_second_export_requires_unique_heartbeat(
-    monkeypatch: pytest.MonkeyPatch, count: int
+    spec: Trades, monkeypatch: pytest.MonkeyPatch, count: int
 ) -> None:
     original = Inventory.__iter__
     first = True
@@ -175,11 +316,12 @@ async def test_second_export_requires_unique_heartbeat(
     with pytest.raises(
         ValueError, match=f"connection 1: heartbeat requires one exact binding, found {count}"
     ):
-        await resolve(PAIR)
+        await resolve(spec)
 
 
 @pytest.mark.asyncio
-async def test_conflicting_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("spec", [PAIR, TRIO], ids=["dedicated", "hybrid"])
+async def test_conflicting_capabilities(spec: Trades, monkeypatch: pytest.MonkeyPatch) -> None:
     original = Inventory.__iter__
     first = True
 
@@ -193,11 +335,12 @@ async def test_conflicting_capabilities(monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(Inventory, "__iter__", rows)
     with pytest.raises(ValueError, match="1.socket: conflicting capabilities"):
-        await resolve(PAIR)
+        await resolve(spec)
 
 
 @pytest.mark.asyncio
-async def test_common_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("spec", [PAIR, TRIO], ids=["dedicated", "hybrid"])
+async def test_common_inputs(spec: Trades, monkeypatch: pytest.MonkeyPatch) -> None:
     before = plan.current()
     checks = iter((before, before, before.model_copy(update={"source": "changed"})))
 
@@ -206,13 +349,16 @@ async def test_common_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(plan, "current", current)
     with pytest.raises(ValueError, match="inputs changed"):
-        await resolve(PAIR)
+        await resolve(spec)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("owner", [0, 1])
-async def test_evidence_veto(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, owner: int) -> None:
-    required = PAIR.model_copy(update={"require_verified": ("B04.1",)})
+@pytest.mark.parametrize("spec", [PAIR, TRIO], ids=["dedicated", "hybrid"])
+async def test_evidence_veto(
+    spec: Trades, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, owner: int
+) -> None:
+    required = spec.model_copy(update={"require_verified": ("B04.1",)})
     missing = await resolve(required)
     assert len(missing.rejected) == 2
     assert all(
@@ -234,7 +380,7 @@ async def test_evidence_veto(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ow
         return dict.fromkeys(candidate.binding.declaration.requirements, result)
 
     monkeypatch.setattr(plan, "_findings", findings)
-    rejected = await resolve(PAIR)
+    rejected = await resolve(spec)
     assert rejected.rejected == (f"{owner}.requests B04.1: failed current case",)
     with pytest.raises(ValueError, match="unsatisfied"):
         await build(rejected, store=tmp_path)

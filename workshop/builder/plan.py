@@ -3,10 +3,10 @@
 import asyncio
 import subprocess
 from collections.abc import Iterable
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import Field, StrictBool, StrictInt, TypeAdapter
+from pydantic import ConfigDict, Field, StrictBool, StrictInt, TypeAdapter, model_validator
 
 from workshop.builder.depth import Depth, inspect_depth
 from workshop.builder.inputs import Inputs, current
@@ -17,7 +17,12 @@ from workshop.registry.evidence import AmbiguousBinding, adverse, assess
 from workshop.registry.store import Connection, Query, discover
 
 
-class Subscription(Record):
+class _TradeInput(Record):
+    # Revalidate nested model_copy updates before JSON serialization can turn a bool into an int.
+    model_config = ConfigDict(revalidate_instances="always")
+
+
+class Subscription(_TradeInput):
     symbol: str
     revision: StrictInt
     native: Literal["base", "quote", "contracts"]
@@ -26,7 +31,13 @@ class Subscription(Record):
     signed_size: StrictBool = True
 
 
-class Trades(Record):
+class Hybrid(_TradeInput):
+    """Reserve a connection for this zero-based position among three subscriptions."""
+
+    isolated: StrictInt = Field(ge=0, le=2)
+
+
+class Trades(_TradeInput):
     feed: Literal[
         "binance-trade",
         "binance-aggregate",
@@ -39,40 +50,68 @@ class Trades(Record):
     ]
     market: Literal["spot", "linear", "inverse"]
     encoding: Literal["json", "sbe"]
-    subscriptions: tuple[Subscription, ...] = Field(min_length=1, max_length=2)
-    allocation: Literal["one_connection", "dedicated"] = "one_connection"
+    subscriptions: tuple[Subscription, ...] = Field(min_length=1, max_length=3)
+    allocation: Literal["one_connection", "dedicated"] | Hybrid = "one_connection"
     ack_ms: StrictInt = 10000
     frame_limit: StrictInt | None = None
     # Consumer constraints on the resolved providers.
     frame_bytes: StrictInt = Field(default=1, gt=0)
     require_verified: tuple[str, ...] = ()
 
-    @property
-    def groups(self) -> tuple[tuple[int, ...], ...]:
-        """Logical subscription indices in local C04 order for each socket."""
+    @model_validator(mode="after")
+    def check_allocation(self) -> Self:
+        count = len(self.subscriptions)
         if self.allocation == "one_connection":
-            return (tuple(range(len(self.subscriptions))),)
+            if count > 2:
+                raise ValueError("One connection supports at most two subscriptions")
+            return self
+
+        hybrid = isinstance(self.allocation, Hybrid)
         if (
             self.feed != "bitget"
             or self.market != "spot"
-            or len(self.subscriptions) != 2
+            or count != (3 if hybrid else 2)
             or any(s.native != "base" for s in self.subscriptions)
         ):
+            if hybrid:
+                raise ValueError("Hybrid allocation requires three Bitget spot base subscriptions")
             raise ValueError("Dedicated allocation requires two Bitget spot base subscriptions")
-        left, right = self.subscriptions
-        # The single-binding exports cannot detect cross-connection conflicts.
-        if left.symbol == right.symbol:
-            raise ValueError("duplicate dedicated subscription")
-        for a, b in (
-            (left.price_scale, right.price_scale),
-            (left.quantity_scale, right.quantity_scale),
-        ):
-            if (a is None) != (b is None):
-                raise ValueError("conflicting decimal and fixed specializations")
-        return ((0,), (1,))
+
+        # Local C04 exports cannot detect conflicts across connections.
+        seen: set[str] = set()
+        first = self.subscriptions[0]
+        for i, sub in enumerate(self.subscriptions):
+            if sub.symbol in seen:
+                raise ValueError(f"duplicate subscription {i}: {sub.symbol}")
+            seen.add(sub.symbol)
+            if (first.price_scale is None) != (sub.price_scale is None) or (
+                first.quantity_scale is None
+            ) != (sub.quantity_scale is None):
+                raise ValueError(f"subscription {i}: conflicting decimal and fixed specializations")
+        return self
+
+    @property
+    def groups(self) -> tuple[tuple[int, ...], ...]:
+        """Logical subscription indices in local C04 order for each socket."""
+        indices = tuple(range(len(self.subscriptions)))
+        if self.allocation == "one_connection":
+            return (indices,)
+        if self.allocation == "dedicated":
+            return ((0,), (1,))
+        isolated = self.allocation.isolated
+        return (tuple(i for i in indices if i != isolated), (isolated,))
 
     def connection_role(self, owner: int, role: str) -> str:
-        return f"{owner}.{role}" if self.allocation == "dedicated" else role
+        return role if self.allocation == "one_connection" else f"{owner}.{role}"
+
+    def export(self, owner: int) -> str:
+        """Serialize only the settings accepted by the strict C04 adapter."""
+        local = self.model_copy(
+            update={"subscriptions": tuple(self.subscriptions[i] for i in self.groups[owner])}
+        )
+        return local.model_dump_json(
+            include={"feed", "market", "encoding", "frame_limit", "ack_ms", "subscriptions"}
+        )
 
 
 class Finding(Record):
@@ -249,7 +288,9 @@ def _wires(spec: Trades, owner: int, group: tuple[int, ...]) -> Iterable[Wire]:
     def role(name: str) -> str:
         return spec.connection_role(owner, name)
 
-    index = f"local 0 to logical {group[0]}" if spec.allocation == "dedicated" else "index"
+    index = "index"
+    if spec.allocation != "one_connection":
+        index = ", ".join(f"local {i} to logical {logical}" for i, logical in enumerate(group))
     links = [
         ("requests", "socket", "text subscribe"),
         ("heartbeat", "socket", "optional text probe"),
@@ -294,15 +335,8 @@ def _inspect(spec: Trades) -> tuple[Inputs, dict[str, Binding]]:
     before = current()
     bindings: dict[str, Binding] = {}
     for owner, group in enumerate(groups):
-        local = spec.model_copy(
-            update={"subscriptions": tuple(spec.subscriptions[i] for i in group)}
-        )
         try:
-            inventory = Inventory(
-                trades=local.model_dump_json(
-                    exclude={"allocation", "frame_bytes", "require_verified"}
-                )
-            )
+            inventory = Inventory(trades=spec.export(owner))
             bindings.update(_select(inventory, spec, owner, group))
         except subprocess.CalledProcessError as e:
             if e.stderr.strip().startswith("Error:"):
@@ -410,7 +444,7 @@ async def resolve(
         spec = Depth.model_validate_json(spec.model_dump_json(), strict=True)
         inputs, bindings = await asyncio.to_thread(inspect_depth, spec)
     else:
-        spec = Trades.model_validate_json(spec.model_dump_json(), strict=True)
+        spec = Trades.model_validate(spec, strict=True)
         inputs, bindings = await asyncio.to_thread(_inspect, spec)
     nodes: dict[str, Node] = {}
     cache: dict[str, Node] = {}
@@ -474,6 +508,8 @@ async def resolve(
         dispatch = "dedicated" if len(spec.subscriptions) == 1 else "two indexed subscriptions"
         if spec.allocation == "dedicated":
             dispatch = "two dedicated subscriptions"
+        elif isinstance(spec.allocation, Hybrid):
+            dispatch = "two indexed subscriptions and one dedicated subscription"
         plan = Plan(
             specification=spec,
             inputs=inputs,
@@ -485,7 +521,7 @@ async def resolve(
             ),
             execution=(
                 "two loopback Tokio connection owners, inline borrowed frames, generation 0"
-                if spec.allocation == "dedicated"
+                if spec.allocation != "one_connection"
                 else "one Tokio connection owner, inline borrowed frames, generation 0"
             ),
             dispatch=f"static venue and decoder types, {dispatch}",

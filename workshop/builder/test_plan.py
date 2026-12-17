@@ -169,6 +169,14 @@ async def test_reordered_discovery_and_fresh_import(monkeypatch: pytest.MonkeyPa
     )
 
 
+def test_trade_inventory_for_registry_fixture() -> None:
+    spec = SPEC.model_copy(update={"require_verified": ("B03.1",)})
+    exports = Inventory(trades=spec.export(0))
+    requests = [b for b in exports if b.declaration.contract == "subscription.requests"]
+    assert len(requests) == 1
+    assert requests[0].capabilities["fixed_count"] == 1
+
+
 @pytest.mark.parametrize("selection", [SPEC, DEPTH], ids=["trades", "depth"])
 @pytest.mark.database
 @pytest.mark.asyncio
@@ -189,9 +197,7 @@ async def test_registry_required_cases_and_vetoes(
             Inventory, depth=spec.model_dump_json(exclude={"frame_limit", "require_verified"})
         )
     else:
-        exports = await asyncio.to_thread(
-            Inventory, trades=spec.model_dump_json(exclude={"frame_bytes", "require_verified"})
-        )
+        exports = await asyncio.to_thread(Inventory, trades=spec.export(0))
     async with guarded_connection(guarded_dsn()) as db, db.transaction(force_rollback=True):
         await db.execute("SET LOCAL lock_timeout='2s'")
         initial = await resolve(spec, db=db, catalog=suite)
