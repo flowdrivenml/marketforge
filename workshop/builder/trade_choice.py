@@ -1,4 +1,4 @@
-"""Resolve only explicitly authorized Bitget spot connection layouts."""
+"""Resolve only explicitly authorized spot connection layouts."""
 
 from pathlib import Path
 from typing import Literal, Self
@@ -27,12 +27,14 @@ class TradeRequest(Record):
     def consistent(self) -> Self:
         subs = self.base.subscriptions
         if (
-            self.base.feed != "bitget"
+            (self.base.feed != "bitget" and not self.base.okx_pair)
             or self.base.market != "spot"
             or len(subs) not in (2, 3)
             or any(s.native != "base" for s in subs)
         ):
-            raise ValueError("Expected two or three Bitget spot base subscriptions")
+            raise ValueError(
+                "Expected two or three Bitget spot base subscriptions or two OKX spot JSON trades"
+            )
         if len(set(self.options)) != len(self.options):
             raise ValueError("Duplicate trade layout")
         if len(set(self.preference)) != len(self.preference) or not set(self.preference) <= set(
@@ -107,6 +109,8 @@ async def choose(
             request.base.model_copy(update={"allocation": option}), strict=True
         )
         plan = await resolve(spec, db=db, catalog=catalog)
+        if plan.specification != spec:
+            raise ValueError("Unexpected trade specification during discovery")
         if alternatives and plan.inputs != alternatives[0].plan.inputs:
             raise ValueError("Trade inputs changed across alternatives")
         # A binding identity alone does not cover capabilities or evidence.

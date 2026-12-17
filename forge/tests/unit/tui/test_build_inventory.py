@@ -480,3 +480,32 @@ def test_reopen_both_sides(tmp_path: Path) -> None:
     _receipt(tmp_path, base).unlink()
     with pytest.raises(ValueError, match="Baseline.*unavailable"):
         inventory.compare(tmp_path, left.key, right.key)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"feed": "okx-all"},
+        {"market": "linear"},
+        {"encoding": "sbe"},
+        {"allocation": "dedicated_trio"},
+        {"subscriptions": [{"symbol": "A", "native": "base"}, {"symbol": "B", "native": "quote"}]},
+        {
+            "subscriptions": [
+                {"symbol": "A", "native": "base", "price_scale": 2},
+                {"symbol": "B", "native": "base"},
+            ]
+        },
+    ],
+)
+def test_invalid_okx_pair(tmp_path: Path, change: dict[str, object]) -> None:
+    spec = {
+        **trades("dedicated", 2),
+        "subscriptions": [{"symbol": s, "native": "base"} for s in ("BTC-USDT", "ETH-USDT")],
+        "market": "spot",
+        "encoding": "json",
+        "feed": "okx",
+        **change,
+    }
+    record = detail(tmp_path, publish(tmp_path, specification=spec))
+    assert record.error and not record.topology
