@@ -60,7 +60,7 @@ def postgres_fixture(
     database = "marketforge_test" if testing else "fixture"
     if scenario == "wrong-name":
         database = "unexpected"
-    core = ("forge_meta", "catalog", "historical", "ranking")
+    core = ("forge_meta", "catalog", "historical", "ranking", "research")
     workshop = ("workshop_conformance", "workshop_benchmarking", "workshop_registry")
     present = {
         "empty": (),

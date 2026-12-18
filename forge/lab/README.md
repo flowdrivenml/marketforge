@@ -26,3 +26,27 @@ Retain the original definition and digest independently. After restarting, load 
 * `forge.lab.optimization.baselines.discover(project)` lists declarations in bounded pages. The backend flag indicates a storage file is present. It supplies no independent digest or validation of history.
 
 The notebook owns temporal isolation, interpretation of declared references, independent holdout evaluation and selection methodology. Persistence alone cannot establish unbiased research results.
+
+## Register and compare results
+
+Core migration `0028_research.sql` is required on the selected registry. Registration is explicit. First use [snapshot publication](tracking/__init__.py) and retain the run UUID and snapshot digest. With a verified Forge database connection called `connection`, run the following in a notebook.
+
+```python
+from uuid import UUID, uuid4
+from forge.lab.tracking import Metric, prepare, publish, registry
+
+run = uuid4()
+snapshot = publish(project, prepare(project, run, metrics={
+    "error": Metric(value=1, meaning="Synthetic absolute error", unit="ticks")
+}))
+digest = snapshot.manifest["sha256"]
+saved = await project.register_result(connection, run, digest=digest)
+page = await registry.results(connection, UUID(project.project.id))
+record = await registry.detail(connection, UUID(saved["result_id"]))
+```
+
+For a selected trial, also pass `selection=selected` from the study context. Supply only explicitly reviewed nonsecret version strings in `environment`. Preserve these arguments across retries. The selected parameters, trial number, objective values and completed count describe the time of selection. The database stores an immutable copy of the declaration, including artifact fingerprints. Artifact bytes stay with the local run. Use `tracking.inspect` for current file integrity. Database inspection works independently of these files and never implies they still exist.
+
+A retry rechecks the publication and returns the same registered identity when the declaration agrees. Changing a published run, its digest or the registration evidence cannot replace history. A caller-owned outer transaction must commit before other sessions can see the registration. The original snapshot stays unchanged and carries its local unregistered label. Only the PostgreSQL record establishes registration.
+
+Call `await registry.compare(connection, first_id, second_id)` with result UUIDs for exact stored values, metric definitions, selections and provenance differences. `reproduced_from=first_id` on a later registration declares a separate attempt in the same project. An explicit link does not independently verify reproduction, equal inputs or financial correctness.
