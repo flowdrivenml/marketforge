@@ -137,8 +137,11 @@ async def compare(connection: Connection, left: UUID, right: UUID) -> dict[str, 
     before, after = await detail(connection, left), await detail(connection, right)
     a, b = before["payload"], after["payload"]
 
+    def selected(item: dict[str, Any], key: str) -> dict[str, Any]:
+        return item["selection"][key] if item["selection"] else {}
+
     def definition(item: dict[str, Any]) -> dict[str, Any]:
-        return item["selection"]["definition"] if item["selection"] else {}
+        return selected(item, "definition")
 
     def metrics(item: dict[str, Any]) -> dict[str, tuple[str, str]]:
         return {key: (value["meaning"], value["unit"]) for key, value in item["metrics"].items()}
@@ -155,9 +158,12 @@ async def compare(connection: Connection, left: UUID, right: UUID) -> dict[str, 
             study_inputs=definition(item).get("inputs"),
         )
 
-    def changes(field: str) -> list[str]:
+    def changes(first: dict[str, Any], second: dict[str, Any]) -> list[str]:
+        # Preserve recorded scalar types and distinguish missing from explicit null.
         return sorted(
-            k for k in a[field].keys() | b[field].keys() if a[field].get(k) != b[field].get(k)
+            k
+            for k in first.keys() | second.keys()
+            if k not in first or k not in second or _encode(first[k]) != _encode(second[k])
         )
 
     comparable = bool(a["inputs"]) and inputs(a) == inputs(b)
@@ -185,7 +191,18 @@ async def compare(connection: Connection, left: UUID, right: UUID) -> dict[str, 
         matching_metric_definitions=same_metrics,
         matching_evaluation=same_method if definition(a) or definition(b) else None,
         differences={
-            field: changes(field)
+            "study_definition": changes(definition(a), definition(b)),
+            "trial_parameters": changes(
+                selected(a, "parameters"),
+                selected(b, "parameters"),
+            ),
+            "trial_constraints": changes(
+                selected(a, "constraints"),
+                selected(b, "constraints"),
+            ),
+        }
+        | {
+            field: changes(a[field], b[field])
             for field in (
                 "parameters",
                 "metrics",

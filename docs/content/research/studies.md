@@ -155,7 +155,11 @@ mf --json research compare RESULT_UUID OTHER_UUID --testing
 
 Confirm the registry identity and compare input fingerprints, metric
 definitions, evaluation methods and missing evidence before interpreting
-differences. The CLI and TUI mask fields with credential-like names.
+differences. The comparison separates run parameters from selected trial
+parameters, constraint outcomes and study definition changes. A missing
+trial parameter differs from a recorded null value. Boolean, integer and
+floating-point values retain distinct types. The CLI and TUI mask fields
+with credential-like names.
 Use **Lab → Results**, F2, **Pin result**, then **Compare with pinned**
 on another result in the same project and registry.
 
