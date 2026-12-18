@@ -67,7 +67,7 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _read(path: Path) -> bytes:
+def read_source(path: Path) -> bytes:
     if ".." in path.parts:
         raise MarketForgeError("Invalid source path.")
     with ExitStack() as stack:
@@ -127,7 +127,7 @@ def inventory(paths: ProjectPaths, project: Project | None) -> list[Notebook]:
                 raw = b""
                 if stat.S_ISDIR(mode):
                     try:
-                        raw = _read(path / "template.toml")
+                        raw = read_source(path / "template.toml")
                     except FileNotFoundError:
                         continue
                     try:
@@ -147,7 +147,7 @@ def inventory(paths: ProjectPaths, project: Project | None) -> list[Notebook]:
                     descriptor = _plain(path.stem)
                 else:
                     continue
-                source = _read(path)
+                source = read_source(path)
                 remaining -= len(source) + len(raw)
                 if remaining < 0:
                     raise MarketForgeError("Template inventory exceeds 32 MiB.")
@@ -183,7 +183,7 @@ def _validate_document(document: object) -> None:
         raise MarketForgeError("Invalid notebook template.") from exc
 
 
-def _clean(source: bytes) -> dict[str, object]:
+def clean_notebook(source: bytes) -> dict[str, object]:
     try:
         data: object = json.loads(source.decode(), object_pairs_hook=_unique)
         if not isinstance(data, dict):
@@ -219,7 +219,7 @@ def _clean(source: bytes) -> dict[str, object]:
 
 
 def _prepared(item: Notebook) -> dict[str, object]:
-    doc = _clean(item.source)
+    doc = clean_notebook(item.source)
     if item.descriptor.parameters:
         meta = cast(dict[str, object], doc["metadata"])
         kernel = cast(dict[str, object], meta.get("kernelspec", {}))
@@ -237,7 +237,7 @@ def create(paths: ProjectPaths, project: Project | None, name: str, source: Path
     descriptor = _plain(name)
     if source.suffix != ".ipynb":
         raise MarketForgeError("Import a notebook with extension .ipynb.")
-    content = _encode(_clean(_read(source.absolute())))
+    content = _encode(clean_notebook(read_source(source.absolute())))
     if len(content) > _LIMIT:
         raise MarketForgeError("Imported template exceeds 8 MiB.")
     root = project.directory / "templates" if project else _workspace(paths)
