@@ -175,3 +175,30 @@ def test_processor_evidence() -> None:
     for invalid in ("0-3,1", "5-3", "-1", "0-999999"):
         with pytest.raises(ValueError):
             processors(invalid, "")
+
+
+def test_probe_reads_kernel_and_filesystem_evidence(tmp_path: Path) -> None:
+    from io import StringIO
+    from types import SimpleNamespace
+
+    from forge.deployment.linux import probe
+
+    def open_inventory(file: Path) -> StringIO:
+        assert file == Path("/proc/cpuinfo")
+        return StringIO("processor: 0\nflags: sse2\n\nprocessor: 2\nflags: sse2 popcnt\n")
+
+    with (
+        patch.object(Path, "read_text", side_effect=["0,2", "0,2", "0,2", "0"]),
+        patch.object(Path, "open", new=open_inventory),
+        patch("os.confstr", return_value="glibc 2.37"),
+        patch("os.uname", return_value=SimpleNamespace(sysname="Linux", machine="x86_64")),
+        patch("os.access", return_value=True),
+        patch("os.statvfs", return_value=SimpleNamespace(f_bavail=4, f_frsize=4096, f_flag=0)),
+    ):
+        facts = probe(tmp_path)
+        assert facts.online == (0, 2)
+        assert facts.processors[2] == ("sse2", "popcnt")
+        assert facts.writable and facts.writable_bytes == 16384
+        assert facts.libc_version == "2.37"
+        with pytest.raises(ValueError, match="Indeterminate"):
+            probe(tmp_path)

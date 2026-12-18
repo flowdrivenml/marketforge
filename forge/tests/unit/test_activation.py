@@ -161,15 +161,18 @@ def test_cli(subject: Subject, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         main([*args, "--plan", "--rollback", "release"])
     _ = capsys.readouterr()
-    assert main(args[:-2]) == 2
-    assert "Remote deployment" in json.loads(capsys.readouterr().err)["error"]["message"]
-    for mode in ("--plan", "", "--status"):
-        assert main(args + ([mode] if mode else [])) == 0
-        data = json.loads(capsys.readouterr().out)
-        assert data["mode"] == "fixture" and data["ready"] == (mode != "--plan")
-    create_fixture(*subject, ready=False)
-    assert main(args) == 1
-    assert json.loads(capsys.readouterr().out)["rollback"] == "restored"
+    assert main(args) == 0
+    original = json.loads(capsys.readouterr().out)["active"]
+    second = create_fixture(*subject, revision="v2")
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["active"] == second
+    assert main([*args, "--rollback", original]) == 0
+    restored = json.loads(capsys.readouterr().out)
+    assert restored["mode"] == "fixture" and restored["active"] == original
+    assert "stage" not in restored["actions"]
+    assert main([*args, "--status"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert status["ready"] and status["active"] == original
 
 
 def test_workspace_history(paths: ProjectPaths) -> None:
