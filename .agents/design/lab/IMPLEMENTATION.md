@@ -378,6 +378,12 @@ Acceptance criteria:
 - Interactive and independently reproduced results remain distinguishable.
 - Historical registration evidence remains immutable.
 
+The [registry reader](../../../forge/lab/tracking/registry.py) verifies
+canonical registration bytes, nested §6.4 declarations and the original
+snapshot digest before comparison. Preserve per-result reproduction
+references independently of any direct relationship between the pair.
+A valid digest alone cannot establish semantic validity.
+
 ## 9. Verification
 
 Use existing repository testing conventions.

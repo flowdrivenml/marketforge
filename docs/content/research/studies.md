@@ -150,6 +150,8 @@ even after later trials. Conflicting
 evidence for the same project and run is rejected. Artifact files remain
 local. `mf research snapshots liquidity RUN_UUID` verifies local files.
 The local snapshot keeps its original unregistered label after registration.
+CLI inspection masks credential-like field names in text and JSON. This
+changes only the display. Never save credentials in a snapshot.
 
 ## Compare registered results
 
@@ -163,6 +165,14 @@ mf --json research result RESULT_UUID --testing
 mf --json research compare RESULT_UUID OTHER_UUID --testing
 ```
 
+When you start in Lab, the first successful Results page pins the verified
+registry identity for this session. A later page from another registry
+fails. Check the environment before opening a fresh session. The monitor
+shows the most recent connection state. Local study and snapshot browsing
+requires no connection.
+
+Inspection verifies the stored registration, snapshot digest and typed
+values before presenting them. It cannot verify current artifact bytes.
 Confirm the registry identity and compare input fingerprints, metric
 definitions, evaluation methods and missing evidence before interpreting
 differences. The comparison separates run parameters from selected trial
@@ -175,7 +185,9 @@ on another result in the same project and registry.
 
 For an intentional repeat, start a separate run and pass
 `reproduced_from=UUID(previous_result_id)` at registration. This records
-the relationship. Independent reproduction still requires separate
+the relationship. The comparison shows each side's `reproduced_from`
+and whether either directly names the other in `directly_related`.
+Independent reproduction still requires separate
 verification of code, data, execution and outputs.
 
 ## Review template requirements

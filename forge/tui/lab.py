@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from shlex import join
 from typing import TYPE_CHECKING, cast
 from uuid import UUID
@@ -450,7 +451,7 @@ def _studies(research: Research, offset: int, size: int) -> Page:
 async def history_page(
     app: "ForgeApp", view: str, selected: str | None, search: str, offset: int, size: int
 ) -> Page:
-    context, expected = app.context, app.database_id
+    context, expected, version = app.context, app.database_id, app.version
     paths = context.paths
     if not selected:
         return Page([], False, None, ("Select a project in Lab → Projects first.",))
@@ -458,15 +459,31 @@ async def history_page(
     if view == "Studies":
         records = await disk(_studies, research, offset, size)
     elif view == "Results":
+
+        def fresh() -> bool:
+            return (
+                app.context is context
+                and app.version == version
+                and app.area == "Lab"
+                and app.view == view
+                and app.lab_project == selected
+            )
+
         try:
             with database_environment(testing=context.testing), pinned_registry(expected):
                 async with database_connection(await disk(database_dsn, paths.root)) as connection:
                     identity = await registry_id(connection)
+                    if expected is not None and expected != identity:
+                        raise MarketForgeError("The selected registry changed.")
                     summaries = await registry.results(
                         connection, UUID(selected), limit=size + 1, offset=offset
                     )
-            if app.context is not context or app.database_id not in (None, identity):
+            if not fresh() or app.database_id not in (None, identity):
                 raise MarketForgeError("The selected registry changed.")
+            app.database_id = app.controller.registry_identity = identity
+            app.database_indicator = "connected"
+            app.registry_checked = datetime.now(UTC)
+            app.refresh_monitor()
             rows = [
                 Row(
                     f"{identity}:{selected}:{s['result_id']}",
@@ -479,6 +496,10 @@ async def history_page(
             ]
             records = Page(rows, len(summaries) > size, research.project)
         except MarketForgeError:
+            if fresh():
+                app.database_indicator = "disconnected"
+                app.registry_checked = datetime.now(UTC)
+                app.refresh_monitor()
             return Page(
                 [],
                 False,
@@ -521,7 +542,7 @@ def _valid(app: "ForgeApp", row: Row) -> bool:
         and app.state.rows.get(row.id) is row
         and (
             not item.registry
-            or (app.database_id in (None, item.registry) and app.context.testing == item.testing)
+            or (app.database_id == item.registry and app.context.testing == item.testing)
         )
     )
 

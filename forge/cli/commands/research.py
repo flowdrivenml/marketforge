@@ -188,7 +188,7 @@ def _snapshots(
             raise MarketForgeError(
                 f"Cannot verify snapshot {run}. Check its manifest and files."
             ) from exc
-        payload.update(manifest=saved.manifest, changes=saved.changes)
+        payload.update(manifest=redact_fields(saved.manifest), changes=saved.changes)
         return "Verified local snapshot (unregistered)\n" + json.dumps(payload, indent=2)
     try:
         page = tracking.discover(
