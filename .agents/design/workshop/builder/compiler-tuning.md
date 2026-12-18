@@ -3,7 +3,7 @@
 Builder supports portable release, portable Thin LTO and an opt-in
 local x86-64-v2 release. Sections 1–5 define the supported boundaries.
 The broader profile matrix and empirical optimization remain proposed.
-Timing and PGO require separate authorization.
+Timing and representative PGO training require separate authorization.
 
 ## Objective
 
@@ -298,3 +298,19 @@ executables, assessments and case records available for ordinary
 validation and reuse. Removing committed artifacts would also require
 authoritative deployment and retained-experiment references under
 [Builder §10.10](DESIGN.md#1010-artifact-retention).
+
+## 6. Optional experimental controls
+
+The [local procedure](../../../../workshop/builder/README.md#check-llvm-profile-generation-and-use-locally)
+keeps LLVM generation and consumption in separate target directories.
+Host build scripts retain host flags. Only the optional experiment consumes
+profiles. Neither the recording executable nor its profile-use candidate
+receives a deployable C06 receipt. The approved release recipe stays
+independent. Archived comparisons have no authority over a new check.
+
+[Paired evaluation](../../../../workshop/benchmarking/composition/compiler_study.py)
+reuses the E08 sink, integer oracle, burst schedule and three-pair rule
+for release and Thin LTO. It also exposes a separate processing-counter
+protocol for the shared-trio PGO diagnostic. These protocols answer
+different questions. Neither establishes improvement without authorized
+execution and independent review of the retained evidence.

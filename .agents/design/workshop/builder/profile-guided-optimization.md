@@ -1,6 +1,6 @@
 # MarketForge — Profile-Guided Optimization (PGO)
 
-**Status:** Planned
+**Status:** Experimental generated shared-trio infrastructure. Representative training and timing are deferred.
 **Difficulty:** 4/10
 **Scope:** Statically compiled live instances only.
 **Objective:** Optimize generated machine code using actual execution behavior.
@@ -193,9 +193,9 @@ The following prerequisites apply to a future trial on this subject.
 | Baseline and behavioral oracle | C06 recipe, compiler, graph, executable and assessment identities; C04 controls check reverse confirmation and allowance exhaustion at the actual invocation settings. |
 | Representative training population | Missing. Identify historical source, venue and symbol coverage, burst and event mix, acquisition provenance, and concrete replay through the generated components under study. |
 | Independent evaluation population | Missing. Pin training and held-out event identities, boundaries and hashes; demonstrate disjoint observations before training. |
-| Profile compatibility | Unverified. Bind the exact rustc/LLVM versions, compatible merge tool, target, instrumented source and flags, raw-profile set, merged profile digest and consuming recipe. |
+| Profile compatibility | The [generated shared-trio control](../../../../workshop/builder/pgo.py) binds the release recipe, exact rustc and LLVM versions, merge tool digest, target flags, instrumented executable, raw-profile set, merged profile digest and consuming identity. |
 | Correctness and metric | Apply the same behavioral controls to baseline and candidate and compare financial outputs on holdout. Select an objective, host, acceptance threshold and run budget with user approval. |
-| Resource authorization | No approved capture, training, profile merge or timing campaign. Ordinary construction remains independent of this work. |
+| Resource authorization | Synthetic correctness exercises the real LLVM pipeline. Representative training, capture and timing remain deferred. Ordinary construction remains independent of this work. |
 
 E08's instrumented financial sink measures another workload. Neither
 its synthetic comparisons nor the loopback C04 scripts establish

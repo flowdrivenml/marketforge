@@ -348,7 +348,7 @@ def test_compilation_and_commit_interruptions(
         raise InterruptedError
 
     monkeypatch.setattr(artifact, "compile_release", stand_in)
-    monkeypatch.setattr(artifact, "_publish", interrupt)
+    monkeypatch.setattr(artifact, "publish_new", interrupt)
     with pytest.raises(InterruptedError):
         asyncio.run(build(plan, store=store))
     assert list(store.iterdir()) == [report]
@@ -387,7 +387,7 @@ def test_cancel_and_interrupted_assessment(tmp_path: Path, monkeypatch: pytest.M
             raise InterruptedError
         return source.rename(final)
 
-    monkeypatch.setattr(artifact, "_publish", interrupt_receipt)
+    monkeypatch.setattr(artifact, "publish_new", interrupt_receipt)
     with pytest.raises(InterruptedError):
         asyncio.run(build(plan, store=store))
     (complete,) = store.iterdir()

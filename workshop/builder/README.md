@@ -1077,3 +1077,76 @@ a fresh session reports missing observations. The
 records the remaining workload and toolchain prerequisites. For read-only
 inspection of archived observations, use the
 [Conformance guide](../conformance/README.md).
+
+### Check LLVM profile generation and use locally
+
+The optional [PGO path](pgo.py) accepts the same fixed SBE shared trio as
+the portable comparison. Ordinary `build` callers never invoke profiling.
+The Linux diagnostic requires a trusted local `llvm-profdata` executable
+matching the full LLVM version printed by `rustc -vV`, and
+`/usr/bin/readelf`. The [synthetic control](test_pgo.py) uses LLVM 21.
+
+From the checkout root with the Forge test environment active, serialize
+the following probes with any other Cargo or generated build work.
+
+```sh
+export CARGO_BUILD_JOBS=1 CARGO_NET_OFFLINE=true PYTHONPATH="$PWD"
+python -m pytest -c forge/pyproject.toml -q \
+  workshop/builder/test_pgo.py \
+  workshop/benchmarking/composition/test_compiler_study.py
+```
+
+This compiles the generated release, profile-generation and profile-use
+executables. It checks ordered financial output over loopback, the C04
+success and refusal controls, cache reuse, damaged evidence and a second
+holdout. The test skips the LLVM integration if the matching tool name
+is unavailable. The compiler study tests use synthetic clock rows and
+substitute trial producers. No timing campaign runs.
+
+For an authorized input population, call
+`await pgo.compare(plan, training=training, holdout=holdout, profdata=tool)`.
+Supply the absolute trusted tool path and two tuples of one to 64
+`pgo.Replay(acquisition, frames)` values. Each replay contains a source
+provenance SHA-256 and exactly three original Bitget v5 public trade SBE
+messages without transport framing. Use the fixed BTCUSDT, ETHUSDT and
+SOLUSDT spot bindings. The adapter checks native symbol and trade ID
+uniqueness across both populations, and requires every held-out trade
+time to follow the latest training event. It preserves supplied message
+order. The operator must independently establish acquisition provenance
+and workload representativeness.
+
+Inspect the returned `report` for the release recipe, selection, compiler
+and merge tool, training and holdout identities, raw and merged profiles,
+candidate identity, controls and output hashes. The local
+`target/workshop/pgo` store is private to the user. A cache hit rechecks
+the training inventory and repeats behavioral controls and holdout.
+A changed training set gets a separate key. Never deploy from this cache.
+The comparison retains experimental files and makes no speed claim.
+
+### Review a compiler experiment
+
+[Compiler study](../benchmarking/composition/compiler_study.py) keeps
+measurement separate from construction. Both measurement entry points
+require separate authorization, a clean pinned checkout, reserved
+resources and a fresh output directory outside the checkout. The caller
+must enforce hard time and disk limits and stop on interference. An
+`attempt.failed` marker excludes incomplete evidence.
+
+* For the [proposed P3 protocol](../../.agents/tasks/34-builder-milestone-closure/APPROVALS.md),
+  reserve CPUs 10 and 11 and pin the peer to CPU 10. Supply the agreed
+  E08 host identity and checkout revision to `measure(out, host=host,
+  checkout=checkout)`. Keep its manifest SHA-256 independently. Use
+  `audit(out, host=host, checkout=checkout, manifest_sha256=pin)` to
+  reconstruct recipes and check raw trials before reading the three
+  release and Thin LTO scheduled-completion p99 pairs in nanoseconds.
+  The result describes the generated instrumented Bybit prefix sink.
+* For a separately approved PGO trial, `measure_pgo(plan, training,
+  holdout, out, checkout=checkout, host=node, cpu=cpu, profdata=tool)`
+  requires the named workstation and singleton process affinity. It
+  runs a fresh correctness comparison and records three alternating pairs
+  of aggregate C04 processing counters on each held-out session. The
+  counters exclude network I/O and include diagnostic processing. They
+  do not measure throughput, scheduled latency or individual tail events.
+
+Neither protocol promotes an artifact or changes a default. Wider hardware
+counters, host isolation and deployment evidence require separate controls.
