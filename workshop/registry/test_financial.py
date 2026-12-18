@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from forge.orchestration.workshop import query
+from forge.shared.database.connection import database_environment
 from workshop.conformance import financial
 from workshop.conformance.evidence import Outcome, Scope, record
 from workshop.registry.catalog import Inventory, Provenance
@@ -88,21 +89,22 @@ def test_changed_verification_inputs() -> None:
 @pytest.mark.database
 @pytest.mark.asyncio
 async def test_checked_history(subjects: Verification, db: Connection) -> None:
-    inventory, provenance, observations = subjects
-    for binding in inventory:
-        name = binding.declaration.implementation
-        cases = tuple(scope for scope, _ in observations if scope.implementation == name)
-        if not cases:
-            continue
-        candidate = await register(db, inventory, provenance, binding)
-        (item,) = (await query(db, "Components", identity=candidate.identity)).records
-        assert item.binding == candidate.identity and item.state == "registered"
-        for scope, outcome in observations:
-            if scope.implementation != name:
+    with database_environment(testing=True):
+        inventory, provenance, observations = subjects
+        for binding in inventory:
+            name = binding.declaration.implementation
+            cases = tuple(scope for scope, _ in observations if scope.implementation == name)
+            if not cases:
                 continue
-            key = await record(db, scope, outcome, scope.case)
-            await associate(db, candidate.identity, key, scope)
-            (row,) = (await query(db, "Validation", identity=str(key))).records
-            assert row.binding == candidate.identity and row.state == "passed"
-        assert not (await assess(db, candidate.identity, cases[:1])).eligible
-        assert (await assess(db, candidate.identity, cases)).eligible
+            candidate = await register(db, inventory, provenance, binding)
+            (item,) = (await query(db, "Components", identity=candidate.identity)).records
+            assert item.binding == candidate.identity and item.state == "registered"
+            for scope, outcome in observations:
+                if scope.implementation != name:
+                    continue
+                key = await record(db, scope, outcome, scope.case)
+                await associate(db, candidate.identity, key, scope)
+                (row,) = (await query(db, "Validation", identity=str(key))).records
+                assert row.binding == candidate.identity and row.state == "passed"
+            assert not (await assess(db, candidate.identity, cases[:1])).eligible
+            assert (await assess(db, candidate.identity, cases)).eligible
