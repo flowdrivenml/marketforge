@@ -1,5 +1,8 @@
 """Contract checks at the generated compiler and launch boundaries."""
 
+import socket
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -62,3 +65,30 @@ async def test_literal_launch_arguments(tmp_path: Path) -> None:
             if http:
                 with pytest.raises(ValueError):
                     item.command(peer, http=invalid)
+
+
+def test_tool_timeout_retires_descendant(tmp_path: Path) -> None:
+    # Simulate a driver still waiting for a long-lived compiler when it times out.
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind("")
+        listener.listen()
+        listener.settimeout(1)
+        driver = tmp_path / "driver"
+        driver.write_text(
+            f"#!{sys.executable}\n"
+            "import os, socket, time\n"
+            "if os.fork() == 0:\n"
+            "    peer = socket.socket(socket.AF_UNIX)\n"
+            f"    peer.connect({listener.getsockname()!r})\n"
+            "time.sleep(10)\n"
+        )
+        driver.chmod(0o700)
+        with (
+            patch.object(compile, "_environment", return_value={"RUSTC": str(driver)}),
+            patch.object(compile, "_TOOL_TIMEOUT", 1),
+            pytest.raises(subprocess.TimeoutExpired),
+        ):
+            compile.Compiler.host(tmp_path)
+        with listener.accept()[0] as child:
+            child.settimeout(1)
+            assert child.recv(1) == b""

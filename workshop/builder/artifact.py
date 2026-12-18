@@ -31,6 +31,7 @@ from workshop.builder.inputs import ROOT, current, file_digest
 from workshop.builder.plan import Plan, Trades, resolve
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
+from workshop.conformance.workers import run_owned
 from workshop.registry.catalog import digest
 from workshop.registry.store import Connection
 
@@ -231,23 +232,10 @@ async def build(
         validate(fresh)
         with tempfile.TemporaryDirectory(dir=store, prefix=".pending-") as directory:
             staging = Path(directory) / "artifact"
-            # Runner shutdown cancels every Task, including a shielded to_thread
-            # Task. Keep a private executor Future tied to actual completion.
+            # Retire the staging worker before releasing its directory and the writer lock.
             stage = _stage if profile == "release" else partial(_stage, profile=profile)
-            worker = asyncio.get_running_loop().run_in_executor(None, stage, store, staging, fresh)
             try:
-                recipe, sha, reused = await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                # Every wait must survive a fresh cancellation. Drain late
-                # failures without replacing the caller's cancellation.
-                while not worker.done():
-                    try:
-                        await asyncio.wait((worker,))
-                    except asyncio.CancelledError:
-                        continue
-                if not worker.cancelled():
-                    worker.exception()
-                raise
+                recipe, sha, reused = await run_owned(stage, store, staging, fresh)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 report = {
                     "plan": fresh.identity,

@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import signal
 import subprocess
 import tomllib
 from pathlib import Path
@@ -31,6 +32,7 @@ def _settings(profile: Profile) -> dict[str, dict[str, str]]:
 
 
 BINARY = "generated-trades"
+_TOOL_TIMEOUT = 600
 _CRATES = (
     "sdk",
     "numerical",
@@ -195,18 +197,30 @@ def _environment(root: Path) -> dict[str, str]:
 
 def _output(root: Path, tool: str, *args: str) -> str:
     env = _environment(root)
-    result = subprocess.run(
-        (env.get(tool.upper(), tool), *args),
-        check=True,
-        capture_output=True,
+    command = (env.get(tool.upper(), tool), *args)
+    with subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=600,
         env=env,
         cwd=root,
-    )
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=_TOOL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            # Cargo may still have active compilers or linkers holding files in staging.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
     if tool == "cargo" and args[0] == "build":
-        logging.getLogger(__name__).debug("%s", result.stderr)
-    return result.stdout.strip()
+        logging.getLogger(__name__).debug("%s", stderr)
+    return stdout.strip()
 
 
 class Compiler(Record):
