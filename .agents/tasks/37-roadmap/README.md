@@ -2,6 +2,11 @@
 
 The baseline is `421504ae5826185c6efbe9c25a480985ec8763eb` on local main. Follow the [implementation dependencies](../ROADMAP.md), [public objectives](../../../ROADMAP.md) and [repository architecture](../../design/platform/repository-structure.md) §§3–8. The user authorized continuous local implementation and independent review. Previous task results are reproduction leads. The [Builder review](../36-builder-audit/REVIEW.md) identifies protected boundaries.
 
+Current results are in [milestone acceptance](ACCEPTANCE.md),
+[the integration journal](RESULT.md), [verification commands](VERIFICATION.md)
+and [the independent review log](REVIEW.md). The following table records
+the initial decomposition and prerequisites.
+
 ## Coverage and dependencies
 
 Each row names its owner, prerequisite and observable acceptance. Initial state is established from the checked-out producers and consumers. Pending checks carry no new acceptance credit. Subsystem owners follow AGENTS, the coding, Git and testing standards, tasks execution and architecture references, standard testing, local Git and documentation. Use the Rust performance skill for compiler and static specialization checks. Follow repository testing constraints with one Cargo job, offline Cargo and a single generation, compilation and linking lane under `flock /tmp/mf37/cargo.lock`. Use isolated worker trees and rollback-only guarded database tests. The coordinator owns integration, acceptance and these records.
@@ -36,4 +41,4 @@ Six isolated branches start at the baseline under `roadmap37/{bootstrap,robot,pg
 
 ## Continuation
 
-Inspect `git status --short --branch`, `git worktree list`, `git branch --list 'roadmap37/*' -vv` and `git log --oneline 421504ae..main`. Check the latest result and review entries against the current code. Resume the first unmet prerequisite in each independent row. Preserve worker commits and any work in progress. Recheck affected controls after integration. Do not equate synthetic profiling with representative training or fixture deployment with remote acceptance. No exchange operations, capture, credentials, provisioning, representative training, benchmark campaigns, or production changes.
+Follow the [current continuation instructions](RESULT.md#resume). Inspect `git status --short --branch`, `git worktree list`, `git branch --list 'roadmap37/*' -vv` and `git log --oneline 421504ae..main`. Check the latest result and review entries against the current code. Resume the first unmet prerequisite in each independent row. Preserve worker commits and any work in progress. Recheck affected controls after integration. Do not equate synthetic profiling with representative training or fixture deployment with remote acceptance. No exchange operations, capture, credentials, provisioning, representative training, benchmark campaigns, or production changes.

@@ -19,7 +19,7 @@ test. Each local result below is limited to its named workload and evidence.
 | M08 | F01–07 verify both joins, catch-up, handover, failure gating, retirement, analytical continuation and independent depth restoration. | Bounded publisher proof. Generated topology, wider lifecycle and overhead acceptance require Builder review and authorized measurement. |
 | M09 | G01–04 and G08 have offline contracts, signing or protocol controls where admitted. Local execution uses no venue route. | Demo or Testnet acceptance explicitly deferred for every venue. G07 requires an accepted venue. |
 | M10 | Builder plan inspection, compatibility, static allocation, P1/P2, H06/H07 compiler infrastructure and independent composition controls exist. | H02, H04 and H08 expansion on hold. Training and performance gates remain open. |
-| M11 | Project and reviewed Data selection open in fresh kernels using actual local Parquet and the generated setup cell. JupyterLab loopback startup checked separately. | Local workflow verified with a substituted publication lookup. No production catalogue or browser-session claim. |
+| M11 | Project and reviewed Data selection open in fresh kernels using actual local Parquet and the generated setup cell. JupyterLab loopback startup checked separately. | Kernel lookup substituted. A separate real SQL test follows inventory to exact Parquet rows and refuses changed or missing evidence. No production catalogue or browser-session claim. |
 | M12 | Optuna storage resumes in another process. Explicit registration, exact retry, conflict handling and result comparison exercised in guarded PostgreSQL. | Local acceptance with rollback. Installing migration 0028 in any persistent registry is a separate operation. |
 | M13 | Static trial supervision, matched comparisons, rejection of stale evidence and independent validation gates tested. | Requires an approved measured campaign and independent validation before promotion. |
 | M14 | L01–03 and T07 reject incompatible releases and recover from failed activation in an isolated fixture. | Real Linux VM, SSH enrollment, readiness, service recovery and rollback need separate authorization. |
@@ -41,7 +41,9 @@ test. Each local result below is limited to its named workload and evidence.
   project, local study, snapshot and registered identities. Templates
   validate before publication. Selected-trial inspection is bounded.
   [Runs](../../../docs/content/workflows/forge-tui.md#find-the-source-of-a-run)
-  follows owning records. Scientific dependencies stay optional. A native
+  follows owning records and explicitly selected local health, shutdown,
+  collector and bootstrap reports. There is no remote discovery or
+  implied control of an observed process. Scientific dependencies stay optional. A native
   extension requires a demonstrated workload need in the integration design.
 - **Workshop.** B07–10, C05–06, D13 and H01/H03/H05 retain typed discovery,
   exact binding and source identity, static dispatch, session-local
