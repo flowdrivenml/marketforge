@@ -249,3 +249,12 @@ print(decision.outcome)
 
 This example prints `extension`. Both reads leave the original ceiling
 at 20. They create no trial database and run no objectives.
+
+## Inspect studies and registered results
+
+In the workspace, select a project in **Lab → Projects**. **Studies**
+lists its local declarations. **Results** reads the selected registry and
+requires a connection. Filter the current page, press Enter to inspect a
+record, or use F2 to choose a comparison baseline and another result.
+Switching projects clears the baseline. A saved local snapshot appears
+under **Snapshots** even when it has never been registered.

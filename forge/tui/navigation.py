@@ -70,7 +70,11 @@ NAVIGATION = Navigation(
     Area("Runs", ("Retained", "Indexed", "Owned"), "Find retained run"),
     Area("Configs", tuple(CONFIG_TABS), refresh="editor"),
     Area("Instances", ("Builds", "Releases"), "Find assessment, build, role or profile"),
-    Area("Lab", ("Projects", "Notebooks", "Snapshots"), "Find project or notebook"),
+    Area(
+        "Lab",
+        ("Projects", "Notebooks", "Snapshots", "Studies", "Results"),
+        "Find project or notebook",
+    ),
 )
 AREAS = tuple(NAVIGATION.areas)
 VIEWS = {name: area.views for name, area in NAVIGATION.areas.items()}

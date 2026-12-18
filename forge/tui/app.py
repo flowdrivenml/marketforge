@@ -255,6 +255,7 @@ class ForgeApp(App[str]):
         self.build_root = context.paths.root
         self.build_baseline: build_inventory.Key | None = None
         self.lab_project: str | None = None
+        self.lab_baseline: tuple[str, str, str] | None = None
         self.lab_paths = context.paths
         self.root_screen = self.screen_stack[0] if self.screen_stack else None
         self.editor_sessions: dict[Path, EditorSession] = {}
@@ -431,7 +432,11 @@ class ForgeApp(App[str]):
         if self.root_screen is None:
             return
         now = datetime.now(UTC)
-        state = "local" if self.area in {"Instances", "Lab"} else self.database_indicator
+        state = (
+            "local"
+            if self.area in {"Instances", "Lab"} and self.view != "Results"
+            else self.database_indicator
+        )
         if (
             state == "connected"
             and self.registry_checked
@@ -635,7 +640,9 @@ class ForgeApp(App[str]):
         if area == "Instances" and self.view == "Releases":
             field.placeholder = "Find target or instance"
         if area == "Lab":
-            new.display = self.view != "Snapshots"
+            new.display = self.view in {"Projects", "Notebooks"}
+            if self.view in {"Studies", "Results"}:
+                field.placeholder = "Filter this page by UUID or status"
             if self.view == "Snapshots":
                 field.placeholder = "Filter this page by run or status"
             new.label = "New project" if self.view == "Projects" else "New notebook"
@@ -746,15 +753,14 @@ class ForgeApp(App[str]):
             if version != self.version:
                 return
             if area == "Lab":
-                local = await disk(
-                    lab.page,
-                    paths,
-                    view,
-                    selected,
-                    search,
-                    offset,
-                    self.page_size(),
-                )
+                if view in {"Studies", "Results"}:
+                    local = await lab.history_page(
+                        self, view, selected, search, offset, self.page_size()
+                    )
+                else:
+                    local = await disk(
+                        lab.page, paths, view, selected, search, offset, self.page_size()
+                    )
                 if (
                     version != self.version
                     or paths != self.context.paths
@@ -1183,13 +1189,18 @@ class ForgeApp(App[str]):
 
     def select_lab(self, identity: str | None) -> None:
         if identity != self.lab_project or self.lab_paths != self.context.paths:
-            self.states.pop(("Lab", "Notebooks", False), None)
-            self.states.pop(("Lab", "Snapshots", False), None)
+            for view in VIEWS["Lab"]:
+                if view != "Projects":
+                    self.states.pop(("Lab", view, False), None)
+            self.lab_baseline = None
             self.lab_project = identity
             self.lab_paths = self.context.paths
 
     def search_scope(self) -> str:
         if self.area == "Lab":
+            if self.view in {"Studies", "Results"}:
+                source = self.database_environment if self.view == "Results" else "Local"
+                return f"{source} {self.view} · page filter · {self.lab_project or 'no project'}"
             if self.view == "Snapshots":
                 return f"Local snapshots · page filter · {self.lab_project or 'no project'}"
             return (
@@ -4071,6 +4082,12 @@ class ForgeApp(App[str]):
                 self.show_data_actions(title, builds, anchor=anchor)
             return
         if self.area == "Lab":
+            if self.view in {"Studies", "Results"}:
+                if options := lab.history_actions(self, row):
+                    self.show_data_actions(self.view, options, anchor=anchor)
+                else:
+                    self.notify("Choose a record first.")
+                return
             if self.view == "Snapshots":
                 if row:
                     label = "Verify snapshot" if row.kind == "Snapshot" else "Inspect issue"
@@ -6560,6 +6577,7 @@ class ForgeApp(App[str]):
     ) -> dict[str, Callable[[], object]]:
         result = document(op.result)
         links: dict[str, Callable[[], object]] = {}
+        links.update(releases.operation_links(self, op))
         if (
             result.get("run_id")
             and result.get("kind") == "historical_pipeline"

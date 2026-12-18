@@ -191,3 +191,7 @@ handoff.md
 
 # Local Lab snapshots contain user-selected experiment artifacts.
 /workspace/experiments/*/runs/
+
+# Local optimizer storage and deployment rehearsals may contain private inputs.
+/workspace/experiments/*/studies/*/optuna/
+/workspace/deployments/
