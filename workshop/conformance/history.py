@@ -75,6 +75,10 @@ async def read_attempt(connection: Connection, receipt: Receipt) -> Observation[
     detail = Detail.model_validate_json(raw)
     if detail.position < 0 or detail.observed_ns <= 0 or len(detail.detail) > 1024:
         raise ValueError("Invalid attempt details")
+    # Legacy attempts used independent UUID4 keys. Newer UUID5 keys also
+    # attest to the checked set and its original delivery order.
+    if receipt.id.version != 4 and receipt.id != uuid5(detail.batch, str(detail.position)):
+        raise ValueError("Archived attempt differs from delivery identity")
     # JSON strict mode retains numeric types while accepting JSON arrays for tuples.
     data = canonical(scope.configuration)
     case: Case

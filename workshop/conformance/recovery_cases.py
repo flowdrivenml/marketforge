@@ -12,7 +12,6 @@ from typing import Literal
 from workshop.builder import artifact, depth_peers
 from workshop.builder.artifact import Artifact
 from workshop.builder.depth import Depth, Units
-from workshop.builder.inputs import file_digest
 from workshop.builder.plan import Plan
 from workshop.conformance import bybit_reset, observations, recovery_peer
 from workshop.conformance.evidence import Outcome
@@ -138,21 +137,23 @@ class Session(Ledger[Case]):
         def scopes() -> tuple[Case, ...]:
             select(direct.plan, prefix.plan, names, queued=queued)
             subjects = observations.subject(direct), observations.subject(prefix)
-            harness = digest(
-                tuple(
-                    file_digest(path)
-                    for path in (
-                        adapter,
-                        __file__,
-                        observations.__file__,
-                        artifact.__file__,
-                        recovery_peer.__file__,
-                        bybit_reset.__file__,
-                        depth_peers.__file__,
-                    )
+            harness = observations.harness_digest(
+                adapter,
+                __file__,
+                artifact.__file__,
+                recovery_peer.__file__,
+                bybit_reset.__file__,
+                depth_peers.__file__,
+            )
+            environment = digest(
+                (
+                    "release",
+                    platform.uname(),
+                    sys.version,
+                    recovery_peer.WAIT,
+                    recovery_peer.SCRIPT_TIMEOUT,
                 )
             )
-            environment = digest(("release", platform.uname(), sys.version, recovery_peer.WAIT))
             return tuple(
                 Case(name, recovery_peer.script(name), *subjects, harness, environment)
                 for name in names

@@ -12,8 +12,10 @@ import pytest
 from workshop.builder.artifact import Artifact
 from workshop.conformance import (
     hybrid_cases,
+    observations,
     paired_cases,
     paired_depth,
+    reconnect_cases,
     recovery_cases,
     recovery_peer,
     trade_cases,
@@ -203,3 +205,30 @@ def test_runner_shutdown() -> None:
     task = asyncio.run(start())
     assert task.cancelled()
     assert order == ["retired", "cancelled"]
+
+
+@pytest.mark.asyncio
+async def test_reconnect_timeout_provenance() -> None:
+    session = reconnect_cases.Session()
+    spec = paired_depth.paired("prefix").model_copy(update={"reconnect": "native-v2"})
+    item = Mock(spec=Artifact, plan=Mock(specification=spec))
+    subject = observations.Subject("plan", "receipt", "build", "executable")
+
+    async def evaluate(reuse: bool) -> Observation[reconnect_cases.Case]:
+        (result,) = await session.evaluate(
+            item, ("terminal",), __file__, reuse=reuse, fill=False, recheck=unchanged
+        )
+        return result
+
+    with (
+        patch.object(observations, "subject", return_value=subject),
+        patch.object(reconnect_cases, "run") as run,
+    ):
+        assert (await evaluate(False)).outcome == Outcome.PASSED
+        with patch.object(paired_depth, "WAIT", paired_depth.WAIT + 1):
+            assert (await evaluate(True)).outcome == Outcome.NOT_VERIFIED
+        assert (await evaluate(True)).reused
+        item.plan.specification = paired_depth.paired("prefix")
+        with pytest.raises(ValueError, match="native-v2"):
+            await evaluate(False)
+        run.assert_called_once()
