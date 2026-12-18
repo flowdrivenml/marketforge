@@ -1,49 +1,51 @@
-$tasks
-mode: execute
-parallelism: auto
-review: required
-artifacts: standard
+# Research tracking and provenance
 
-Execute .agents/tasks/09-generation-analytics-and-execution/.
+This page records the implemented [R03–R05 contracts](IMPLEMENTATION.md#6-r03--explicit-result-registration).
+The previous content at this path was an unrelated Batch 09 task prompt
+preserved in Git at `680f5798`. It supplied no tracking contract.
 
-All four assignments are approved.
+## 1. Local evidence
 
-Additional constraints:
+A [project](PROJECTS.md) owns its UUID, notebooks and selected source files.
+The [snapshot service](../../../forge/lab/tracking/__init__.py) publishes a
+run in the separate experiment tree. Retain the run UUID, manifest digest,
+metric definitions and units, tagged values, inputs, source evidence and
+artifact identities. Inspect the complete publication again before registration.
+A published run remains local until the researcher explicitly submits it.
 
-- C06: Derive build identity from actual compilation inputs.
-  Reassess evidence independently of executable cache reuse.
-  Protect committed artifacts against concurrent construction,
-  source changes during compilation and interrupted commitment.
+Study storage is independent of snapshots. A selected trial binds a specific
+[definition](../optimization/STUDIES.md), backend version, trial, parameters,
+objectives and constraints. The count at selection can differ from the count
+observed at registration. Retain both. An uninspected count is unknown.
 
-- E03: Preserve denomination-specific notional semantics,
-  particularly inverse contracts. Bind auxiliary state to
-  authoritative book versions. Revoke stale indexes immediately.
-  Compare complete maintenance-and-query workloads.
+## 2. Registered history
 
-- G01: Enforce environment-specific endpoint allowlists before
-  signing or transmitting credentials. Prevent secret exposure
-  through Debug, errors, traces and artifacts. Use established
-  cryptographic implementations.
+[Migration 0028](../../../forge/shared/database/sql/core/0028_research.sql)
+stores append-only project and result identities in PostgreSQL. The
+[registration service](../../../forge/lab/tracking/registry.py) binds one
+result to each project and run pair. The canonical payload is at most 8 MiB.
+It contains the declared metadata and digests. The files remain in their
+owning storage. Registration neither uploads artifacts nor authorizes their
+execution.
 
-- G02: Preserve distinct transport, acknowledgment, execution
-  and account-state semantics. Avoid premature universal order
-  or event representations.
+A retry must present the original snapshot and matching declaration. The
+winning transaction owns the registration-time observation. Reuse that
+observation when checking an exact retry, even after the study advances.
+Reject a different declaration for the same project and run. A failed
+transaction leaves the local run available for another explicit attempt.
 
-Coordinate shared interfaces, manifests and dependencies.
-Use isolated worktrees, guarded testing storage and isolated
-measurement windows.
+## 3. Inspection and comparison
 
-Authorize official specification research, deterministic local
-peers, existing fixtures and synthetic credentials only.
+On read, validate the stored digest, identity and nested result structure.
+Keep missing evidence visible. Compare original input fingerprints, metric
+definitions and evaluation conditions separately from trial parameters,
+constraints, environment and source changes. A reproduction link names an
+earlier result in the same project. It documents the researcher's intent
+and supplies no independent evidence of equivalence.
 
-Do not access .secrets/ or perform authenticated exchange requests.
-This restriction overrides standing credential authorization.
-
-Exclude G03 onward, Collector, Recorder, Bootstrap, historical
-initialization, remote deployment and all F-stage work.
-
-Authorize documentation updates within scope, local integration
-and commits. Do not push remotely.
-
-Complete individual and combined verification.
-Do not begin subsequent roadmap tasks.
+The [operator workflow](../../../docs/content/research/studies.md) covers
+offline continuation and registration. The [kernel regression](../../../forge/tests/integration/cli/test_handoff_kernel.py)
+uses fresh kernels and a substituted publication lookup. The
+[registry tests](../../../forge/tests/integration/test_research_registry.py)
+use the guarded database with rollback. An installed schema on a target
+registry needs a separate migration operation.

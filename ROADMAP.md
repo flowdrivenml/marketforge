@@ -16,23 +16,24 @@ MarketForge is a local, configuration-driven workshop for trading robots. The go
 
 The [historical pipeline guide](https://flowdrivenml.github.io/marketforge/workflows/pipeline/) describes the operational workflow and its prerequisites.
 
-## Current development priorities
+## Verified local workflows
 
-1. **Live stream integration and reliability.** Develop reusable Workshop components for ingestion, streaming normalization, order-book integrity and recovery. Compose them in the new Live executable independently of the archived prototype. Verify lifecycle controls, monitoring, reconnects, and failure recovery.
-2. **Historical-to-live bootstrap.** Bridge historical data and buffered live observations with an independent rolling Parquet collector. Verify continuity, reconstruction, computational state initialization and seamless transition into live operation.
-3. **Historical coverage and usability.** Expand source and profile coverage, improve external data registration, and refine workflow diagnostics and run recovery.
+| Area | Available today | Remaining acceptance |
+| --- | --- | --- |
+| Live and recording | Typed trade processing, book synchronization and bounded recovery, collector persistence, health reports and [offline startup](docs/content/workflows/offline-live.md) | Native coverage and complete generated lifecycle validation |
+| Spectra | Exact trade bars, imbalances, candle geometry, price grids, liquidity changes, cross-market prices and causal arrival estimates | Broader research hypotheses and their independent evaluation |
+| Research | [Jupyter projects](docs/content/research/getting-started.md), reusable templates, exact Data selections, [persistent Optuna studies and explicit registration](docs/content/research/studies.md) | Independent reproduction requires the original inputs, source and environment |
+| Simulation | [Local replay and paper execution](docs/content/research/replay.md) with one spot goal, reservations, fees, latency and uncertainty | Strategy-specific risk policies and venue acceptance |
+| Static composition | [Builder](workshop/builder/README.md) plans, generated diagnostics, versioned artifacts, Conformance and optional compiler controls | Wider selection, topology and lifecycle review, representative training and measurements |
+| Optimization | Offline trial ownership, controlled evidence checks and isolated host configuration rehearsal | Independent measured validation on designated hardware before promotion |
+| Forge | [Interactive workspace](docs/content/workflows/forge-tui.md) for projects, datasets, studies, results, components, verification history, plans, builds and releases | Remote monitoring requires a verified service |
+| Linux deployment | [Release rehearsal](docs/content/workflows/rehearsal.md), compatibility checks, inert generated packages, interruption recovery and rollback | Real VM enrollment, systemd readiness and generated service acceptance |
 
-## Planned development
+## Development priorities
 
-| Phase | Direction |
-| --- | --- |
-| Spectra financial feature engineering | Reusable historical and live computations for order flow, liquidity, volume structure, cross-market relationships, and event-driven sampling |
-| Spectra optimization | Reproducible parameter search, experiment tracking, and out-of-sample evaluation |
-| Research and ML laboratory | Local Jupyter projects, reusable templates, backtesting, model evaluation and explicit experiment registration |
-| Computational integration | Efficient Python and Rust interoperability, reusable computational workloads and optional native bindings |
-| Robot optimization | Reproducible Optuna studies, component selection, execution topology optimization and hardware-specific performance evaluation |
-| Interactive Forge workspace | Integrated management of research, components, robot configurations, builds, execution history, monitoring and diagnostics |
-| Trading robot engineering | Static robot composition, simulation, paper trading, order execution, lifecycle management and risk controls |
-| Remote deployment | Workstation builds, Linux target compatibility, verified release transfer, systemd supervision, health monitoring and rollback |
+1. Preserve financial identity, continuity, reproducibility and ownership across the historical, research and Live workflows.
+2. Review Builder selection, execution topology and complete-instance acceptance after Spectra integration. Evaluate native bindings only for a demonstrated workload need.
+3. Validate representative compiler, runtime and host candidates under separately approved measurement protocols. Synthetic checks make no performance claim.
+4. Keep remote service acceptance, native acquisition and each trading environment behind their separate operational approvals.
 
 Open technical feedback and feature proposals in [GitHub Issues](https://github.com/flowdrivenml/marketforge/issues).

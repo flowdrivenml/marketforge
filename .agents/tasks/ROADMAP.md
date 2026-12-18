@@ -10,6 +10,12 @@ Do not complete Workshop as an isolated framework before developing Live.
 
 Preserve historical functionality and Shared infrastructure. Archive the Live prototype as reference material outside active builds. Consult its algorithms and tests only where the relevant component specification permits. Develop new Live independently as a consumer of reusable implementations in `workshop/components/`.
 
+See [current acceptance and open dependencies](37-roadmap/ACCEPTANCE.md),
+the [implementation journal](37-roadmap/RESULT.md) and
+[review findings](37-roadmap/REVIEW.md). The task definitions and
+milestone criteria below remain in force. A successful local rehearsal
+does not satisfy a native, empirical or VM gate.
+
 ## 2. Architectural References
 
 Resolve relevant architectural context automatically according to `.agents/skills/tasks/references/architecture.md`.
@@ -200,7 +206,7 @@ Restrict authenticated execution verification to explicitly authorized testing e
 
 Do not use production execution or real funds.
 
-### Robot engineering (future)
+### Robot engineering
 
 Use the same decision logic for recorded and live inputs. Keep simulated execution local, with no route to real funds. The [public roadmap](../../ROADMAP.md) places robot engineering alongside research and optimization. Neither optimization nor deployment is a prerequisite for local simulation.
 
@@ -212,7 +218,11 @@ Use the same decision logic for recorded and live inputs. Keep simulated executi
 | RB04 | Run paper trading on current market data with simulated execution. Verify recovery and risk controls without venue writes | RB02, RB03, C04, D10 where books are required |
 | RB05 | Generate and validate a complete robot. Compare decisions, risk actions, orders and lifecycle traces across simulation and paper operation | RB04, C06, D13 for generated book inputs, G07 only for a separate Demo/Testnet execution path |
 
-Decision interfaces, simulation fidelity and fill models, risk limit ownership, persistence and restart policy remain TBD. These entries establish dependencies only.
+The [bounded spot simulator](../../workshop/components/execution/src/paper.rs)
+and generated replay and loopback policies exercise one local decision
+interface and deterministic fill model. General strategy interfaces,
+venue-specific fidelity, risk limit ownership, persistence and restart
+policy remain open.
 
 ### Stage H — Advanced Builder and Optimization
 
@@ -239,9 +249,9 @@ diagnostic constructors. M04 is met. M10 remains open.
 | H01 | The supported trade, depth and paired-depth families enforce provider, consumer, provenance and aggregate resource constraints. Unverified optional guarantees remain visible. New constructors need their own admission and execution evidence. |
 | H03 | Bitget partitions and explicit OKX spot feed requests exercise native connection eligibility and static dispatch. Public grouped and business individual trades require dedicated connections. Real-market eligibility remains deferred. |
 | H05 | Exact composition suites reuse checked verdicts within the active session. Stored receipts support read-only inspection under [P1](34-builder-milestone-closure/APPROVALS.md). |
-| H02 and H04 | Explicit alternatives, resource objectives and the scoped E08 selector are available. Broader ranking needs another applicable matched choice and evidence for a computational placement. |
-| H06 and H07 | Portable profile controls and explicit CPU requirements are available. P3 timing is deferred. PGO needs separately approved training and independent validation. |
-| H08 | Current trade and single-generation REST paths and the bounded P2 WebSocket pair have loopback coverage. Wider instance acceptance remains open. Any REST retry across generations needs a lifecycle contract. |
+| H02 and H04 | Explicit alternatives, resource objectives and the scoped E08 selector are available. Broader selection and topology work awaits Spectra integration and personal architecture review. An additional matched choice and computational placement evidence remain necessary. |
+| H06 and H07 | Portable controls, explicit CPU requirements and [synthetic LLVM profiling](../../workshop/builder/README.md#check-llvm-profile-generation-and-use-locally) are available. P3 timing, representative training, holdout provenance and independent measured validation require separate authorization. |
+| H08 | Current trade and single-generation REST paths and the bounded P2 WebSocket pair have loopback coverage. Wider instance acceptance awaits Spectra integration and personal review. Any REST retry across generations needs a lifecycle contract. |
 
 ### Workspace and Lab
 

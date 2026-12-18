@@ -51,8 +51,9 @@ and Ctrl+N to toggle navigation.
 
 Use **Filters** for structured constraints and **Reset** to clear them. Click
 a supported heading or choose a sort in the filter form. The arrow indicates
-direction, and a second click reverses it. Registry sorting and filtering
-happen before pagination. Turnover ordering keeps native denominations
+direction, and a second click reverses it. Structured filters in the inventories below apply
+before pagination. In Lab, searches in Studies, Results and Snapshots
+filter the displayed page. Check the scope beside the search field. Turnover ordering keeps native denominations
 separate. Missing numeric and time values sort last. The result strip displays
 the current page and applied criteria.
 
