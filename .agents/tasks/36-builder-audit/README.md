@@ -17,3 +17,7 @@ Start with the original [C05](../08-builder-market-state-and-observability/01-bu
 | Coordinator | DESIGN §§1–12, Workspace TUI §§16.2–16.5 | Integrate cross-boundary fixes, exercise actual artifacts and readers, preserve compatibility and document independent acceptance. |
 
 Use the tasks audit workflow, testing, local Git, documentation and Rust performance review for static specialization. Isolate modifying workers. Serialize Cargo, generation, links and their tests with a shared lock and one Cargo job. Use bounded scripts on literal loopback, existing guarded test storage with rollback where applicable, and pinned local dependencies. Keep a distinct final review and verify corrections again on local main.
+
+## Scope decisions during execution
+
+The user approved an explicit OKX spot mixed-feed request with public grouped trades and business individual trades on separate native connections. Retain the requested feeds and logical indices, reject native sharing before preferences, distinguish owner-local refusals and preserve legacy inputs. Verify generated outputs against the actual Live contracts. For H08 the user selected verification of existing paths and kept wider lifecycle scope open. P2's retry scope remains the reconstructed WebSocket pair.
