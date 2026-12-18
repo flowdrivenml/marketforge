@@ -1,6 +1,15 @@
 # Optimization Trial Execution
 
-Status: Planned architecture.
+The [local Runner](../../../forge/deployment/RUNNER.md) stages pinned
+workloads once, persists attempt state and distinguishes configuration,
+engine, correctness and resource failures. The
+[host fixture](../../../forge/deployment/HOST.md) verifies ownership,
+restoration and drift handling on supplied facts. The
+[Live study adapter](../../../forge/lab/optimization/LIVE.md) evaluates
+retained controlled evidence separately from research trials. These
+implementations cover local execution and isolated substitutes. The
+remote transport, effective host measurements and representative
+campaigns in this design still require target-specific verification.
 
 ## 1. Execution Modes
 

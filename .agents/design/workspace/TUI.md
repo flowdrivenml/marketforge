@@ -1,6 +1,11 @@
 # MarketForge Workspace — TUI integration
 
-Proposed design for the existing Python Textual application, `mf tui`. See the [current TUI architecture](../../../docs/content/development/forge-tui.md) and [Lab implementation plan](../lab/IMPLEMENTATION.md).
+The Python Textual application `mf tui` implements Lab project and history
+views, Workshop evidence, exported plans and recorded builds. Releases
+live under Instances and operate on explicit local fixtures. The
+[Run sources menu](../../../docs/content/workflows/forge-tui.md#find-the-source-of-a-run)
+navigates to producer-owned records. The remaining descriptions of remote
+monitoring and deployment are design targets. See the [current TUI architecture](../../../docs/content/development/forge-tui.md) and [Lab implementation plan](../lab/IMPLEMENTATION.md).
 
 ## 1. Scope
 

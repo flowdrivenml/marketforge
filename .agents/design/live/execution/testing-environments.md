@@ -1,8 +1,11 @@
-Use API key for exchange provided in .secrets/bybit.env and .secrets/okx.env. You are authorized to do so.
-
 # Exchange Execution Testing
 
 ## 1. Scope
+
+Each environment requires separate explicit authorization before credential
+access, connection or execution. Current work is offline. The
+[paper workflow](../../../../docs/content/research/replay.md) has no path to
+an exchange and earns no Demo or Testnet acceptance.
 
 Develop and verify execution components using exchange-operated Demo Trading and Testnet environments exclusively.
 

@@ -136,6 +136,23 @@ Run a bounded [Rust workload](../research/replay.md) with the
 input file and review the command. Use **Runs → Owned** to inspect
 the response. No study is updated automatically.
 
+## Find the source of a run
+
+Press **F2** on **Overview**, or choose **Run sources…** from the
+actions on a Runs row. Choose an active or recent session operation,
+a local build or release, Workshop history or the Lab project that
+owns a snapshot, study or registered result. Project selection uses
+its UUID even when only one project is available. The destination
+loads its own records. Opening the menu starts no remote inspection.
+
+For a registered result with a selected trial, open **Selected trial**
+from its inspector. Forge checks the exact project, definition and
+trial against local study storage. The detail distinguishes counts
+recorded at selection and registration from current history. This
+lookup reads one trial and leaves the current completed count
+uninspected. If the study has moved, restore its original storage
+and refresh before attempting a comparison.
+
 ## Follow Workshop evidence
 
 Open **Workshop → Components**. Choose a binding and press **F2**
