@@ -140,6 +140,12 @@ registration service. It keeps failed attempts and any published outputs. A
 processing retry allocates fresh output identities. A fresh pipeline run also
 allocates fresh outputs and may reuse verified raw archives.
 
+For a reused merge, keep both the requested submission and the original
+execution intent. Resume checks the requested job against its preparation
+and verifies the existing publication again. If a previously registered
+merge disappears, resume stops. Investigate the missing publication
+before starting any new processing.
+
 ## Progress and reports
 
 Press Ctrl+C in the original terminal to request cancellation. Closing an active
