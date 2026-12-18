@@ -1,13 +1,16 @@
 """Local project commands."""
 
 import argparse
+import asyncio
 import json
 from dataclasses import asdict
+from pathlib import Path
 from uuid import UUID
 
 from rich.text import Text
 
 from forge.cli.commands.template import parameters
+from forge.features import workloads
 from forge.lab import Research, projects, tracking
 from forge.lab.projects import templates
 from forge.shared.errors import MarketForgeError
@@ -17,6 +20,9 @@ from forge.startup.context import ApplicationContext
 def configure(parser: argparse.ArgumentParser) -> None:
     commands = parser.add_subparsers(dest="research_command", required=True)
     commands.add_parser("list", help="List local research projects and discovery issues.")
+    replay = commands.add_parser("replay", help="Run a managed local Spectra or paper workload.")
+    replay.add_argument("target", choices=("spectra", "paper"))
+    replay.add_argument("input", type=Path, help="Local JSON workload file.")
     snapshots = commands.add_parser("snapshots", help="List or verify local unregistered results.")
     snapshots.add_argument("project", help="Project name or UUID.")
     snapshots.add_argument("run", nargs="?", help="Run UUID to verify, including artifacts.")
@@ -108,7 +114,11 @@ def run(arguments: argparse.Namespace, context: ApplicationContext) -> int:
             raise MarketForgeError("Interactive JupyterLab is incompatible with --json.")
         projects.open_lab(paths, arguments.project)
         return 0
-    if action == "snapshots":
+    if action == "replay":
+        request = workloads.read(arguments.target, arguments.input)
+        payload = asyncio.run(workloads.run(paths, arguments.target, request))
+        message = json.dumps(payload, indent=2)
+    elif action == "snapshots":
         message = _snapshots(arguments, context, payload)
     elif action == "list":
         inventory = projects.discover(paths)

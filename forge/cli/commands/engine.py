@@ -40,7 +40,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
 
 def run(args: argparse.Namespace, context: ApplicationContext) -> int:
     if args.engine_action == "status":
-        result = inventory(context.paths)
+        result = inventory(context.paths, research=True)
     elif args.engine_action == "runtime":
         result = runtime_report(context.paths, args.operation)
     else:

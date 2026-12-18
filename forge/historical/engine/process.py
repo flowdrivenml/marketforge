@@ -84,6 +84,7 @@ async def supervise(
     log_prefix: str = "engine",
     tui: bool = False,
     foreground: bool = False,
+    input_fd: int | None = None,
 ) -> tuple[int, bool]:
     """Keep process groups and log readers within the lifetime of the caller."""
     require_dispatch()
@@ -92,7 +93,7 @@ async def supervise(
             *argv,
             *(["--tui"] if tui else []),
             cwd=root,
-            stdin=None if tui else asyncio.subprocess.DEVNULL,
+            stdin=input_fd if input_fd is not None else None if tui else asyncio.subprocess.DEVNULL,
             stdout=None if tui else asyncio.subprocess.PIPE,
             stderr=None if tui else asyncio.subprocess.PIPE,
             start_new_session=not tui,

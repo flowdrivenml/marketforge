@@ -65,6 +65,29 @@ TARGETS = {
 }
 
 
+# Optional research engines do not gate historical workflow readiness.
+RESEARCH_TARGETS = {
+    "spectra": Target(
+        "spectra",
+        "marketforge-spectra",
+        "marketforge-spectra",
+        "marketforge-spectra",
+        (),
+        default=False,
+        smoke_expected="marketforge-spectra",
+    ),
+    "paper": Target(
+        "paper",
+        "marketforge-execution",
+        "marketforge-paper",
+        "marketforge-paper",
+        ("paper",),
+        default=False,
+        smoke_expected="marketforge-paper",
+    ),
+}
+
+
 def checksum(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -102,9 +125,10 @@ def supervised(
 def select(name: str | None) -> list[Target]:
     if name is None:
         return [target for target in TARGETS.values() if target.enabled and target.default]
-    if name not in TARGETS or not TARGETS[name].enabled:
+    target = TARGETS.get(name) or RESEARCH_TARGETS.get(name)
+    if target is None or not target.enabled:
         raise MarketForgeError(f"Unknown or disabled engine target: {name}")
-    return [TARGETS[name]]
+    return [target]
 
 
 def plan(
@@ -118,7 +142,9 @@ def plan(
         "cargo",
         "build",
         "--manifest-path",
-        str(paths.root / "engine/Cargo.toml"),
+        str(
+            paths.root / ("Cargo.toml" if target.name in RESEARCH_TARGETS else "engine/Cargo.toml")
+        ),
         "--package",
         target.package,
         "--bin",
@@ -153,14 +179,17 @@ def _read_manifest(path: Path) -> dict[str, Any]:
     return cast(dict[str, Any], value)
 
 
-def inventory(paths: ProjectPaths) -> dict[str, Any]:
+def inventory(paths: ProjectPaths, *, research: bool = False) -> dict[str, Any]:
     manifest = paths.bin_dir / "manifest.json"
     document: dict[str, Any]
     try:
         if (
             paths.bin_dir.is_symlink()
             or manifest.is_symlink()
-            or (manifest.exists() and manifest.stat().st_size > 1024 * 1024)
+            or (
+                manifest.exists()
+                and (not manifest.is_file() or manifest.stat().st_size > 1024 * 1024)
+            )
         ):
             raise ValueError("symlink")
         document = _read_manifest(manifest)
@@ -171,7 +200,8 @@ def inventory(paths: ProjectPaths) -> dict[str, Any]:
     except (ValueError, OSError):
         document = {"error": "malformed_manifest", "targets": {}}
     results: list[dict[str, Any]] = []
-    for target in TARGETS.values():
+    targets = TARGETS | RESEARCH_TARGETS if research else TARGETS
+    for target in targets.values():
         path = paths.bin_dir / target.installed_filename
         entry = document["targets"].get(target.name)
         state = "missing"
@@ -201,13 +231,22 @@ def inventory(paths: ProjectPaths) -> dict[str, Any]:
     }
 
 
-def resolve(paths: ProjectPaths, target: str = "normalize") -> Path:
-    result = next(item for item in inventory(paths)["targets"] if item["target"] == target)
+def verified(paths: ProjectPaths, target: str) -> tuple[Path, str]:
+    select(target)
+    result = next(
+        item
+        for item in inventory(paths, research=target in RESEARCH_TARGETS)["targets"]
+        if item["target"] == target
+    )
     if result["status"] != "verified":
         raise MarketForgeError(
             f"Managed engine {target}: {result['status']}; run mf engine build {target}."
         )
-    return Path(result["path"])
+    return Path(result["path"]), result["installation"]["sha256"]
+
+
+def resolve(paths: ProjectPaths, target: str = "normalize") -> Path:
+    return verified(paths, target)[0]
 
 
 def build(
@@ -319,6 +358,10 @@ def build(
         if (
             destination.is_symlink()
             or metadata.is_symlink()
+            or (
+                metadata.exists()
+                and (not metadata.is_file() or metadata.stat().st_size > 1024 * 1024)
+            )
             or (destination.exists() and not destination.is_file())
         ):
             raise MarketForgeError("Unsafe installation destination.")
@@ -337,7 +380,19 @@ def build(
             raise MarketForgeError("Non-processing engine smoke check failed.")
         git = supervised(["git", "rev-parse", "HEAD"], cwd=paths.root)
         dirty = supervised(
-            ["git", "diff", "--quiet", "HEAD", "--", "forge", "engine"], cwd=paths.root
+            [
+                "git",
+                "diff",
+                "--quiet",
+                "HEAD",
+                "--",
+                "forge",
+                "engine",
+                "workshop",
+                "Cargo.toml",
+                "Cargo.lock",
+            ],
+            cwd=paths.root,
         )
         cargo = supervised(["cargo", "--version"], cwd=paths.root / "engine")
         entry = {

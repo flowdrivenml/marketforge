@@ -549,6 +549,15 @@ ACTIONS = (
     ),
     ACT("engine status", "Workspace tools"),
     ACT(
+        "research replay",
+        "Workspace tools",
+        (
+            Field("target", "Research engine", "choice", ("spectra", "paper"), required=True),
+            Field("reference", "JSON workload", required=True),
+        ),
+        "engine",
+    ),
+    ACT(
         "engine runtime",
         "Workspace tools",
         (
@@ -564,7 +573,12 @@ ACTIONS = (
         "engine build",
         "Workspace tools",
         (
-            Field("reference", "Engine target", "choice", ("normalize", "merge", "convert")),
+            Field(
+                "reference",
+                "Engine target",
+                "choice",
+                ("normalize", "merge", "convert", "spectra", "paper"),
+            ),
             DRY,
             flag("offline", "Use local build cache"),
             integer("jobs", "Cargo jobs"),

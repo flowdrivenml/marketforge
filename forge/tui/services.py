@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 from forge.catalog import models as catalog_models
 from forge.catalog import service as catalog
 from forge.datasets.query import DatasetRequest, browse, timestamp
+from forge.features import workloads
 from forge.historical.archives.storage.files import disk
 from forge.historical.drafts import write_new
 from forge.historical.engine import managed
@@ -343,8 +344,13 @@ async def system(key: str, v: Values, context: ApplicationContext, progress: Pro
     reference = value(v, "reference")
     if key == "config show":
         return context.configuration_report()
+    if key == "research replay":
+        target = value(v, "target")
+        request = await disk(workloads.read, target, paths.root / reference)
+        progress(f"Running local {target} workload")
+        return await workloads.run(paths, target, request)
     if key == "engine status":
-        return await disk(managed.inventory, paths)
+        return await disk(managed.inventory, paths, research=True)
     if key == "engine runtime":
         return await disk(runtime_report, paths, reference)
     if key == "engine build":
