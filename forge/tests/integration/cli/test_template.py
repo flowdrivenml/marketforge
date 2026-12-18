@@ -251,3 +251,70 @@ def test_reject_unsafe_source(paths: ProjectPaths) -> None:
     with pytest.raises(MarketForgeError, match="Invalid notebook"):
         templates.create(paths, None, "duplicate", source)
     assert not (paths.root / "workspace/templates").exists()
+
+
+def test_reject_project_bound_setup(paths: ProjectPaths) -> None:
+    pytest.importorskip("nbformat")
+    source = example(paths)
+    doc = json.loads(source.read_text())
+    doc["cells"][1].update(id="forge-data", source="await _forge_reopen('old selection')")
+    source.write_text(json.dumps(doc))
+    original = source.read_bytes()
+    with pytest.raises(MarketForgeError, match="forge-data"):
+        templates.create(paths, None, "unsafe", source)
+    assert source.read_bytes() == original and not (paths.root / "workspace/templates").exists()
+    root = paths.root / "workspace/templates/research/notebooks"
+    root.mkdir(parents=True)
+    (root / "unsafe.ipynb").write_bytes(original)
+    item = resolve(templates.inventory(paths, None), "unsafe")
+    with pytest.raises(MarketForgeError, match="forge-data"):
+        templates.validate(item)
+    for confirm in (None, "stale"):
+        with pytest.raises(MarketForgeError, match="forge-data"):
+            templates.generate(paths, "trial", "copy", "unsafe", {}, confirm)
+    assert (root / "unsafe.ipynb").read_bytes() == original
+    assert not (projects.resolve(paths, "trial").directory / "notebooks").exists()
+
+
+def test_declarations(paths: ProjectPaths, capsys: pytest.CaptureFixture[str]) -> None:
+    pytest.importorskip("nbformat")
+    descriptor = managed(paths) / "template.toml"
+    declared = (
+        DESCRIPTOR
+        + """
+[dependencies]
+python = ["unused-package>=2"]
+rust = ["demo = 1"]
+capabilities = ["trades"]
+project_types = ["research"]
+minimum_schema = 1
+"""
+    )
+    descriptor.write_text(declared)
+    args = [
+        "--project-root",
+        str(paths.root),
+        "--json",
+        "research",
+        "notebook",
+        "trial",
+        "demo",
+        "--template",
+        "sample",
+        "--param",
+        'label="ok"',
+    ]
+    assert main([*args, "--preview"]) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["parameters"]["window"] == 10
+    assert preview["dependencies"]["python"] == ["unused-package>=2"]
+    descriptor.write_text(declared.replace(">=2", ">=3"))
+    assert main([*args, "--confirm", preview["preview"]]) == 2
+    for bad in (
+        declared.replace("schema = 1", "schema = 2"),
+        declared.replace("trades", " "),
+        declared.replace("trades", "x" * 161),
+    ):
+        descriptor.write_text(bad)
+        assert main([*args, "--preview"]) == 2
+    assert not Path(preview["notebook"]).exists()

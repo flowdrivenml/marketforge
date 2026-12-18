@@ -19,6 +19,7 @@ from forge.lab.tracking import registry
 from forge.shared.database.connection import database_connection, database_dsn, registry_id
 from forge.shared.errors import MarketForgeError
 from forge.shared.presentation.redaction import redact_fields
+from forge.shared.presentation.template import requirements
 from forge.startup.context import ApplicationContext
 
 
@@ -259,6 +260,8 @@ def run(arguments: argparse.Namespace, context: ApplicationContext) -> int:
             )
             message = f"{result.reference}  {result.cells} cells\n{result.notebook}"
         payload.update(asdict(result), published=not arguments.preview)
+        payload["parameters"] = redact_fields(result.parameters)
+        message += "\n" + requirements(result.parameters, result.dependencies)
         if arguments.preview:
             message += f"\nConfirm with --confirm {result.preview}"
     elif action == "notebook":

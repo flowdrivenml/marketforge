@@ -4,7 +4,7 @@ import keyword
 import math
 import re
 from collections.abc import Sequence
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -75,9 +75,25 @@ class Identity(Schema):
     description: str = Field(default="", max_length=256)
 
 
+type Requirement = Annotated[
+    str, Field(min_length=1, max_length=160, pattern=r"^[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]*$")
+]
+
+
+class Dependencies(Schema):
+    """Bounded declarations only. Never resolve or install from a template."""
+
+    python: list[Requirement] = Field(default_factory=list, max_length=32)
+    rust: list[Requirement] = Field(default_factory=list, max_length=32)
+    capabilities: list[Requirement] = Field(default_factory=list, max_length=32)
+    project_types: list[Requirement] = Field(default_factory=list, max_length=32)
+    minimum_schema: int = Field(default=1, ge=1, le=1)
+
+
 class Descriptor(Schema):
     schema_version: int = Field(ge=1, le=1)
     template: Identity
+    dependencies: Dependencies = Field(default_factory=Dependencies)
     parameters: dict[str, Parameter] = Field(default_factory=dict, max_length=64)
 
     @model_validator(mode="after")

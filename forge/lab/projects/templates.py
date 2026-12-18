@@ -205,6 +205,8 @@ def clean_notebook(source: bytes) -> dict[str, object]:
             identifier = cell.setdefault("id", f"cell-{index}")
             if not isinstance(identifier, str) or identifier in seen:
                 raise ValueError("Invalid or duplicate cell ID")
+            if identifier == "forge-data":
+                raise MarketForgeError("Remove project-bound forge-data setup before import.")
             seen.add(identifier)
             meta = cast(dict[str, object], cell["metadata"])
             cell["metadata"] = {k: meta[k] for k in ("tags", "slideshow") if k in meta}
@@ -264,6 +266,8 @@ class Preview:
     fingerprint: str
     preview: str
     cells: int
+    parameters: dict[str, templates.Scalar]
+    dependencies: dict[str, object]
 
 
 def generate(
@@ -302,7 +306,7 @@ def generate(
         )
     if selection is not None:
         kernel = cast(dict[str, object], meta.get("kernelspec", {}))
-        if kernel.get("language") != "python" or any(c["id"] == "forge-data" for c in cells):
+        if kernel.get("language") != "python":
             raise MarketForgeError("Expected a Python notebook with a free forge-data cell ID.")
         if {"research_project", "research_inputs"} & item.descriptor.parameters.keys():
             raise MarketForgeError("Reserved research parameter name.")
@@ -348,4 +352,12 @@ def generate(
                 publish_exclusive(folder, dest.name, content)
             elif dest.name in os.listdir(folder):
                 raise MarketForgeError("Notebook already exists.")
-    return Preview(dest, item.reference, item.fingerprint, token, len(cells))
+    return Preview(
+        dest,
+        item.reference,
+        item.fingerprint,
+        token,
+        len(cells),
+        params,
+        item.descriptor.dependencies.model_dump(),
+    )

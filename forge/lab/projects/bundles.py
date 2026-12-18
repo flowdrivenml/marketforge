@@ -10,7 +10,6 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import cast
 from uuid import uuid4
 
 from pydantic import Field
@@ -41,6 +40,8 @@ class Preview:
     preview: str
     files: tuple[str, ...]
     project: projects.Project | None
+    parameters: dict[str, templates.Scalar]
+    dependencies: dict[str, object]
 
 
 def _root(paths: ProjectPaths) -> Path:
@@ -76,10 +77,6 @@ def _validate(sources: dict[str, bytes]) -> dict[str, bytes]:
         try:
             if name.endswith(".ipynb"):
                 doc = clean_notebook(data)
-                # The setup cell embeds a specific project and registered input identities.
-                cells = cast(list[dict[str, object]], doc["cells"])
-                if any(c.get("id") == "forge-data" for c in cells):
-                    raise MarketForgeError("Remove project-bound data setup before import.")
                 data = json.dumps(doc, sort_keys=True, allow_nan=False).encode()
             elif name.endswith(".toml"):
                 tomllib.loads(data.decode())
@@ -222,4 +219,6 @@ def generate(
         token,
         tuple(sorted({*item.sources, "project.toml", "generation.json"})),
         project,
+        params,
+        item.descriptor.dependencies.model_dump(),
     )
