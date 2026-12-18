@@ -1,0 +1,209 @@
+"""Retained synthetic rows and substitute processes only. No campaign or build."""
+
+import json
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from unittest.mock import patch
+from uuid import UUID, uuid4
+
+import pytest
+
+from forge.lab.optimization import live
+from workshop.benchmarking import analytics, matched
+from workshop.benchmarking.composition import compiler_study, optimization
+from workshop.benchmarking.composition.test_compiler_study import sample
+from workshop.benchmarking.test_matched import campaign as campaign
+from workshop.benchmarking.test_matched import write
+from workshop.builder.test_analytics_choice import plan_ids as plan_ids
+from workshop.builder.test_analytics_choice import slow
+from workshop.builder.test_analytics_choice import synthetic as synthetic
+from workshop.conformance.sources import file_digest
+
+
+@pytest.fixture
+def study(monkeypatch: pytest.MonkeyPatch) -> live.Study:
+    definition = live.Study(
+        study_id=uuid4(),
+        revision=1,
+        protocol="e08-depth-v1",
+        rate=1000,
+        host="test",
+        checkout="a" * 40,
+    )
+    monkeypatch.setattr(optimization.run, "host_identity", lambda: definition.host)
+    monkeypatch.setattr(optimization, "revision", lambda: definition.checkout)
+
+    def affinity(pid: int) -> set[int]:
+        assert pid == 0
+        return {10, 11}
+
+    monkeypatch.setattr(optimization.os, "sched_getaffinity", affinity)
+    return definition
+
+
+def test_reduced_e08_inventory(synthetic: Path, study: live.Study) -> None:
+    """The actual Builder selector accepts the reduced test matrix. Full admission cannot."""
+    slow(synthetic, "bybit-direct", 1000)
+    path = synthetic / "manifest.json"
+    manifest = matched.Manifest.model_validate_json(path.read_bytes())
+    path.write_text(manifest.model_copy(update={"revision": study.checkout}).model_dump_json())
+    archive = optimization.Archive(synthetic.parent)
+    pin = live.Campaign(attempt=UUID(synthetic.name), manifest=file_digest(path))
+    with patch.object(analytics, "revision", return_value=study.checkout):
+        with pytest.raises(ValueError, match="repeated timing trials"):
+            archive.audit(study, pin)
+        with pytest.raises(ValueError, match="Invalid artifact"):
+            archive.audit(study, pin.model_copy(update={"manifest": "0" * 64}))
+        (synthetic / "supervisor.failed").touch()
+        with pytest.raises(ValueError, match="interrupted"):
+            archive.audit(study, pin)
+
+
+def test_compiler_adapter(tmp_path: Path, study: live.Study) -> None:
+    definition = study.model_copy(update={"protocol": "compiler-pairs-v1"})
+    root = tmp_path / str(uuid4())
+    root.mkdir()
+    pins = {"release": "1" * 64, "thin-lto": "2" * 64}
+    for i, (profile, mode) in enumerate(compiler_study.ORDER):
+        if not mode.startswith("sample-"):
+            continue
+        name = f"{profile}-{mode}.json"
+        data = json.loads(sample("sample", 100 if profile == "release" else 80))
+        data["rows"] = [[n + i * 10**10 for n in row] for row in data["rows"]]
+        pins[name] = write(root, name, {"observation": data})
+    pin = write(
+        root,
+        "manifest.json",
+        {
+            "plan": "a" * 64,
+            "recipes": {p: {"profile": p} for p in compiler_study.PROFILES},
+            "pins": pins,
+        },
+    )
+    campaign_pin = live.Campaign(attempt=UUID(root.name), manifest=pin)
+    archive = optimization.Archive(tmp_path)
+    with patch.object(
+        compiler_study, "audit", return_value=(((1600, 1280),) * 3, "lower")
+    ) as checked:
+        result = archive.audit(definition, campaign_pin)
+        checked.assert_called_once_with(
+            root, host=study.host, checkout=study.checkout, manifest_sha256=pin
+        )
+        assert result.candidate == "thin-lto" and result.objectives_ns == (1600, 1280)
+        assert result.builds[0].executable == pins["release"]
+        checked.return_value = (((4_999_999, 1000),) * 3, "lower")
+        assert archive.audit(definition, campaign_pin).candidate == "thin-lto"
+        checked.return_value = (((5_000_000, 1000), (1600, 1280), (1600, 1280)), "lower")
+        limited = archive.audit(definition, campaign_pin)
+        assert limited.candidate is None and limited.service_passed == (False, True)
+        (root / "release-sample-2.json").write_text("{}")
+        with pytest.raises(ValueError, match="Invalid artifact"):
+            archive.audit(definition, campaign_pin)
+
+
+@pytest.mark.parametrize(
+    ("exc", "reason"),
+    [(KeyboardInterrupt(), "cancelled"), (subprocess.TimeoutExpired("synthetic", 1), "timeout")],
+)
+def test_failure_retention(
+    tmp_path: Path, study: live.Study, exc: BaseException, reason: str
+) -> None:
+    attempt = uuid4()
+    archive = optimization.Archive(tmp_path)
+
+    def launch() -> live.Comparison:
+        return optimization.execute_depth(
+            archive, study, attempt=attempt, authorized_study=study.digest, timeout_seconds=60
+        )
+
+    with patch.object(optimization.processes, "run", side_effect=exc) as runner:
+        with pytest.raises(type(exc)):
+            launch()
+        assert runner.call_count == 1 and runner.call_args.kwargs["env"]["CARGO_BUILD_JOBS"] == "1"
+        with pytest.raises(FileExistsError):
+            launch()
+        assert runner.call_count == 1
+    marker = tmp_path / str(attempt) / "supervisor.failed"
+    assert json.loads(marker.read_text()) == {"phase": "build", "reason": reason}
+
+
+def test_admission_and_preflight_failure(tmp_path: Path, study: live.Study) -> None:
+    archive = optimization.Archive(tmp_path)
+    attempt = uuid4()
+
+    def launch(pin: str) -> live.Comparison:
+        return optimization.execute_depth(
+            archive, study, attempt=attempt, authorized_study=pin, timeout_seconds=60
+        )
+
+    def substitute(
+        command: Sequence[str | Path], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        assert 0 < float(str(kwargs["timeout"])) <= 60
+        return subprocess.CompletedProcess(
+            command, int(command[-1] == "check"), "output", "diagnostic"
+        )
+
+    with patch.object(optimization.processes, "run", side_effect=substitute) as runner:
+        with pytest.raises(ValueError, match="approved"):
+            launch("wrong")
+        with (
+            patch.object(optimization.os, "sched_getaffinity", return_value={10}),
+            pytest.raises(ValueError, match="unavailable"),
+        ):
+            launch(study.digest)
+        runner.assert_not_called()
+        assert not list(tmp_path.iterdir())
+        with pytest.raises(subprocess.CalledProcessError):
+            launch(study.digest)
+        assert runner.call_count == 2
+        path = tmp_path / str(attempt)
+        assert json.loads((path / "supervisor.failed").read_text())["phase"] == "check"
+        assert (path / "check.log").read_text() == "outputdiagnostic"
+        assert not (path / "complete").exists()
+
+
+def test_attempt_pin_and_reopen(tmp_path: Path, study: live.Study) -> None:
+    attempt = uuid4()
+    archive = optimization.Archive(tmp_path)
+    path = tmp_path / str(attempt)
+    pin = live.Campaign(attempt=attempt, manifest=write(tmp_path, "fixture", {}))
+    result = live.Comparison(
+        study=study,
+        campaign=pin,
+        builds=(
+            live.Build(plan="0" * 64, recipe="1" * 64, executable="2" * 64),
+            live.Build(plan="3" * 64, recipe="4" * 64, executable="5" * 64),
+        ),
+        observations=tuple(f"{i:064x}" for i in range(96)),
+        workload="6" * 64,
+        completion_p99_ns=((100, 100), (100, 100), (100, 100)),
+        signal="inconclusive",
+        service_passed=(True, True),
+    )
+
+    def substitute(
+        command: Sequence[str | Path], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        if command[-1] == "measure":
+            write(path, "manifest.json", {})
+            with pytest.raises(FileNotFoundError):
+                archive.audit(study, pin)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with (
+        patch.object(optimization.processes, "run", side_effect=substitute) as runner,
+        patch.object(optimization, "_depth", return_value=result),
+    ):
+        assert (
+            optimization.execute_depth(
+                archive, study, attempt=attempt, authorized_study=study.digest, timeout_seconds=60
+            )
+            == result
+        )
+        assert [c.args[0][-1] for c in runner.call_args_list] == [path, "check", "measure"]
+        assert archive.audit(study, pin) == result
+        with pytest.raises(ValueError, match="different study"):
+            archive.audit(study.model_copy(update={"rate": 10000}), pin)
+        assert runner.call_count == 3
