@@ -318,3 +318,29 @@ minimum_schema = 1
         descriptor.write_text(bad)
         assert main([*args, "--preview"]) == 2
     assert not Path(preview["notebook"]).exists()
+
+
+def test_import_capacity(paths: ProjectPaths) -> None:
+    pytest.importorskip("nbformat")
+    source = example(paths)
+    root = paths.root / "workspace/templates/research/notebooks"
+    root.mkdir(parents=True)
+    for i in range(256):
+        (root / f".reserved-{i}").touch()
+    before = templates.inventory(paths, None)
+    with pytest.raises(MarketForgeError, match="Too many"):
+        templates.create(paths, None, "overflow", source)
+    assert templates.inventory(paths, None) == before
+
+
+@pytest.mark.parametrize("stem", ["-bad", "n" * 97])
+def test_plain_template_identity(paths: ProjectPaths, stem: str) -> None:
+    project = projects.resolve(paths, "trial")
+    directory = project.directory / "templates"
+    directory.mkdir(exist_ok=True)
+    file = directory / f"{stem}.ipynb"
+    original = example(paths).read_bytes()
+    file.write_bytes(original)
+    with pytest.raises(MarketForgeError, match="plain notebook template name"):
+        templates.inventory(paths, project)
+    assert file.read_bytes() == original

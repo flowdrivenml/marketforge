@@ -67,6 +67,11 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def check_size(data: bytes) -> None:
+    if len(data) > _LIMIT:
+        raise MarketForgeError("Template file exceeds 8 MiB.")
+
+
 def read_source(path: Path) -> bytes:
     if ".." in path.parts:
         raise MarketForgeError("Invalid source path.")
@@ -77,27 +82,34 @@ def read_source(path: Path) -> bytes:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise MarketForgeError("Expected a regular template file.")
             data = stream.read(_LIMIT + 1)
-            if len(data) > _LIMIT:
-                raise MarketForgeError("Template file exceeds 8 MiB.")
+            check_size(data)
             return data
 
 
-def _plain(name: str) -> Descriptor:
-    return Descriptor(
-        schema_version=1, template=Identity(name=name, version="1.0.0", category=_CATEGORY)
-    )
+def plain_descriptor(name: str) -> Descriptor:
+    try:
+        return Descriptor(
+            schema_version=1, template=Identity(name=name, version="1.0.0", category=_CATEGORY)
+        )
+    except ValueError as exc:
+        raise MarketForgeError(
+            "Invalid plain notebook template name. Use up to 96 ASCII letters, digits, "
+            "underscores or hyphens, starting with a letter or digit."
+        ) from exc
 
 
 def _workspace(paths: ProjectPaths) -> Path:
     return paths.root / "workspace/templates" / _CATEGORY
 
 
-def inventory(paths: ProjectPaths, project: Project | None) -> list[Notebook]:
+def inventory(
+    paths: ProjectPaths, project: Project | None, *, incoming_bytes: int = 0
+) -> list[Notebook]:
     source = _encode(_BUILTIN).encode()
     result = [
         Notebook(
             scope="builtin",
-            descriptor=_plain("exploration"),
+            descriptor=plain_descriptor("exploration"),
             source=source,
             fingerprint=_digest(source),
             location="builtin",
@@ -106,7 +118,7 @@ def inventory(paths: ProjectPaths, project: Project | None) -> list[Notebook]:
     roots: list[tuple[Literal["workspace", "project"], Path]] = [("workspace", _workspace(paths))]
     if project:
         roots.append(("project", project.directory / "templates"))
-    remaining = 32 * 1024 * 1024
+    remaining = 32 * 1024 * 1024 - max(0, incoming_bytes)
     for scope, root in roots:
         with ExitStack() as stack:
             try:
@@ -115,7 +127,8 @@ def inventory(paths: ProjectPaths, project: Project | None) -> list[Notebook]:
                 continue
             with os.scandir(fd) as entries:
                 names = sorted(entry.name for entry in islice(entries, 257))
-            if len(names) > 256:
+            importing = incoming_bytes > 0 and root == roots[-1][1]
+            if len(names) > 256 or (importing and len(names) == 256):
                 raise MarketForgeError("Too many entries in the template directory.")
             for name in names:
                 path = root / name
@@ -144,7 +157,7 @@ def inventory(paths: ProjectPaths, project: Project | None) -> list[Notebook]:
                         raise MarketForgeError("Expected one notebook in files/.")
                     path = path / "files" / files[0]
                 elif path.suffix == ".ipynb":
-                    descriptor = _plain(path.stem)
+                    descriptor = plain_descriptor(path.stem)
                 else:
                     continue
                 source = read_source(path)
@@ -236,19 +249,19 @@ def validate(item: Notebook) -> None:
 
 
 def create(paths: ProjectPaths, project: Project | None, name: str, source: Path) -> Path:
-    descriptor = _plain(name)
+    descriptor = plain_descriptor(name)
     if source.suffix != ".ipynb":
         raise MarketForgeError("Import a notebook with extension .ipynb.")
     content = _encode(clean_notebook(read_source(source.absolute())))
-    if len(content) > _LIMIT:
-        raise MarketForgeError("Imported template exceeds 8 MiB.")
+    rendered = content.encode()
+    check_size(rendered)
     root = project.directory / "templates" if project else _workspace(paths)
     scope = "project" if project else "workspace"
     if any(
         item.scope == scope
         and item.descriptor.template.name == descriptor.template.name
         and item.descriptor.template.version == "1.0.0"
-        for item in inventory(paths, project)
+        for item in inventory(paths, project, incoming_bytes=len(rendered))
     ):
         raise MarketForgeError("Template already exists.")
     with ExitStack() as stack:
