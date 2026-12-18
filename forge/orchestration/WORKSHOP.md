@@ -40,8 +40,8 @@ search or offset to retrieve a single record.
 Use `mf --json workshop validation --testing` for the registry UUID,
 records and next offset. Each record's evidence is absent on list pages.
 Detail includes up to 65,536 characters of display text with terminal
-controls removed, common credentials masked and longer content marked
-as truncated. Treat this as a display projection. Preserve the original
+controls removed, common credentials masked and oversized or unparseable evidence
+omitted in full. Treat this as a display projection. Preserve the original
 registry records for reproducibility.
 
 If the registry is unavailable, check the selected environment, database

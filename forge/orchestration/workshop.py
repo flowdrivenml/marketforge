@@ -1,10 +1,11 @@
 """Read-only projections over Workshop migrations 25–27. No build or discovery imports."""
 
+import json
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import LiteralString
+from typing import LiteralString, cast
 
 from psycopg import AsyncConnection, sql
 from psycopg.rows import TupleRow
@@ -17,6 +18,7 @@ from forge.shared.database.connection import (
     registry_id,
 )
 from forge.shared.errors import MarketForgeError
+from forge.shared.presentation.redaction import redact_fields
 from forge.shared.presentation.runs import safe_text
 
 HISTORY = "Recorded history only. Current eligibility and performance are not established."
@@ -102,9 +104,27 @@ def _record(row: TupleRow) -> Record:
     identity, stamp, implementation, contract, state, summary, binding, check, revision, text = row
     assert isinstance(stamp, datetime)
     if text is not None:
-        text = safe_text(text[:65536], multiline=True) + (
-            "\n[truncated]" if len(text) > 65536 else ""
-        )
+        # Never render an unparseable prefix. A sensitive value can cross the SQL limit.
+        if len(text) > 65536:
+            text = "[evidence omitted, exceeds 65,536 characters]"
+        else:
+            try:
+                payload = json.loads(text)
+                if not isinstance(payload, dict):
+                    raise ValueError
+                text = safe_text(
+                    json.dumps(
+                        redact_fields(cast(dict[str, object], payload)),
+                        ensure_ascii=False,
+                        indent=2,
+                        allow_nan=False,
+                    ),
+                    multiline=True,
+                )
+                if len(text) > 65536:
+                    text = "[evidence omitted, exceeds 65,536 characters]"
+            except (ValueError, RecursionError):
+                text = "[evidence omitted, invalid document]"
     return Record(
         identity,
         stamp.astimezone(UTC).isoformat(),

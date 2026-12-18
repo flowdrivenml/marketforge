@@ -59,7 +59,10 @@ async def test_history(database: AsyncConnection[TupleRow]) -> None:
         contract="synthetic",
         contract_revision="v1",
         requirement="correctness",
-        configuration={},
+        configuration={
+            "nested": [{"api_token": "do-not-expose", "db_password": 'prefix"do-not-expose'}],
+            "database_dsn": "do-not-expose",
+        },
         case="test",
         suite="test",
         fixture="test",
@@ -97,6 +100,7 @@ async def test_history(database: AsyncConnection[TupleRow]) -> None:
     (inspected,) = (await query(database, "Benchmarks", identity=str(sample))).records
     assert inspected.evidence and "synthetic" in inspected.evidence
     assert "do-not-expose" not in inspected.evidence
+    assert "prefix" not in inspected.evidence and "[redacted]" in inspected.evidence
     assert "correctness" in inspected.evidence and "test-unit" in inspected.evidence
     with pytest.raises(MarketForgeError, match="not found"):
         await query(database, "Validation", identity=str(sample))

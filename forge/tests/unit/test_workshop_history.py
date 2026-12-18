@@ -162,3 +162,37 @@ async def test_history_navigation(tmp_path: Path, size: tuple[int, int]) -> None
             await pilot.press("ctrl+r")
             await settled(app)
             assert app.state.rows[ITEM.id].kind == "Components"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text", ['{"password": "do-not-expose', '{"detail":"do-not-expose' + "x" * 65536]
+)
+async def test_never_present_partial_evidence(text: str) -> None:
+    from datetime import UTC, datetime
+
+    connection = cast(AsyncConnection[TupleRow], AsyncMock())
+    row = (
+        "id",
+        datetime.now(UTC),
+        "test",
+        "synthetic",
+        "failed",
+        "summary",
+        None,
+        None,
+        None,
+        text,
+    )
+    with (
+        patch.object(workshop, "registry_id", return_value="test"),
+        patch.object(
+            connection,
+            "execute",
+            return_value=SimpleNamespace(fetchall=AsyncMock(return_value=[row])),
+        ),
+    ):
+        page = await workshop.query(connection, "Validation", identity="id")
+    (item,) = page.records
+    assert item.id == "id" and item.evidence and "omitted" in item.evidence
+    assert "do-not-expose" not in item.evidence
