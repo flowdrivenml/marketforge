@@ -94,6 +94,10 @@ resuming or discard the instance and initialize from verified input.
 - `Tick::from_execution` accepts individual C03 fixed-point executions with
   explicit base denomination. Retain the original decoders alongside the
   stream. `Bars::push` runs the same state transitions as replay.
+- `Bar::candle` reports range, signed close minus open and the lengths of
+  the upper and lower wicks on completed bars. Divide by the common
+  range denominator only when present. A flat candle retains zero lengths
+  with undefined ratios. Bar geometry establishes no intrabar path.
 - `Footprint<N>` accumulates signed base volume in fixed left-closed price
   buckets. Supply a nonnegative origin and positive width in price units.
   A trade outside the grid fails. `close` returns the profile and resets it.

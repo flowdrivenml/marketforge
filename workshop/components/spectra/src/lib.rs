@@ -108,6 +108,46 @@ pub struct Bar {
     pub notional: i128,
 }
 
+/// Exact candle lengths in the bar's price units. The signed body is
+/// positive on rising bars. Normalized lengths share the same denominator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Candle {
+    pub range: i64,
+    pub body: i64,
+    pub upper_wick: i64,
+    pub lower_wick: i64,
+}
+
+impl Candle {
+    /// Denominator for dimensionless ratios. Flat bars have no defined ratios.
+    pub fn denominator(self) -> Option<NonZeroU64> {
+        NonZeroU64::new(self.range.try_into().ok()?)
+    }
+}
+
+impl Bar {
+    /// Only completed, valid OHLC measurements can describe a candle.
+    pub fn candle(&self) -> Option<Candle> {
+        let top = self.open.max(self.close);
+        let bottom = self.open.min(self.close);
+        if self.ticks == 0
+            || self.low <= 0
+            || self.low > bottom
+            || self.high < top
+            || self.first_ns > self.last_ns
+            || self.available_ns? < self.last_ns
+        {
+            return None;
+        }
+        Some(Candle {
+            range: self.high - self.low,
+            body: self.close - self.open,
+            upper_wick: self.high - top,
+            lower_wick: bottom - self.low,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Pending {
     bar: Bar,

@@ -338,3 +338,35 @@ fn arrival_rate_uses_elapsed_warmup_and_clamped_gaps() {
     let expected = 2.0 - (2.0 - 31.0 / 32.0) / 2.0_f64.sqrt();
     assert!((tied.estimate.unwrap() - expected).abs() < 8.0 * f64::EPSILON);
 }
+
+#[test]
+fn candles_require_closure_and_mask_flat_ranges() {
+    let mut bars = Bars::new(Ticks, n(4));
+    for price in [990, 1020, 980] {
+        bars.push(tick(10, price, 1)).unwrap();
+    }
+    assert!(bars.partial().unwrap().candle().is_none());
+    let closed = bars.push(tick(11, 985, 1)).unwrap().unwrap();
+    let candle = closed.candle().unwrap();
+    assert_eq!(
+        (
+            candle.range,
+            candle.body,
+            candle.upper_wick,
+            candle.lower_wick
+        ),
+        (40, -5, 30, 5)
+    );
+    assert_eq!(candle.denominator(), Some(n(40)));
+    for _ in 0..3 {
+        bars.push(tick(12, 1010, 1)).unwrap();
+    }
+    let flat = bars
+        .push(tick(12, 1010, 1))
+        .unwrap()
+        .unwrap()
+        .candle()
+        .unwrap();
+    assert_eq!((flat.range, flat.denominator()), (0, None));
+    assert_eq!(closed.candle(), Some(candle));
+}
