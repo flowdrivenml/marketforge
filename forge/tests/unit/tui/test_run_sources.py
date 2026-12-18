@@ -81,6 +81,8 @@ async def test_run_sources(study: StudyDefinition, size: tuple[int, int]) -> Non
 @pytest.mark.asyncio
 async def test_selected_trial_link(study: StudyDefinition) -> None:
     pytest.importorskip("optuna")
+    from optuna.storages import RDBStorage
+
     from forge.lab.optimization.sessions import open_study
 
     project = Research.open(str(study.project_id))
@@ -103,6 +105,7 @@ async def test_selected_trial_link(study: StudyDefinition) -> None:
     )
     before = snapshot(project.experiments)
     with (
+        patch.object(RDBStorage, "get_all_trials", side_effect=AssertionError("Unbounded read")),
         patch("forge.tui.app.selected_registry_id", return_value=identity),
         patch.object(lab, "database_dsn", return_value="offline-test"),
         patch.object(lab, "database_connection"),
@@ -131,6 +134,7 @@ async def test_selected_trial_link(study: StudyDefinition) -> None:
             assert '"trial": 1' in app.screen.value_text
             assert run in app.screen.value_text and "training-receipt" in app.screen.value_text
             assert '"status": "observed"' in app.screen.value_text
+            assert '"count_status": "not inspected"' in app.screen.value_text
             detail.assert_awaited_once()
             await pilot.press("escape")
             with patch("forge.lab.optimization.sessions.observe", side_effect=OSError):

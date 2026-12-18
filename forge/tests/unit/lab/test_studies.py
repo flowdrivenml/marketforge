@@ -610,8 +610,9 @@ def test_queued_slots_and_terminal_states(study: StudyDefinition) -> None:
             session.optimize(lambda _: 1.0, n_trials=1)
         with pytest.raises(ValueError, match="budget"):
             session.selection(2, method="first")
-    with pytest.raises(ValueError, match="budget"):
-        observe_trial(project, chosen)
+    for count_completed in (True, False):
+        with pytest.raises(ValueError, match="budget"):
+            observe_trial(project, chosen, count_completed=count_completed)
     with (
         pytest.raises(ValueError, match="ceiling"),
         open_study(project, definition, resume_digest=definition.digest),

@@ -108,7 +108,10 @@ For a registered result with a recorded selection, **Selected trial** shows
 the study, pinned baseline, trial number, parameters, objectives and
 registered artifact references. The selection, observation at registration
 and current local observation remain separate. The Lab reader checks the
-inactive local study without resuming it. Unavailable history stays marked
+selected trial in the inactive local study without resuming it. This view
+does not scan the full trial history or recompute the current completed
+count. The stored counts describe selection and registration only.
+Unavailable history stays marked
 unavailable. A mismatch fails inspection. Discard delayed responses after
 navigation, refresh, a newer inspection, or a change of project or registry.
 

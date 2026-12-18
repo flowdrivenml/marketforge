@@ -125,14 +125,16 @@ async def detail(connection: Connection, result_id: UUID) -> dict[str, Any]:
     return record | {"payload": payload}
 
 
-def observe_trial(project: Research, selection: Selection) -> dict[str, Any]:
+def observe_trial(
+    project: Research, selection: Selection, *, count_completed: bool = True
+) -> dict[str, Any]:
     """Record only what registration can establish from independent local history."""
     if selection.definition.storage != "sequential@1":
         return dict(status="unavailable", completed=None, baseline_digest=None)
     try:
         from forge.lab.optimization.sessions import observe
 
-        return observe(project, selection)
+        return observe(project, selection, count_completed=count_completed)
     except (ImportError, OSError):
         return dict(
             status="unavailable",

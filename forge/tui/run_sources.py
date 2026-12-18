@@ -116,7 +116,7 @@ def _trial(paths: ProjectPaths, project_id: str, payload: Mapping[str, object]) 
     if str(chosen.definition.project_id) != project_id:
         raise ValueError("Selected trial belongs to a different project.")
     project = Research.open(project_id, root=paths.root, data_root=paths.data_root)
-    observation = registry.observe_trial(project, chosen)
+    observation = registry.observe_trial(project, chosen, count_completed=False)
     evidence = {
         "study": str(chosen.definition.study_id),
         "trial": chosen.trial_number,
