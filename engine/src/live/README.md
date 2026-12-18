@@ -21,10 +21,19 @@ collector and its Parquet startup reader out of their dependency graph.
 The command verifies a finite synthetic feed. It starts admission on
 generation 19 before the temporary worker loads the three-row historical
 prefix, pins collector publications, and restores depth. Overlapping
-sequence evidence and canonical financial values must agree. The second
-Live admission fences replay at trade 13. The first two buffered trades
-are verified duplicates. The third arrives during handover. Trade 91
-is delivered to the initialized consumer on the same connection.
+sequence evidence and canonical financial values must agree. The peer sends
+the initialization suffix independently of storage. The same executor
+accepts replay completion before or after those arrivals. Handover requires
+both complete publisher coverage through trade 71 and a joined worker.
+The financial cut is trade 13. Trades 60 and 13 are verified duplicates.
+The peer sends trade 91 after activation on the same connection.
+
+The command applies individual trades to four-tick Spectra bars with exact
+cent prices and milli-BTC quantities. A partial bar carries across activation.
+Trade 91 closes it. Both completed bars must match uninterrupted computation
+from the publisher's ticks. The JSON fields `price_scale` and `base_scale`
+describe decimal places. Divide each bar's `notional` by 100,000 to obtain
+quote units.
 
 Inspect the JSON result. The ordered trade IDs must be
 `[11,7,100,23,60,13,71,91]`, with four buys and a high price of `100.7`.

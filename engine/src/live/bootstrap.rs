@@ -348,6 +348,20 @@ impl Startup {
             .ok_or_else(|| Error::other("start acquisition before replay"))?;
         Ok((Request(self.population.clone()), first.id))
     }
+    // Coverage is defined by the publisher, never by callback count.
+    // The overlap and full ordered suffix are checked again at activation.
+    pub(crate) fn covered(&self) -> io::Result<bool> {
+        self.check(self.generation)?;
+        let Some(first) = self.pending.first() else {
+            return Ok(false);
+        };
+        let start = self.population.rank(first.id)?;
+        let through = start + self.pending.len();
+        if through > self.population.rows.len() {
+            return Err(Error::other("live suffix exceeds publication"));
+        }
+        Ok(through == self.population.rows.len())
+    }
     /// Submit only after joining the worker. Capture H before the final drain.
     pub fn fence(&mut self, prefix: Prefix) -> io::Result<()> {
         self.check(self.generation)?;

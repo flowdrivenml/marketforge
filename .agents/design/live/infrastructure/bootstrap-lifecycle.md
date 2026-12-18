@@ -1,6 +1,14 @@
 # Bootstrap Lifecycle and Steady-State Execution
 
-Status: Design agreed. Implementation pending.
+The [offline Live command](../../../../engine/src/live/README.md#offline-bootstrap)
+implements a bounded instance of this lifecycle. The synthetic publisher
+supplies exact trade membership. Independent recorder and Live subscriptions
+overlap, a temporary worker reads pinned segments and the final executor
+admits frames through handover. The command checks a Spectra bar that spans
+the transition against uninterrupted computation and checks a separate
+synthetic depth reconstruction. It does not establish native coverage,
+arbitrary multi-input continuation, generated topology selection or the
+performance acceptance criteria in §9.
 
 ## 1. Architecture
 

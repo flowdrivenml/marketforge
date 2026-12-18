@@ -57,13 +57,14 @@ impl Pinned {
 
 pub(crate) fn inventory_for(root: &Path, identity: &crate::Identity) -> io::Result<(Lease, u64)> {
     spool::directory(root)?;
-    bound_inventory(root, identity, spool::inventory_lock(root)?)
+    bound_inventory(root, identity, spool::inventory_lock(root)?, u64::MAX)
 }
 
 fn bound_inventory(
     root: &Path,
     identity: &crate::Identity,
     guard: Lease,
+    epoch_limit: u64,
 ) -> io::Result<(Lease, u64)> {
     spool::check_binding(
         &spool::existing_lock(&root.join("writer.lock"))?,
@@ -72,7 +73,7 @@ fn bound_inventory(
     for name in ["committed", "trash", "staging"] {
         spool::directory(&root.join(name))?;
     }
-    let last = spool::last_epoch(root)?;
+    let last = spool::last_epoch_bounded(root, epoch_limit)?;
     if last == 0 {
         return Err(io::Error::other("uninitialized epoch inventory"));
     }
@@ -117,7 +118,12 @@ impl Inventory {
             #[cfg(feature = "loopback")]
             Self::Startup(identity) => {
                 spool::directory(root)?;
-                bound_inventory(root, identity, spool::try_inventory_lock(root)?)
+                bound_inventory(
+                    root,
+                    identity,
+                    spool::try_inventory_lock(root)?,
+                    crate::loopback::variable::MAX_ROWS as u64,
+                )
             }
             #[cfg(feature = "loopback")]
             Self::Variable(identity) => {

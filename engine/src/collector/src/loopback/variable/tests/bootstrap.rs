@@ -49,13 +49,10 @@ async fn separate_connections_one_live_owner_through_activation() {
     };
     let (begin, work) = oneshot::channel::<(Request, u64)>();
     let (done, mut completed) = oneshot::channel();
-    let peer = async {
-        let mut socket = subscribed(&listener).await;
-        socket
-            .send(Message::text(r#"{"id":1,"result":null}"#))
-            .await
-            .unwrap();
-        socket.send(frame(&population[8])).await.unwrap();
+    let (release, blocked) = oneshot::channel();
+    let (sent, published) = oneshot::channel();
+    let replay = async {
+        blocked.await.unwrap();
         let (r, first) = work.await.unwrap();
         let prefix = tokio::task::spawn_blocking(move || r.read(&history, 3, &root, first))
             .await
@@ -63,7 +60,20 @@ async fn separate_connections_one_live_owner_through_activation() {
             .unwrap()
             .unwrap();
         assert!(done.send(prefix).is_ok());
-        for event in &population[9..] {
+        sent.send(()).unwrap();
+    };
+    let peer = async {
+        let mut socket = subscribed(&listener).await;
+        socket
+            .send(Message::text(r#"{"id":1,"result":null}"#))
+            .await
+            .unwrap();
+        socket.send(frame(&population[8])).await.unwrap();
+        socket.send(frame(&population[9])).await.unwrap();
+        // Force one extra arrival with the replay worker still blocked,
+        // then arrange delivery on both sides of the activation boundary.
+        published.await.unwrap();
+        for event in &population[10..] {
             socket.send(frame(event)).await.unwrap();
         }
         socket.send(Message::Close(None)).await.unwrap();
@@ -71,6 +81,8 @@ async fn separate_connections_one_live_owner_through_activation() {
     };
     let mut start = Some(Startup::new(publication, 17, 4, 8192, Duration::from_secs(8)).unwrap());
     let mut begin = Some(begin);
+    let mut release = Some(release);
+    let mut pending = None;
     let mut live: Option<Live> = None;
     let mut observed = Vec::new();
     let mut report = live_trades::Report::default();
@@ -89,19 +101,29 @@ async fn separate_connections_one_live_owner_through_activation() {
             owner.admit(generation, raw, receipt).unwrap();
             if let Some(tx) = begin.take() {
                 assert!(tx.send(owner.request().unwrap()).is_ok());
-            } else if let Ok(prefix) = completed.try_recv() {
+            } else if pending.is_none() {
+                match completed.try_recv() {
+                    Ok(prefix) => pending = Some(prefix),
+                    Err(oneshot::error::TryRecvError::Empty) => {
+                        release.take().unwrap().send(()).unwrap();
+                    }
+                    Err(oneshot::error::TryRecvError::Closed) => panic!("worker dropped"),
+                }
+            }
+            if owner.covered().unwrap()
+                && let Some(prefix) = pending.take()
+            {
                 owner.fence(prefix).unwrap();
-            } else {
                 let (active, report) = start.take().unwrap().activate(generation).unwrap();
-                assert_eq!((report.boundary, report.duplicates), (2, 2));
+                assert_eq!((report.boundary, report.duplicates), (3, 2));
                 observed.extend(report.applied.iter().map(|row| row.id));
                 live = Some(active);
             }
             true
         },
     );
-    let (_, result) = timeout(Duration::from_secs(10), async {
-        tokio::join!(peer, acquire)
+    let (_, _, result) = timeout(Duration::from_secs(10), async {
+        tokio::join!(peer, replay, acquire)
     })
     .await
     .unwrap();

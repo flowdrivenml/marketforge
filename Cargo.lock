@@ -1968,6 +1968,7 @@ dependencies = [
  "marketforge-heartbeat",
  "marketforge-numerical",
  "marketforge-sdk",
+ "marketforge-spectra",
  "marketforge-subscription",
  "marketforge-trades",
  "marketforge-websocket",

@@ -284,7 +284,7 @@ impl Recorder {
     }
 }
 
-fn check_manifest(dir: &Path, epoch: u64, ordinal: u64) -> io::Result<Manifest> {
+fn hint(dir: &Path, epoch: u64, ordinal: u64) -> io::Result<Manifest> {
     let path = dir.join("manifest.json");
     let meta = path.symlink_metadata()?;
     if !meta.is_file() || meta.len() > 4096 {
@@ -293,12 +293,29 @@ fn check_manifest(dir: &Path, epoch: u64, ordinal: u64) -> io::Result<Manifest> 
     let m: Manifest = serde_json::from_slice(&fs::read(path)?)?;
     if (m.version, m.epoch, m.ordinal) != (1, epoch, ordinal)
         || !(1..=MAX_EVENTS as u64).contains(&m.events)
-        || digest(dir, m.parts)? != m.digest
-        || fs::read_dir(dir)?.count() != m.parts as usize + 5
+        || !(1..=m.events).contains(&m.parts)
+        || !(2..=m.events * MAX_LEVELS as u64).contains(&m.levels)
     {
         return Err(Error::other("invalid depth publication"));
     }
 
+    Ok(m)
+}
+
+// Shared pins protect replay. Retention uses its exclusive pin. Neither
+// operation holds the inventory lock during payload reads.
+fn check_manifest(dir: &Path, epoch: u64, ordinal: u64) -> io::Result<Manifest> {
+    let m = hint(dir, epoch, ordinal)?;
+    let mut entries = fs::read_dir(dir)?;
+    for _ in 0..m.parts + 5 {
+        entries
+            .next()
+            .transpose()?
+            .ok_or_else(|| Error::other("missing depth member"))?;
+    }
+    if entries.next().transpose()?.is_some() || digest(dir, m.parts)? != m.digest {
+        return Err(Error::other("invalid depth payload"));
+    }
     Ok(m)
 }
 
@@ -316,9 +333,12 @@ fn inventory(root: &Path) -> io::Result<(Lease, std::path::PathBuf)> {
 pub fn discover(root: &Path) -> io::Result<Vec<(u64, u64)>> {
     let (_guard, committed) = inventory(root)?;
     let mut found = Vec::new();
-    for epoch in 1..=spool::last_epoch(root)? {
+    for epoch in 1..=spool::last_epoch_bounded(root, MAX_EVENTS as u64)? {
         let parent = committed.join(epoch.to_string());
         for entry in fs::read_dir(parent)? {
+            if found.len() == MAX_EVENTS {
+                return Err(Error::other("startup depth count exceeds fixture budget"));
+            }
             let entry = entry?;
             spool::directory(&entry.path())?;
             let name = entry.file_name();
@@ -327,7 +347,7 @@ pub fn discover(root: &Path) -> io::Result<Vec<(u64, u64)>> {
                 .and_then(|s| s.parse::<u64>().ok())
                 .filter(|&n| n > 0 && name == n.to_string().as_str())
                 .ok_or_else(|| Error::other("invalid depth coordinate"))?;
-            check_manifest(&entry.path(), epoch, ordinal)?;
+            hint(&entry.path(), epoch, ordinal)?;
             found.push((epoch, ordinal));
         }
     }
@@ -350,7 +370,11 @@ pub fn retire(root: &Path, (epoch, ordinal): (u64, u64)) -> io::Result<bool> {
         Err(TryLockError::Error(e)) => return Err(e),
     }
     let _pin = Lease(file);
+    drop(guard);
     check_manifest(&dir, epoch, ordinal)?;
+    // Coordinates are never reused and a cooperating remover cannot
+    // detach this publication while we retain its exclusive pin.
+    let (guard, _) = inventory(root)?;
     let trash = root.join("trash");
     spool::directory(&trash)?;
     let destination = trash.join(format!("depth-{epoch}-{ordinal}"));
@@ -620,6 +644,7 @@ mod tests {
         assert!(resume(root, &[b], 1, &suffix).is_err());
         let path = root.join("committed/2/1");
         fs::write(path.join("events.parquet"), b"damaged").unwrap();
+        assert_eq!(discover(root).unwrap(), [a]);
         assert!(resume(root, &[a], 1, &suffix).is_err());
         assert!(retire(root, a).is_err());
         assert!(path.is_dir());
@@ -627,5 +652,43 @@ mod tests {
             .unwrap()
             .try_lock()
             .unwrap();
+    }
+
+    #[test]
+    fn discovery_limits_reservations_and_structural_hints_before_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        writer(root, false).publish(&[frame(1, true, 1)]).unwrap();
+        let parent = root.join("committed/1");
+        let path = parent.join("1/manifest.json");
+        let mut m: Manifest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        m.parts = u64::MAX;
+        fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+        assert!(discover(root).is_err());
+        m.parts = 1;
+        for ordinal in 1..=MAX_EVENTS + 1 {
+            let segment = parent.join(ordinal.to_string());
+            fs::create_dir_all(&segment).unwrap();
+            m.ordinal = ordinal as u64;
+            fs::write(
+                segment.join("manifest.json"),
+                serde_json::to_vec(&m).unwrap(),
+            )
+            .unwrap();
+            if ordinal == MAX_EVENTS {
+                assert_eq!(discover(root).unwrap().len(), MAX_EVENTS);
+            }
+        }
+        assert_eq!(
+            discover(root).unwrap_err().to_string(),
+            "startup depth count exceeds fixture budget"
+        );
+        for epoch in 2..=MAX_EVENTS + 1 {
+            fs::create_dir(root.join("committed").join(epoch.to_string())).unwrap();
+        }
+        assert_eq!(
+            discover(root).unwrap_err().to_string(),
+            "startup epoch count exceeds fixture budget"
+        );
     }
 }
