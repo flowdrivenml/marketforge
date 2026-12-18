@@ -1,6 +1,11 @@
 # Workspace Template System
 
-Status: Planned architecture.
+Research supports [single notebooks](#16-single-notebook-preview-and-publication),
+[reviewed data selections](#17-data-bound-notebooks) and [multi-file
+project templates](../../../docs/content/research/studies.md#start-from-a-reviewed-project).
+Project imports require an explicit list of supported files. Project and
+notebook generation both require preview and confirmation when a template
+is selected. Other categories describe intended integration points.
 
 ## 1. Objective
 

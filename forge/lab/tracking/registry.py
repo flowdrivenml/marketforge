@@ -68,6 +68,22 @@ async def detail(connection: Connection, result_id: UUID) -> dict[str, Any]:
     return record | {"payload": payload}
 
 
+def observe_trial(project: Research, selection: Selection) -> dict[str, Any]:
+    """Record only what registration can establish from independent local history."""
+    if selection.definition.storage != "sequential@1":
+        return dict(status="unavailable", completed=None, baseline_digest=None)
+    try:
+        from forge.lab.optimization.sessions import observe
+
+        return observe(project, selection)
+    except (ImportError, OSError):
+        return dict(
+            status="unavailable",
+            completed=None,
+            baseline_digest=selection.baseline_digest or selection.definition.digest,
+        )
+
+
 async def register(
     connection: Connection,
     project: Research,
@@ -83,9 +99,9 @@ async def register(
     if any(type(s) is not str or not s.strip() for pair in versions.items() for s in pair):
         raise ValueError("Expected named software versions.")
     project_id = UUID(project.project.id)
+    checked = Selection.model_validate(selection) if selection is not None else None
     chosen = None
-    if selection is not None:
-        checked = Selection.model_validate(selection)
+    if checked is not None:
         if checked.definition.project_id != project_id:
             raise ValueError("Trial belongs to another project.")
         chosen = checked.model_dump(mode="json")
@@ -96,17 +112,39 @@ async def register(
     snapshot = await asyncio.to_thread(inspect, project, run_id)
     if snapshot.manifest["sha256"] != digest:
         raise ValueError("Snapshot digest mismatch.")
-    payload = _encode(
-        dict(
-            **snapshot.manifest["result"],
-            registration_version=1,
-            snapshot_digest=digest,
-            created_ns=snapshot.manifest["created_ns"],
-            environment=versions,
-            selection=chosen,
-            reproduced_from=str(reproduced_from) if reproduced_from else None,
-        )
+    declared = dict(
+        **snapshot.manifest["result"],
+        registration_version=1,
+        snapshot_digest=digest,
+        created_ns=snapshot.manifest["created_ns"],
+        environment=versions,
+        selection=chosen,
+        reproduced_from=str(reproduced_from) if reproduced_from else None,
     )
+
+    async def existing() -> dict[str, Any] | None:
+        cursor = await connection.execute(
+            "SELECT result_id FROM research.results WHERE project_id=%s AND run_id=%s",
+            (project_id, run_id),
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            return None
+        record = await detail(connection, row[0])
+        # Only the winning publication owns the registration-time observation.
+        expected = declared.copy()
+        if checked is not None and "trial_observation" in record["payload"]:
+            expected["trial_observation"] = record["payload"]["trial_observation"]
+        if hashlib.sha256(_encode(expected)).hexdigest() != record["digest"]:
+            raise ValueError("Conflicting immutable registration.")
+        return record | {"evidence_changes": list(snapshot.changes)}
+
+    evidence = declared.copy()
+    if checked is not None:
+        if prior := await existing():
+            return prior
+        evidence["trial_observation"] = await asyncio.to_thread(observe_trial, project, checked)
+    payload = _encode(evidence)
     if len(payload) > 8 * 1024 * 1024:
         raise ValueError("Oversized registration.")
     identity = hashlib.sha256(payload).hexdigest()
@@ -120,16 +158,10 @@ async def register(
             VALUES (%s,%s,%s,%s,%s) ON CONFLICT (project_id,run_id) DO NOTHING""",
             (uuid4(), project_id, run_id, payload, identity),
         )
-        cursor = await connection.execute(
-            "SELECT result_id, digest FROM research.results WHERE project_id=%s AND run_id=%s",
-            (project_id, run_id),
-        )
-        row = await cursor.fetchone()
-        if row is None or row[1] != identity:
-            raise ValueError("Conflicting immutable registration.")
-        saved = await detail(connection, row[0])
-    # Current external changes describe this inspection, never part of retry identity.
-    return saved | {"evidence_changes": list(snapshot.changes)}
+        saved = await existing()
+        if saved is None:
+            raise ValueError("Missing registration.")
+    return saved
 
 
 async def compare(connection: Connection, left: UUID, right: UUID) -> dict[str, Any]:
@@ -183,6 +215,11 @@ async def compare(connection: Connection, left: UUID, right: UUID) -> dict[str, 
         for item in (a, b)
     ):
         missing.append("source")
+    if any(
+        item["selection"] and item.get("trial_observation", {}).get("completed") is None
+        for item in (a, b)
+    ):
+        missing.append("trial_observation")
     repeated = b["reproduced_from"] == str(left) or a["reproduced_from"] == str(right)
     return dict(
         left=before,

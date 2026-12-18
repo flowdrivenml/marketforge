@@ -125,7 +125,7 @@ async def test_selected_registration(database: registry.Connection, tmp_path: Pa
         seed=5,
         concurrency=1,
         storage="sequential@1",
-        trial_ceiling=2,
+        trial_ceiling=3,
     )
     run = uuid4()
     snapshot = publish(
@@ -137,6 +137,7 @@ async def test_selected_registration(database: registry.Connection, tmp_path: Pa
     with open_study(project, definition) as session:
         session.optimize(lambda trial: float(trial.suggest_int("x", 2, 2)), n_trials=1)
         selection = session.selection(0, method="minimum loss")
+        session.optimize(lambda _: 1.0, n_trials=1)
     registered = await project.register_result(
         database, run, digest=snapshot.manifest["sha256"], selection=selection
     )
@@ -145,7 +146,19 @@ async def test_selected_registration(database: registry.Connection, tmp_path: Pa
         later = session.selection(0, method="minimum loss")
     saved = await registry.detail(database, UUID(registered["result_id"]))
     assert saved["payload"]["selection"] == selection.model_dump(mode="json")
-    assert saved["payload"]["selection"]["completed"] == 1 and later.completed == 2
+    assert saved["payload"]["selection"]["completed"] == 1 and later.completed == 3
+    assert saved["payload"]["trial_observation"] == {
+        "status": "observed",
+        "baseline_digest": definition.digest,
+        "completed": 2,
+    }
+    # The original request keeps its original count after the third trial.
+    assert (
+        await project.register_result(
+            database, run, digest=snapshot.manifest["sha256"], selection=selection
+        )
+        == registered
+    )
     assert saved["payload"]["selection"]["objectives"] == [2.0]
     with pytest.raises(ValueError, match="Conflicting"):
         await project.register_result(

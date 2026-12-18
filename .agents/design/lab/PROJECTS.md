@@ -1,6 +1,9 @@
 # Research Projects
 
-Local management is available through R01. Tracking and result comparison remain planned.
+The [implementation](IMPLEMENTATION.md) supports local projects, notebook
+data selection, optional study history and explicit result registration.
+[Study and registry workflows](../../../docs/content/research/studies.md)
+distinguish local evidence from registered results.
 
 ## 1. Workspace Organization
 
@@ -77,7 +80,11 @@ Expose research management through the existing `mf` entry point.
 | `mf research show <project>` | Inspect project metadata |
 | `mf research notebook <project> <name>` | Create a notebook from a template |
 | `mf research open <project>` | Launch JupyterLab |
+| `mf research snapshots <project> [run]` | List or verify local snapshots |
+| `mf research studies <project>` | List local declarations and storage availability |
+| `mf research trials <project> <study> --digest <digest>` | Inspect an inactive study using the retained definition digest |
 | `mf research results <project>` | Query registered results |
+| `mf research result <id>` | Inspect one registered result |
 | `mf research compare <id> <id>` | Compare registered results |
 
 Support existing global CLI conventions, including machine-readable JSON output where applicable.

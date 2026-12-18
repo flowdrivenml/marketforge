@@ -1,6 +1,10 @@
 # Research Optimization
 
-Status: Planned architecture.
+The optional [session adapter](../../../forge/lab/optimization/sessions.py)
+implements notebook objectives in memory or sequential SQLite. See
+[the current Python and CLI examples](../../../docs/content/research/studies.md).
+The shorthand in §§3 and 9 illustrates the intended workflow. The
+implemented entry points are `open_study` and `Research.register_result`.
 
 ## 1. Objective
 
@@ -223,7 +227,18 @@ Capture:
 
 For multi-objective optimization, support explicit selection of Pareto-optimal trials.
 
-Snapshot selected values at registration.
+Snapshot selected values at registration. Preserve the selection-time
+count in `selection.completed`. For a persistent study, first registration
+uses its original declaration digest and an inactive, read-only Optuna
+backend to check the selected values and count completed trials. Store
+that count and pin separately in `trial_observation`. This is an observation
+made during registration, before the PostgreSQL write. It does not imply
+a distributed transaction between SQLite and PostgreSQL.
+
+Record an unavailable count explicitly for memory studies, missing
+dependencies, busy writers or inaccessible files. Reject incompatible
+evidence. Retries reuse the original observation. Older records without
+this field establish only the count at selection.
 
 Later study execution must preserve previously registered outcomes.
 

@@ -1,6 +1,9 @@
 # MarketForge Research
 
-Status: Planned architecture.
+The [local implementation](IMPLEMENTATION.md) includes research projects,
+notebooks, exact data selection, snapshot publication, explicit registration,
+local Optuna studies and comparisons. See [studies and registered results](../../../docs/content/research/studies.md)
+for supported workflows. Section 6 lists future integrations.
 
 ## 1. Objective
 
@@ -20,7 +23,7 @@ Research must remain notebook-native, independently executable and compatible wi
 | Parquet | Large structured experimental outputs |
 | Optuna | Optimization studies and trial management |
 
-Preserve the architectural boundaries established in [Repository Architecture](../../platform/repository-structure.md).
+Preserve the architectural boundaries established in [Repository Architecture](../platform/repository-structure.md).
 
 ## 3. Research Model
 
@@ -87,6 +90,6 @@ Defer these capabilities until concrete requirements justify implementation.
 ## 7. Related Specifications
 
 - [Research Projects](PROJECTS.md)
-- [Research Tracking](TRACKING.md)
+- [Research tracking and immutable results](IMPLEMENTATION.md#61-local-publication-before-registration)
 - [Optimization](OPTIMIZATION.md)
 - [Implementation Plan](IMPLEMENTATION.md)

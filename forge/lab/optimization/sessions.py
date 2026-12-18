@@ -1,6 +1,7 @@
 """Sequential local studies. Import this module only when running Optuna."""
 
 import fcntl
+import json
 import os
 import sqlite3
 from collections.abc import Callable, Generator, Sequence
@@ -19,7 +20,7 @@ except ImportError as exc:
 from sqlalchemy.exc import SQLAlchemyError
 
 from forge.lab import Research, projects
-from forge.lab.optimization import Selection, StudyDefinition, baselines
+from forge.lab.optimization import Selection, StudyDefinition, baselines, compare
 from forge.lab.tracking import files
 
 
@@ -27,6 +28,7 @@ from forge.lab.tracking import files
 class Session:
     definition: StudyDefinition
     study: optuna.Study
+    baseline_digest: str | None = None
 
     @property
     def interrupted(self) -> tuple[int, ...]:
@@ -58,6 +60,7 @@ class Session:
             if type(number) is int and trial.number == number and trial.values is not None:
                 return Selection(
                     definition=self.definition,
+                    baseline_digest=self.baseline_digest,
                     backend_version=optuna.__version__,
                     trial_number=number,
                     completed=len(trials),
@@ -121,6 +124,55 @@ def _check(
     return key, ceiling
 
 
+@contextmanager
+def _reader(
+    project: Research, study_id: UUID, digest: str
+) -> Generator[tuple[optuna.storages.RDBStorage, int, int, StudyDefinition]]:
+    definition = baselines.reopen(project, study_id, digest=digest)
+    with ExitStack() as stack:
+        folder = projects.open_directory(stack, project.experiments / "studies" / str(study_id))
+        fcntl.flock(folder, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        backend = _backend(stack, folder)
+        try:
+            with _storage(backend, "ro") as storage:
+                key, ceiling = _check(storage, definition, digest)
+                if ceiling < definition.trial_ceiling:
+                    raise ValueError("Trial ceiling below baseline.")
+                yield storage, key, ceiling, definition
+        except (
+            KeyError,
+            RuntimeError,
+            SQLAlchemyError,
+            optuna.exceptions.StorageInternalError,
+        ) as exc:
+            raise ValueError("Unable to inspect Optuna history.") from exc
+
+
+def observe(project: Research, selection: Selection) -> dict[str, Any]:
+    """Check selected values and count completed trials in one inactive study."""
+    definition = selection.definition
+    digest = selection.baseline_digest or definition.digest
+    with _reader(project, definition.study_id, digest) as (storage, key, ceiling, original):
+        if (
+            compare(original, definition).outcome not in {"equal", "extension"}
+            or selection.backend_version != optuna.__version__
+        ):
+            raise ValueError("Incompatible selected study.")
+        trial_id = storage.get_trial_id_from_study_id_trial_number(key, selection.trial_number)
+        trial = storage.get_trial(trial_id)
+        completed = storage.get_n_trials(key, state=TrialState.COMPLETE)
+        if (
+            trial.state != TrialState.COMPLETE
+            or json.dumps(trial.params, sort_keys=True)
+            != json.dumps(selection.parameters, sort_keys=True)
+            or trial.values != list(selection.objectives)
+            or not selection.completed <= completed <= ceiling
+            or ceiling < definition.trial_ceiling
+        ):
+            raise ValueError("Selected trial differs from storage.")
+        return dict(status="observed", baseline_digest=digest, completed=completed)
+
+
 def history(
     project: Research, study_id: UUID, *, digest: str, offset: int = 0, limit: int = 25
 ) -> dict[str, Any]:
@@ -132,43 +184,27 @@ def history(
         or not 1 <= limit <= 100
     ):
         raise ValueError("Invalid history page.")
-    definition = baselines.reopen(project, study_id, digest=digest)
     rows: list[dict[str, Any]] = []
-    with ExitStack() as stack:
-        folder = projects.open_directory(stack, project.experiments / "studies" / str(study_id))
-        fcntl.flock(folder, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        backend = _backend(stack, folder)
-        try:
-            with _storage(backend, "ro") as storage:
-                key, ceiling = _check(storage, definition, digest)
-                if ceiling < definition.trial_ceiling:
-                    raise ValueError("Trial ceiling below baseline.")
-                for number in range(offset, offset + limit + 1):
-                    try:
-                        trial_id = storage.get_trial_id_from_study_id_trial_number(key, number)
-                    except KeyError:
-                        break
-                    trial = storage.get_trial(trial_id)
-                    rows.append(
-                        dict(
-                            number=trial.number,
-                            state=trial.state.name,
-                            parameters=trial.params,
-                            values=trial.values,
-                        )
-                    )
-                return dict(
-                    trial_ceiling=ceiling,
-                    trials=rows[:limit],
-                    next_offset=offset + limit if len(rows) > limit else None,
+    with _reader(project, study_id, digest) as (storage, key, ceiling, _):
+        for number in range(offset, offset + limit + 1):
+            try:
+                trial_id = storage.get_trial_id_from_study_id_trial_number(key, number)
+            except KeyError:
+                break
+            trial = storage.get_trial(trial_id)
+            rows.append(
+                dict(
+                    number=trial.number,
+                    state=trial.state.name,
+                    parameters=trial.params,
+                    values=trial.values,
                 )
-        except (
-            KeyError,
-            RuntimeError,
-            SQLAlchemyError,
-            optuna.exceptions.StorageInternalError,
-        ) as exc:
-            raise ValueError("Unable to inspect Optuna history.") from exc
+            )
+        return dict(
+            trial_ceiling=ceiling,
+            trials=rows[:limit],
+            next_offset=offset + limit if len(rows) > limit else None,
+        )
 
 
 @contextmanager
@@ -235,4 +271,4 @@ def open_study(
             )
             if ceiling != definition.trial_ceiling:
                 study.set_user_attr("ceiling", definition.trial_ceiling)
-            yield Session(definition, study)
+            yield Session(definition, study, digest if digest != definition.digest else None)

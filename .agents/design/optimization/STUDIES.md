@@ -1,6 +1,11 @@
 # Optimization Studies
 
-Offline [comparison](#9-offline-comparison-of-declared-definitions) and [pinned declarations](../../../forge/lab/optimization/baselines.py) are implemented. Trial storage and study execution remain planned.
+Offline [comparison](#9-offline-comparison-of-declared-definitions) and [pinned declarations](../../../forge/lab/optimization/baselines.py) are implemented. [Research sessions](../../../forge/lab/optimization/sessions.py)
+support memory and local sequential SQLite execution. Close the writer
+before read-only trial inspection or independent [registration-time
+observation](../lab/OPTIMIZATION.md#9-result-registration). A resumed
+seeded sampler accounts for the stored trial count. The backend does
+not persist an uninterrupted sampler state.
 
 ## 1. Study Model
 
@@ -226,5 +231,5 @@ canonical bytes, identities and the independently supplied digest for
 a pinned comparison. Reject unsafe paths and stale projects. Use §9
 for all differences. An increased ceiling leaves the baseline unchanged.
 No automatic revision, budget mutation, optimizer database creation,
-trial accounting or authorization to resume follows. Future backend
-files remain owned by Optuna.
+trial accounting or authorization to resume follows. Optuna owns
+the optional backend under `optuna/`.
