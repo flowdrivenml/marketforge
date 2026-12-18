@@ -1,0 +1,18 @@
+[package]
+name = "marketforge-spectra"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marketforge-conversion = { workspace = true, features = ["causal"] }
+marketforge-depth.workspace = true
+marketforge-numerical.workspace = true
+marketforge-sdk.workspace = true
+marketforge-trades = { workspace = true, features = ["normalize"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+marketforge-books.workspace = true

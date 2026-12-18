@@ -4,6 +4,7 @@ members = [
     "workshop/components/book-analytics",
     "workshop/components/execution",
     "workshop/components/observability",
+    "workshop/components/spectra",
     "engine/src/shared/merge",
     "workshop/components/ordering",
     "workshop/components/recovery",

@@ -2290,6 +2290,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "marketforge-spectra"
+version = "0.1.0"
+dependencies = [
+ "marketforge-books",
+ "marketforge-conversion",
+ "marketforge-depth",
+ "marketforge-numerical",
+ "marketforge-sdk",
+ "marketforge-trades",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "marketforge-subscription"
 version = "0.1.0"
 dependencies = [
