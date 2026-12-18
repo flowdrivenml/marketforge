@@ -139,6 +139,10 @@ async def test_template_creation(tmp_path: Path) -> None:
     app.initial_area = "Lab"
     (tmp_path / "README.md").write_text("Example")
     path = bundles.create(app.context.paths, "starter", tmp_path, ["README.md"])
+    with (path / "template.toml").open("a") as stream:
+        stream.write(
+            '\n[parameters.window]\ntype="integer"\ndefault=9\n[dependencies]\npython=["demo>=2"]\n'
+        )
     async with app.run_test(size=(80, 24)) as pilot:
         await settled(app)
         for name, reference in (
@@ -154,6 +158,10 @@ async def test_template_creation(tmp_path: Path) -> None:
             await pilot.click("#submit")
             await pilot.pause()
             assert isinstance(app.screen, Confirm) and reference in app.screen.explanation
+            if reference == "starter":
+                assert (
+                    '"window": 9' in app.screen.explanation and "demo>=2" in app.screen.explanation
+                )
             if name == "stale":
                 (path / "files/README.md").write_text("Edited")
             await pilot.click("#confirm")

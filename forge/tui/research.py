@@ -14,6 +14,7 @@ from forge.lab.projects import templates
 from forge.shared import templates as catalogue
 from forge.shared.errors import MarketForgeError
 from forge.shared.ownership import WorkspaceOwnership
+from forge.shared.presentation.template import requirements
 from forge.tui import lab
 from forge.tui.actions import Action, Field, Values
 from forge.tui.controller import document
@@ -222,7 +223,8 @@ class Handoff:
                 target,
                 f"{self.view} · {'testing' if self.testing else 'production'} · {self.registry}",
                 *(_scope(group) for group in groups),
-                f"{preview.reference}\n{preview.fingerprint}\nParameters: {json.dumps(params)}",
+                f"{preview.reference}\n{preview.fingerprint}",
+                requirements(preview.parameters, preview.dependencies),
                 f"Create one notebook with {preview.cells} cells including the data setup cell. "
                 "No cells run and no server starts.",
             )

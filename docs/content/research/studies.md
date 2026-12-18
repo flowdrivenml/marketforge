@@ -177,3 +177,28 @@ For an intentional repeat, start a separate run and pass
 `reproduced_from=UUID(previous_result_id)` at registration. This records
 the relationship. Independent reproduction still requires separate
 verification of code, data, execution and outputs.
+
+## Review template requirements
+
+A managed project or notebook template can declare requirements in
+`template.toml`. Each list permits up to 32 short descriptions of at
+most 160 characters each. Use nonsecret declarations only.
+
+```toml
+[dependencies]
+python = ["polars>=1"]
+rust = ["serde 1"]
+capabilities = ["normalized trades"]
+project_types = ["research"]
+minimum_schema = 1
+```
+
+Preview shows the requirements and resolved parameters, including defaults.
+Only template schema 1 is supported. Review compatibility yourself. Forge
+does not check the environment, import modules or install dependencies
+from these declarations. Changing requirements invalidates confirmation.
+
+Import, validation and generation reject a notebook with a reserved
+`forge-data` setup cell. Make a separate copy, remove that project-bound
+cell yourself and review the remaining code before importing. To attach
+a new selection, use **Use in Research** from Data.

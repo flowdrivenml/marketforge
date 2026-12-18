@@ -26,6 +26,7 @@ from forge.shared.errors import MarketForgeError
 from forge.shared.ownership import WorkspaceOwnership
 from forge.shared.paths import ProjectPaths
 from forge.shared.presentation.redaction import redact_fields
+from forge.shared.presentation.template import requirements
 from forge.shared.terminal.window import GhosttyWindow
 from forge.tui.actions import Action, Field
 from forge.tui.clipboard import safe_text, sensitive_field
@@ -230,6 +231,7 @@ async def create(app: "ForgeApp") -> None:
                 preview = await disk(bundles.generate, paths, name, reference, inputs)
                 summary = "\n".join(preview.files)
             confirmation = preview.preview
+            scope += "\n" + requirements(preview.parameters, preview.dependencies)
             scope += f"\n{preview.reference}\n{summary}\nFingerprint {preview.fingerprint}"
         elif inputs:
             raise MarketForgeError("Choose a template before supplying parameters.")

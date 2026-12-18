@@ -294,7 +294,11 @@ Allow templates to declare applicable:
 - Compatible project types.
 - Minimum supported template schema.
 
-Expose dependency requirements before generation.
+Expose dependency requirements before generation. The [research descriptor](../../../forge/shared/templates/__init__.py)
+uses the optional `[dependencies]` table documented in [template requirements](../../../docs/content/research/studies.md#review-template-requirements).
+Project, notebook and Data handoff previews show the resolved parameters
+and requirements. The template schema check is local. Dependency strings
+are informative and never run as environment checks.
 
 Do not automatically install dependencies during ordinary template expansion.
 
