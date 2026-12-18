@@ -503,6 +503,31 @@ async def _findings(
     return findings
 
 
+def _depth_transport(binding: Binding, provider: str, session: str) -> None:
+    # Generated depth owners construct the native transport with its defaults.
+    defaults = binding.declaration.defaults
+    config = binding.configuration
+    for field in sorted(defaults.keys() | config.keys()):
+        if (
+            field not in config
+            or field not in defaults
+            or canonical(config[field]) != canonical(defaults[field])
+        ):
+            raise ValueError(f"{provider} -> {session}: mismatched default {field}")
+    if binding.declaration.contract == "websocket.transport":
+        frame = config.get("max_frame_bytes")
+        message = config.get("max_message_bytes")
+        limit = binding.capabilities.get("single_frame_payload_limit")
+        if (
+            type(frame) is not int
+            or type(message) is not int
+            or type(limit) is not int
+            or limit <= 0
+            or limit != min(frame, message)
+        ):
+            raise ValueError(f"{provider} -> {session}: mismatched single_frame_payload_limit")
+
+
 def _depth_uses(
     member: Depth,
     session: str,
@@ -538,6 +563,8 @@ def _depth_uses(
     )
     data = feed.configuration.get("data")
     check("feed.encoding", data.get("format") if isinstance(data, dict) else None, member.encoding)
+    if member.venue == "bitget-usdc":
+        check("product", config.get("product"), "usdc-futures")
     check("representation", binding.declaration.representation, "exact_i64")
     check("constructor", binding.declaration.constructor, "run" if book else "observe")
     check("session revision", binding.declaration.revision, "2" if reconnect else "1")
@@ -672,8 +699,10 @@ def _compatibility(
             socket, session, sink = (prefix + field for field in ("socket", "session", "consumer"))
             feed = f"{stream}.feed"
             occurrences[sink] = Occurrence(owner=stream, node=None)
-            bind(stream, socket, "websocket.transport")
+            _depth_transport(bind(stream, socket, "websocket.transport"), socket, session)
             catalog = bind(stream, feed, "exchanges.websocket")
+            if catalog.capabilities.get("control") != {"format": "json"}:
+                raise ValueError(f"{feed} -> {session}: mismatched control")
             uses = _depth_uses(
                 member,
                 session,
@@ -701,7 +730,7 @@ def _compatibility(
                 )
             )
             if member.snapshot:
-                bind(stream, "snapshot", "http.transport")
+                _depth_transport(bind(stream, "snapshot", "http.transport"), "snapshot", session)
                 edges.append(Edge(owner=stream, provider="snapshot", consumer=session, kind="data"))
     if nodes.keys() != {role for role, occurrence in occurrences.items() if occurrence.node}:
         raise ValueError("Unexpected provider in composition")
