@@ -44,6 +44,7 @@ async def test_recovery_writer(weight: int) -> None:
         if (script.image is None) == (weight == 1):
             assert recovery_peer.run(writer, name) == recovery_peer.run(inline, name)
     _check_arguments(writer)
+    _check_arguments(inline)
     if weight == 1:
         _broken_pipe(writer)
     with pytest.raises(ValueError, match="matching"):
@@ -97,13 +98,16 @@ async def test_recovery_writer_limits() -> None:
         assert not bybit_reset.fixture("prefix").model_copy(update=change).supports_writer
 
 
-def _check_arguments(writer: Artifact) -> None:
+def _check_arguments(subject: Artifact) -> None:
     with socket.create_server(("127.0.0.1", 0)) as listener:
-        cmd = writer.command(f"127.0.0.1:{listener.getsockname()[1]}", http="127.0.0.1:1")
+        cmd = subject.command(f"127.0.0.1:{listener.getsockname()[1]}", http="127.0.0.1:1")
         for args, error in (
             (cmd[:-1], b"expected PEER ACK_MS FRAME_LIMIT HTTP"),
             ((*cmd[:-1], "127.0.0.1:0"), b"loopback HTTP"),
             ((*cmd[:-1], "0.0.0.0:1"), b"loopback HTTP"),
+            ((*cmd[:-1], "[::1%1]:2"), b"loopback HTTP"),
+            ((cmd[0], "[::1%1]:2", *cmd[2:]), b"loopback peer"),
+            ((cmd[0], "127.0.0.1:0", *cmd[2:]), b"loopback peer"),
             ((cmd[0], "0.0.0.0:1", *cmd[2:]), b"loopback peer"),
         ):
             failed = subprocess.run(args, check=False, capture_output=True, timeout=5)
