@@ -509,3 +509,40 @@ def test_invalid_okx_pair(tmp_path: Path, change: dict[str, object]) -> None:
     }
     record = detail(tmp_path, publish(tmp_path, specification=spec))
     assert record.error and not record.topology
+
+
+def test_pair_reconnect_policy(tmp_path: Path) -> None:
+    base = {"ordinary": dict(ORDINARY, capacity=400)}
+    old = publish(tmp_path, "depth", specification=base)
+    spec = dict(base, reconnect="native-v2")
+    configs = [
+        {"feed": feed, "reconnects": 1 - owner, "backoff_ms": 1, "v2_publication_cap": 2}
+        for owner, feed in enumerate(("books", "books-rpi"))
+    ]
+    nodes = {
+        f"{owner}.session": {
+            "identity": "c" * 64,
+            "requirements": {},
+            "candidate": {
+                "binding": {
+                    "configuration": config,
+                    "declaration": {"version": "2", "revision": "2"},
+                }
+            },
+        }
+        for owner, config in enumerate(configs)
+    }
+    new = publish(tmp_path, "depth", specification=spec, nodes=nodes)
+    text = comparison(*inventory.compare(tmp_path, old, new))
+    assert "Native reconnect policy  Changed" in text
+    assert "Publication limits span attempts" in text
+    assert "Owner 0  independent allowance\n  Reconnect allowance  1" in text
+    assert "Owner 1  independent allowance\n  Reconnect allowance  0" in text
+    for field, invalid in (("reconnects", False), ("v2_publication_cap", 3), ("feed", "books")):
+        original = configs[1][field]
+        configs[1][field] = invalid
+        bad = publish(tmp_path, "depth", specification=spec, nodes=nodes)
+        assert detail(tmp_path, bad).error
+        configs[1][field] = original
+    unknown = publish(tmp_path, "depth", specification=dict(base, reconnect="v3"), nodes=nodes)
+    assert detail(tmp_path, unknown).error

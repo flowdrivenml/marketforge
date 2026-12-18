@@ -42,9 +42,13 @@ def _ownership(record: Build) -> list[str]:
     if topology.stores and all(store.capacity for store in topology.stores):
         slots = sum(2 * store.capacity for store in topology.stores if store.capacity)
         lines.append(f"Configured book slots  {slots}")
+    if topology.reconnects:
+        lines.append("Native v2  Publication limits span attempts. Retry backoff 1 ms.")
     for owner, group in enumerate(topology.groups):
         allowance = "shared" if len(group) > 1 else "independent"
         lines.append(f"Owner {owner}  {allowance} allowance")
+        if topology.reconnects:
+            lines.append(f"  Reconnect allowance  {topology.reconnects[owner]}")
         if topology.stores:
             store = topology.stores[owner]
             lines.append(f"  {store.storage} capacity {store.capacity or 'unavailable'}")
@@ -156,6 +160,9 @@ def comparison(baseline: Build, selected: Build) -> str:
         ):
             lines.append(f"{label}  {_difference(a, b)}")
         if left.stores or right.stores:
+            if left.reconnects or right.reconnects:
+                state = "Same" if left.reconnects == right.reconnects else "Changed"
+                lines.append(f"Native reconnect policy  {state}")
             known = all(s.capacity for s in (*left.stores, *right.stores))
             result = _difference(left.stores, right.stores) if known else "Unavailable"
             lines.append(f"Book stores  {result}")

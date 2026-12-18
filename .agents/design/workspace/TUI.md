@@ -596,6 +596,11 @@ An omitted placement on a recognizable original single denotes inline.
 Derive the two feeds of a pair only from the known ordinary specification.
 Neither publication order nor liquidity can be combined across them.
 Show effective limits only where recorded or unambiguous in that format.
+For a native v2 pair check both recorded session versions, roles, retry
+counts, backoff and cumulative publication caps before displaying the
+per-owner allowances. Keep the saved startup description available.
+The [v2 policy](../workshop/builder/depth-integrity-composition.md#111-reconnect-ownership-decision)
+governs subsequent attempts. Older pairs retain their single generation.
 
 Keep each role occurrence visible even when identities repeat. Relate
 recorded provider and consumer links to individual requirement statuses

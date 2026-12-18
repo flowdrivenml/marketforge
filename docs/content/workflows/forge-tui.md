@@ -146,6 +146,10 @@ depth builds, check whether output runs inline or through a writer. Paired
 ordinary and RPI books have independent publication limits. Keep their
 liquidity and publication order separate. Check the capacity and price grid
 under each owner. Configured slots count both sides of each book.
+For a native v2 pair, the recorded publication limit covers all attempts
+by that owner. The ordinary book can reconnect once after a 1 ms backoff.
+The RPI book has zero reconnects. Comparing builds shows whether the
+reconnect policy changed.
 
 When comparing builds, read `writer_threads` and `queue_lines` as
 ceilings for the entire executable. A queued diagnostic uses one writer

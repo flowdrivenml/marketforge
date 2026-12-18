@@ -43,6 +43,7 @@ class Topology:
     limit: str
     stores: tuple[BookStore, ...] = ()
     revisions: tuple[int | None, ...] = ()
+    reconnects: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -209,12 +210,14 @@ def _positive(value: object) -> int:
     return value
 
 
-def _topology(kind: str, spec: Document) -> Topology | None:
+def _topology(kind: str, spec: Document, nodes: Document) -> Topology | None:
     if spec.keys() <= {"limits"}:
         return None
     if kind == "trades":
+        if "reconnect" in spec:
+            raise _InvalidDetail("Unexpected depth reconnect policy")
         return _trade_topology(spec)
-    return _depth_topology(spec)
+    return _depth_topology(spec, nodes)
 
 
 def _revision(binding: Document) -> int | None:
@@ -327,8 +330,33 @@ def _book_store(depth: Document, *, minimum: int, required: bool) -> BookStore:
     return BookStore(name, capacity)
 
 
-def _depth_topology(spec: Document) -> Topology:
+def _pair_reconnects(spec: Document, depth: Document, nodes: Document) -> tuple[int, ...]:
+    if "reconnect" not in spec:
+        return ()
+    if spec["reconnect"] != "native-v2":
+        raise _InvalidDetail("Unknown depth reconnect policy")
+    cap = _positive(depth.get("frame_limit"))
+    for owner, feed in enumerate(("books", "books-rpi")):
+        node = _object(nodes[f"{owner}.session"])
+        binding = _object(_object(node["candidate"])["binding"])
+        declaration = _object(binding["declaration"])
+        config = _object(binding["configuration"])
+        if (
+            declaration.get("version") != "2"
+            or declaration.get("revision") != "2"
+            or config.get("feed") != feed
+            or type(config.get("reconnects")) is not int
+            or config["reconnects"] != 1 - owner
+            or _positive(config.get("backoff_ms")) != 1
+            or _positive(config.get("v2_publication_cap")) != cap
+        ):
+            raise _InvalidDetail("Inconsistent paired reconnect policy")
+    return (1, 0)
+
+
+def _depth_topology(spec: Document, nodes: Document) -> Topology:
     groups: tuple[tuple[int, ...], ...]
+    reconnects: tuple[int, ...] = ()
     if "ordinary" in spec:
         depth = _object(spec["ordinary"])
         expected = {
@@ -341,7 +369,8 @@ def _depth_topology(spec: Document) -> Topology:
             "native": "base",
         }
         if (
-            spec.keys() - {"ordinary", "limits", "rpi_store"}
+            spec.keys() - {"ordinary", "limits", "rpi_store", "reconnect"}
+            or "reconnect" in depth
             or "rpi_store" in depth
             or any(type(depth.get(k)) is not type(v) or depth[k] != v for k, v in expected.items())
             or depth.get("storage") in (None, "none")
@@ -350,7 +379,8 @@ def _depth_topology(spec: Document) -> Topology:
             or depth.get("placement", "inline") != "inline"
         ):
             raise _InvalidDetail("Unsupported ordinary/RPI specification")
-        ordinary = _book_store(depth, minimum=400, required="rpi_store" in spec)
+        reconnects = _pair_reconnects(spec, depth, nodes)
+        ordinary = _book_store(depth, minimum=400, required="rpi_store" in spec or bool(reconnects))
         rpi = ordinary
         if "rpi_store" in spec:
             override = _object(spec["rpi_store"])
@@ -368,6 +398,7 @@ def _depth_topology(spec: Document) -> Topology:
         depth = spec
         if (
             "rpi_store" in spec
+            or "reconnect" in spec
             or "subscriptions" in spec
             or "allocation" in spec
             or spec.get("venue") not in ("bitget", "bitget-usdc", "binance", "bybit", "gate", "okx")
@@ -390,7 +421,15 @@ def _depth_topology(spec: Document) -> Topology:
     limit = str(_positive(depth["frame_limit"])) if "frame_limit" in depth else ""
     ack = _positive(depth["ack_ms"]) if "ack_ms" in depth else None
     return Topology(
-        layout, symbols, groups, output, ack, limit, stores, (_revision(depth),) * len(symbols)
+        layout,
+        symbols,
+        groups,
+        output,
+        ack,
+        limit,
+        stores,
+        (_revision(depth),) * len(symbols),
+        reconnects,
     )
 
 
@@ -501,11 +540,12 @@ def _load(store: int, key: Key) -> Build:
         composition = _token(receipt["composition"])
         if receipt["compiled"] is not True or composition != plan["composition"]:
             return Build(key, "Inconsistent assessment")
-        occurrences, gaps = _roles(_object(plan["nodes"]))
+        nodes = _object(plan["nodes"])
+        occurrences, gaps = _roles(nodes)
         roles = tuple(role.name for role in occurrences)
         spec = _object(plan["specification"])
         limits = _limits(spec)
-        topology = _topology(key.kind, spec)
+        topology = _topology(key.kind, spec, nodes)
         status = _token(plan["status"])
         artifact = _token(receipt["artifact"], rf"{_DIGEST}-{_DIGEST}")
         build, executable = artifact.split("-")
