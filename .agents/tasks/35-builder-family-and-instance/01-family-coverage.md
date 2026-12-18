@@ -1,5 +1,7 @@
 # 01 · Reconcile supported families with global constraints
 
+**Verified on local main.** See the [execution evidence](RESULT.md).
+
 **H01. Dependency-ready.** Own the acceptance evidence in this assignment and targeted cross-family tests in a dedicated Builder test module. Task 02 owns production admission. Start independently of its fix. Use [Builder DESIGN §§3–4, especially §4.10](../../design/workshop/builder/DESIGN.md) and [Compatibility §§1, 6–7, 9](../../design/workshop/builder/COMPATIBILITY.md).
 
 - [x] Enumerate the effective families from the ordinary resolution and generation branches in `workshop/builder/{plan,generate,generate_depth}.py`. Map Trades (JSON/SBE, shared/dedicated/mixed owners), Depth (observation/reconstructed, stream/REST authority, inline/writer), and DepthPair (independent roles, stores, v1/v2) to the concrete feed, session, transport, optional recovery, sink and resource contracts they actually use. Group equivalent paths with a reason. Distinguish rejected compositions and Registry components without a generated caller.

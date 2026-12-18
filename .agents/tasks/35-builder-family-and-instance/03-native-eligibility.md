@@ -1,5 +1,7 @@
 # 03 · Establish the native allocation boundary
 
+**Verified on local main.** See the [execution evidence](RESULT.md).
+
 **H03. Dependency-ready witness; broader allocation requires a decision.** Own the H03 evidence in this assignment and narrowly scoped native subscription controls if one of the assertions below is missing. No shared Builder schema, exporter or generator edits. Use [Builder DESIGN §§6.2, 6.12](../../design/workshop/builder/DESIGN.md) and [dispatch specialization §§1, 5](../../design/workshop/builder/dispatch-specialization.md).
 
 - [x] Trace `exchanges/src/okx.rs` under `workshop/components/connectivity`, subscription `Plan::new`, the Registry trade declaration and Live native preparation. Exercise the existing protocol test `local_and_native_limits_and_incompatible_selections`. From the same native catalog, establish that each OKX spot singleton can be prepared, identify its actual endpoint/request and record the precise reason the combined group fails. Use the existing public trades and business trades-all feeds. They have different financial semantics. Preserve both intents.
