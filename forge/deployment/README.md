@@ -69,6 +69,12 @@ major.minor strings and capacities as nonnegative integer bytes.
 Omit unknown observations or use `None`. Refresh the observations for
 each comparison. A successful fixture cannot establish remote readiness.
 
+Offline `compare` returns the complete differences by default. Deployment
+previews and attempts check every processor but limit expanded processor
+diagnostics to 48 KiB to fit the 64 KiB history and transport records.
+Counts show omitted unknown processors and missing processor flags.
+Omitted differences still block activation.
+
 ## Use a pinned Builder receipt
 
 When a caller already retains a Builder artifact, supply the canonical

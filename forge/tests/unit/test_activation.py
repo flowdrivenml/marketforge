@@ -318,3 +318,49 @@ def test_preview_recovery_matches_pending_selection(subject: Subject) -> None:
     data = json.loads(REPORT.dump_json(pending))
     with pytest.raises(ValueError, match="deployment outcome"):
         REPORT.validate_json(json.dumps({**data, "actions": []}), strict=True)
+
+
+@pytest.mark.parametrize("large_flag", [True, False])
+def test_bounded_cli_rejection(
+    subject: Subject, capsys: pytest.CaptureFixture[str], large_flag: bool
+) -> None:
+    from forge.cli.main import main
+    from forge.deployment import compare, load_profile
+    from forge.deployment.local import history
+    from forge.deployment.release import Config, package
+
+    paths, target, instance, fixture = subject
+    profile_path = paths.config_dir / "targets/demo.toml"
+    flags = ["x" * 64000] if large_flag else [f"missing_{i}" for i in range(20)]
+    profile_path.write_text(profile_path.read_text().replace('["sse2"]', json.dumps(flags)))
+    profile = load_profile(paths, target)
+    cpus = tuple(range(1 if large_flag else 128))
+    facts = Facts(online=cpus, processors={cpu: ("sse2",) for cpu in cpus})
+    create_fixture(*subject, facts=facts)
+    args = [
+        "--project-root",
+        str(paths.root),
+        "--json",
+        "deploy",
+        target,
+        instance,
+        "--fixture",
+        str(fixture),
+    ]
+    assert main(args) == 1
+    result = json.loads(capsys.readouterr().out)
+    (report,) = history(*subject)
+    assert result["outcome"] == "incompatible" and result["attempt"] == report.attempt
+    assert result["reasons"] == list(report.reasons)
+    requirements = package(
+        Config(instance=instance, revision="v1", ready=True)
+    ).manifest.requirements
+    differences = compare(profile, requirements, facts)
+    count = len(cpus) * len(flags)
+    assert len(differences.mismatches) == count
+    visible = len(report.reasons) - len(differences.missing) - 1
+    assert report.reasons == (
+        *differences.missing,
+        *differences.mismatches[:visible],
+        f"{count - visible} missing processor flags omitted",
+    )

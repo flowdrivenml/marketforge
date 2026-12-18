@@ -381,3 +381,28 @@ def test_stale_notify_does_not_authorize_activation(host: Host, substate: str, p
 
     with pytest.raises(OSError, match="readiness"):
         Systemd(host.enrollment, stale).running()
+
+
+def test_many_cpu_rejections_survive_exchange(host: Host) -> None:
+    flags = tuple(f"missing_{index}" for index in range(20))
+    profile = Profile.model_validate({**host.enrollment.profile.model_dump(), "cpu_flags": flags})
+    host.enrollment = host.enrollment.model_copy(update={"profile": profile})
+    artifact = package(Config(instance="book", revision="v1", ready=True))
+    request = Request(
+        action="activate",
+        target="demo",
+        instance="book",
+        profile=profile,
+        upload=artifact,
+        release=artifact.release,
+    )
+    cpus = tuple(range(128))
+    facts = host.observe(host.enrollment.root).model_copy(
+        update={"online": cpus, "processors": {cpu: ("sse2",) for cpu in cpus}}
+    )
+    with patch.object(host, "observe", return_value=facts):
+        result = exchange(request, host.ssh)
+    assert result.outcome == "incompatible" and result.attempt
+    assert set(host.operations) == {"show"}
+    omitted = len(flags) * len(cpus) - len(result.reasons) + 1
+    assert omitted > 0 and result.reasons[-1] == f"{omitted} missing processor flags omitted"
