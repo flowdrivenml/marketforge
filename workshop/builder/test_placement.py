@@ -228,6 +228,30 @@ async def test_stricter_output_limit(queue_lines: int, max_lines: int) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("store", [TREE, choice.Store(storage="vec-binary", capacity=400)])
+async def test_all_writer_refusals(store: choice.Store) -> None:
+    base = BASE.model_copy(update={"limits": Limits(writer_threads=0, queue_lines=3)})
+    book = await choice.choose(choice.BookRequest(base=base, options=(store,)))
+    request = OutputRequest(options=("writer",), max_threads=0, max_lines=2)
+    staged = await place(book, request)
+    pair = joint.Pair(store=store, placement="writer")
+    combined = await joint.choose(
+        joint.JointRequest(base=base, options=(pair,), max_threads=0, max_lines=2)
+    )
+    expected = {
+        "aggregate writer_threads: 1 exceeds 0",
+        "aggregate queue_lines: 4 exceeds 3",
+        "request max_threads: 1 exceeds 0",
+        "request max_lines: 4 exceeds 2",
+    }
+    if store.storage == "vec-binary":
+        expected.add("writer unsupported for this store")
+    assert staged.plan is combined.plan is None
+    for reasons in (combined.alternatives[0].rejected, staged.alternatives[0].rejected):
+        assert len(reasons) == len(expected) and set(reasons) == expected
+
+
+@pytest.mark.asyncio
 async def test_inline_only_store() -> None:
     store = choice.Store(storage="vec-binary", capacity=400)
     book = await choice.choose(choice.BookRequest(base=BASE, options=(store,)))

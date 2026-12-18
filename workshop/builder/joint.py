@@ -107,7 +107,11 @@ async def choose(
             if spec.supports_writer:
                 spec = spec.model_copy(update={"placement": "writer"})
             else:
-                restrictions = ("writer unsupported for this store",)
+                # Inline evidence cannot report the requested writer's aggregate cost.
+                restrictions = (
+                    "writer unsupported for this store",
+                    *spec.limits.output_rejections(output.threads, output.lines),
+                )
 
         # A refused writer and an explicit inline option can share one discovery.
         plan = resolved.get(spec)
