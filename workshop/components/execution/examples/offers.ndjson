@@ -1,0 +1,11 @@
+{"stream":"synthetic-fresh-spot-asks-v1:BASEQUOTE","events":10}
+{"sequence":1,"event":{"time_ms":0,"available_ms":0,"ask":111,"size":20}}
+{"sequence":2,"event":{"time_ms":1,"available_ms":2,"ask":100,"size":9}}
+{"sequence":3,"event":{"time_ms":2,"available_ms":2,"ask":100,"size":10}}
+{"sequence":4,"event":{"time_ms":3,"available_ms":3,"ask":99,"size":3}}
+{"sequence":5,"event":{"time_ms":4,"available_ms":4,"ask":100,"size":2}}
+{"sequence":6,"event":{"time_ms":5,"available_ms":5,"ask":90,"size":10,"signal":"gap"}}
+{"sequence":7,"event":{"time_ms":6,"available_ms":6,"ask":98,"size":9}}
+{"sequence":8,"event":{"time_ms":7,"available_ms":7,"ask":99,"size":0,"signal":"resume"}}
+{"sequence":9,"event":{"time_ms":8,"available_ms":8,"ask":99,"size":5}}
+{"sequence":10,"event":{"time_ms":9,"available_ms":9,"ask":99,"size":9}}

@@ -1,6 +1,6 @@
 # Simulated execution contracts
 
-The [SDK](../../sdk/src/execution.rs) separates financial identities, intents, request results, order reports, executions and account observations. This component validates typed fields after a caller identifies their native meaning. It has no client, credentials, signing, order submission, event stream parser or order state.
+The [SDK](../../sdk/src/execution.rs) separates financial identities, intents, request results, order reports, executions and account observations. This component validates typed fields after a caller identifies their native meaning. The validator has no client, credentials, signing or submission capability. A separate local tracker owns order state. The offline paper owner composes both with a simulated account.
 
 ## Binding and scope
 
@@ -423,3 +423,77 @@ return a nonzero exit with a diagnostic on stderr.
 These fixture choices do not establish market impact, queue priority,
 real liquidity, account readiness or profitable trading. Native execution
 acceptance, multi-strategy risk ownership and durable restart remain open.
+
+## Generate and verify a local robot
+
+Use the Forge environment and the offline Cargo cache from the repository
+root. The [generator](../../builder/generate_paper.py) binds one concrete
+policy and one set of risk limits at build time. The executable runs either
+recorded replay or incremental paper admission. Both use the same local
+spot owner, financial units, cancellation rules and evidence limits described
+above. The existing `marketforge-paper` request interface is unchanged.
+
+```python
+import asyncio
+import json
+from pathlib import Path
+
+from workshop.builder.artifact import build_paper
+from workshop.builder.generate_paper import PaperRobot
+from workshop.conformance import processes
+
+spec = PaperRobot(
+    policy="reprice", goal=10, max_position=10,
+    max_price=110, fee_bps=10, latency_ms=1,
+)
+robot = asyncio.run(build_paper(spec))
+recording = Path("workshop/components/execution/examples/offers.ndjson")
+result = processes.run(
+    robot.command(), input=recording.read_text(), timeout=5, check=True
+)
+print(robot.recipe.identity, robot.sha256, json.loads(result.stdout))
+```
+
+The [recording](examples/offers.ndjson) starts with a price refusal. A
+later order becomes eligible at 3 ms, fills 3 units, then another 2 race
+cancellation. A gap retires the replacement. Admission resumes explicitly
+before the last 5 fill at 99. Total gross spend is 992 and the fee numerator
+is 9,920. Changing `policy` to `direct` retains the first working price
+until the gap. It produces the same economic result with a different
+cancellation history.
+
+Builder retains portable release inputs, the manifest and executable in
+`target/workshop/paper`. A returned command validates the retained files.
+Build success establishes neither a Live verdict nor deployment eligibility.
+
+### Supply current offers from a local publisher
+
+Pass a literal loopback socket address to `robot.command(peer)`. The
+generated executable connects to a local TCP publisher. The application
+sends no bytes to the publisher. Use the same newline-delimited UTF-8
+JSON format as the recording.
+
+- The header declares `stream` equal to
+  `synthetic-fresh-spot-asks-v1:BASEQUOTE` and `events` between 1 and
+  4,096 inclusive. Each subsequent object contains a contiguous one-based
+  `sequence` and a named `event` using the version 1 fields above.
+- Each quote must represent fresh executable supply. Repeated book images
+  and individual trade records cannot establish this property. An
+  explicitly sequenced `gap` pauses financial admission. Missing or
+  repeated transport sequence numbers invalidate the run.
+- Each line including its newline must fit in 256 bytes. Close the write
+  side after the declared events. The socket uses a ten-second total
+  connection and read budget. Supervise the child and drain stdout while
+  feeding it.
+- After each observation the child flushes local progress with `admitted`,
+  `filled` and `reserved`. Only a successful exit with a final JSON
+  outcome establishes completion. Truncated input, a bad sequence or an
+  output error can leave earlier progress visible. No simulated order
+  survives process termination.
+
+Run the [independent publisher and replay comparison](../../builder/test_paper.py)
+with `python -m pytest -c forge/pyproject.toml -q workshop/builder/test_paper.py`.
+The publisher withholds each new offer until the owner reports the preceding
+exposure. This fixture establishes local sequencing and recovery for the
+two selected policies. It does not establish market liquidity, a production
+risk model or automated recovery after a crash.

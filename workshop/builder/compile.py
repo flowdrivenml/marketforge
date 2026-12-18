@@ -16,6 +16,7 @@ from workshop.builder import cpu as host_cpu
 from workshop.builder.depth import Depth, DepthPair
 from workshop.builder.generate import emit
 from workshop.builder.generate_depth import emit_depth
+from workshop.builder.generate_paper import PaperRobot, emit_paper
 from workshop.builder.inputs import ROOT, file_digest
 from workshop.builder.plan import Trades
 from workshop.conformance import processes
@@ -63,11 +64,24 @@ def _local(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def sources(spec: Trades | Depth | DepthPair) -> dict[str, bytes]:
+def sources(spec: Trades | Depth | DepthPair | PaperRobot) -> dict[str, bytes]:
     """Project the production sections only. Reject new build inputs until supported."""
     packages: dict[str, dict[str, list[str]]] = dict(_DIRECT)
     features: dict[str, list[str]] = {}
-    if isinstance(spec, (Depth, DepthPair)):
+    if isinstance(spec, PaperRobot):
+        files = {
+            "src/main.rs": emit_paper(spec).encode(),
+            "src/paper_command.rs": _local(Path("workshop/builder/paper_command.rs")),
+            "src/paper_object.rs": _local(
+                Path("workshop/components/execution/src/paper_object.rs")
+            ),
+        }
+        modules = []
+        # The optional causal conversion feature declares exchanges, but it
+        # is deliberately absent from the resolved paper dependency graph.
+        crates = ["sdk", "numerical", "conversion", "exchanges", "execution"]
+        packages = {"marketforge-execution": {"features": ["paper"]}, "serde": {}, "serde_json": {}}
+    elif isinstance(spec, (Depth, DepthPair)):
         files = {"src/main.rs": emit_depth(spec).encode()}
         if isinstance(spec, DepthPair) or spec.placement == "writer":
             files["src/diagnostics.rs"] = _local(Path("workshop/builder/diagnostics.rs"))
@@ -110,6 +124,10 @@ def sources(spec: Trades | Depth | DepthPair) -> dict[str, bytes]:
         roots.append(str(root))
         path = root / "Cargo.toml"
         manifest = tomllib.loads(_local(path).decode())
+        if component == "execution":
+            # Project the library only. Its standalone, configurable CLI
+            # must never become another binary in this static composition.
+            manifest.pop("bin", None)
         if (
             set(manifest)
             - {
@@ -133,6 +151,8 @@ def sources(spec: Trades | Depth | DepthPair) -> dict[str, bytes]:
             if isinstance(dep, dict) and "workspace" in dep
         )
         for source in sorted((root / "src").rglob("*.rs")):
+            if component == "execution" and source.name in ("paper_main.rs", "paper_object.rs"):
+                continue
             files[str(source)] = _local(source)
     files["Cargo.toml"] = tomlkit.dumps(
         {
@@ -154,7 +174,9 @@ def sources(spec: Trades | Depth | DepthPair) -> dict[str, bytes]:
     return files
 
 
-def profile_sources(spec: Trades | Depth | DepthPair, profile: Profile) -> dict[str, bytes]:
+def profile_sources(
+    spec: Trades | Depth | DepthPair | PaperRobot, profile: Profile
+) -> dict[str, bytes]:
     settings = _settings(profile)
     files = sources(spec)
     if settings:
@@ -248,6 +270,8 @@ class Compiler(Record):
 
 
 def _binary(files: dict[str, bytes] | dict[str, str]) -> str:
+    if "src/paper_command.rs" in files:
+        return "generated-paper"
     return "generated-depth" if "src/live_depth.rs" in files else BINARY
 
 
@@ -314,7 +338,7 @@ def _graph(root: Path, binary: str, target: str) -> tuple[str, ...]:
 
 
 def prepare(
-    root: Path, spec: Trades | Depth | DepthPair, *, profile: Profile = "release"
+    root: Path, spec: Trades | Depth | DepthPair | PaperRobot, *, profile: Profile = "release"
 ) -> Recipe:
     root = Path(os.path.abspath(root))
     files = profile_sources(spec, profile)
