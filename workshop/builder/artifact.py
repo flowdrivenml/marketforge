@@ -28,6 +28,7 @@ from workshop.builder.compile import (
 )
 from workshop.builder.depth import Depth, DepthPair
 from workshop.builder.generate import validate
+from workshop.builder.generate_paper import PaperRobot
 from workshop.builder.inputs import ROOT, current, file_digest
 from workshop.builder.plan import Plan, Trades, resolve
 from workshop.conformance import processes
@@ -176,10 +177,11 @@ async def discard_intermediates(item: Artifact) -> bool:
 
 
 def _stage(
-    store: Path, staging: Path, plan: Plan, *, profile: Profile = "release"
+    store: Path, staging: Path, plan: Plan | PaperRobot, *, profile: Profile = "release"
 ) -> tuple[Recipe, str, bool]:
     source = staging / "source"
-    recipe = prepare(source, plan.specification, profile=profile)
+    spec = plan if isinstance(plan, PaperRobot) else plan.specification
+    recipe = prepare(source, spec, profile=profile)
     entries = list(store.glob(f"{recipe.identity}-*"))
     if entries:
         if len(entries) != 1:
@@ -200,7 +202,12 @@ def _stage(
     if recipe.compiler.cpu is not None:
         host_cpu.preflight(recipe.compiler.cpu)
     probe = processes.run([binary], cwd=staging, env={}, timeout=10)
-    if probe.returncode != 1 or "expected PEER ACK_MS FRAME_LIMIT" not in probe.stderr:
+    usage = (
+        "expected replay on stdin"
+        if isinstance(plan, PaperRobot)
+        else "expected PEER ACK_MS FRAME_LIMIT"
+    )
+    if probe.returncode != 1 or usage not in probe.stderr:
         raise ValueError("Unexpected generated entry point")
     return recipe, sha, False
 
@@ -300,4 +307,54 @@ async def build(
                 publish_new(staging, item.executable.parent)
             if receipt is not None:
                 publish_new(receipt, item.assessment)
+            return item
+
+
+@dataclass(frozen=True)
+class PaperArtifact:
+    """A local diagnostic build. No Live verdict or deployment authorization."""
+
+    executable: Path
+    sha256: str
+    recipe: Recipe
+    reused: bool
+
+    def command(self, peer: str | None = None) -> tuple[str, ...]:
+        if peer is not None:
+            _check_loopback(peer)
+        if (
+            self.executable.name != "generated-paper"
+            or self.recipe.binary != self.executable.name
+            or validate_contents(self.executable.parent, self.recipe) != self.sha256
+        ):
+            raise ValueError("Paper artifact changed after validation")
+        mode = ("replay",) if peer is None else ("paper", peer)
+        return (str(self.executable), *mode)
+
+
+def _paper_stage(store: Path, staging: Path, spec: PaperRobot) -> PaperArtifact:
+    lock = file_digest(ROOT / "Cargo.lock")
+    recipe, sha, reused = _stage(store, staging, spec)
+    expected = fingerprints(profile_sources(spec, "release"))
+    folder = store / f"{recipe.identity}-{sha}"
+    if (
+        expected != {k: v for k, v in recipe.files.items() if k != "Cargo.lock"}
+        or Compiler.host(staging / "source") != recipe.compiler
+        or file_digest(ROOT / "Cargo.lock") != lock
+        or validate_contents(folder if reused else staging, recipe) != sha
+    ):
+        raise ValueError("Paper build inputs or artifact changed during construction")
+    return PaperArtifact(folder / recipe.binary, sha, recipe, reused)
+
+
+async def build_paper(spec: PaperRobot, *, store: Path | None = None) -> PaperArtifact:
+    """Build a statically bound, synthetic spot robot in a separate private store."""
+    selected = PaperRobot.model_validate(spec, strict=True)
+    store = ROOT / (store if store is not None else "target/workshop/paper")
+    async with store_writer(store):
+        with tempfile.TemporaryDirectory(dir=store, prefix=".pending-") as directory:
+            staging = Path(directory) / "artifact"
+            item = await run_owned(_paper_stage, store, staging, selected)
+            if not item.reused:
+                publish_new(staging, item.executable.parent)
             return item
