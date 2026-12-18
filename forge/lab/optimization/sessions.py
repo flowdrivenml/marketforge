@@ -2,6 +2,7 @@
 
 import fcntl
 import os
+import sqlite3
 from collections.abc import Callable, Generator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -71,12 +72,22 @@ class Session:
 
 @contextmanager
 def _storage(folder: int, mode: str) -> Generator[optuna.storages.RDBStorage]:
-    # Bind the directory for the lifetime of the engine, avoiding user path URL syntax.
-    url = f"sqlite:///file:/proc/self/fd/{folder}/trials.db?mode={mode}&uri=true"
-    storage = optuna.storages.RDBStorage(url, skip_table_creation=mode != "rwc")
+    # Disposing an engine allows the next checkout to create another pool.
+    # A retained native Study must never use a recycled directory descriptor.
+    active = True
+
+    def connect() -> sqlite3.Connection:
+        if not active:
+            raise ValueError("The study session is closed.")
+        return sqlite3.connect(f"file:/proc/self/fd/{folder}/trials.db?mode={mode}", uri=True)
+
+    storage = optuna.storages.RDBStorage(
+        "sqlite:///trials.db", engine_kwargs={"creator": connect}, skip_table_creation=mode != "rwc"
+    )
     try:
         yield storage
     finally:
+        active = False
         storage.remove_session()
         storage.engine.dispose()
 

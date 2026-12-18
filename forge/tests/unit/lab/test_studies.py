@@ -378,3 +378,19 @@ def test_history_and_restart_seed(study: StudyDefinition) -> None:
     assert db.read_bytes() == before
     with pytest.raises(ValueError):
         history(project, study.study_id, digest="invalid")
+
+
+def test_retired_native_handle_cannot_write_into_next_study(study: StudyDefinition) -> None:
+    pytest.importorskip("optuna")
+    from forge.lab.optimization.sessions import open_study
+
+    project = Research.open(str(study.project_id))
+    with open_study(project, study) as first:
+        stale = first.study
+    other = study.model_copy(update={"study_id": uuid4()})
+    with open_study(project, other) as second:
+        with pytest.raises(ValueError, match="closed"):
+            stale.ask()
+        assert second.study.trials == []
+    with open_study(project, study, resume_digest=study.digest) as resumed:
+        assert resumed.study.trials == []
