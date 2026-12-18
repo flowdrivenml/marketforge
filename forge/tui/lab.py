@@ -587,6 +587,9 @@ async def inspect_history(
                     "left": data["left"],
                     "right": data["right"],
                 }
+            from forge.tui import run_sources
+
+            actions.update(run_sources.trial_links(app, row, selected, lambda: _valid(app, row)))
             message = "Registry " + item.registry + "\n" + await disk(_render, data)
         else:
             message, more = await disk(_study_text, project, UUID(row.name), item, offset)

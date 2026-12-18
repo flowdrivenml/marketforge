@@ -89,6 +89,29 @@ diagnostics. This action hands off to the user. It neither monitors server
 readiness nor adds a managed operation. Test this boundary with a window
 double and keep Jupyter output outside Forge.
 
+## Run sources and linked trials
+
+In Overview, press **F2**. In any Runs view, press **F2** and choose
+**Run sources…**. The menu shows the active or latest operation in this
+session and counts valid local projects on demand. A project discovery
+issue appears in Lab. Navigating to another producer leaves the operation
+under the same controller. Only the owning session can interrupt its work.
+
+`forge/tui/run_sources.py` opens existing views through `ForgeApp.switch`.
+Use the producer's own pages for builds, release attempts, Workshop evidence
+and Lab history. The menu creates no execution records. Opening it does
+not query the registry, launch an executable or probe a target. Select a
+project by UUID for local snapshots, local studies or registry results.
+The picker rechecks that project before opening the destination.
+
+For a registered result with a recorded selection, **Selected trial** shows
+the study, pinned baseline, trial number, parameters, objectives and
+registered artifact references. The selection, observation at registration
+and current local observation remain separate. The Lab reader checks the
+inactive local study without resuming it. Unavailable history stays marked
+unavailable. A mismatch fails inspection. Discard delayed responses after
+navigation, refresh, a newer inspection, or a change of project or registry.
+
 ## Supported actions
 
 These rows are grouped by shared boundary. Forms expose the supported input
@@ -112,7 +135,10 @@ options. Workspace views supply their own presentation.
 | Markets sync, refresh, list, show | Markets | Collected metadata service and stored observation queries | Network only for sync and refresh |
 | Markets rank new, validate, build, list, show, update, delete | Markets | Ranking policy, snapshots, workflow and reviewed snapshot deletion | Build uses retained observations. Update refreshes sources. Deletion recomputes eligibility |
 | Catalog exchange, instrument and specs add, list, show, validate | Catalogue | Declaration models and the selected PostgreSQL registry | Draft reviews check dependencies and conflicts. Add uses the existing immutable identity and specification revision rules. |
-| Runs list, show, logs, report | Runs | Retained report/log inspection | External liveness stays unknown |
+| Runs list, show, logs, report | Runs | Retained reports, registry index and current controller | External liveness stays unknown. Run sources opens the corresponding producer views |
+| Research snapshots, studies, trials, results, result, compare | Lab | Local project storage and registered result history | Registry queries require the Results view. Trial inspection uses the selected study and trial identity |
+| Workshop components, validation, benchmarks | Workshop | Registry history | Browsing reads recorded evidence and never starts a measurement |
+| Deploy preview, status, activation, rollback | Instances, Runs | Local fixture and recorded release attempts | Review the target before activation. Inspect recorded attempts separately from simulated readiness |
 | Engine status, build | Command palette | Managed inventory, build planning and installation | Dry-run shows the plan. Builds own Cargo and preserve approved installations |
 | Database status, migrate, backup, restore | Command palette | Testing identity, migrations and guarded backup utilities | Restore uses a fresh explicitly named disposable database |
 | Init, doctor, config show | Command palette | Initialization services, live prerequisite evidence, effective settings | Init can collect and write. Edit Forge application settings opens the application draft editor |
