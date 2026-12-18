@@ -112,6 +112,21 @@ fn retire_staging(root: &Path, previous: u64) -> io::Result<()> {
 pub(crate) fn inventory_lock(root: &Path) -> io::Result<Lease> {
     let file = existing_lock(&root.join("inventory.lock"))?;
     file.lock()?;
+    checked_inventory(file)
+}
+
+pub(crate) fn try_inventory_lock(root: &Path) -> io::Result<Lease> {
+    let file = existing_lock(&root.join("inventory.lock"))?;
+    file.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => {
+            io::Error::new(io::ErrorKind::WouldBlock, "busy bootstrap inventory")
+        }
+        fs::TryLockError::Error(e) => e,
+    })?;
+    checked_inventory(file)
+}
+
+fn checked_inventory(file: File) -> io::Result<Lease> {
     let guard = Lease(file);
     if guard.0.metadata()?.len() != 0 {
         return Err(io::Error::other("invalid inventory lock contents"));

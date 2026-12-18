@@ -119,7 +119,7 @@ impl Request {
             return Err(Error::other("invalid required history"));
         }
         let needed = population.rank(through)?;
-        let reader = Reader::for_source(&population.source);
+        let reader = Reader::for_startup(&population.source);
         let all = reader.discover(spool)?;
         if all.is_empty() {
             return Ok(None);

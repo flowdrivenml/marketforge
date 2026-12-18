@@ -9,6 +9,7 @@ name = "marketforge-live"
 path = "main.rs"
 
 [features]
+bootstrap-fixture = ["dep:marketforge-collector"]
 collector-projection = ["live-trades", "admission", "dep:marketforge-engine"]
 live-depth-ws = ["integrity", "heartbeat", "subscription", "dep:thiserror"]
 live-depth = ["live-depth-ws", "recovery"]
@@ -39,6 +40,7 @@ exchanges = ["dep:marketforge-exchanges"]
 numerical = ["dep:marketforge-numerical", "dep:marketforge-sdk"]
 
 [dependencies]
+marketforge-collector = { path = "../collector", optional = true, features = ["loopback"] }
 marketforge-engine = { path = "../..", default-features = false, optional = true }
 marketforge-observability = { workspace = true, optional = true }
 marketforge-ordering = { workspace = true, optional = true }
