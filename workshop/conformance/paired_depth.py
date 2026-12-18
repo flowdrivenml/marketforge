@@ -112,33 +112,41 @@ def check_publication(
 ) -> str:
     matched = re.search(r"received_ns: Some\((\d+)\)", line)
     assert matched and start <= int(matched[1]) <= time.time_ns(), line
-    assert line.startswith(
-        f"published StreamId {{ subscription: {i}, generation: {generation} }} recovered={str(generation > 1).lower()} "
-    )
-    assert f'name: "{CHANNELS[i]}", symbol: "X"' in line and "revision: 7, native: Base" in line
-    assert "coverage: Bounded { bid_floor: Some(1000), ask_ceiling: Some(1200) }" in line
     seq, prev = (image_seq, -1) if n == 1 else ((3, 11)[i], 10)
-    assert f"last: Some({seq}), previous: Some({prev})" in line
-    assert f"source_ns: Some({(9 + n) * 1_000_000})" in line
     bid, ask = (200, 500)[i] + (n - 1) * 100, (400, 700)[i]
-    assert f"bid=Present(Level {{ price: 1000, quantity: {bid}," in line
-    assert f"ask=Present(Level {{ price: 1200, quantity: {ask}," in line
-    if analytics and n == 2:
-        assert "changes=Some([Change { side: Bid, price: 1000," in line
-        assert f"before: Some(Level {{ price: 1000, quantity: {bid - 100}," in line
-        assert f"after: Some(Level {{ price: 1000, quantity: {bid}," in line
-        assert line.count("Change {") == 1
-    else:
-        assert "changes=None" in line
-    if analytics:
-        version = f"stream: {i}, generation: {generation}, ordinal: {n} }}"
-        for quantity, quote in ((bid, 10 * bid), (ask, 12 * ask)):
-            assert (
-                f"{version}, occupied: 1, quantity: {quantity}, denomination: Base, "
-                f"quote: {quote}, quote_scale: 2, complete: false"
-            ) in line
-    else:
-        assert line.endswith("analytics=()")
+
+    def level(price: int, size: int) -> str:
+        return f"Level {{ price: {price}, quantity: {size}, metadata: () }}"
+
+    def liquidity(price: int, size: int) -> str:
+        # Cents times hundredths of base, expressed in cents on each side.
+        return (
+            f"Liquidity {{ version: Version {{ stream: {i}, generation: {generation}, ordinal: {n} }}, "
+            f"occupied: 1, quantity: {size}, denomination: Base, quote: {price * size // 100}, "
+            "quote_scale: 2, complete: false }"
+        )
+
+    changes = (
+        "Some([Change { side: Bid, price: 1000, "
+        f"before: Some({level(1000, bid - 100)}), after: Some({level(1000, bid)}) }}])"
+        if analytics and n == 2
+        else "None"
+    )
+    totals = f"({liquidity(1000, bid)}, {liquidity(1200, ask)})" if analytics else "()"
+    fixed = "Fixed(2, FixedPointDecoder { scale: 2, domain: NonNegative })"
+    assert line == (
+        f"published StreamId {{ subscription: {i}, generation: {generation} }} "
+        f"recovered={str(generation > 1).lower()} header=Some(Header {{ context: Context {{ "
+        "instrument: Instrument { route: Route { exchange: Okx, market: Spot, "
+        f'name: "{CHANNELS[i]}", symbol: "X", product: None, depth: Some(400), '
+        "interval_ms: Some(100), rest: false, encoding: Json }, revision: 7, native: Base, "
+        f"contract: None }}, price: {fixed}, quantity: {fixed}, denomination: Base }}, "
+        "coverage: Bounded { bid_floor: Some(1000), ask_ceiling: Some(1200) }, "
+        f"source_ns: Some({(9 + n) * 1_000_000}), {matched[0]}, sequence: Sequence {{ "
+        f"first: None, last: Some({seq}), previous: Some({prev}) }}, extra: () }}) "
+        f"bid=Present({level(1000, bid)}) ask=Present({level(1200, ask)}) "
+        f"changes={changes} analytics={totals}"
+    ), line
     return line[: matched.start()] + line[matched.end() :]
 
 
