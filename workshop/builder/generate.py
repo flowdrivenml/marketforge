@@ -192,7 +192,7 @@ def _summary(groups: tuple[tuple[int, ...], ...]) -> str:
 
 def emit(spec: Trades) -> str:
     """Called only after fresh C05 discovery, which checks all types and ranges."""
-    venue, feed = _FEEDS[spec.feed]
+    venue, _ = _FEEDS[spec.feed]
     groups = spec.groups
     encoding = "Encoding::Json"
     if spec.encoding == "sbe":
@@ -200,6 +200,7 @@ def emit(spec: Trades) -> str:
         encoding = f"Encoding::Sbe {{ schema_id: 1, version: {version} }}"
     settings: list[str] = []
     for i, sub in enumerate(spec.subscriptions):
+        _, feed = _FEEDS[spec.feed_at(i)]
         settings.append(f"""        // {i}.feed, {i}.price, {i}.quantity
         {{
             let symbol = {rust_literal(sub.symbol)};
