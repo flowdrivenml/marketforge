@@ -106,8 +106,9 @@ class Suite:
                     root / "live_trades.rs",
                     root / "support/bitget.rs",
                     root / "combined/generated.rs",
+                    root / "combined/dedicated.rs",
                     *(
-                        (root / "combined/dedicated.rs", root / f"combined/{self.layout}.rs")
+                        (root / f"combined/{self.layout}.rs",)
                         if self.layout != "shared_trio"
                         else ()
                     ),

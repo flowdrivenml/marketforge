@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 from workshop.builder.artifact import Artifact
 from workshop.builder.inputs import file_digest
+from workshop.conformance import workers
 from workshop.conformance.evidence import Outcome
 from workshop.registry.catalog import digest
 
@@ -76,28 +77,7 @@ class Coverage[T]:
 
 
 async def run_peer[T](observe: Callable[[T, Event], Observation[T]], case: T) -> Observation[T]:
-    cancelled = Event()
-
-    def worker() -> Observation[T]:
-        if cancelled.is_set():
-            raise asyncio.CancelledError
-        return observe(case, cancelled)
-
-    # A Task wrapping to_thread can itself be cancelled at Runner shutdown.
-    # Only the private executor future tracks the actual peer lifetime.
-    active = asyncio.get_running_loop().run_in_executor(None, worker)
-    try:
-        return await asyncio.shield(active)
-    except asyncio.CancelledError:
-        cancelled.set()
-        while not active.done():
-            try:
-                await asyncio.wait((active,))
-            except asyncio.CancelledError:
-                continue
-        if not active.cancelled():
-            active.exception()
-        raise
+    return await workers.run_cancellable(lambda cancelled: observe(case, cancelled))
 
 
 def validate_mode(*, reuse: bool, fill: bool) -> None:
@@ -115,6 +95,7 @@ class Ledger[T: Hashable]:
             deque() if recording else None
         )
         self._archive_lock = asyncio.Lock()
+        self._check_lock = asyncio.Lock()
         self._history: dict[T, list[Observation[T]]] = {}
 
     async def archive_next(self, connection: "Connection") -> "tuple[Receipt, ...]":
@@ -165,25 +146,28 @@ class Ledger[T: Hashable]:
         recheck: Callable[[], Awaitable[None]],
     ) -> tuple[Observation[T], ...]:
         validate_mode(reuse=reuse, fill=fill)
-        before = await asyncio.to_thread(scopes)
-        pending: dict[T, Observation[T]] = {}
-        if not reuse:
-            for case in before:
-                if fill and self._lookup(case, reuse=False).outcome != Outcome.NOT_VERIFIED:
-                    continue
-                item = await run_peer(observe, case)
-                if item.scope != case:
-                    raise ValueError("Observation does not match verification scope")
-                pending[case] = item
-            if before != await asyncio.to_thread(scopes):
+        # Serialize the missing-case decision through checked publication for this
+        # session only. A cancelled owner must finish retiring its worker first.
+        async with self._check_lock:
+            before = await workers.run_owned(scopes)
+            pending: dict[T, Observation[T]] = {}
+            if not reuse:
+                for case in before:
+                    if fill and self._lookup(case, reuse=False).outcome != Outcome.NOT_VERIFIED:
+                        continue
+                    item = await run_peer(observe, case)
+                    if item.scope != case:
+                        raise ValueError("Observation does not match verification scope")
+                    pending[case] = item
+                if before != await workers.run_owned(scopes):
+                    raise ValueError("Verification scope changed")
+            await recheck()
+            if before != await workers.run_owned(scopes):
                 raise ValueError("Verification scope changed")
-        await recheck()
-        if before != await asyncio.to_thread(scopes):
-            raise ValueError("Verification scope changed")
-        for item in pending.values():
-            self._history.setdefault(item.scope, []).append(item)
-        if self._pending is not None and pending:
-            self._pending.append((uuid4(), tuple(pending.values())))
-        return tuple(
-            self._lookup(case, reuse=reuse or (fill and case not in pending)) for case in before
-        )
+            for item in pending.values():
+                self._history.setdefault(item.scope, []).append(item)
+            if self._pending is not None and pending:
+                self._pending.append((uuid4(), tuple(pending.values())))
+            return tuple(
+                self._lookup(case, reuse=reuse or (fill and case not in pending)) for case in before
+            )
