@@ -85,6 +85,8 @@ def contrasts(
             artifacts = measurement.artifacts
             if artifacts is None or artifacts.sha256["manifest.json"] != manifest_hash:
                 raise ValueError("Campaign changed during audit")
+            # Reopen the retained evidence after projecting every release recipe.
+            artifacts.verify(root.parent)
             artifacts.observations()
             trials = tuple(t.sha256 for t in manifest.trials if t.cell == cell)
             arms.append(Arm(scope=scope, artifacts=artifacts, trials=trials))

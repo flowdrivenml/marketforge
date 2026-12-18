@@ -9,12 +9,12 @@ from math import ceil, sqrt
 from pathlib import Path
 from statistics import mean, stdev
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
 from psycopg import AsyncConnection
 from psycopg.rows import TupleRow
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, model_validator
 
 from forge.shared.database.testing import testing_connection, testing_dsn
 from workshop.benchmarking.composition.build import SPECS, project
@@ -106,6 +106,12 @@ class Result(Accounting):
     peak: NonNegativeInt
     retained: NonNegativeInt
 
+    @model_validator(mode="after")
+    def valid_memory(self) -> Self:
+        if self.retained > self.peak:
+            raise ValueError("Retained bytes exceed the measured peak")
+        return self
+
 
 class Control(Result):
     mode: Literal["delay", "close", "error", "reset"]
@@ -137,6 +143,20 @@ class Preflight(Oracle):
 class Trace(Oracle, Experiment):
     mode: Literal["sample"]
     rows: list[tuple[int, int, int, int, int]] = Field(max_length=32768)
+
+
+def frame_counts(case: str) -> tuple[int, int]:
+    return (1024, 32768) if case in TRADE else (256, 4096)
+
+
+def warmup_start(trace: Control | Trace, warm: int, rate: int) -> int:
+    # The peer schedules one continuous series of absolute 16-frame bursts.
+    due, _, receipt, _, _ = trace.rows[0]
+    epoch = due - warm * 10**9 // rate
+    earliest = (warm - 16) * 10**9 // rate
+    if epoch <= 0 or not earliest <= trace.warmup_ns <= receipt - epoch:
+        raise ValueError("Invalid warmup timing")
+    return epoch
 
 
 def control_reference(case: str, reset: bool) -> tuple[str, str]:
@@ -181,6 +201,7 @@ def verify_controls(case: str, proof: Preflight) -> None:
         ):
             raise ValueError(f"Invalid {mode} outcome")
         validate_rows(c.rows, 50000)
+        warmup_start(c, 16, 50000)
         if mode == "delay" and c.rows[0][4] - c.rows[0][3] < 10000000:
             raise ValueError("Missing consumer delay")
 
@@ -238,7 +259,7 @@ def validate_rows(rows: list[tuple[int, int, int, int, int]], rate: int) -> dict
     for i, (due, source, receipt, start, commit) in enumerate(rows):
         if (
             due != first + i // 16 * 16 * 10**9 // rate
-            or not due <= source <= receipt <= start <= commit
+            or not 0 <= due <= source <= receipt <= start <= commit < 2**64
             or (i % 16 != 0 and source != previous_source)
             or source < previous_source
             or receipt < previous_commit
@@ -267,7 +288,7 @@ def summarize(trace: Trace, trial: Trial, oracle: Oracle) -> Summary:
         or trace.binary_sha256 != oracle.binary_sha256
     ):
         raise ValueError(f"Unmatched trial {trial.file}")
-    count = 32768 if trace.case in TRADE else 4096
+    _, count = frame_counts(trace.case)
     if len(trace.rows) != count or trace.diagnostic or not trace.complete(count):
         raise ValueError("Incomplete frame count")
     first = trace.rows[0][0]
@@ -339,13 +360,13 @@ def checked(root: Path, file: str, expected: str) -> bytes:
 
 
 def reference(case: str) -> tuple[str, str]:
-    warm, count = (1024, 32768) if case in TRADE else (256, 4096)
+    warm, count = frame_counts(case)
     ack, frames, values = workload(case, warm + count)
     return hashlib.sha256(ack + b"".join(frames)).hexdigest(), digest(values)
 
 
 def schedule(case: str, checksum: str, rate: int) -> str:
-    warm, count = (1024, 32768) if case in TRADE else (256, 4096)
+    warm, count = frame_counts(case)
     return digest([checksum, rate, warm, count, 16])
 
 
@@ -478,7 +499,7 @@ def audit(
         verify_controls(b.case, oracle)
         if (
             oracle.diagnostic
-            or not oracle.complete(32768 if b.case in TRADE else 4096)
+            or not oracle.complete(frame_counts(b.case)[1])
             or oracle.workload != schedule(b.case, references[b.case][0], 500000)
             or oracle.expected != references[b.case][1]
             or oracle.invalidated != int(b.case not in TRADE)
@@ -510,7 +531,8 @@ def audit(
             raise ValueError("Invalid trial workload")
         trace = Trace.model_validate_json(checked(root, t.file, t.sha256))
         result = summarize(trace, t, oracles[t.case, t.arm])
-        if result.first <= previous:
+        warm, _ = frame_counts(t.case)
+        if warmup_start(trace, warm, t.rate) <= previous:
             raise ValueError("Overlapping or reused process runs")
         observations.append(digest(trace.rows))
         previous = result.last
