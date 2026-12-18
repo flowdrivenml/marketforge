@@ -30,6 +30,7 @@ mf = "forge.cli.main:main"
 [dependency-groups]
 dev = ["pyright", "pytest", "pytest-asyncio", "ruff", "types-PyYAML"]
 lab = [
+    "optuna>=4.9,<5",
     "pyarrow>=18",
     "polars>=1",
     "ipykernel>=7.4.0",

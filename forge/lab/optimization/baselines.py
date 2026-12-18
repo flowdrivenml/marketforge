@@ -3,6 +3,7 @@
 import os
 from contextlib import ExitStack
 from itertools import islice
+from typing import Any
 from uuid import UUID
 
 from forge.lab import Research, projects
@@ -36,8 +37,11 @@ def reopen(project: Research, study_id: UUID, *, digest: str) -> StudyDefinition
         parent = projects.open_directory(stack, project.experiments / "studies")
         with files.directory(parent, name) as folder:
             with os.scandir(folder) as entries:
-                if [e.name for e in islice(entries, 2)] != [_FILE]:
+                if {e.name for e in islice(entries, 3)} not in ({_FILE}, {_FILE, "optuna"}):
                     raise ValueError("Expected one study definition.")
+            if files.occupied(folder, "optuna"):
+                with files.directory(folder, "optuna"):
+                    pass
             with files.regular(folder, _FILE) as stream:
                 raw = stream.read(_LIMIT + 1)
             if len(raw) > _LIMIT:
@@ -96,3 +100,59 @@ def preflight(
 ) -> Comparison:
     """Check proposed changes without updating the baseline or resuming a study."""
     return compare(reopen(project, study_id, digest=digest), requested)
+
+
+def discover(project: Research, *, offset: int = 0, limit: int = 25) -> dict[str, Any]:
+    """List local declarations. Unpinned discovery never establishes resumability."""
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Invalid study page.")
+    _current(project)
+    studies: list[dict[str, Any]] = []
+    issues: list[str] = []
+    page: dict[str, Any] = dict(studies=studies, issues=issues, next_offset=None, truncated=False)
+    with ExitStack() as stack:
+        try:
+            root = projects.open_directory(stack, project.experiments / "studies")
+        except FileNotFoundError:
+            return page
+        with os.scandir(root) as entries:
+            names = sorted(e.name for e in islice(entries, 4096) if not e.name.startswith("."))
+            page["truncated"] = next(entries, None) is not None
+        end = offset + limit
+        page["next_offset"] = end if end < len(names) else None
+        for name in names[offset:end]:
+            try:
+                if str(UUID(name)) != name:
+                    raise ValueError
+                with files.directory(root, name) as folder:
+                    with files.regular(folder, _FILE) as stream:
+                        raw = stream.read(_LIMIT + 1)
+                    if len(raw) > _LIMIT:
+                        raise ValueError
+                    study = StudyDefinition.load(raw.decode())
+                    if (
+                        study.study_id != UUID(name)
+                        or str(study.project_id) != project.project.id
+                        or raw != study.export().encode()
+                    ):
+                        raise ValueError
+                    backend = files.occupied(folder, "optuna")
+                    if backend:
+                        with (
+                            files.directory(folder, "optuna") as storage,
+                            files.regular(storage, "trials.db"),
+                        ):
+                            pass
+                    studies.append(
+                        dict(
+                            study_id=name,
+                            digest=study.digest,
+                            trial_ceiling=study.trial_ceiling,
+                            revision=study.revision,
+                            objectives=[o.name for o in study.objectives],
+                            backend=backend,
+                        )
+                    )
+            except (OSError, ValueError):
+                issues.append(name)
+    return page

@@ -274,3 +274,72 @@ def test_invalid_baseline(study: StudyDefinition, tmp_path: Path) -> None:
     path.hardlink_to(target)
     with pytest.raises(ValueError):
         baselines.reopen(project, study.study_id, digest=replaced.digest)
+
+
+def test_sequential_session(study: StudyDefinition) -> None:
+    pytest.importorskip("optuna")
+    import optuna
+
+    from forge.lab.optimization.sessions import open_study
+
+    project = Research.open(str(study.project_id))
+    assert baselines.discover(project)["studies"] == []
+    with open_study(project, study) as session:
+        session.optimize(lambda trial: float(trial.suggest_int("x", 2, 2)), n_trials=1)
+        session.study.tell(session.study.ask(), state=optuna.trial.TrialState.PRUNED)
+        session.study.ask()
+        chosen = session.selection(0, method="first")
+        assert chosen.parameters == {"x": 2} and chosen.objectives == (2.0,)
+        with pytest.raises(ValueError):
+            session.selection(1, method="pruned")
+        with pytest.raises(BlockingIOError), open_study(project, study, resume_digest=study.digest):
+            pass
+    assert baselines.discover(project)["studies"][0]["backend"]
+    with pytest.raises(FileExistsError), open_study(project, study):
+        pass
+    with (
+        pytest.raises(ValueError),
+        open_study(project, study.model_copy(update={"seed": 8}), resume_digest=study.digest),
+    ):
+        pass
+    code = """import sys
+from forge.lab import Research
+from forge.lab.optimization import StudyDefinition
+from forge.lab.optimization.sessions import open_study
+d = StudyDefinition.load(sys.stdin.read())
+with open_study(Research.open(str(d.project_id)),d,resume_digest=d.digest) as s:
+    assert s.interrupted==(2,)
+    s.fail_interrupted(2)
+    s.optimize(lambda trial:1.,n_trials=1)
+"""
+    subprocess.run(
+        [sys.executable, "-c", code], input=study.export(), text=True, timeout=20, check=True
+    )
+    more = study.model_copy(update={"trial_ceiling": 21})
+    with open_study(project, more, resume_digest=study.digest) as session:
+        assert [t.state.name for t in session.study.trials] == [
+            "COMPLETE",
+            "PRUNED",
+            "FAIL",
+            "COMPLETE",
+        ]
+        assert session.selection(0, method="first").completed == 2 and chosen.completed == 1
+        with pytest.raises(ValueError):
+            session.optimize(lambda _: 1.0, n_trials=18)
+    with pytest.raises(ValueError), open_study(project, study, resume_digest=study.digest):
+        pass
+
+
+def test_in_memory(study: StudyDefinition) -> None:
+    pytest.importorskip("optuna")
+    from forge.lab.optimization.sessions import open_study
+
+    project = Research.open(str(study.project_id))
+    extra = study.objectives[0].model_copy(update={"name": "risk"})
+    multi = study.model_copy(
+        update={"objectives": (*study.objectives, extra), "storage": "memory@1"}
+    )
+    with open_study(project, multi) as session:
+        session.optimize(lambda _: (1.0, 2.0), n_trials=1)
+        assert session.selection(0, method="pareto").objectives == (1.0, 2.0)
+    assert not project.experiments.exists()
