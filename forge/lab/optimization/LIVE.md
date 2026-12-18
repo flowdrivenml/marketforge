@@ -34,8 +34,12 @@ scheduled bursts. There is no research dataset or time partition to invent.
 ## Read and analyze
 
 Supply a saved study UUID and revision, the exact recorded host identity
-and checkout commit, and the independently retained attempt UUID and
-manifest SHA-256. Keep campaigns under `archive_root/<attempt-uuid>`.
+and checkout commit, and the independently retained attempt UUID,
+manifest SHA-256 and completion receipt SHA-256. Supervised E08 studies
+also require the approved machine name and sorted effective CPU tuple.
+Keep these values from the declaration, separate from the evidence.
+For historical E08 archives without supervision omit the receipt, node
+and affinity. They are readable for analysis but cannot support promotion. Keep campaigns under `archive_root/<attempt-uuid>`.
 Use a different directory for each attempt, including failed attempts.
 
 ```python
@@ -47,10 +51,10 @@ from workshop.benchmarking.composition.optimization import Archive
 
 study = live.Study(
     study_id=UUID(study_uuid), revision=1, protocol="e08-depth-v1",
-    rate=1000, host=host, checkout=commit,
+    rate=1000, host=host, checkout=commit, node=node, affinity=allowed_cpus,
 )
 archive = Archive(Path(archive_root))
-search = live.Campaign(attempt=UUID(search_uuid), manifest=search_sha256)
+search = live.Campaign(attempt=UUID(search_uuid), manifest=search_sha256, receipt=search_receipt)
 pair = archive.audit(study, search)
 print(pair.objectives_ns, pair.service_passed, pair.signal, pair.candidate)
 print(pair.digest)
@@ -71,7 +75,7 @@ campaign at each step, including handwritten controls and unselected rates.
 The following example assumes the retained decision supports prefix.
 
 ```python
-holdout = live.Campaign(attempt=UUID(validation_uuid), manifest=validation_sha256)
+holdout = live.Campaign(attempt=UUID(validation_uuid), manifest=validation_sha256, receipt=validation_receipt)
 profile = live.validate(
     study, option="prefix", search=search, selected_digest=selected_digest,
     validation=holdout, audit=archive.audit,
@@ -99,9 +103,17 @@ a fresh attempt UUID and a positive time budget. A matching digest
 detects drift. It does not grant authorization. Reserve the host,
 provide external memory and disk limits and serialize builds beforehand.
 The supervisor requires CPUs 10 and 11 in the effective affinity mask.
+It rechecks the exact allocation, designated node, clean checkout root
+and imported sources. A canonical completion receipt binds the request,
+attempt, source hashes and manifest. Retain the returned campaign pins
+independently. The supervisor hashes the request in its failure record.
 It serializes participating supervisors in the Linux network namespace,
 runs offline one-job builds and isolated check and measurement processes,
-then audits before accepting the attempt. The deadline bounds subprocesses
+then audits before accepting the attempt. Each disposable phase leader
+keeps nested tools in its own process group. A nested deadline kills the
+entire phase. Ordinary Conformance runs still create separate sessions.
+The shared process helper contributes to the Conformance harness digest,
+so prior evidence cannot stand in for verification of this helper. The deadline bounds subprocesses
 and is checked before and after the synchronous audit. Keep the request,
 phase logs, failures and original files. Treat missing completion as
 interrupted. Inspect those records and use a fresh attempt for an

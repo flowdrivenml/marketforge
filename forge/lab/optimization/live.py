@@ -14,7 +14,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from forge.lab import projects
-from forge.lab.optimization import Label
+from forge.lab.optimization import Label, placement
 from forge.lab.tracking import files
 
 if TYPE_CHECKING:
@@ -41,6 +41,8 @@ class Study(_Record):
     protocol: Literal["e08-depth-v1", "compiler-pairs-v1"]
     rate: Rate
     host: Label = Field(max_length=1024)
+    node: Label | None = Field(default=None, max_length=255)
+    affinity: tuple[int, ...] | None = Field(default=None, max_length=8192)
     checkout: str = Field(pattern=r"^[0-9a-f]{40}$")
 
     @field_validator("rate", mode="before")
@@ -52,6 +54,13 @@ class Study(_Record):
 
     @model_validator(mode="after")
     def supported(self) -> Self:
+        if self.affinity is not None and (
+            self.node is None
+            or min(self.affinity, default=-1) < 0
+            or tuple(sorted(set(self.affinity))) != self.affinity
+            or not placement.CPUS.issubset(self.affinity)
+        ):
+            raise ValueError("Expected a designated node and effective CPU allocation.")
         if self.protocol == "compiler-pairs-v1" and self.rate != 1000:
             raise ValueError("Compiler pairs require the 1000 frames/s workload.")
         return self
@@ -70,6 +79,7 @@ class Study(_Record):
 class Campaign(_Record):
     attempt: UUID
     manifest: Digest
+    receipt: Digest | None = None
 
 
 class Build(_Record):
@@ -130,6 +140,10 @@ class Profile(_Record):
         a, b = self.search, self.validation
         if (
             a.study.protocol != "e08-depth-v1"
+            or a.study.affinity is None
+            or not a.campaign.receipt
+            or not b.campaign.receipt
+            or a.campaign.receipt == b.campaign.receipt
             or a.study.model_copy(update={"rate": 10000 if a.study.rate == 1000 else 1000})
             != b.study
             or a.builds != b.builds
@@ -196,6 +210,8 @@ def validate(
     study = Study.model_validate(study)
     if study.protocol != "e08-depth-v1":
         raise ValueError("No independent compiler holdout protocol.")
+    if not study.affinity or not search.receipt or not validation.receipt:
+        raise ValueError("Only pinned supervised campaigns qualify for promotion.")
     a = Comparison.model_validate(audit(study, Campaign.model_validate(search)))
     if (
         a.study != study
