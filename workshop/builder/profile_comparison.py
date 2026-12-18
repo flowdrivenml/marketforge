@@ -28,7 +28,10 @@ class Comparison:
 
 
 def _arm(item: Artifact, profile: Profile, results: tuple[Result, ...]) -> Arm:
-    manifest = json.loads((item.executable.parent / "manifest.json").read_bytes())
+    path = item.executable.parent / "manifest.json"
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Invalid compiler control manifest")
+    manifest = json.loads(path.read_bytes())
     recipe = Recipe.model_validate(manifest["recipe"])
     pin = subject(item)
     if (
@@ -62,7 +65,7 @@ async def compare(
         await shared.verify(plan, session, profile=p, cases=CASES, reuse=reuse, store=store)
         for p, session in zip(profiles, sessions, strict=True)
     ]
-    arms: list[Arm] = []
+    built: list[Artifact] = []
     for p, session, results in zip(profiles, sessions, observations, strict=True):
         current = await shared.verify(
             plan, session, profile=p, cases=CASES, reuse=True, store=store
@@ -73,8 +76,11 @@ async def compare(
             for now, then in zip(current, results, strict=True)
         ):
             raise ValueError("Compiler control inputs changed")
-        arms.append(_arm(await build(plan, profile=p, store=store), p, results))
-    release, thin = arms
+        built.append(await build(plan, profile=p, store=store))
+    release, thin = (
+        _arm(item, profile, results)
+        for item, profile, results in zip(built, profiles, observations, strict=True)
+    )
     a, b = release.recipe, thin.recipe
     if (
         a.compiler.model_copy(update={"profile": "thin-lto"}) != b.compiler
@@ -88,4 +94,10 @@ async def compare(
         )
     ):
         raise ValueError("Compiler controls differ beyond profile")
+    # The last build can yield to another check in either session. Do not
+    # suspend between checking these verdicts together and returning them.
+    if not release_session.matches(release.observations) or not thin_session.matches(
+        thin.observations
+    ):
+        raise ValueError("Compiler control inputs changed")
     return Comparison(release, thin)
