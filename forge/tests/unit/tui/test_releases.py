@@ -142,3 +142,60 @@ async def test_refresh_discards_release_action(paths: ProjectPaths) -> None:
         stale["Deploy fixture…"]()
         await pilot.pause()
         assert app.screen == app.root_screen and not app.controller.history
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["deploy", "rollback", "recovery"])
+async def test_stop_keeps_committed_attempt(paths: ProjectPaths, operation: str) -> None:
+    from threading import Event
+
+    fixture = paths.root / "workspace/deployments/demo"
+    args = paths, "demo", "book", fixture
+    first = local.create_fixture(paths, "demo", "book")
+    assert local.run(*args).active == first
+    second = local.create_fixture(*args, revision="v2", ready=operation != "recovery")
+    if operation == "rollback":
+        assert local.run(*args).active == second
+    original = local.FixtureService.start
+    entered, resume = Event(), Event()
+
+    def pause_start(service: local.FixtureService, release: str) -> None:
+        if operation != "recovery" or release == first:
+            entered.set()
+            assert resume.wait(10)
+        original(service, release)
+
+    app = workspace(paths.root)
+    async with app.run_test() as pilot:
+        row = await row_context(app)
+        menu = releases.actions(app, row)
+        if operation == "rollback":
+            menu["Roll back…"]()
+            await pilot.pause()
+            await pilot.click("#menu-1")
+        else:
+            menu["Deploy fixture…"]()
+        await pilot.pause()
+        assert isinstance(app.screen, Confirm)
+        with patch.object(local.FixtureService, "start", new=pause_start):
+            try:
+                await pilot.click("#confirm")
+                assert await asyncio.to_thread(entered.wait, 5)
+                stop = asyncio.create_task(app.controller.cancel())
+                await asyncio.sleep(0)
+                assert app.controller.active() and not stop.done()
+                assert app.controller.current and app.controller.current.state == "interrupting"
+            finally:
+                resume.set()
+            await asyncio.wait_for(stop, timeout=5)
+        (op,) = app.controller.history
+        receipt = local.history(*args)[0]
+        assert receipt.attempt and receipt.active == (second if operation == "deploy" else first)
+        assert op.state == ("failed" if operation == "recovery" else "complete")
+        links = releases.operation_links(app, op)
+        assert "Refresh fixture status" in links
+        await pilot.pause()
+        links["Inspect release attempt"]()
+        await pilot.pause()
+        assert isinstance(app.screen, Detail)
+        assert receipt.attempt in app.screen.value_text

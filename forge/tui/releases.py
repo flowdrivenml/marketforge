@@ -204,15 +204,23 @@ async def inspect(app: "ForgeApp", row: Row, mode: Mode = "preview") -> None:
             return
 
         async def apply() -> object:
-            result = await disk(
-                local.run,
-                paths,
-                item.target,
-                item.instance,
-                item.fixture,
-                rollback=rollback,
-                reviewed=report,
+            # Once dispatched, activation owns recovery and the durable receipt.
+            # Keep workspace ownership through Stop and preserve the actual result.
+            transaction = asyncio.create_task(
+                asyncio.to_thread(
+                    local.run,
+                    paths,
+                    item.target,
+                    item.instance,
+                    item.fixture,
+                    rollback=rollback,
+                    reviewed=report,
+                )
             )
+            try:
+                result = await asyncio.shield(transaction)
+            except asyncio.CancelledError:
+                result = await transaction
             return {
                 "state": "complete" if result.ok else "failed",
                 "mode": "fixture",
