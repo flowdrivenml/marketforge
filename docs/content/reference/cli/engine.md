@@ -9,6 +9,12 @@ Plan, build and inspect Forge-managed executables. [Workflow and prerequisites](
 | `normalize` | `marketforge-normalize` | Yes | `historical,monitor-tui` | Help advertises `--batch` |
 | `merge` | `marketforge-merge` | Explicit target | `historical,monitor-tui` | Help advertises `--validate-job` |
 | `convert` | `marketforge-convert` | Explicit target | `historical,monitor-tui` | Help advertises `--job` |
+| `spectra` | `marketforge-spectra` | Explicit target | No default features | Help identifies the Spectra executable |
+| `paper` | `marketforge-paper` | Explicit target | `paper` | Help identifies the paper executable |
+
+Use [research replay](../../research/replay.md) for the optional
+Spectra and paper engines. Engine status includes both. Historical
+readiness checks remain independent of these installations.
 
 A build uses the locked Cargo release profile on Linux or macOS and installs a separate checksum-pinned copy. A dry run reports the command, destination and missing prerequisites without invoking Cargo. `--offline` uses cached dependencies and `--jobs` requires a positive integer. See [the target registry](https://github.com/flowdrivenml/marketforge/blob/main/forge/historical/engine/managed.py).
 

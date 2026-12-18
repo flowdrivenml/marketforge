@@ -1,6 +1,12 @@
 # Python and Rust Integration
 
-Status: Planned architecture.
+The [executable workflow](../../../docs/content/research/replay.md)
+uses managed Spectra and paper binaries from Python, the CLI and the
+workspace. It verifies checksums, bounds the input and captured report
+and checks the v1 response before returning. Historical engine execution
+and static Builder composition retain their own lifecycle contracts.
+Native extensions and arbitrary Python execution remain proposals that
+require workload-specific evidence.
 
 ## 1. Objective
 

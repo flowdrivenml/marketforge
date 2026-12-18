@@ -32,8 +32,9 @@ processing, verification, and storage mutation are explicit actions.
 | Catalogue | Exchanges, Instruments, Specifications, and normalization Profiles |
 | Runs | Retained reports, indexed runs, and operations owned by this application |
 | Configs | General application settings and Normalize, Merge, Convert, and Pipeline runtime files |
-| Instances | Historical Builder assessments in the Builds view |
-| Lab | Local research projects, notebooks, snapshots and JupyterLab launch |
+| Instances | Saved plans, historical Builder assessments and local release rehearsals |
+| Lab | Local projects, notebooks, snapshots, studies, registered results and JupyterLab launch |
+| Workshop | Registered component bindings, validation history and benchmark evidence |
 
 Press Ctrl+P to find actions. Registration commands remain in the palette,
 including raw registration and supported recovery. Workflows also has an
@@ -120,6 +121,39 @@ failure indicates the saved run could not be confirmed. If it moved or
 changed, press Escape, refresh with Ctrl+R and check the identity before
 selecting it again.
 
+## Inspect a study or compare results
+
+Select a project in **Lab** and switch to **Studies** for its saved
+local definitions. **Results** requires the selected registry. Press
+Enter to inspect a result. Use F2 to choose a baseline and compare
+another result from the same project. Check input identity, units,
+trial parameters and each reproduction declaration. A declaration
+alone does not verify a reproduction. See [studies and registered
+results](../research/studies.md) for registration and retry behavior.
+
+Run a bounded [Rust workload](../research/replay.md) with the
+**research replay** action. Select an installed engine, supply the
+input file and review the command. Use **Runs → Owned** to inspect
+the response. No study is updated automatically.
+
+## Follow Workshop evidence
+
+Open **Workshop → Components**. Choose a binding and press **F2**
+to find its validation or benchmark records. Use **Enter** for the
+exact record and **F2** to follow a verification UUID. Failed and
+unlinked validation records may have no corresponding measurement.
+Treat these records as history. Browsing them starts no validation,
+build or measurement. Refresh with **Ctrl+R** after a failed query.
+
+## Inspect an exported plan
+
+Open **Instances → Plans** to list canonical snapshots under
+`target/workshop/plans`. Press Enter to inspect a decision with the
+matching Workshop package available. Check required limits, missing
+evidence and reasons for rejection before requesting a fresh build.
+The snapshot records one earlier resolution. Changed inputs require
+another resolution. The CLI equivalent is `mf workshop plans --id NAME.json`.
+
 ## Inspect recorded builds
 
 Open **Instances → Builds** or search for **Go to Instances Builds** with
@@ -189,6 +223,14 @@ deployment. Plans refused before construction have no assessment here.
    **Escape** to return to the table. Use **F2 Actions → Clear baseline**
    to finish or pin another build to replace the baseline.
 
+## Inspect a local release
+
+In **Instances → Releases**, press Enter to preview a candidate.
+Use F2 to inspect service status and attempt history. Review the
+target, instance and release before confirming any action. Follow
+[the Linux rehearsal](rehearsal.md) to test activation and rollback
+without a remote connection.
+
 ## Overview
 
 The shared header identifies the active area as **MarketForge Workspace ·
@@ -198,7 +240,7 @@ free space on the data-root filesystem, and UTC time. A successful registry
 check verifies identity as well as connectivity. The full verified identity
 is available in the monitoring bar’s tooltip. Use **Ctrl+E** to switch environments.
 
-The clock updates every second, host metrics every two seconds and disk checks every 20 seconds. Registry checks run every 20 seconds outside Instances and Lab. Host CPU and available-memory sampling use
+The clock updates every second, host metrics every two seconds and disk checks every 20 seconds. Registry checks run every 20 seconds outside Instances and Lab. Lab Results verifies the registry on demand. Other Lab views remain local. Host CPU and available-memory sampling use
 Linux host counters. Unsupported metrics show a dash. Narrow layouts show RAM
 as a percentage. CPU and RAM at 90% or higher, and disk free space below 10%,
 are highlighted in yellow. At wider sizes, Instrument Universe stacks above Data Storage, while Market Data Availability stacks above Recent Activity. Each panel sizes to its own content. At narrow widths, the two stacks flow vertically.

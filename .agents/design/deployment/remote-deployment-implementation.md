@@ -2,6 +2,15 @@
 
 Implement workstation-driven deployment to an enrolled Linux host. Forge orchestrates the deployment, Workshop supplies the compiled instance when its build interface is available, and systemd owns the remote service lifecycle. Follow `AGENTS.md` and applicable `.agents/standards/`.
 
+The [local implementation](../../../forge/deployment/README.md)
+provides Linux profile checks, enrollment planning, fixture packaging,
+an SSH probe and service adapters with injected command execution,
+notify readiness, interruption recovery and rollback. The [Forge workflow](../../../docs/content/workflows/rehearsal.md)
+requires an explicit local fixture. Sections 1–5 also describe future
+remote behavior. VM acceptance, enrollment on a host and generated
+service readiness have not been established. A generated executable
+can be staged inertly without conferring activation authority.
+
 ## 1. CLI and target profile
 
 Register the `deploy` command through `forge/cli/main.py` using the existing argparse command and service-handler conventions. Keep deployment orchestration outside the CLI handler. Run this command independently of historical storage and database initialization.

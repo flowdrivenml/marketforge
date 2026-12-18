@@ -12,7 +12,8 @@ flags, defaults and mutually exclusive options from the installed parser.
 | Getting Started | [Interactive workspace](forge.md) · [Initialization and diagnostics](maintenance.md) |
 | Data Engineering | [Acquisition](acquisition.md) · [Import, profiles and registration](registration.md) · [Normalization](normalize.md) · [Merge](merge.md) · [Conversion](convert.md) · [Pipeline](pipeline.md) |
 | Data & Markets | [Datasets](datasets.md) · [Storage](storage.md) · [Markets and rankings](markets.md) · [Catalogue](catalog.md) |
-| Operations & System | [Runs](runs.md) · [Engine](engine.md) · [Database and configuration](maintenance.md) · [Run and dataset maintenance](../../maintenance/publications.md) |
+| Research | [Projects and templates](../../research/notebooks.md) · [Studies and results](../../research/studies.md) · [Rust workloads](../../research/replay.md) |
+| Operations & System | [Workshop](#inspect-workshop-evidence) · [Deploy](../../workflows/rehearsal.md) · [Runs](runs.md) · [Engine](engine.md) · [Database and configuration](maintenance.md) · [Run and dataset maintenance](../../maintenance/publications.md) |
 
 ```bash
 mf --help | cpout
@@ -26,6 +27,21 @@ Tokyo Night palette when terminal and application settings permit it.
 Redirected output is plain text in automatic color mode. The
 [`presentation.color` setting](../configuration/application.md) can force or
 disable color.
+
+## Inspect Workshop evidence
+
+Use `mf workshop components`, `mf workshop validation` or
+`mf workshop benchmarks` with a verified registry. Specify
+`--testing` for the testing database. Use `--search TEXT` for a
+literal substring, `--offset N` and `--limit N` for paging or
+`--id ID` to read one entry. Oversized evidence is omitted.
+Follow the same verification UUID from validation to a recorded
+benchmark before comparing its workload and units.
+
+`mf workshop plans` lists exported Builder decisions locally.
+`mf --json workshop plans --id NAME.json` checks the stored decision
+with the matching Workshop package. Inspect the decision field even
+when the command succeeds. See the [interactive workflow](../../workflows/forge-tui.md#inspect-an-exported-plan).
 
 ## Global options
 
