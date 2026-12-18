@@ -579,6 +579,19 @@ current metadata errors. No receipt is written for a rejected pre-build
 plan. Explaining those decisions needs an explicit plan source beyond
 this historical view.
 
+**Implemented T06.4.** Instances → Plans and `mf workshop plans` inspect
+explicit [Builder snapshots](../../../workshop/builder/plan.py) saved
+under `target/workshop/plans`. Listing reads bounded local sources and
+pins each visible file by content. Only opening a source invokes the
+optional Builder reader. It checks canonical form, provider provenance
+within the snapshot, compatibility, wiring and derived decisions without
+running discovery or compilation. A changed file requires a refresh.
+Preserve declared and unresolved findings and incompatible decisions.
+This establishes internal consistency only. A refusal raised before
+Builder returns a Plan remains an exception at the resolution site.
+The [workflow](../../../forge/orchestration/WORKSHOP.md#inspect-a-saved-plan)
+describes the source and display limits.
+
 ### 16.4 Recorded topology and evidence
 
 **Implemented T06.2.** Extend the [build details](../../../forge/tui/build_views.py)

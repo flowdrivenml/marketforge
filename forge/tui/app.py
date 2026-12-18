@@ -76,6 +76,7 @@ from forge.shared.terminal.palette import BLUE, CYAN, FG, GREEN, MUTED, RED, YEL
 from forge.startup.context import ApplicationContext
 from forge.tui import (
     build_inventory,
+    build_plans,
     build_views,
     data_actions,
     data_recipes,
@@ -640,6 +641,8 @@ class ForgeApp(App[str]):
         new.label = f"New {catalogue_ui.LABELS[self.view]}" if area == "Catalogue" else "New recipe"
         if area == "Instances" and self.view == "Releases":
             field.placeholder = "Find target or instance"
+        if area == "Instances" and self.view == "Plans":
+            field.placeholder = "Find a plan in target/workshop/plans"
         if area == "Lab":
             new.display = self.view in {"Projects", "Notebooks"}
             if self.view in {"Studies", "Results"}:
@@ -782,7 +785,9 @@ class ForgeApp(App[str]):
                     self.build_baseline = None
                     self.build_root = root
                 size = self.page_size()
-                if view == "Releases":
+                if view == "Plans":
+                    rows, more, issues = await build_plans.page(self, search, offset, size)
+                elif view == "Releases":
                     rows, more, issues = await releases.page(self, search, offset, size)
                 else:
                     records = await disk(
@@ -1216,6 +1221,8 @@ class ForgeApp(App[str]):
                 else self.view
             )
         if self.area == "Instances":
+            if self.view == "Plans":
+                return "Local plans · target/workshop/plans"
             return "Local release fixtures" if self.view == "Releases" else "Historical assessments"
         if self.area == "Data" and self.view == "Raw":
             return "Recorded complete local archives"
@@ -1260,6 +1267,8 @@ class ForgeApp(App[str]):
                 return workshop.columns(row)
             if self.area == "Lab":
                 return lab.columns(row)
+            if self.area == "Instances" and self.view == "Plans":
+                return build_plans.columns(row)
             if isinstance(row.value, releases.Instance):
                 return releases.columns(row)
             if isinstance(row.value, build_inventory.Build):
@@ -1503,6 +1512,9 @@ class ForgeApp(App[str]):
             return
         if self.area == "Lab":
             await lab.inspect(self, row)
+            return
+        if self.area == "Instances" and self.view == "Plans":
+            await build_plans.inspect(self, row)
             return
         if isinstance(row.value, releases.Instance):
             await releases.inspect(self, row)
@@ -4071,6 +4083,12 @@ class ForgeApp(App[str]):
         if self.area == "Workshop":
             if choices := workshop.actions(self, row):
                 self.show_data_actions(self.view, choices, anchor=anchor)
+            return
+        if self.area == "Instances" and self.view == "Plans":
+            if row:
+                self.show_data_actions(
+                    "Plan", {"Inspect compatibility": partial(self.open_row, row)}, anchor=anchor
+                )
             return
         if self.area == "Instances" and self.view == "Releases":
             if choices := releases.actions(self, row):

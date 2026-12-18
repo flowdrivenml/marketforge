@@ -4,20 +4,20 @@ import hashlib
 import json
 import os
 import re
-import stat
-from collections.abc import Generator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 from typing import cast
+
+from forge.orchestration.build_files import directory as _directory
+from forge.orchestration.build_files import read
+from forge.orchestration.build_files import store as _store
 
 _KINDS = ("depth", "trades")
 _DIGEST = r"[0-9a-f]{64}"
 _RECEIPT = re.compile(rf"assessment-({_DIGEST})\.json")
 _MAX_ENTRIES = 4096
 _MAX_RECORDS = 512
-_MAX_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True, order=True)
@@ -113,26 +113,6 @@ class Page:
     issues: tuple[str, ...]
 
 
-@contextmanager
-def _directory(name: str | Path, parent: int | None = None) -> Generator[int]:
-    fd = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=parent)
-    try:
-        yield fd
-    finally:
-        os.close(fd)
-
-
-@contextmanager
-def _store(root: Path, kind: str) -> Generator[int]:
-    with (
-        _directory(root) as project,
-        _directory("target", project) as target,
-        _directory("workshop", target) as workshop,
-        _directory(kind, workshop) as store,
-    ):
-        yield store
-
-
 type Document = dict[str, object]
 
 
@@ -156,13 +136,7 @@ def _token(value: object, pattern: str = r"[a-zA-Z0-9_.-]{1,96}") -> str:
 
 
 def _read(parent: int, name: str) -> Document:
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-    with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError("Invalid file")
-        data = stream.read(_MAX_BYTES + 1)
-    if len(data) > _MAX_BYTES:
-        raise ValueError("Oversized metadata")
+    data = read(parent, name)
     return _object(json.loads(data.decode("utf-8"), object_pairs_hook=_unique))
 
 
