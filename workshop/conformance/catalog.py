@@ -1,5 +1,6 @@
 """Independently pinned B03.1 cases from the conformance index. Offline, no writes."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from workshop.benchmarking.verify_cents import (
@@ -9,7 +10,7 @@ from workshop.benchmarking.verify_cents import (
     environment,
     output,
 )
-from workshop.conformance.evidence import Scope
+from workshop.conformance.evidence import Build, Scope
 from workshop.registry.catalog import Candidate
 from workshop.registry.catalog import digest as fingerprint
 
@@ -21,7 +22,7 @@ ROOT = Path("workshop/components/connectivity/exchanges")
 
 
 def _inputs() -> tuple[str, str, str, str, str, str]:
-    fixture = fingerprint({str(p): digest(p) for p in (ROOT / "src").glob("*.rs")})
+    fixture = fingerprint({str(p): digest(p) for p in (ROOT / "src").rglob("*.rs")})
     suite = digest(ROOT / "tests/inventory.rs")
     return (
         fixture,
@@ -33,11 +34,15 @@ def _inputs() -> tuple[str, str, str, str, str, str]:
     )
 
 
+@dataclass(frozen=True, slots=True, eq=False)
 class CatalogVerification:
     """A trusted local suite run for the current catalog. No imported build descriptors."""
 
+    _inputs: tuple[str, str, str, str, str, str]
+    _build_json: str
+
     def __init__(self) -> None:
-        self._inputs = _inputs()
+        inputs = _inputs()
         lines = output(
             "cargo",
             "test",
@@ -55,11 +60,15 @@ class CatalogVerification:
         ).splitlines()
         if any(lines.count(f"test {case} ... ok") != 1 for case in CASES):
             raise ValueError("Missing B03.1 test result")
-        self._build = cargo_build(
+        build = cargo_build(
             lines, bench=False, target_name="inventory", component_name="marketforge_exchanges"
         )
-        if _inputs() != self._inputs or self._build.component_features:
+        if _inputs() != inputs or build.component_features:
             raise ValueError("Catalog verification inputs changed")
+        # Build is frozen but contains mutable, possibly nested profile data.
+        # Keep a snapshot and restore an independent copy per required case.
+        object.__setattr__(self, "_inputs", inputs)
+        object.__setattr__(self, "_build_json", build.model_dump_json())
 
     def required(self, candidate: Candidate) -> tuple[Scope, ...]:
         d = candidate.binding.declaration
@@ -91,7 +100,7 @@ class CatalogVerification:
                 features=candidate.provenance.features,
                 toolchain=toolchain,
                 environment=host,
-                verification_build=self._build,
+                verification_build=Build.model_validate_json(self._build_json),
             )
             for case in CASES
         )
