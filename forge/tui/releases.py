@@ -67,6 +67,8 @@ def describe(report: Report) -> str:
     lines = [
         f"Local fixture · {report.target} / {report.instance}",
         f"{report.service} · {report.build_target}",
+        f"Profile SHA-256  {report.profile_sha256}",
+        f"Healthy release  {report.healthy or '—'}",
         f"Outcome  {report.outcome}",
         f"Candidate  {report.candidate or '—'}",
         f"Selected  {report.selected or '—'}",

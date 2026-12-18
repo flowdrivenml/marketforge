@@ -299,3 +299,35 @@ It keeps the child alive across requests, checks process identity on
 redeployment and observes replacement after a failed candidate. All
 children are reaped. This control is separate from the CLI rehearsal,
 which persists a simulated supervisor state.
+
+## Review and recovery guarantees
+
+A preview identifies the action, target, validated profile fingerprint,
+candidate, previously healthy release and any pending selection.
+Confirmation checks those values again under the instance lock. Review
+a new preview after an intervening profile change or recovery. A
+rollback preview cannot authorize a fresh upload.
+
+The previous healthy release remains in the pending record through
+the final readiness and selection check. A late loss during initial
+installation clears the selection. During replacement it attempts
+restoration. A failed restoration leaves the pending state available
+for the next recovery. The successful report records the acceptance
+observation. Use a fresh status query for subsequent service health.
+Incoming responses and saved reports reject contradictory actions,
+outcomes, recovery states, release identities and attempt timestamps.
+Earlier experimental receipts without these fields cannot certify an
+action under this contract.
+
+To review enrollment without installing anything, use
+`linux.enrollment_plan(enrollment, deploy_account="ship")`.
+Compare the explicit service and deployment accounts, writable
+instance root, read-only service paths, exact unit operations and
+root-controlled file modes and SHA-256 values with the proposed
+host configuration. The deploy account must differ from the service
+account. Privileged installation and permission grants remain
+separate. The runtime adapter checks the loaded notify unit, main
+notification source, account and effective executable and arguments
+before accepting service evidence. The checks use isolated responses
+in the test suite. Real systemd output and actual account permissions
+still require the authorized VM exercise.

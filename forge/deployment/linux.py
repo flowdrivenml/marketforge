@@ -15,7 +15,7 @@ from pydantic import Field, model_validator
 
 from . import Digest, Facts, Profile, Record, Token, canonical_json
 from .activation import REPORT, Activation, Report
-from .release import Config, Package, directory, package, read
+from .release import Config, Package, digest, directory, package, read
 
 type Command = Callable[[tuple[str, ...], bytes, int], bytes]
 
@@ -63,6 +63,41 @@ class Enrollment(Record):
         ).encode()
 
 
+class EnrollmentPlan(Record):
+    """Desired state only. The caller retains all provisioning authority."""
+
+    deploy_account: str = Field(pattern=r"^[a-z_][a-z0-9_-]{0,30}$")
+    service_account: Token
+    writable_root: str
+    service_read_only: tuple[str, ...]
+    manage_unit: Token
+    allowed_verbs: tuple[str, ...]
+    root_owned_files: dict[str, tuple[int, Digest]]
+
+
+def enrollment_plan(enrollment: Enrollment, *, deploy_account: str) -> EnrollmentPlan:
+    """Bind the install inputs, service account and per-unit policy without applying them."""
+    enrolled = Enrollment.model_validate(enrollment)
+    if deploy_account in ("root", enrolled.account):
+        raise ValueError("A separate deploy account is required.")
+    return EnrollmentPlan(
+        deploy_account=deploy_account,
+        service_account=enrolled.account,
+        writable_root=str(enrolled.root),
+        service_read_only=(str(enrolled.root / "current"), str(enrolled.root / "releases")),
+        manage_unit=enrolled.unit,
+        allowed_verbs=("show", "start", "stop"),
+        root_owned_files={
+            "/usr/local/libexec/marketforge-deploy": (0o755, digest(helper())),
+            f"/etc/marketforge/instances/{enrolled.instance}.json": (
+                0o644,
+                digest(canonical_json(enrolled)),
+            ),
+            f"/etc/systemd/system/{enrolled.unit}": (0o644, digest(enrolled.unit_file())),
+        },
+    )
+
+
 @dataclass(frozen=True)
 class Systemd:
     enrollment: Enrollment
@@ -83,10 +118,20 @@ class Systemd:
         )
 
     def running(self) -> str | None:
-        raw = self._call("show", "--property=LoadState,Type,ActiveState,StatusText,User")
-        fields = dict(line.split("=", 1) for line in raw.decode().splitlines())
+        raw = self._call(
+            "show", "--property=LoadState,Type,ActiveState,StatusText,User,ExecStart,NotifyAccess"
+        )
+        rows = raw.decode().splitlines()
+        fields = dict(line.split("=", 1) for line in rows)
+        executable = re.escape(str(self.enrollment.root / "current" / "instance"))
+        expected = (
+            rf"\{{ path={executable} ; argv\[\]={executable} ; ignore_errors=no ; [^{{}}]*\}}"
+        )
         if (
-            fields.get("LoadState") != "loaded"
+            len(fields) != len(rows)
+            or not re.fullmatch(expected, fields.get("ExecStart", ""))
+            or fields.get("NotifyAccess") != "main"
+            or fields.get("LoadState") != "loaded"
             or fields.get("Type") != "notify"
             or fields.get("User") != self.enrollment.account
         ):
@@ -209,6 +254,9 @@ def exchange(request: Request, execute: Command) -> Report:
     report = REPORT.validate_json(raw, strict=True)
     if (
         REPORT.dump_json(report) != raw
+        or report.profile_sha256 != digest(canonical_json(request.profile))
+        or report.preview != (request.action == "plan")
+        or report.action != ("activate" if request.action == "plan" else request.action)
         or report.instance != request.instance
         or report.target != request.target
         or report.candidate != request.release
