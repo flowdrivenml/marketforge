@@ -64,9 +64,18 @@ pub(crate) fn vacant(path: &Path) -> io::Result<()> {
 // Reservations are permanent even when retention removes the last segment.
 // Reserving before staging means a killed writer can leave an empty epoch.
 pub(crate) fn last_epoch(root: &Path) -> io::Result<u64> {
+    last_epoch_bounded(root, u64::MAX)
+}
+
+pub(crate) fn last_epoch_bounded(root: &Path, limit: u64) -> io::Result<u64> {
     let mut count = 0_u64;
     let mut max = 0;
     for entry in fs::read_dir(root.join("committed"))? {
+        if count == limit {
+            return Err(io::Error::other(
+                "startup epoch count exceeds fixture budget",
+            ));
+        }
         let entry = entry?;
         let name = entry.file_name();
         let n = name

@@ -196,7 +196,8 @@ The loopback reader requires one complete contiguous committed prefix in
 epoch 1 and verifies every file against the prescribed trace and supplied
 receipt evidence. The original discovery and retention APIs remain limited
 to the fixed fixture. Fixed loopback restart and retention stay outside this test.
-Native capture and bootstrap remain pending. Coverage is unknown and durability false.
+Native capture remains deferred. The offline handover uses the v2 variable
+source below. The fixed fixture reports unknown coverage and no durability.
 
 ## Variable loopback trades
 
@@ -459,9 +460,10 @@ arithmetic nor the union of observed rows establishes Binance coverage.
 2. Run `Request::read` on a temporary worker with the complete canonical
    history file, required row count, private v2 spool and first admitted ID.
    The reader checks the history prefix, pins the committed inventory and
-   checks all publication rows. This bounded fixture allows at most 32
-   recorder rows across all epochs. Each epoch must overlap the verified
-   frontier. Within an epoch the observations follow the publisher order.
+   checks all publication rows. Startup allows at most 32 reserved epochs
+   including empty ones, 32 publications and 32 recorder rows in total.
+   Each epoch must overlap the verified frontier. Within an epoch the
+   observations follow the publisher order.
    Compare all canonical fields except the source-local receipt time.
 3. On `Ok(None)`, wait for another commitment within the startup budget.
    Never signal a seal to the collector. Reject other read failures. Join
@@ -469,6 +471,9 @@ arithmetic nor the union of observed rows establishes Binance coverage.
    captures the current Live admission count while later arrivals remain
    buffered. `activate` requires agreement through the cut by the fence,
    applies the remaining suffix once and returns the initialized consumer.
+   The walkthrough keeps buffering until the publisher's required horizon
+   and the replay result are both available. Either may arrive first.
+   A failed worker prevents handover.
 4. Continue with `Live::next` on the same connection. The finite ordinary
    integrity window rejects late IDs, obsolete generations and exhaustion.
    Restart a failed acquisition with fresh state. Do not retain an earlier
@@ -493,8 +498,12 @@ a segment. The writer stages canonical levels, event indexes, segments,
 boundary states, payload digests and pin together, then publishes by
 directory rename. A failed stage stays invisible. Restart with a fresh
 writer epoch. Retain the returned epoch and ordinal for selection or
-use `depth::discover` on a fresh process. Explicit `depth::retire` skips
-pinned segments and checks payload digests before detaching anything.
+use `depth::discover` on a fresh process. Discovery scans at most 32 epoch
+reservations and 32 publication hints under the inventory lock. Larger
+inventories fail startup. Payload verification happens after selection
+under shared pins with the inventory lock released. Explicit
+`depth::retire` skips pinned segments, checks payload digests under an
+exclusive pin and reacquires the inventory lock to detach the segment.
 
 `depth::resume` takes an ordered chain of up to 32 committed coordinates,
 pins before reading, checks payload digests and requires equal terminal

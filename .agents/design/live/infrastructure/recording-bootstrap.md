@@ -2,12 +2,15 @@
 
 The [offline trade collector](../../../../engine/src/collector/README.md)
 implements rolling trade segments, explicit restart, pinned replay and
-retention on private fixture spools. Public capture and the initialization
-procedure below remain pending.
+retention on private fixture spools. The [offline handover](../../../../engine/src/collector/README.md#run-the-offline-handover)
+combines bounded historical and recorded trades with independent loopback
+admission, initializes Spectra bars and restores a separate synthetic depth
+stream. Public capture, native coverage guarantees and general initialization
+across feeds remain open.
 
 ## 1. Objective
 
-Recording primarily supports state initialization from historical observations, particularly future Spectra indicators.
+Recording primarily supports state initialization from historical observations, including Spectra bars.
 
 Do not impose continuous recording on ordinary trading instances.
 

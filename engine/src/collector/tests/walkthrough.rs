@@ -29,6 +29,16 @@ fn persisted_fixture_is_repeatable_and_refuses_partial_or_retired_state() {
     let a = bootstrap_fixture(&root).unwrap();
     assert_eq!(a["applied"], json!([11, 7, 100, 23, 60, 13, 71, 91]));
     assert_eq!(a["cut"], 13);
+    assert_eq!(a["boundary"], 3);
+    assert_eq!(a["buffer_events"], 3);
+    assert_eq!(a["duplicates"], 2);
+    assert_eq!(a["price_scale"], 2);
+    assert_eq!(a["base_scale"], 3);
+    assert_eq!(a["bars"][0]["notional"], 40060);
+    assert_eq!(a["bars"][1]["notional"], 40220);
+    assert_eq!(a["bars"][1]["buy_volume"], 2);
+    assert_eq!(a["bars"][1]["sell_volume"], 2);
+    assert_eq!(a["bars"][1]["available_ns"], 1_700_000_000_007_000_000_u64);
     assert_eq!(a["depth_sequence"], 4);
     assert_eq!(a["generation"], 19);
     assert_eq!(a["high"], "100.7");
