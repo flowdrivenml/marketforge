@@ -10,8 +10,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-
 from docs.content.examples.notebooks.dataset_fixtures import ID_BASE, NAMESPACE, PRICE, START, build
+
 from forge.cli.main import main
 from forge.datasets import MarketData
 from forge.lab import RegisteredSource, Research, StreamRequest, projects
@@ -192,3 +192,43 @@ def test_same_numeric_identity_in_another_namespace(research: Research) -> None:
     assert research.select(other, alternate).head()["instrument_id"][0] == ID_BASE
     with pytest.raises(ValueError, match="namespace"):
         research.select(PUB, alternate)
+
+
+def test_restricted_intervals(research: Research) -> None:
+    from forge.lab.evaluation import restrict
+    from forge.lab.optimization import Partition
+
+    rows = research.select(PUB, TRADE.model_copy(update={"start": START, "end": START + 3}))
+    subset = restrict(rows, Partition(name="last", start_ns=START + 1, end_ns=START + 3))
+    assert [r["event_timestamp_ns"] for b in subset.batches() for r in b.to_pylist()] == [START + 2]
+    with pytest.raises(ValueError):
+        restrict(subset, Partition(name="too-wide", start_ns=START, end_ns=START + 3))
+
+
+def test_purged_windows() -> None:
+    from forge.lab.evaluation import walk_forward
+    from forge.lab.optimization import Partition
+
+    development = Partition(name="dev", start_ns=1, end_ns=25)
+    holdout = Partition(name="test", start_ns=25, end_ns=29)
+    for expanding in (True, False):
+        folds = list(
+            walk_forward(
+                development,
+                holdout,
+                train_ns=8,
+                validation_ns=5,
+                horizon_ns=2,
+                embargo_ns=1,
+                expanding=expanding,
+            )
+        )
+        assert [(a.start_ns, a.end_ns, b.start_ns, b.end_ns) for a, b in folds] == [
+            (1, 9, 12, 17),
+            (1 if expanding else 6, 14, 17, 22),
+        ]
+    for wrong in (True, -1, 50):
+        with pytest.raises(ValueError):
+            next(walk_forward(development, holdout, train_ns=8, validation_ns=5, horizon_ns=wrong))
+    with pytest.raises(ValueError):
+        next(walk_forward(development, development, train_ns=8, validation_ns=5, horizon_ns=2))

@@ -14,9 +14,7 @@ from forge.shared.database.migrations import load_migrations
 from forge.shared.paths import ProjectPaths
 
 
-@pytest.mark.database
-@pytest.mark.asyncio
-async def test_registration(database: registry.Connection, tmp_path: Path) -> None:
+async def _project(database: registry.Connection, tmp_path: Path) -> Research:
     await database.execute("SET LOCAL lock_timeout='2s'")
     if await (await database.execute("SELECT to_regnamespace('research')")).fetchone() == (None,):
         sql = next(m.sql for m in load_migrations() if m.version == 28)
@@ -25,7 +23,14 @@ async def test_registration(database: registry.Connection, tmp_path: Path) -> No
     (tmp_path / "forge").mkdir()
     (tmp_path / "forge/pyproject.toml").touch()
     proj = projects.initialize(ProjectPaths.resolve(root=tmp_path), "liquidity")
-    project = Research.open(proj.id, root=tmp_path)
+    return Research.open(proj.id, root=tmp_path)
+
+
+@pytest.mark.database
+@pytest.mark.asyncio
+async def test_registration(database: registry.Connection, tmp_path: Path) -> None:
+    project = await _project(database, tmp_path)
+    proj = project.project
     run = uuid4()
     source = tmp_path / "sample"
     source.write_text("test")
@@ -76,3 +81,73 @@ async def test_registration(database: registry.Connection, tmp_path: Path) -> No
     assert comparison["differences"]["artifacts"] == ["notes"]
     assert not comparison["independently_verified"]
     assert "inputs" in comparison["missing_evidence"]
+
+
+@pytest.mark.database
+@pytest.mark.asyncio
+async def test_selected_registration(database: registry.Connection, tmp_path: Path) -> None:
+    pytest.importorskip("optuna")
+    from forge.lab import StreamRequest
+    from forge.lab.optimization import Input, Objective, Partition, StudyDefinition
+    from forge.lab.optimization.sessions import open_study
+
+    project = await _project(database, tmp_path)
+    definition = StudyDefinition(
+        schema_version=1,
+        project_id=UUID(project.project.id),
+        study_id=uuid4(),
+        revision=1,
+        objectives=(
+            Objective(
+                name="loss",
+                revision="1",
+                meaning="Absolute error",
+                unit="ticks",
+                direction="minimize",
+            ),
+        ),
+        inputs=(
+            Input(
+                name="trades",
+                dataset="synthetic@1",
+                selection=StreamRequest(stream_id="fixture", kind="trades", start=1, end=10),
+            ),
+        ),
+        partitions=(Partition(name="validation", start_ns=7, end_ns=10),),
+        workload="demo@1",
+        implementation="demo@1",
+        evaluation="split@1",
+        environment="linux@1",
+        search_space="window@1",
+        constraints=None,
+        sampler="random@1",
+        pruner=None,
+        seed=5,
+        concurrency=1,
+        storage="sequential@1",
+        trial_ceiling=2,
+    )
+    run = uuid4()
+    snapshot = publish(
+        project,
+        prepare(
+            project, run, metrics={"fee": Metric(value=1, meaning="Entry commission", unit="ticks")}
+        ),
+    )
+    with open_study(project, definition) as session:
+        session.optimize(lambda trial: float(trial.suggest_int("x", 2, 2)), n_trials=1)
+        selection = session.selection(0, method="minimum loss")
+    registered = await project.register_result(
+        database, run, digest=snapshot.manifest["sha256"], selection=selection
+    )
+    with open_study(project, definition, resume_digest=definition.digest) as session:
+        session.optimize(lambda _: 1.0, n_trials=1)
+        later = session.selection(0, method="minimum loss")
+    saved = await registry.detail(database, UUID(registered["result_id"]))
+    assert saved["payload"]["selection"] == selection.model_dump(mode="json")
+    assert saved["payload"]["selection"]["completed"] == 1 and later.completed == 2
+    assert saved["payload"]["selection"]["objectives"] == [2.0]
+    with pytest.raises(ValueError, match="Conflicting"):
+        await project.register_result(
+            database, run, digest=snapshot.manifest["sha256"], selection=later
+        )
