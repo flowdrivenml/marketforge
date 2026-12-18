@@ -24,7 +24,9 @@ Run from the project root. For example, inspect the bundle’s headerless trade 
 mf normalize profiles sample --file docs/content/examples/catalogue/synthetic-trades.csv --no-header | cpout
 ```
 
-Pass `--header` for named CSV columns or `--no-header` for positional columns. If neither is set, the preview shows the first record as data and marks header status unknown. Use `--member` to select a stored or deflated ZIP entry. The inspector also accepts plain and gzip-compressed CSV and JSONL. For TAR.GZ and workbook inputs, inspect a small extracted text example or use a workbook viewer.
+Pass `--header` for named CSV columns or `--no-header` for positional columns. If neither is set, the preview shows the first record as data and marks header status unknown. The inspector accepts plain and gzip-compressed CSV and JSONL, stored or deflated ZIP entries and ordinary files in small TAR.GZ archives. Use a workbook viewer for spreadsheet inputs.
+
+For an archive with several files, first inspect the member names. Then supply an exact relative path with `--member`, for example `--member nested/trades.jsonl`. TAR inspection checks the complete member inventory in memory and rejects links, duplicate names and unsafe paths. The TAR.GZ limits are 2 MiB compressed and 8 MiB decoded. Larger archives require a smaller representative input for inspection. No files are extracted.
 
 The **Source structure** table shows inferred representations, up to three distinct observed examples, and missing counts. JSONL also counts explicit nulls. Arrays stay grouped. Use `--fields` to skip the record preview or `--rows 10` to see more records. Human output defaults to five data records and accepts 1–20, within a 65,536-byte decoded prefix and a 64-field display limit. The sample covers the beginning of the input. It cannot establish total records or whole-file types.
 

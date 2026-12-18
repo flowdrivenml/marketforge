@@ -62,7 +62,14 @@ Registration can detect such mismatches during preflight.
 
 No.
 
-The supported source-layout check is bounded.
+The supported source-layout check is bounded. For TAR.GZ, registration
+requires one unambiguous regular file within the
+[profile inspector limits](../normalization/author-profile.md#1-inspect-a-small-source-sample).
+Selecting a member for inspection does not change a registration recipe.
+
+Duplicate JSON object keys and nonfinite numbers invalidate a sampled
+record. Raw import previews preserve fractional JSON numbers as text.
+For the original numeric tokens, use `mf --json normalize profiles sample --file PATH`.
 
 It does not independently verify every record in an arbitrarily large recording.
 
