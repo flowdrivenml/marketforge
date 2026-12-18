@@ -1,6 +1,13 @@
 # Python and Rust Integration
 
-Status: Planned architecture.
+The [isolated Linux trial target](../../../forge/deployment/RUNNER.md) implements
+the executable invocation boundary in §3 for managed research replays.
+It exercises separate client and target ownership, staged artifact pins,
+status, cancellation and recovery under the
+[trial lifecycle](../optimization/TRIAL_EXECUTION.md#5-remote-execution).
+The broader Python and Rust integration below remains an architectural
+reference. Remote trial transport, system services and measurement campaigns
+remain outside this local implementation.
 
 ## 1. Objective
 
@@ -54,7 +61,7 @@ Candidate technologies:
 
 Keep bindings thin and computational implementations independent of Python-specific types.
 
-See [Native Bindings](native-bindings.md).
+See [Native Bindings](../integration/native-bindings.md).
 
 ## 5. Python-Defined Components
 

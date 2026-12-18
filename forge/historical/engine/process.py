@@ -86,6 +86,7 @@ async def supervise(
     foreground: bool = False,
     input_fd: int | None = None,
     signal_is_interruption: bool = True,
+    owner_fd: int | None = None,
 ) -> tuple[int, bool]:
     """Keep process groups and log readers within the lifetime of the caller."""
     require_dispatch()
@@ -98,6 +99,8 @@ async def supervise(
             stdout=None if tui else asyncio.subprocess.PIPE,
             stderr=None if tui else asyncio.subprocess.PIPE,
             start_new_session=not tui,
+            # Keep a target reservation until the child exits, even after owner loss.
+            pass_fds=(owner_fd,) if owner_fd is not None else (),
         )
     )
     interrupted = False
