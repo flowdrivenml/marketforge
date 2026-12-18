@@ -11,7 +11,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from threading import Event, Timer
 
-from workshop.builder import depth_peers
+from workshop.builder import artifact, depth_peers
 from workshop.builder.artifact import Artifact
 from workshop.builder.inputs import file_digest
 from workshop.conformance import observations
@@ -122,6 +122,11 @@ class Session(Ledger[Case]):
         fill: bool,
         recheck: Callable[[], Awaitable[None]],
     ) -> tuple[Observation[Case], ...]:
+        if not __debug__:
+            raise RuntimeError("Reconnect verification requires assertions")
+        if not names or len(set(names)) != len(names) or not set(names) <= set(NAMES):
+            raise ValueError("Expected distinct reconnect cases")
+
         def scopes() -> tuple[Case, ...]:
             subject = observations.subject(item)
             harness = digest(
@@ -130,6 +135,7 @@ class Session(Ledger[Case]):
                     for p in (
                         driver,
                         __file__,
+                        artifact.__file__,
                         peer.__file__,
                         depth_peers.__file__,
                         observations.__file__,
@@ -148,7 +154,7 @@ class Session(Ledger[Case]):
                     2,
                     "release",
                     harness,
-                    digest((platform.uname(), sys.version)),
+                    digest((platform.uname(), sys.version, peer.WAIT)),
                 )
                 for n in names
             )

@@ -7,7 +7,7 @@ from dataclasses import replace
 from threading import Event
 from typing import cast
 from unittest.mock import patch
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import pytest
 from pydantic import JsonValue
@@ -19,6 +19,7 @@ from workshop.builder.artifact import Artifact
 from workshop.builder.plan import resolve
 from workshop.conformance import (
     evidence,
+    history,
     hybrid_cases,
     paired_cases,
     recovery_cases,
@@ -30,6 +31,7 @@ from workshop.conformance.evidence import Outcome
 from workshop.conformance.history import Case, Detail, read_attempt
 from workshop.conformance.observations import Ledger, Observation, Subject
 from workshop.conformance.test_retirement import Gate, unchanged
+from workshop.registry.catalog import digest
 from workshop.registry.store import Connection
 
 
@@ -355,3 +357,51 @@ async def test_guarded_archive_rollback() -> None:
         for receipt in receipts:
             with pytest.raises(LookupError):
                 await read_attempt(connection, receipt)
+
+
+@pytest.mark.asyncio
+async def test_delivery_key_and_legacy_receipt() -> None:
+    store, session = Store(), Session(recording=True)
+    (attempt,) = await session.issue((TRADE,), Outcome.PASSED)
+    (original,) = await session.archive_next(store.connection)
+    scope, outcome, detail = await evidence.read_result(store.connection, original.id)
+    batch = Detail.model_validate_json(detail).batch
+
+    def copy_row(key: UUID) -> history.Receipt:
+        store.rows[key] = store.rows[original.id]
+        return history.Receipt(key, digest([str(key), scope.canonical(), outcome.value, detail]))
+
+    # Older independent result keys remain readable. A deterministic ID for
+    # another delivery position must fail even with a matching row checksum.
+    assert await read_attempt(store.connection, copy_row(uuid4())) == attempt
+    with pytest.raises(ValueError, match="delivery identity"):
+        await read_attempt(store.connection, copy_row(uuid5(batch, "1")))
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_completion_records_once() -> None:
+    store, session = Store(), Session(recording=True)
+    entered, finish = asyncio.Event(), asyncio.Event()
+    calls: list[Case] = []
+
+    def observe(case: Case, _: Event) -> Observation[Case]:
+        calls.append(case)
+        return Observation(case, Outcome.PASSED, "checked", 123)
+
+    async def hold() -> None:
+        entered.set()
+        await asyncio.wait_for(finish.wait(), 5)
+
+    async def fill() -> tuple[Observation[Case], ...]:
+        return await session.check(lambda: (TRADE,), observe, reuse=False, fill=True, recheck=hold)
+
+    first = asyncio.create_task(fill())
+    await asyncio.wait_for(entered.wait(), 5)
+    second = asyncio.create_task(fill())
+    await asyncio.sleep(0)
+    finish.set()
+    initial, concurrent = await asyncio.wait_for(asyncio.gather(first, second), 5)
+    assert calls == [TRADE]
+    assert not initial[0].reused and concurrent[0].reused
+    assert len(await session.archive_next(store.connection)) == 1
+    assert not await session.archive_next(store.connection)
