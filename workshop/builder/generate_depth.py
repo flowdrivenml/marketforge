@@ -31,6 +31,9 @@ def _book(spec: Depth, context: str) -> tuple[str, str]:
     )
 
 
+_INLINE_INVALIDATION = 'retirement = writeln!(out,"invalidated {id:?}"); retirement.is_ok()'
+
+
 def _consumer(spec: Depth, venue: str, context: str) -> str:
     if spec.storage == "none":
         return f"""
@@ -38,7 +41,7 @@ def _consumer(spec: Depth, venue: str, context: str) -> str:
         match event {{
             Event::Observation{{id,baseline,rows,..}}=>
                 writeln!(out,"observation {{id:?}} baseline={{baseline:?}} rows={{rows:?}}").is_ok(),
-            Event::Invalidated(id)=>writeln!(out,"invalidated {{id:?}}").is_ok(),
+            Event::Invalidated(id)=>{{ {_INLINE_INVALIDATION} }},
             _=>false,
         }}
     }}))?;"""
@@ -51,6 +54,7 @@ def _session(
 ) -> tuple[str, str]:
     store, constructor = _book(spec, context)
     write = "report" if queued else "writeln"
+    invalidate = 'report!(out,"invalidated {id:?}").is_ok()' if queued else _INLINE_INVALIDATION
     rest = ", Some(&mut owner), &mut allowance" if spec.snapshot else ""
     setup = ""
     query = "let analytics=();"
@@ -94,7 +98,7 @@ def _session(
                     book.header(),book.best(Side::Bid),book.best(Side::Ask)).is_ok()
             }},
             Event::Recovering(id)=>{{{revoke} {write}!(out,"recovering {{id:?}}").is_ok()}},
-            Event::Invalidated(id)=>{{{revoke} {write}!(out,"invalidated {{id:?}}").is_ok()}},
+            Event::Invalidated(id)=>{{{revoke} {invalidate}}},
             Event::Unverified(id)=>{{{revoke} {write}!(out,"unverified {{id:?}}").is_ok()}},
             Event::Observation{{..}}=>false,
         }}
@@ -105,10 +109,37 @@ def _session(
 def _recovery(spec: Depth) -> str:
     return f"""
     use marketforge_recovery::{{Recovery,Endpoint,Limits}};
-    let mut owner=Recovery::new(Endpoint::Loopback(http.parse()?),Default::default(),Limits{{
+    let mut owner=Recovery::new(Endpoint::Loopback(address),Default::default(),Limits{{
         depth:{spec.snapshot},frames:128,bytes:8<<20,attempts:1,backoff:Duration::ZERO,total:Duration::from_secs(10),
     }})?;
     let mut allowance=allowance::Allowance({spec.weight});"""
+
+
+def _arguments(spec: Depth, reconnect: bool = False) -> str:
+    cap_guard = f" || limit != {spec.frame_limit}" if reconnect else ""
+    http_guard = (
+        """
+    let address: std::net::SocketAddr = http.parse()?;
+    if !address.ip().is_loopback() || address.port() == 0 || http.contains('%') {
+        return Err("expected loopback HTTP address".into());
+    }"""
+        if spec.snapshot
+        else ""
+    )
+
+    return f"""    let args: Vec<_> = std::env::args_os().skip(1)
+        .map(|s| s.into_string().map_err(|_| "non UTF-8 argument"))
+        .collect::<std::result::Result<_,_>>()?;
+    let [peer, ack, limit{", http" if spec.snapshot else ""}] = args.as_slice() else {{
+        return Err("expected PEER ACK_MS FRAME_LIMIT{" HTTP" if spec.snapshot else ""}".into());
+    }};
+    let addr: std::net::SocketAddr = peer.parse()?;
+    let ack_timeout = Duration::from_millis(ack.parse()?);
+    let limit: usize = limit.parse()?;
+    if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%')
+        || ack_timeout.is_zero() || limit == 0{cap_guard} {{
+        return Err("expected loopback peer and positive timeout and limit".into());
+    }}{http_guard}"""
 
 
 def emit_depth(spec: Depth | DepthPair) -> str:
@@ -121,7 +152,6 @@ def emit_depth(spec: Depth | DepthPair) -> str:
     encoding = "Encoding::Json"
     if spec.encoding == "sbe":
         encoding = f"Encoding::Sbe{{schema_id:1,version:{1 if venue == 'GateIo' else 5}}}"
-    args = ", http" if spec.snapshot else ""
     recovery = ""
     modules = ""
     if spec.snapshot:
@@ -143,12 +173,9 @@ use marketforge_subscription::{venue};
 use std::{{io::Write,time::Duration}};
 
 fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
-    let args:Vec<_>=std::env::args_os().skip(1).map(|s|s.into_string().map_err(|_|"non UTF-8 argument")).collect::<std::result::Result<_,_>>()?;
-    let [peer,ack,limit{args}]=args.as_slice() else {{
-        return Err("expected PEER ACK_MS FRAME_LIMIT{" HTTP" if spec.snapshot else ""}".into())
-    }};
-    let config=Config{{id:marketforge_depth::StreamId{{subscription:{int("rpi" in spec.feed.lower())}, generation:1}},peer:Some(peer.parse()?),ack_timeout:Duration::from_millis(ack.parse()?),
-        publication_limit:Some(limit.parse()?),..Default::default()}};
+{_arguments(spec)}
+    let config=Config{{id:marketforge_depth::StreamId{{subscription:{int("rpi" in spec.feed.lower())}, generation:1}},peer:Some(addr),ack_timeout,
+        publication_limit:Some(limit),..Default::default()}};
     let selection=Selection{{name:{rust_literal(spec.feed)},symbol:{rust_literal(spec.symbol)},depth:{depth},
         interval_ms:{interval},product:{product},encoding:{encoding}}};
     let catalog=Catalog::load().map_err(|_|"invalid catalog")?;
@@ -158,8 +185,12 @@ fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
         price:{price},quantity:{quantity},denomination:native}};
     let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let mut out=std::io::stdout().lock();
+    // Delivery::close can revoke from Drop, which has no error return.
+    let mut retirement = Ok(());
     {recovery}
     {_consumer(spec, venue, f"marketforge_integrity::Binding<'a,{p},{q}>")}
+    retirement?;
+    out.flush()?;
     Ok(())
 }}
 """
@@ -176,23 +207,12 @@ def _queued(selection: Depth | DepthPair) -> str:
     error = "" if spec.snapshot else '.map_err(|e| format!("stream {subscription}: {e:?}"))'
     terminal = ".into()" if spec.snapshot else ""
     typed = "::<(), Box<dyn std::error::Error>>" if spec.snapshot else ""
-    http_guard = (
-        """
-    let address: std::net::SocketAddr = http.parse()?;
-    if !address.ip().is_loopback() || address.port() == 0 || http.contains('%') {
-        return Err("expected loopback HTTP address".into());
-    }"""
-        if spec.snapshot
-        else ""
-    )
-
     reconnect = isinstance(selection, DepthPair) and selection.reconnect == "native-v2"
     retry_config = (
         "reconnects: u16::from(subscription == 0), backoff: Duration::from_millis(1), "
         if reconnect
         else ""
     )
-    cap_guard = f" || limit != {spec.frame_limit}" if reconnect else ""
     # A rejected retirement fence permanently closes this owner's output.
     fence_guard = "if refused { return false; } " if reconnect else ""
 
@@ -264,19 +284,7 @@ use marketforge_subscription::{venue};
 use std::time::Duration;
 
 fn main() -> std::result::Result<(),Box<dyn std::error::Error>> {{
-    let args: Vec<_> = std::env::args_os().skip(1)
-        .map(|s| s.into_string().map_err(|_| "non UTF-8 argument"))
-        .collect::<std::result::Result<_,_>>()?;
-    let [peer, ack, limit{", http" if spec.snapshot else ""}] = args.as_slice() else {{
-        return Err("expected PEER ACK_MS FRAME_LIMIT{" HTTP" if spec.snapshot else ""}".into());
-    }};
-    let addr: std::net::SocketAddr = peer.parse()?;
-    let ack_timeout = Duration::from_millis(ack.parse()?);
-    let limit: usize = limit.parse()?;
-    if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%')
-        || ack_timeout.is_zero() || limit == 0{cap_guard} {{
-        return Err("expected loopback peer and positive timeout and limit".into());
-    }}{http_guard}
+{_arguments(spec, reconnect)}
     let catalog = Catalog::load().map_err(|_| "invalid catalog")?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let mut output = diagnostics::Diagnostics::start()?;
