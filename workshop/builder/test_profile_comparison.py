@@ -1,7 +1,7 @@
 """Compare two actual generated executables under a fixed C04 oracle."""
 
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -9,7 +9,7 @@ from workshop.builder import profile_comparison as control
 from workshop.builder.plan import resolve
 from workshop.builder.test_shared_trio import trio
 from workshop.conformance.evidence import Outcome
-from workshop.conformance.shared_trio_cases import Session
+from workshop.conformance.shared_trio_cases import Case, Result, Session
 
 
 @pytest.mark.asyncio
@@ -62,3 +62,17 @@ async def test_shared_profiles() -> None:
     ):
         report = await control.compare(plan, *sessions, reuse=True)
         assert all(r.outcome == Outcome.FAILED for r in report.thin_lto.observations)
+
+
+@pytest.mark.asyncio
+async def test_profile_verdict_drift() -> None:
+    plan = Mock(specification=trio("sbe", True))
+    case = Mock(spec=Case)
+    original = Result(case, Outcome.PASSED, "checked", observed_ns=10)
+    adverse = Result(case, Outcome.FAILED, "recheck failed", observed_ns=11)
+    with (
+        patch.object(control.shared, "verify", side_effect=[(original,), (original,), (adverse,)]),
+        patch.object(control, "build", side_effect=AssertionError("stale comparison accepted")),
+        pytest.raises(ValueError, match="inputs changed"),
+    ):
+        await control.compare(plan, Session(), Session(), reuse=True)
