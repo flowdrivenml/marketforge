@@ -81,3 +81,20 @@ fused trade projection. B04 and B05 requirements follow the
 normalization to detailed executions in native units. Both apply to the
 resolved instruments, schema and field settings. They remain declarations
 until configuration-specific evidence is available.
+
+### Financial development candidates
+
+Use `-- --financial` after the registry example command for three additional
+[typed bindings](examples/registry/financial.rs). These declarations apply
+only to the exported configurations. The `marketforge-execution` and
+`marketforge-spectra` dependencies belong to development targets. The
+export adds no runtime dependency to Live or the two component libraries.
+
+| Contract revision 1 | Subject | Requirement and preconditions |
+| --- | --- | --- |
+| `spectra.trade_bars` | `Bars` with a two-tick threshold | `BAR.1` closes at the second individual base trade with exact integer totals and event availability. `BAR.2` rejects decreasing timestamps without changing the open bar. |
+| `execution.spot_paper` | `Paper<Direct>` and `Paper<Reprice>` from a flat start | `PAPER.1` applies the configured limit policy, latency and fee against subsequent executable quotes. `PAPER.2` retains exposure after a lost placement without submitting again. |
+
+Each contract uses one ordered input. Reset the subject before changing
+stream, units or instrument. The [Spectra](../spectra/README.md) and
+[local execution](../execution/README.md) guides cover broader functionality.

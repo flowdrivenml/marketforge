@@ -72,7 +72,7 @@ class Candidate(Record):
         )
 
 
-def _builtin(trades: str | None, depth: str | None) -> str:
+def _builtin(trades: str | None, depth: str | None, financial: bool) -> str:
     return processes.run(
         [
             "cargo",
@@ -85,6 +85,7 @@ def _builtin(trades: str | None, depth: str | None) -> str:
             "--all-features",
             "--example",
             "registry",
+            *(["--", "--financial"] if financial else []),
             *(["--", "--depth"] if depth is not None else []),
             *(["--", "--trades"] if trades is not None else []),
         ],
@@ -105,8 +106,17 @@ def _read(provider: Provider) -> Iterator[Binding]:
 class Inventory:
     """Collect fresh B07 and explicitly trusted user exports for a registration run."""
 
-    def __init__(self, *providers: Provider, trades: str | None = None, depth: str | None = None):
-        if trades is not None and depth is not None:
+    def __init__(
+        self,
+        *providers: Provider,
+        trades: str | None = None,
+        depth: str | None = None,
+        financial: bool = False,
+    ):
+        if (
+            type(financial) is not bool
+            or sum((trades is not None, depth is not None, financial)) > 1
+        ):
             raise ValueError("Select one declaration adapter")
         contracts: dict[tuple[str, str], tuple[str, ...]] = {}
         definitions: dict[tuple[str, str, str, str], str] = {}
@@ -114,7 +124,7 @@ class Inventory:
         owners: set[str] = set()
 
         def builtin() -> str:
-            return _builtin(trades, depth)
+            return _builtin(trades, depth, financial)
 
         for provider in (builtin, *providers):
             current: set[str] = set()

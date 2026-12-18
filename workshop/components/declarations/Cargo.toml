@@ -22,6 +22,8 @@ marketforge-http = { workspace = true, optional = true }
 marketforge-exchanges = { workspace = true, optional = true }
 
 [dev-dependencies]
+marketforge-execution = { workspace = true, features = ["paper"] }
+marketforge-spectra = { path = "../spectra" }
 marketforge-book-analytics = { workspace = true, features = ["decoding"] }
 marketforge-depth-decoding.workspace = true
 marketforge-recovery.workspace = true
