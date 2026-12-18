@@ -109,7 +109,12 @@ The caller supplies the campaign directory and its UUID component
 when both options qualify. Invalid evidence raises an error. Builder
 resolves all permissions and the Benchmarking adapter audits the entire
 campaign, comparing the recorded host, clean revision and release
-recipes against the checkout. The decision retains both plan assessments,
+recipes against the checkout. Each pair of arms must identify the same
+plan for its case. Builder also checks each permitted mode against its
+ordinary fixture plan before applying the caller's separate proof and
+resource filters to selection. Preflight and measured traces must carry
+their original modes. All sixteen frames in a burst share the same peer
+send stamp. The decision retains both plan assessments,
 the ordered raw scheduled-completion p99 pairs at the requested rate
 and their campaign, trial and build identities. Three prefix values
 strictly below 90% of their paired direct values select prefix. Three

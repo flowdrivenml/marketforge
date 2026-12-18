@@ -1,6 +1,7 @@
 """Compare generated arms at each requested depth rate in one audited E08 campaign."""
 
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -52,7 +53,9 @@ def contrast(directory: Path, rate: Rate) -> Contrast:
     return contrasts(directory, (rate,))[0]
 
 
-def contrasts(directory: Path, rates: tuple[Rate, ...]) -> tuple[Contrast, ...]:
+def contrasts(
+    directory: Path, rates: tuple[Rate, ...], *, plans: Mapping[str, str] | None = None
+) -> tuple[Contrast, ...]:
     from workshop.benchmarking import matched
     from workshop.benchmarking.composition.run import eligible, host_identity
 
@@ -69,6 +72,8 @@ def contrasts(directory: Path, rates: tuple[Rate, ...]) -> tuple[Contrast, ...]:
     completion_p99: dict[matched.Cell, tuple[int, ...]] = {}
     samples, _ = matched.audit(root, commit, completion_p99=completion_p99)
     for binary in manifest.builds:
+        if plans and binary.case in plans and plans[binary.case] != binary.plan:
+            raise ValueError(f"Inapplicable E08 plan for {binary.binary}")
         if recipe_identity(binary.case, binary.arm) != binary.recipe:
             raise ValueError(f"Inapplicable projected E08 recipe for {binary.binary}")
 

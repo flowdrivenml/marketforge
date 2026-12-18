@@ -98,7 +98,23 @@ async def choose(
         if plan.status == "experimental" and not plan.rejected:
             eligible.append(mode)
     rates: tuple[Rate, ...] = (1000, 10000) if request.rate == "both" else (request.rate,)
-    reports = contrasts(request.campaign, rates) if request.campaign else ()
+    reports: tuple[Contrast, ...] = ()
+    if request.campaign:
+        plans: dict[str, str] = {}
+        for alt in alternatives:
+            # E08 assessed the ordinary fixture, before caller ceilings and proof filters.
+            # Those filters still determine eligibility above.
+            measured = BYBIT_TOTALS[alt.option]
+            actual = alt.plan
+            if actual.specification != measured:
+                original = await resolve(measured)
+                if original.inputs != actual.inputs or {
+                    role: n.identity for role, n in original.nodes.items()
+                } != {role: n.identity for role, n in actual.nodes.items()}:
+                    raise ValueError("Analytics bindings changed during campaign validation")
+                actual = original
+            plans[f"bybit-{alt.option}"] = actual.identity
+        reports = contrasts(request.campaign, rates, plans=plans)
     signals = {report.signal for report in reports}
     if not eligible:
         selected, reason = None, "incompatible"
