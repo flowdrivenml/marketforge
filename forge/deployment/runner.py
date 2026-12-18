@@ -1,7 +1,6 @@
 """One private offline trial target. Submission and execution have separate owners."""
 
 import asyncio
-import contextlib
 import json
 import os
 import platform
@@ -84,7 +83,18 @@ class Attempt(Record):
 
 
 type Phase = Literal["queued", "running", "completed", "cancelled", "interrupted", "failed"]
-type Failure = Literal["configuration", "timeout", "engine", "infrastructure", "unconfirmed"]
+type Failure = Literal[
+    "configuration", "timeout", "engine", "infrastructure", "unconfirmed", "correctness", "resource"
+]
+
+_FAILURES: dict[workloads.Cause, Failure] = {
+    "invalid-input": "configuration",
+    "executable": "configuration",
+    "process-exit": "engine",
+    "invalid-report": "correctness",
+    "report-limit": "resource",
+    "deadline": "timeout",
+}
 
 
 class Status(Record):
@@ -93,6 +103,11 @@ class Status(Record):
     state: Phase
     failure: Failure | None = None
     result_sha256: Digest | None = None
+    # Keep prior canonical records byte-identical where no diagnostics exist.
+    cause: workloads.Cause | None = Field(default=None, exclude_if=lambda value: value is None)
+    returncode: int | None = Field(
+        default=None, ge=-64, le=255, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -100,6 +115,23 @@ class Status(Record):
             self.state == "failed"
         ) != (self.failure is not None):
             raise ValueError("Inconsistent trial outcome.")
+        if (self.cause is not None and _FAILURES[self.cause] != self.failure) or (
+            self.cause is None and self.failure in ("correctness", "resource")
+        ):
+            raise ValueError("Inconsistent trial failure cause.")
+        match self.cause:
+            case "process-exit":
+                valid = bool(self.returncode)
+            case "invalid-report" | "report-limit":
+                valid = self.returncode == 0
+            case "deadline":
+                valid = True
+            case None if self.state in ("cancelled", "interrupted"):
+                valid = True
+            case _:
+                valid = self.returncode is None
+        if not valid:
+            raise ValueError("Inconsistent trial return code.")
         return self
 
 
@@ -182,15 +214,19 @@ def _verify(paths: ProjectPaths, inputs: Inputs) -> None:
     lock = paths.root / ".marketforge-engine.lock"
     if os.path.lexists(lock):
         read(lock, 0o600, limit=0)
-    _, actual = managed.verified(paths, inputs.target)
+    _, actual = workloads.verified(paths, inputs.target)
     if actual != inputs.executable:
         raise ValueError("Staged executable does not match the expected digest.")
+
+
+class _InvalidInput(ValueError):
+    """The workload bytes no longer match their reviewed identity."""
 
 
 def _read_input(path: Path, inputs: Inputs) -> dict[str, Any]:
     data = read(path, 0o400, limit=8 * 1024**2)
     if digest(data) != inputs.workload:
-        raise ValueError("Workload digest mismatch.")
+        raise _InvalidInput("Workload digest mismatch.")
     return workloads.decode(inputs.target, data)
 
 
@@ -274,7 +310,7 @@ def stage(root: Path, source: ProjectPaths, workload: Path, *, inputs: Inputs) -
             _capacity(destination.parent, limits.artifacts)
             raw = read(workload, limit=8 * 1024**2)
             if digest(raw) != inputs.workload:
-                raise ValueError("Workload digest mismatch.")
+                raise _InvalidInput("Workload digest mismatch.")
             workloads.decode(inputs.target, raw)
             write(destination, raw, 0o400)
             _read_input(destination, inputs)
@@ -347,6 +383,8 @@ def _commit(
     *,
     failure: Failure | None = None,
     result: Digest | None = None,
+    cause: workloads.Cause | None = None,
+    returncode: int | None = None,
 ) -> Status:
     updated = Status(
         attempt=current.attempt,
@@ -354,6 +392,8 @@ def _commit(
         state=state,
         failure=failure,
         result_sha256=result,
+        cause=cause,
+        returncode=returncode,
     )
     write(folder / "status.json", canonical_json(updated))
     return updated
@@ -406,10 +446,11 @@ async def execute(root: Path, spec: Attempt) -> Status:
         if _requested(folder, spec):
             return _commit(folder, state, "cancelled")
         state = _commit(folder, state, "running")
+        stopped: int | None = None
         try:
             paths, request, pin = await disk(_prepare, root, spec)
             if pin != state.input_sha256:
-                raise ValueError("Input changed since submission.")
+                raise _InvalidInput("Input changed since submission.")
             if _requested(folder, spec):
                 return _commit(folder, state, "cancelled")
             task = asyncio.create_task(
@@ -430,31 +471,52 @@ async def execute(root: Path, spec: Attempt) -> Status:
                         if not task.done() and _requested(folder, spec):
                             break
                     else:
-                        receipt = Receipt.model_validate(task.result())
+                        output = task.result()
+                        try:
+                            receipt = Receipt.model_validate(output)
+                            receipt.check(spec.trial, pin)
+                        except ValueError:
+                            raise workloads.ReplayError(
+                                "invalid-report", "Invalid engine receipt.", 0
+                            ) from None
             finally:
                 if not task.done():
                     task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
+                    try:
                         await task
+                    except workloads.Interrupted as exc:
+                        stopped = exc.returncode
+                    except asyncio.CancelledError:
+                        pass
             if receipt is None:
-                return _commit(folder, state, "cancelled")
-            receipt.check(spec.trial, pin)
+                return _commit(folder, state, "cancelled", returncode=stopped)
             if Host.local() != spec.trial.host:
                 raise ValueError("Target placement changed.")
             data = canonical_json(receipt)
             await disk(write, folder / "result.json", data, 0o400)
         except asyncio.CancelledError:
-            _commit(folder, state, "interrupted")
+            _commit(folder, state, "interrupted", returncode=stopped)
             raise
         except TimeoutError:
-            return _commit(folder, state, "failed", failure="timeout")
+            return _commit(
+                folder, state, "failed", failure="timeout", cause="deadline", returncode=stopped
+            )
         except EngineOutcomeUnknown:
             return _commit(folder, state, "failed", failure="unconfirmed")
-        except MarketForgeError:
-            return _commit(folder, state, "failed", failure="engine")
+        except workloads.ReplayError as exc:
+            return _commit(
+                folder,
+                state,
+                "failed",
+                failure=_FAILURES[exc.cause],
+                cause=exc.cause,
+                returncode=exc.returncode,
+            )
+        except _InvalidInput:
+            return _commit(folder, state, "failed", failure="configuration", cause="invalid-input")
         except ValueError:
             return _commit(folder, state, "failed", failure="configuration")
-        except OSError:
+        except (MarketForgeError, OSError):
             return _commit(folder, state, "failed", failure="infrastructure")
         return _commit(folder, state, "completed", result=digest(data))
 

@@ -26,14 +26,10 @@ from forge.shared.paths import ProjectPaths
 source = ProjectPaths.resolve()
 root = Path(target_directory)
 runner.initialize(root)
-pins = runner.Inputs(
-    target="paper", executable=executable_sha256, workload=workload_sha256
-)
+pins = runner.Inputs(target="paper", executable=executable_sha256, workload=workload_sha256)
 offers = source.root / "workshop/components/execution/examples/paper.json"
 runner.stage(root, source, offers, inputs=pins)
-trial = runner.Trial(
-    id=uuid4(), inputs=pins, host=runner.Host.local(), fee_bps=20
-)
+trial = runner.Trial(id=uuid4(), inputs=pins, host=runner.Host.local(), fee_bps=20)
 attempt = runner.Attempt(id=uuid4(), trial=trial)
 reviewed = canonical_json(attempt)
 queued = runner.submit(root, attempt)
@@ -95,6 +91,29 @@ interruption left a complete output file. Resubmitting or executing a
 terminal attempt retains its outcome. Retry with a new attempt UUID.
 Incompatible configuration, engine rejection, timeout, unconfirmed shutdown
 and infrastructure failure produce no objective value.
+
+## Diagnose a failed attempt
+
+Read `runner.status(root, attempt)` after reconnecting. Use `failure` for
+the failure category and `cause` for the more specific diagnostic when
+available. Older records can lack both the cause and the return code.
+
+| Failure | Cause | Next check |
+| --- | --- | --- |
+| `configuration` | `invalid-input` | Verify the workload bytes and canonical input pin. |
+| `configuration` | `executable` | Verify the staged managed executable against its approved digest. |
+| `engine` | `process-exit` | Inspect the observed exit code or signal. |
+| `correctness` | `invalid-report` | Check report structure, input identity and financial consistency. |
+| `resource` | `report-limit` | Narrow the workload to stay below the capture limit. |
+| `timeout` | `deadline` | Check the attempt deadline and termination status. |
+
+The optional `returncode` records a process exit, including a negative
+signal number on Linux. Zero can accompany a rejected report. An owner
+that joins a child on cancellation or interruption also retains its
+observed code. A missing code does not establish a successful exit.
+The runner discards temporary stdout and stderr. It never writes raw
+process messages or exception text into the status. Direct CLI replay
+retains its interactive error diagnostic.
 
 ## Storage
 

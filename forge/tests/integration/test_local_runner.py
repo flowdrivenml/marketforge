@@ -170,12 +170,20 @@ def test_changed_artifacts_and_host_are_refused(tmp_path: Path) -> None:
     runner.submit(root, job)
     cached = root / "artifacts" / f"{trial.inputs.workload}.json"
     write(cached, cached.read_bytes() + b" ", 0o400)
-    assert asyncio.run(runner.execute(root, job)).failure == "configuration"
+    failed = asyncio.run(runner.execute(root, job))
+    assert failed.failure == "configuration" and failed.cause == "invalid-input"
+    assert failed.returncode is None
     write(cached, PAPER.read_bytes(), 0o400)
     executable = (
         root / "artifacts" / f"paper-{trial.inputs.executable}" / ".bin" / "marketforge-paper"
     )
+    retry = job.model_copy(update={"id": uuid4()})
+    runner.submit(root, retry)
     write(executable, b"changed", 0o500)
+    with patch.object(workloads, "supervise", side_effect=AssertionError):
+        failed = asyncio.run(runner.execute(root, retry))
+    assert failed.failure == "configuration" and failed.cause == "executable"
+    assert failed.returncode is None and failed == runner.status(root, retry)
     with pytest.raises(MarketForgeError, match="checksum_mismatch"):
         runner.submit(root, job.model_copy(update={"id": uuid4()}))
 
@@ -211,9 +219,12 @@ async def test_supervisor_retires_owned_process(tmp_path: Path, operation: str) 
                 await asyncio.wait_for(active, 5)
             assert runner.status(root, job).state == "interrupted"
         else:
-            assert (await asyncio.wait_for(active, 5)).failure == "timeout"
+            failed = await asyncio.wait_for(active, 5)
+            assert failed.failure == "timeout" and failed.cause == "deadline"
+            assert failed.returncode == tracked[0].returncode is not None
     (child,) = tracked
     assert child.returncode is not None
+    assert runner.status(root, job).returncode == child.returncode
     with pytest.raises(ProcessLookupError):
         os.kill(child.pid, 0)
     with acquire_file_lock(root / "owner.lock"):
@@ -344,3 +355,70 @@ async def test_relative_target_root(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     state = await runner.execute(root, job)
     assert state.state == "completed", state
     assert runner.result(root, job).report == runner.result(tmp_path / root, job).report
+
+
+@pytest.mark.parametrize(
+    ("program", "failure", "cause", "code"),
+    [
+        ("echo private >&2; exit 7", "engine", "process-exit", 7),
+        ("kill -TERM $$", "engine", "process-exit", -15),
+        ("echo private", "correctness", "invalid-report", 0),
+        ("""echo '{"version":1,"private":true}'""", "correctness", "invalid-report", 0),
+    ],
+)
+def test_failure_diagnostics_survive_reattachment(
+    tmp_path: Path, program: str, failure: str, cause: str, code: int
+) -> None:
+    root, job = setup(tmp_path, program=program)
+    runner.submit(root, job)
+    status = asyncio.run(runner.execute(root, job))
+    assert status.state == "failed" and status.failure == failure
+    assert status.cause == cause and status.returncode == code
+    assert status.result_sha256 is None
+    assert runner.status(root, job) == runner.submit(root, job) == status
+    folder = root / "attempts" / str(job.id)
+    data = (folder / "status.json").read_bytes()
+    assert data == canonical_json(status) and len(data) < 512
+    assert b"private" not in data and str(root).encode() not in data
+    assert {file.name for file in folder.iterdir()} == {"status.json", "request.json"}
+    with pytest.raises(ValueError, match="No committed"):
+        runner.result(root, job)
+    with pytest.raises(ValueError, match="return code"):
+        runner.Status.model_validate({**status.model_dump(), "returncode": 0 if code else 1})
+    with pytest.raises(ValueError, match="failure cause"):
+        runner.Status.model_validate({**status.model_dump(), "cause": "invalid-input"})
+
+
+def test_legacy_failure_remains_readable(tmp_path: Path) -> None:
+    root, job = setup(tmp_path, program="exit 9")
+    queued = runner.submit(root, job)
+    legacy = {
+        "attempt": job.pin,
+        "failure": "engine",
+        "input_sha256": queued.input_sha256,
+        "result_sha256": None,
+        "state": "failed",
+    }
+    raw = json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()
+    write(root / "attempts" / str(job.id) / "status.json", raw)
+    recovered = runner.status(root, job)
+    assert recovered.cause is None and recovered.returncode is None
+    assert canonical_json(recovered) == raw
+
+
+def test_capture_limit_is_not_a_valid_report(tmp_path: Path) -> None:
+    root, job = setup(tmp_path, program="echo abc")
+    runner.submit(root, job)
+    with patch.object(workloads, "_REPORT_LIMIT", 4):
+        failed = asyncio.run(runner.execute(root, job))
+    assert failed.failure == "resource" and failed.cause == "report-limit"
+    assert failed.returncode == 0 and failed.result_sha256 is None
+
+
+def test_wrong_receipt_envelope(tmp_path: Path) -> None:
+    root, job = setup(tmp_path, program="exit 0")
+    runner.submit(root, job)
+    with patch.object(workloads, "run", return_value={"schema_version": 2}):
+        failed = asyncio.run(runner.execute(root, job))
+    assert failed.failure == "correctness" and failed.cause == "invalid-report"
+    assert failed.returncode == 0 and failed.result_sha256 is None

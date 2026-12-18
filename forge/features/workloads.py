@@ -7,7 +7,7 @@ import os
 import stat
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Never, cast
+from typing import Any, Literal, Never, cast
 
 from forge.features import reports
 from forge.historical.archives.storage.files import disk
@@ -18,6 +18,36 @@ from forge.shared.ownership import acquire_file_lock
 from forge.shared.paths import ProjectPaths
 
 _LIMITS = {"spectra": 8 * 1024**2, "paper": 1024**2}
+_REPORT_LIMIT = 16 * 1024**2
+
+
+type Cause = Literal[
+    "invalid-input", "executable", "process-exit", "invalid-report", "report-limit", "deadline"
+]
+
+
+class ReplayError(MarketForgeError):
+    """Keep the CLI diagnostic separate from fields safe for durable trial status."""
+
+    def __init__(self, cause: Cause, message: str, returncode: int | None = None):
+        super().__init__(message)
+        self.cause: Cause = cause
+        self.returncode = returncode
+
+
+class Interrupted(asyncio.CancelledError):
+    """The supervisor joined the cancelled engine and observed its exit."""
+
+    def __init__(self, returncode: int):
+        super().__init__()
+        self.returncode = returncode
+
+
+def verified(paths: ProjectPaths, target: str) -> tuple[Path, str]:
+    try:
+        return managed.verified(paths, target)
+    except MarketForgeError as exc:
+        raise ReplayError("executable", str(exc)) from exc
 
 
 def _integer_only(_: str) -> Never:
@@ -31,7 +61,7 @@ def _unique(items: list[tuple[str, Any]]) -> dict[str, Any]:
     return value
 
 
-def _decode(data: bytes, kind: str) -> dict[str, Any]:
+def _decode(data: bytes, kind: Literal["engine report", "workload"]) -> dict[str, Any]:
     try:
         value = json.loads(
             data.decode("utf-8"),
@@ -45,7 +75,10 @@ def _decode(data: bytes, kind: str) -> dict[str, Any]:
                 return document
     except (ValueError, RecursionError):
         pass
-    raise MarketForgeError(f"Expected a single {kind} object with integer units and version 1.")
+    message = f"Expected a single {kind} object with integer units and version 1."
+    if kind == "engine report":
+        raise ReplayError("invalid-report", message, 0)
+    raise ReplayError("invalid-input", message)
 
 
 def read(target: str, path: Path) -> dict[str, Any]:
@@ -65,7 +98,7 @@ def decode(target: str, data: bytes) -> dict[str, Any]:
     if target not in _LIMITS:
         raise MarketForgeError("Unknown research engine.")
     if len(data) > _LIMITS[target]:
-        raise MarketForgeError("Workload exceeds the engine input limit.")
+        raise ReplayError("invalid-input", "Workload exceeds the engine input limit.")
     return _decode(data, "workload")
 
 
@@ -76,9 +109,9 @@ def encode(target: str, request: dict[str, Any]) -> bytes:
     try:
         data = json.dumps(request, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
     except (TypeError, ValueError, RecursionError) as exc:
-        raise MarketForgeError("Expected a finite JSON workload.") from exc
+        raise ReplayError("invalid-input", "Expected a finite JSON workload.") from exc
     if len(data) > _LIMITS[target]:
-        raise MarketForgeError("Workload exceeds the engine input limit.")
+        raise ReplayError("invalid-input", "Workload exceeds the engine input limit.")
     return data
 
 
@@ -86,11 +119,13 @@ def _output(directory: Path, target: str, request: dict[str, Any], status: int) 
     if status:
         with (directory / "engine-stderr.log").open("rb") as log:
             reason = log.read(512).decode(errors="replace").strip()
-        raise MarketForgeError(f"{target} failed (exit {status}). {reason!r}")
+        raise ReplayError("process-exit", f"{target} failed (exit {status}). {reason!r}", status)
     data = (directory / "engine-stdout.log").read_bytes()
     # The shared supervisor drains both streams but retains at most 16 MiB per log.
-    if len(data) >= 16 * 1024**2:
-        raise MarketForgeError("Research report reached the capture limit. Narrow the request.")
+    if len(data) >= _REPORT_LIMIT:
+        raise ReplayError(
+            "report-limit", "Research report reached the capture limit. Narrow the request.", status
+        )
     report = _decode(data, "engine report")
     try:
         if target == "spectra":
@@ -100,14 +135,18 @@ def _output(directory: Path, target: str, request: dict[str, Any], status: int) 
             keys = ("mode",)
             reports.Paper.model_validate(report).verify(request)
     except (ValueError, KeyError, TypeError, IndexError):
-        raise MarketForgeError("The engine report does not match the v1 contract.") from None
+        raise ReplayError(
+            "invalid-report", "The engine report does not match the v1 contract.", status
+        ) from None
     if any(
         key not in request
         or type(report.get(key)) is not type(request[key])
         or report.get(key) != request[key]
         for key in keys
     ):
-        raise MarketForgeError("The engine report does not match the requested workload.")
+        raise ReplayError(
+            "invalid-report", "The engine report does not match the requested workload.", status
+        )
     return report
 
 
@@ -134,9 +173,9 @@ async def run(
             acquire_file_lock(paths.root / ".marketforge-engine.lock"),
             source.open("rb") as stream,
         ):
-            binary, digest = await disk(managed.verified, paths, target)
+            binary, digest = await disk(verified, paths, target)
             if expected_executable is not None and digest != expected_executable:
-                raise MarketForgeError("Managed executable pin mismatch.")
+                raise ReplayError("executable", "Managed executable pin mismatch.")
             async with asyncio.timeout(deadline_seconds) as timer:
                 code, interrupted = await supervise(
                     [str(binary)],
@@ -148,9 +187,9 @@ async def run(
                     owner_fd=owner_fd,
                 )
             if timer.expired():
-                raise MarketForgeError("Research workload timed out.")
+                raise ReplayError("deadline", "Research workload timed out.", code)
             if interrupted:
-                raise asyncio.CancelledError
+                raise Interrupted(code)
             result = await disk(_output, directory, target, expected, code)
         return {
             "schema_version": 1,
