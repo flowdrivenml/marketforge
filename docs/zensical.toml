@@ -66,6 +66,7 @@ nav = [
     "research/index.md",
     "research/getting-started.md",
     "research/notebooks.md",
+    "research/studies.md",
     "research/replay.md",
     "research/discovery.md",
     "research/inspection.md",

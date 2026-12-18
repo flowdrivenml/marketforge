@@ -13,12 +13,10 @@ from rich.text import Text
 from textual.app import App
 
 from forge.historical.archives.storage.files import disk
+from forge.shared.presentation.redaction import sensitive_field as sensitive_field
 
 _CONTROL = re.compile(
     r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]"
-)
-_SENSITIVE_FIELD = re.compile(
-    r"(?i)password|credential|authorization|secret|token|(?:^|_)dsn$|database_url|api[_-]?key"
 )
 _SECRET = re.compile(
     r"(?i)(?:[a-z][a-z0-9+.-]*://[^/\s]+:[^@\s]+@|\b(?:password|secret|token|api[_-]?key|dsn)\s*[:=]\s*\S+)"
@@ -27,10 +25,6 @@ _SECRET = re.compile(
 
 def safe_text(value: str) -> str:
     return _SECRET.sub("[redacted]", _CONTROL.sub("", value))
-
-
-def sensitive_field(name: str) -> bool:
-    return _SENSITIVE_FIELD.search(name) is not None
 
 
 def contains_credentials(value: str) -> bool:

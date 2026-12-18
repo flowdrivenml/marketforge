@@ -29,8 +29,7 @@ empty code cell. Creation runs no code. If launch fails, the notebook
 remains available to retry in an environment with JupyterLab installed.
 
 The interactive command uses the terminal for the server session.
-Use the global `--json` option only with `research init`, `list`, `show`
-or `notebook`.
+Use `--json` for non-interactive commands, including [study history and registered results](studies.md).
 
 ## Reuse a notebook template
 

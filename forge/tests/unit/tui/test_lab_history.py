@@ -125,3 +125,52 @@ async def test_registered_comparison(tmp_path: Path) -> None:
             await lab.inspect_history(app, second, compare=True)
             assert app.screen == app.root_screen
             compared.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_template_creation(tmp_path: Path) -> None:
+    pytest.importorskip("nbformat")
+    from textual.widgets import Input
+
+    from forge.lab.projects import bundles
+    from forge.tui.screens import Confirm
+
+    app = workspace(tmp_path)
+    app.initial_area = "Lab"
+    (tmp_path / "README.md").write_text("Example")
+    path = bundles.create(app.context.paths, "starter", tmp_path, ["README.md"])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settled(app)
+        for name, reference in (
+            ("stale", "starter"),
+            ("project", "starter"),
+            ("demo", "exploration"),
+        ):
+            await pilot.click("#recipe-new")
+            await pilot.pause()
+            app.screen.query_one("#field-name", Input).value = name
+            app.screen.query_one("#field-template", Input).value = reference
+            app.screen.query_one("#field-parameters", Input).value = "{}"
+            await pilot.click("#submit")
+            await pilot.pause()
+            assert isinstance(app.screen, Confirm) and reference in app.screen.explanation
+            if name == "stale":
+                (path / "files/README.md").write_text("Edited")
+            await pilot.click("#confirm")
+            await pilot.pause()
+            await settled(app)
+            if name == "stale":
+                assert isinstance(app.screen, Detail) and "Stale" in app.screen.value_text
+                assert not (tmp_path / "workspace/research/stale").exists()
+                await pilot.press("escape")
+            elif name == "project":
+                app.resource_table().focus()
+                await pilot.press("enter")
+                await pilot.pause()
+                await settled(app)
+                assert app.view == "Notebooks"
+            else:
+                assert len(app.state.rows) == 1
+        project = projects.resolve(app.context.paths, "project")
+        assert (project.directory / "README.md").read_text() == "Edited"
+        assert "Exploration" in (project.directory / "notebooks/demo.ipynb").read_text()
