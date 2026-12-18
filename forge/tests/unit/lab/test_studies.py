@@ -394,3 +394,41 @@ def test_retired_native_handle_cannot_write_into_next_study(study: StudyDefiniti
         assert second.study.trials == []
     with open_study(project, study, resume_digest=study.digest) as resumed:
         assert resumed.study.trials == []
+
+
+@pytest.mark.asyncio
+async def test_selected_parameter_comparison(study: StudyDefinition) -> None:
+    from unittest.mock import AsyncMock
+
+    from forge.lab.tracking import registry
+
+    baseline, candidate = uuid4(), uuid4()
+
+    def result(parameters: dict[str, object], definition: StudyDefinition) -> dict[str, object]:
+        return {
+            "payload": dict(
+                selection=dict(
+                    parameters=parameters,
+                    definition=definition.model_dump(mode="json"),
+                    constraints={},
+                ),
+                parameters={},
+                metrics={},
+                inputs=[],
+                artifacts={},
+                environment={},
+                evidence_at_preparation={},
+                reproduced_from=None,
+            )
+        }
+
+    first = result(dict(null=None, flag=True, number=1, fixed=5), study)
+    second = result(
+        dict(flag=1, number=1.0, fixed=5), study.model_copy(update={"evaluation": "different@1"})
+    )
+    with patch.object(registry, "detail", side_effect=[first, second]):
+        comparison = await registry.compare(AsyncMock(), baseline, candidate)
+    assert not comparison["matching_evaluation"] and not comparison["matching_inputs"]
+    assert comparison["differences"]["parameters"] == []
+    assert comparison["differences"]["trial_parameters"] == ["flag", "null", "number"]
+    assert comparison["differences"]["study_definition"] == ["evaluation"]
