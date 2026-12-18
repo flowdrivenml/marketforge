@@ -143,3 +143,31 @@ def compare(saved: StudyDefinition, requested: StudyDefinition) -> Comparison:
     if changes == ("trial_ceiling",) and requested.trial_ceiling > saved.trial_ceiling:
         return Comparison("extension", changes)
     return Comparison("incompatible", changes)
+
+
+class Selection(_Record):
+    """Explicit, immutable declaration of one completed trial at selection time."""
+
+    definition: StudyDefinition
+    backend_version: Label
+    trial_number: int = Field(ge=0)
+    completed: int = Field(gt=0)
+    state: Literal["COMPLETE"]
+    method: Label
+    parameters: dict[str, int | float | str | bool | None]
+    objectives: tuple[float, ...]
+    constraints: dict[str, bool]
+
+    @model_validator(mode="after")
+    def consistent(self) -> Self:
+        if len(self.objectives) != len(self.definition.objectives):
+            raise ValueError("Missing or unexpected objective values.")
+        if (
+            self.trial_number >= self.definition.trial_ceiling
+            or self.completed > self.definition.trial_ceiling
+        ):
+            raise ValueError("Selection exceeds trial ceiling.")
+        if bool(self.constraints) != (self.definition.constraints is not None):
+            raise ValueError("Supply the declared constraint outcomes.")
+        _encode([self.objectives, self.parameters])
+        return self
