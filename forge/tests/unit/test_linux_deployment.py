@@ -1,8 +1,11 @@
 """Cross a fixed SSH request and notify service boundary without external operations."""
 
+import socket
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import pytest
@@ -29,6 +32,14 @@ class Host:
         self.active = ""
         self.operations: list[str] = []
         self.space = 1 << 20
+        self.child: subprocess.Popen[bytes] | None = None
+
+    def stop(self) -> None:
+        if self.child is not None:
+            self.child.kill()
+            self.child.wait(timeout=3)
+            self.child = None
+        self.active = ""
 
     def observe(self, path: Path) -> Facts:
         assert path == self.enrollment.root.parents[1]
@@ -52,19 +63,35 @@ class Host:
         action = argv[3]
         self.operations.append(action)
         if action == "show":
+            if self.active:
+                assert self.child is not None and self.child.poll() is None
             state = "active" if self.active else "inactive"
             return (
                 "LoadState=loaded\nType=notify\nUser=book\n"
                 f"ActiveState={state}\nStatusText={self.active}\n"
             ).encode()
         if action == "stop":
-            self.active = ""
+            self.stop()
         else:
-            assert action == "start"
-            current = (self.enrollment.root / "current").resolve(strict=True)
-            if not Config.model_validate_json((current / "instance.json").read_bytes()).ready:
-                raise TimeoutError
-            self.active = current.name
+            assert action == "start" and self.child is None
+            with (
+                TemporaryDirectory() as temp,
+                socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock,
+            ):
+                address = str(Path(temp) / "notify")
+                sock.bind(address)
+                sock.settimeout(1)
+                # Run just the installed, validated fixture through the current symlink.
+                # This test owns the child's complete lifetime across requests.
+                self.child = subprocess.Popen(
+                    [sys.executable, "-IS", self.enrollment.root / "current" / "instance"],
+                    env={"NOTIFY_SOCKET": address},
+                    cwd=self.enrollment.root,
+                    stdin=subprocess.DEVNULL,
+                )
+                status, ready = sock.recv(256).decode().splitlines()
+                assert ready == "READY=1" and status.startswith("STATUS=")
+                self.active = status.removeprefix("STATUS=")
         return b""
 
     def ssh(self, argv: tuple[str, ...], data: bytes, timeout: int) -> bytes:
@@ -75,14 +102,18 @@ class Host:
 
 
 @pytest.fixture
-def host(paths: ProjectPaths) -> Host:
+def host(paths: ProjectPaths) -> Iterator[Host]:
     fields = load_profile(paths, "demo").model_dump()
     fields["layout"] = str(paths.root)
     enrollment = Enrollment(
         target="demo", instance="book", profile=Profile.model_validate(fields), account="book"
     )
     assert enroll(paths.root, "book") == enrollment.root
-    return Host(enrollment)
+    fixture = Host(enrollment)
+    try:
+        yield fixture
+    finally:
+        fixture.stop()
 
 
 def test_entry_point(host: Host, tmp_path: Path) -> None:
@@ -133,12 +164,16 @@ def test_transport(host: Host) -> None:
     assert "stop" not in host.operations
     host.space = 1 << 20
     assert exchange(activate, host.ssh).ready
+    first = host.child
+    assert first is not None and first.poll() is None
     assert enroll(info.root.parents[1], "book") == info.root
     assert exchange(activate, host.ssh).outcome == "unchanged"
-    assert host.operations.count("start") == 1
+    assert host.operations.count("start") == 1 and host.child is first
     bad = package(Config(instance="book", revision="v2", ready=False))
     result = exchange(activate.model_copy(update={"upload": bad, "release": bad.release}), host.ssh)
     assert not result.ok and result.rollback == "restored" and result.active == artifact.release
+    assert first.poll() is not None
+    assert host.child is not None and host.child is not first and host.child.poll() is None
 
 
 def test_reject_bad_envelope(host: Host) -> None:
