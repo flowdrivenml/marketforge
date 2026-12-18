@@ -25,7 +25,6 @@ def emit_paper(spec: PaperRobot) -> str:
     spec = PaperRobot.model_validate(spec, strict=True)
     policy = {"direct": "Direct", "reprice": "Reprice"}[spec.policy]
     return f"""mod paper_command;
-mod paper_object;
 
 use marketforge_execution::paper;
 

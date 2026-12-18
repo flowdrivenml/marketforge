@@ -1,7 +1,7 @@
 //! Diagnostic transport for the statically selected local spot robot.
 //! A feed supplies fresh synthetic liquidity only. No venue or order socket.
-use crate::paper_object::Object;
 use marketforge_execution::paper::{Event, MAX_EVENTS, Outcome, Paper, Plan, Policy, replay};
+use marketforge_execution::workload::Object;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::io::{self, BufRead, BufReader, Read, Write};

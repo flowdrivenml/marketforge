@@ -1,7 +1,5 @@
-mod paper_object;
-
 use marketforge_execution::paper::{Direct, Event, Outcome, Paper, Plan, Policy, Reprice, replay};
-use paper_object::Object;
+use marketforge_execution::workload::{self, Object};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -24,7 +22,9 @@ enum Strategy {
 #[serde(deny_unknown_fields)]
 struct Request {
     version: u8,
+    #[serde(deserialize_with = "workload::label")]
     mode: Mode,
+    #[serde(deserialize_with = "workload::label")]
     policy: Strategy,
     goal: u32,
     max_position: u32,

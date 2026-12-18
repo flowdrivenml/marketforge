@@ -132,6 +132,7 @@ async def test_generated_robots(tmp_path: Path) -> None:
     assert again.reused and again.executable == direct.executable
     for invalid in (
         recording.replace("synthetic-fresh", "snapshot"),
+        recording.replace('"gap"', '{"gap":null}'),
         recording.replace('"sequence":2', '"sequence":1'),
         recording.replace('"sequence":2', '"sequence":3'),
         recording.replace('"ask":111', '"ask":110,"ask":111'),

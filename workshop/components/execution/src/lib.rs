@@ -12,6 +12,9 @@ mod intents;
 pub mod lifecycle;
 #[cfg(feature = "paper")]
 pub mod paper;
+#[cfg(feature = "paper")]
+#[path = "../../parsing/workload.rs"]
+pub mod workload;
 
 pub use account::{balance, check_reply, is_indeterminate_code, is_timeout, margin};
 pub use intents::{BybitIntent, OkxIntent, TradeMode};

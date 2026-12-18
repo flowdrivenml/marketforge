@@ -1,3 +1,4 @@
+//! Strict JSON fields for named, versioned workload documents.
 use serde::Deserialize;
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 
@@ -22,4 +23,14 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
         }
         d.deserialize_map(Named(std::marker::PhantomData))
     }
+}
+
+/// Reject Serde's alternate map form for unit variants such as {"buy":null}.
+pub fn label<'de, D, T>(input: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    use serde::de::IntoDeserializer;
+    T::deserialize(String::deserialize(input)?.into_deserializer())
 }

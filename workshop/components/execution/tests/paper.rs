@@ -288,6 +288,9 @@ fn recorded_and_streaming_executables_agree_and_refuse_unknown_fields() {
     positional["events"][0] = serde_json::json!([0, 0, 100, 2, "quote"]);
     for request in [
         sample.replace("replay", "live"),
+        sample.replace(r#""replay""#, r#"{"replay":null}"#),
+        sample.replace(r#""reprice""#, r#"{"reprice":null}"#),
+        sample.replacen(r#""ask": 100"#, r#""signal":{"quote":null},"ask": 100"#, 1),
         sample.replacen('{', "{\"endpoint\":\"invalid\",", 1),
         sample.replace("\"version\": 1", "\"version\": 2"),
         format!("{sample} null"),

@@ -73,8 +73,8 @@ def sources(spec: Trades | Depth | DepthPair | PaperRobot) -> dict[str, bytes]:
         files = {
             "src/main.rs": emit_paper(spec).encode(),
             "src/paper_command.rs": _local(Path("workshop/builder/paper_command.rs")),
-            "src/paper_object.rs": _local(
-                Path("workshop/components/execution/src/paper_object.rs")
+            "workshop/components/parsing/workload.rs": _local(
+                Path("workshop/components/parsing/workload.rs")
             ),
         }
         modules = []
@@ -152,7 +152,7 @@ def sources(spec: Trades | Depth | DepthPair | PaperRobot) -> dict[str, bytes]:
             if isinstance(dep, dict) and "workspace" in dep
         )
         for source in sorted((root / "src").rglob("*.rs")):
-            if component == "execution" and source.name in ("paper_main.rs", "paper_object.rs"):
+            if component == "execution" and source.name == "paper_main.rs":
                 continue
             files[str(source)] = _local(source)
     files["Cargo.toml"] = tomlkit.dumps(

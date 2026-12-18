@@ -67,7 +67,7 @@ pub struct Event {
     pub available_ms: u64,
     pub ask: u32,
     pub size: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::workload::label")]
     pub signal: Signal,
 }
 

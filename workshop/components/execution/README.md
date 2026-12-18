@@ -378,7 +378,9 @@ return a nonzero exit with a diagnostic on stderr.
 ### Version 1 assumptions
 
 - One UTF-8 JSON object up to 1 MiB. Each event also requires a JSON
-  object with unique named fields. Use `version` 1 and `mode` either
+  object with unique named fields. Mode, policy and signal are strings.
+  Both local engines use the [shared JSON contract](../parsing/workload.rs).
+  Use `version` 1 and `mode` either
   `replay` (batch) or `paper` (one admission at a time). Both consume the
   same array of 1–4096 events and share [one implementation](src/paper.rs).
   Feed an already running `Paper<P>` directly for incremental local use.
