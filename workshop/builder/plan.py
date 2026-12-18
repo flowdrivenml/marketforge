@@ -64,6 +64,9 @@ class Trades(_TradeInput):
         "okx",
         "okx-all",
     ]
+    second_feed: Literal["okx", "okx-all"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     market: Literal["spot", "linear", "inverse"]
     encoding: Literal["json", "sbe"]
     subscriptions: tuple[Subscription, ...] = Field(min_length=1, max_length=3)
@@ -77,16 +80,26 @@ class Trades(_TradeInput):
     @property
     def okx_pair(self) -> bool:
         return (
-            self.feed == "okx"
+            (self.feed == "okx" or (self.feed == "okx-all" and self.second_feed == "okx"))
             and self.market == "spot"
             and self.encoding == "json"
             and len(self.subscriptions) == 2
             and all(s.native == "base" for s in self.subscriptions)
         )
 
+    def feed_at(self, i: int) -> str:
+        """Return the requested channel at a logical subscription position."""
+        if not 0 <= i < len(self.subscriptions):
+            raise IndexError("Unknown logical subscription")
+        return self.second_feed if i == 1 and self.second_feed is not None else self.feed
+
     @model_validator(mode="after")
     def check_allocation(self) -> Self:
         count = len(self.subscriptions)
+        if self.second_feed is not None and (
+            self.allocation != "dedicated" or not self.okx_pair or self.feed == self.second_feed
+        ):
+            raise ValueError("Mixed feeds require dedicated OKX spot JSON trades and trades-all")
         if self.allocation == "one_connection":
             if count > 2:
                 raise ValueError("One connection supports at most two subscriptions")
@@ -143,8 +156,12 @@ class Trades(_TradeInput):
 
     def export(self, owner: int) -> str:
         """Serialize only the settings accepted by the strict C04 adapter."""
+        group = self.groups[owner]
         local = self.model_copy(
-            update={"subscriptions": tuple(self.subscriptions[i] for i in self.groups[owner])}
+            update={
+                "feed": self.feed_at(group[0]),
+                "subscriptions": tuple(self.subscriptions[i] for i in group),
+            }
         )
         return local.model_dump_json(
             include={"feed", "market", "encoding", "frame_limit", "ack_ms", "subscriptions"}
@@ -212,7 +229,7 @@ class Plan(Record):
 
 
 def _select(
-    bindings: Iterable[Binding], spec: Trades, owner: int, group: tuple[int, ...]
+    bindings: Inventory, spec: Trades, owner: int, group: tuple[int, ...]
 ) -> dict[str, Binding]:
     rows = list(bindings)
 
@@ -234,7 +251,7 @@ def _select(
         return selected[role]
 
     _trade_providers(spec, owner, group, provider)
-    return dict(sorted(selected.items()))
+    return {role: bindings.validate(binding) for role, binding in sorted(selected.items())}
 
 
 def _trade_providers(
@@ -251,6 +268,8 @@ def _trade_providers(
             raise ValueError(f"connection {owner} {role}: mismatched {field}")
 
     socket = connection("socket", "websocket.transport")
+    role = spec.connection_role(owner, "socket")
+    _default_transport(socket, f"{role}: conflicting capabilities")
     limit = socket.capabilities.get("single_frame_payload_limit")
     if type(limit) is not int or limit < spec.frame_bytes:
         raise ValueError(f"socket frame requirement {spec.frame_bytes} exceeds {limit}")
@@ -272,6 +291,14 @@ def _trade_providers(
     if not isinstance(endpoint, str) or not endpoint:
         raise ValueError(f"connection {owner} requests: missing endpoint")
     check("heartbeat", "endpoint", heart.configuration.get("endpoint"), endpoint)
+    if "application_interval_and_timeout" not in heart.configuration:
+        raise ValueError(f"connection {owner} heartbeat: missing application_interval_and_timeout")
+    check(
+        "heartbeat",
+        "application_probes",
+        heart.capabilities.get("application_probes"),
+        heart.configuration["application_interval_and_timeout"] is not None,
+    )
     for capability in ("atomic_frame", "borrowed"):
         check("projection", capability, fused.capabilities.get(capability), True)
     if spec.encoding == "sbe":
@@ -297,12 +324,13 @@ def _trade_providers(
     check("projection", "instrument count", len(instruments), len(group))
     for i, selection, instrument in zip(group, selections, instruments, strict=True):
         sub = spec.subscriptions[i]
+        requested_feed = spec.feed_at(i)
         check(f"{i}.feed", "symbol", selection.get("symbol"), sub.symbol)
         check(
             f"{i}.feed",
             "product",
             selection.get("product"),
-            "usdc-futures" if spec.feed == "bitget-usdc" else None,
+            "usdc-futures" if requested_feed == "bitget-usdc" else None,
         )
         check(f"{i}.projection", "revision", instrument.get("revision"), sub.revision)
         check(f"{i}.projection", "native", instrument.get("native"), sub.native)
@@ -314,7 +342,7 @@ def _trade_providers(
         data = TypeAdapter(Values).validate_python(feed.configuration.get("data"))
         check(f"{i}.feed", "format", data.get("format"), spec.encoding)
         check(f"{i}.feed", "market", feed.configuration.get("market"), spec.market)
-        exchange = spec.feed.split("-")[0]
+        exchange = requested_feed.split("-")[0]
         check(
             f"{i}.feed",
             "exchange",
@@ -327,7 +355,7 @@ def _trade_providers(
             "okx": "trades",
             "gate": "trades",
             "okx-all": "trades-all",
-        }.get(spec.feed, "publicTrade")
+        }.get(requested_feed, "publicTrade")
         check(f"{i}.feed", "name", feed.configuration.get("name"), name)
         check(f"{i}.feed", "control", feed.capabilities.get("control"), {"format": "json"})
         for field, scale, signed in [
@@ -408,17 +436,18 @@ def _inspect(spec: Trades) -> tuple[Inputs, dict[str, Binding]]:
     before = current()
     bindings: dict[str, Binding] = {}
     for owner, group in enumerate(groups):
+        feed = spec.feed_at(group[0])
         try:
             inventory = Inventory(trades=spec.export(owner))
             bindings.update(_select(inventory, spec, owner, group))
         except subprocess.CalledProcessError as e:
             if e.stderr.strip().startswith("Error:"):
                 raise ValueError(
-                    f"incompatible C04 settings for {spec.feed} connection {owner}: {e.stderr.strip()}"
+                    f"incompatible C04 settings for {feed} connection {owner}: {e.stderr.strip()}"
                 ) from e
             raise
         except ValueError as e:
-            raise ValueError(f"{spec.feed} connection {owner}: {e}") from e
+            raise ValueError(f"{feed} connection {owner}: {e}") from e
         if current() != before:
             raise ValueError(
                 f"C04 source or build inputs changed during discovery of connection {owner}"
@@ -503,8 +532,8 @@ async def _findings(
     return findings
 
 
-def _depth_transport(binding: Binding, provider: str, session: str) -> None:
-    # Generated depth owners construct the native transport with its defaults.
+def _default_transport(binding: Binding, context: str) -> None:
+    # Both generated paths construct their native transports with defaults.
     defaults = binding.declaration.defaults
     config = binding.configuration
     for field in sorted(defaults.keys() | config.keys()):
@@ -513,7 +542,7 @@ def _depth_transport(binding: Binding, provider: str, session: str) -> None:
             or field not in defaults
             or canonical(config[field]) != canonical(defaults[field])
         ):
-            raise ValueError(f"{provider} -> {session}: mismatched default {field}")
+            raise ValueError(f"{context}: mismatched default {field}")
     if binding.declaration.contract == "websocket.transport":
         frame = config.get("max_frame_bytes")
         message = config.get("max_message_bytes")
@@ -525,7 +554,7 @@ def _depth_transport(binding: Binding, provider: str, session: str) -> None:
             or limit <= 0
             or limit != min(frame, message)
         ):
-            raise ValueError(f"{provider} -> {session}: mismatched single_frame_payload_limit")
+            raise ValueError(f"{context}: mismatched single_frame_payload_limit")
 
 
 def _depth_uses(
@@ -693,13 +722,20 @@ def _compatibility(
                     edges.append(
                         Edge(owner=owner, provider=role, consumer=projection, kind="configuration")
                     )
+        if spec.second_feed is not None:
+            first = nodes["0.requests"].candidate.binding.configuration
+            second = nodes["1.requests"].candidate.binding.configuration
+            if first["endpoint"] == second["endpoint"]:
+                raise ValueError("OKX trades and trades-all require distinct native endpoints")
     else:
         for stream, member in enumerate(spec.members):
             prefix = f"{stream}." if isinstance(spec, DepthPair) else ""
             socket, session, sink = (prefix + field for field in ("socket", "session", "consumer"))
             feed = f"{stream}.feed"
             occurrences[sink] = Occurrence(owner=stream, node=None)
-            _depth_transport(bind(stream, socket, "websocket.transport"), socket, session)
+            _default_transport(
+                bind(stream, socket, "websocket.transport"), f"{socket} -> {session}"
+            )
             catalog = bind(stream, feed, "exchanges.websocket")
             if catalog.capabilities.get("control") != {"format": "json"}:
                 raise ValueError(f"{feed} -> {session}: mismatched control")
@@ -730,7 +766,9 @@ def _compatibility(
                 )
             )
             if member.snapshot:
-                _depth_transport(bind(stream, "snapshot", "http.transport"), "snapshot", session)
+                _default_transport(
+                    bind(stream, "snapshot", "http.transport"), f"snapshot -> {session}"
+                )
                 edges.append(Edge(owner=stream, provider="snapshot", consumer=session, kind="data"))
     if nodes.keys() != {role for role, occurrence in occurrences.items() if occurrence.node}:
         raise ValueError("Unexpected provider in composition")

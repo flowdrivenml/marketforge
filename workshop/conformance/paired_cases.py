@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from threading import Event
 
-from workshop.builder import depth_peers
+from workshop.builder import artifact, depth_peers
 from workshop.builder.artifact import Artifact
 from workshop.builder.inputs import file_digest
 from workshop.conformance import observations, paired_depth
@@ -43,12 +43,17 @@ def _cases(
     names: tuple[str, ...],
     driver: str,
 ) -> tuple[Case, ...]:
+    if not names or len(set(names)) != len(names) or not set(names) <= set(CASES):
+        raise ValueError("Expected distinct paired cases")
     subject = observations.subject(pair)
     singles = tuple(observations.subject(c) for c in controls)
     if any(n in SUCCESS for n in names) and len(singles) != 2:
         raise ValueError("Both single controls required")
     orchestration = digest(
-        (file_digest(driver), file_digest(__file__), file_digest(observations.__file__))
+        tuple(
+            file_digest(path)
+            for path in (driver, __file__, observations.__file__, artifact.__file__)
+        )
     )
     oracle = file_digest(paired_depth.__file__)
     framing = file_digest(depth_peers.__file__)
