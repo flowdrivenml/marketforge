@@ -32,6 +32,12 @@ for one row establishes no result for another.
 | B04.2, B04.3, B05.2 | Live composition | protocols / independent_deadlines_and_shared_frames | Bitget text controls, JSON and SBE observations, partial acceptance and independent expiry |
 | B04.2, B05.2 | WebSocket | marketforge-websocket / tests::acknowledgment_expiry_during_heartbeat_backpressure | Acknowledgment expires during a partial write on a bounded duplex stream |
 | C01.1 | numerical.decode | conformance package cents / signed_fixed_cents | Synthetic hand-calculated cents for signed scale two. See [other numerical guarantees](../components/numerical/README.md). |
+| BAR.1, BAR.2 | spectra.trade_bars | declarations example registry / financial::cases::{close, order} | Exact two-tick OHLC, volume, delta, notional and closing time. Decreasing time preserves the open bar. |
+| PAPER.1 | execution.spot_paper | declarations example registry / financial::cases::{direct_fill, reprice_fill} | Same five local quotes. Direct spends 990 units. Reprice spends 1010 after cancellation. Both pay ten basis points. |
+| PAPER.2 | execution.spot_paper | declarations example registry / financial::cases::{direct_lost, reprice_lost} | A lost placement retains all ten units of exposure even when the next quote offers the full quantity. |
+
+Use the [financial verification workflow](../registry/README.md#inspect-financial-bindings)
+to obtain individual evidence scopes for the bound configurations.
 
 Run from the root after installing locked dependencies.
 
