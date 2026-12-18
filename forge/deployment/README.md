@@ -214,3 +214,11 @@ The test transport substitutes both SSH and systemd. VM provisioning,
 installed-unit verification, real service persistence, remote acceptance
 and generated Live deployment remain unverified. No fixture result
 authorizes activation of a trading instance.
+
+For interactive approvals, pass the successful plan as `reviewed=` to
+`local.run`. The service checks the candidate and the reviewed instance
+selection again while holding the activation lock. To preview an
+installed release through the Python service, combine `plan=True`
+with `rollback=release_id`. The CLI keeps those switches exclusive.
+A readiness loss detected at report time is a failure even when an
+earlier readiness check succeeded.

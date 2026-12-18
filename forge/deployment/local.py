@@ -122,6 +122,7 @@ def run(
     status: bool = False,
     rollback: str | None = None,
     expected: str | None = None,
+    reviewed: Report | None = None,
 ) -> Report:
     """Run one offline action. No host paths or aliases in the profile are used for I/O."""
     profile = load_profile(paths, target)
@@ -143,7 +144,7 @@ def run(
         FixtureService(root),
     )
     return transaction.run(
-        candidate, plan=plan, status=status, rollback=rollback, expected=expected
+        candidate, plan=plan, status=status, rollback=rollback, expected=expected, reviewed=reviewed
     )
 
 

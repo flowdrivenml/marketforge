@@ -189,3 +189,24 @@ def test_workspace_history(paths: ProjectPaths) -> None:
     (log / f"{first.attempt}.json").replace(log / f"{second.attempt}.json")
     with pytest.raises(ValueError, match="Inconsistent"):
         history(*args)
+
+
+def test_stale_review_and_rollback_plan(subject: Subject) -> None:
+    first = create_fixture(*subject)
+    assert run(*subject).ready
+    create_fixture(*subject, revision="v2")
+    plan = run(*subject, plan=True)
+    assert run(*subject, reviewed=plan).ready
+    with pytest.raises(ValueError, match="changed"):
+        run(*subject, reviewed=plan)
+    preview = run(*subject, plan=True, rollback=first)
+    assert preview.ok and preview.candidate == first and preview.active == plan.candidate
+    assert "stage" not in preview.actions
+    assert run(*subject, reviewed=preview, rollback=first).active == first
+
+
+def test_lost_readiness(subject: Subject) -> None:
+    release = create_fixture(*subject)
+    with patch.object(FixtureService, "running", side_effect=[None, release, None]):
+        result = run(*subject)
+        assert not result.ready and not result.ok and result.outcome == "readiness-lost"
