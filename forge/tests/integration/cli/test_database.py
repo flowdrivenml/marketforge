@@ -114,7 +114,14 @@ def test_reports_migration_failure(
 
 
 @pytest.mark.parametrize(
-    "missing", [(), ("workshop_conformance",), ("workshop_benchmarking",), ("workshop_registry",)]
+    "missing",
+    [
+        (),
+        ("workshop_conformance",),
+        ("workshop_benchmarking",),
+        ("workshop_registry",),
+        ("research",),
+    ],
 )
 def test_current_history_requires_all_schemas(
     workspace: Path,
@@ -125,7 +132,7 @@ def test_current_history_requires_all_schemas(
     def inspect(*, testing: bool, project_root: Path) -> DatabaseStatus:
         assert testing and project_root == workspace
         return DatabaseStatus(
-            "marketforge_test", True, "fixture", "testing", (25, 26, 27), (), missing
+            "marketforge_test", True, "fixture", "testing", (25, 26, 27, 28), (), missing
         )
 
     monkeypatch.setattr("forge.cli.commands.database.inspect_database", inspect)

@@ -6,7 +6,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
@@ -15,6 +15,10 @@ from forge.datasets import Dataset, MarketData, Stream
 from forge.datasets.metadata import bounds
 from forge.lab import projects
 from forge.shared.paths import ProjectPaths
+
+if TYPE_CHECKING:
+    from forge.lab.optimization import Selection
+    from forge.lab.tracking.registry import Connection
 
 
 class Request(BaseModel):
@@ -181,6 +185,29 @@ class Research:
     def select(self, path: str | Path, request: StreamRequest) -> ResearchRows:
         scope = StreamRequest.model_validate(request)
         return select_rows(self.market.open(path, strict=True), scope)
+
+    async def register_result(
+        self,
+        connection: "Connection",
+        run_id: UUID,
+        *,
+        digest: str,
+        environment: Mapping[str, str] | None = None,
+        selection: "Selection | None" = None,
+        reproduced_from: UUID | None = None,
+    ) -> dict[str, Any]:
+        """Register a previously published snapshot on an explicitly verified connection."""
+        from forge.lab.tracking.registry import register
+
+        return await register(
+            connection,
+            self,
+            run_id,
+            digest=digest,
+            environment=environment,
+            selection=selection,
+            reproduced_from=reproduced_from,
+        )
 
     async def select_registered(
         self, source: RegisteredSource, request: StreamRequest
