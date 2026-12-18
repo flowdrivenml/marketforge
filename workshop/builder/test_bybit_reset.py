@@ -89,7 +89,11 @@ async def test_reset_evidence(tmp_path: Path) -> None:
         )
         assert missing.outcome == Outcome.NOT_VERIFIED
         stale = bybit_reset.SCRIPTS[names[0]]
-        with patch.dict(bybit_reset.SCRIPTS, {names[0]: replace(stale, delta=(21, 33))}):
+        with patch.object(
+            bybit_reset,
+            "SCRIPTS",
+            {**bybit_reset.SCRIPTS, names[0]: replace(stale, delta=(21, 33))},
+        ):
             (miss,) = await session.evaluate(*args, reuse=True, recheck=_unchanged)
             assert miss.outcome == Outcome.NOT_VERIFIED
         changed = tmp_path / "changed"

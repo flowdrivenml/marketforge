@@ -210,6 +210,9 @@ the effective deadline even when it differs from the plan default.
 Pin Python code at module import and reject subsequent source drift.
 Hashing only newly read source could attribute a result to code that
 the running process never loaded.
+Keep the supported case tables immutable. A caller retaining a constructor
+argument or inspecting one session must never be able to remove an
+obligation from a second session.
 The [OKX trade cases](../../../../workshop/conformance/okx_pair_cases.py)
 distinguish both mixed-feed orientations from each other and from
 homogeneous shared and dedicated plans.

@@ -158,7 +158,9 @@ async def test_recovery_evidence(tmp_path: Path, initial: bool) -> None:
             else replace(recovery_peer.SCRIPTS["fresh"], image=20)
         )
         scripts = recovery_peer.INITIAL if initial else recovery_peer.SCRIPTS
-        with patch.dict(scripts, {names[0]: other}):
+        with patch.object(
+            recovery_peer, "INITIAL" if initial else "SCRIPTS", {**scripts, names[0]: other}
+        ):
             (miss,) = await session.evaluate(*args, reuse=True, recheck=_unchanged)
             assert miss.outcome == Outcome.NOT_VERIFIED
         peer.assert_not_called()

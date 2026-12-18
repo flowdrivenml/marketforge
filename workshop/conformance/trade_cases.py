@@ -4,9 +4,10 @@ import platform
 import subprocess
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal
 
 from workshop.builder.artifact import Artifact
@@ -20,7 +21,7 @@ from workshop.registry.catalog import digest
 
 SOURCE = LoadedSource(__file__)
 
-WRITERS = {"Closed": "broken pipe", "Stalled": "backpressure"}
+WRITERS = MappingProxyType({"Closed": "broken pipe", "Stalled": "backpressure"})
 
 
 @dataclass(frozen=True)
@@ -47,8 +48,13 @@ Result = Observation[Case]
 class Suite:
     layout: Literal["hybrid", "trio", "shared_trio", "okx_pair"]
     test: str
-    expected: dict[str, str]
+    expected: Mapping[str, str]
     source: LoadedSource
+
+    def __post_init__(self) -> None:
+        # A caller retaining the constructor argument must not change another
+        # session's full obligation set.
+        object.__setattr__(self, "expected", MappingProxyType(dict(self.expected)))
 
     def fixture(self, spec: Trades) -> tuple[str, tuple[str, ...]]:
         fixed = spec.subscriptions[0].price_scale is not None
@@ -120,7 +126,7 @@ class Suite:
             Case(
                 self.test,
                 name,
-                (self.expected | WRITERS)[name],
+                WRITERS[name] if name in WRITERS else self.expected[name],
                 subject,
                 profile,
                 spec.groups,

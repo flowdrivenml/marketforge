@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from queue import Queue
 from threading import Timer
+from types import MappingProxyType
 from typing import BinaryIO
 
 from workshop.builder.artifact import Artifact
@@ -32,15 +33,17 @@ class Script:
     malformed: bool = False
 
 
-SCRIPTS = {
-    "fresh": Script(16, None),
-    "stale": Script(7, "Integrity(Unmatched)"),
-    "behind_gap": Script(12, "Integrity(Unmatched)"),
-    "malformed": Script(
-        16, 'Decode(Json(Error("EOF while parsing an object", line: 1, column: 1)))', True
-    ),
-    "refused": Script(None, "Budget"),
-}
+SCRIPTS = MappingProxyType(
+    {
+        "fresh": Script(16, None),
+        "stale": Script(7, "Integrity(Unmatched)"),
+        "behind_gap": Script(12, "Integrity(Unmatched)"),
+        "malformed": Script(
+            16, 'Decode(Json(Error("EOF while parsing an object", line: 1, column: 1)))', True
+        ),
+        "refused": Script(None, "Budget"),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -48,17 +51,19 @@ class Initial:
     error: str | None
 
 
-INITIAL = {
-    "early": Initial(None),
-    "duplicate_early": Initial("Unconfirmed"),
-    "wrong_ack": Initial("Protocol(Correlation)"),
-    "expired": Initial("Expired(0)"),
-    "capacity": Initial(None),
-    "overflow": Initial(
-        f"Recovery(Failure {{ attempt: Attempt {{ stream: {STREAM}, request: 0, number: 1 }}, error: Overflow, transmission: Some(Uncertain) }})"
-    ),
-    "close": Initial("Transport(Closed)"),
-}
+INITIAL = MappingProxyType(
+    {
+        "early": Initial(None),
+        "duplicate_early": Initial("Unconfirmed"),
+        "wrong_ack": Initial("Protocol(Correlation)"),
+        "expired": Initial("Expired(0)"),
+        "capacity": Initial(None),
+        "overflow": Initial(
+            f"Recovery(Failure {{ attempt: Attempt {{ stream: {STREAM}, request: 0, number: 1 }}, error: Overflow, transmission: Some(Uncertain) }})"
+        ),
+        "close": Initial("Transport(Closed)"),
+    }
+)
 
 
 type Scenario = Script | Initial | bybit_reset.Reset

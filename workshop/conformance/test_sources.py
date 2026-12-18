@@ -76,3 +76,45 @@ def test_harness_uses_loaded_helper(tmp_path: Path) -> None:
     assert observations.harness_digest(helper) == observations.harness_digest(
         LoadedSource(str(helper))
     )
+
+
+def test_fixed_obligations() -> None:
+    from collections.abc import MutableMapping
+    from typing import cast
+
+    from workshop.conformance import (
+        bybit_reset,
+        hybrid_cases,
+        okx_pair_cases,
+        recovery_peer,
+        shared_trio_cases,
+        trade_cases,
+        trade_driver,
+        trio_cases,
+    )
+
+    first, second = shared_trio_cases.Session(), shared_trio_cases.Session()
+    spec = trade_driver.selection("json", False, 3, isolated=1).model_copy(
+        update={"allocation": "shared_trio", "frame_limit": 3}
+    )
+    before = second.suite.fixture(spec)
+    assert len(before[1]) == 6 and "Short" in before[1]
+    for inventory in (
+        first.suite.expected,
+        hybrid_cases.SUITE.expected,
+        trio_cases.SUITE.expected,
+        okx_pair_cases.SUITE.expected,
+        trade_cases.WRITERS,
+        recovery_peer.SCRIPTS,
+        recovery_peer.INITIAL,
+        bybit_reset.SCRIPTS,
+        bybit_reset.HANDOFF,
+        paired_depth.FAILURES,
+    ):
+        with pytest.raises(TypeError):
+            del cast(MutableMapping[str, object], inventory)[next(iter(inventory))]
+    assert second.suite.fixture(spec) == before
+    caller = dict(first.suite.expected)
+    suite = trade_cases.Suite("shared_trio", first.suite.test, caller, first.suite.source)
+    del caller["Short"]
+    assert suite.fixture(spec) == before

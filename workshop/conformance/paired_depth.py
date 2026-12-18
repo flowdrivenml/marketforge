@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from queue import Queue
+from types import MappingProxyType
 from typing import BinaryIO, Literal
 
 from workshop.builder import depth_peers
@@ -248,16 +249,18 @@ def run(
     return trace
 
 
-FAILURES = {
-    "wrong-ack": (0, "Protocol(Correlation)"),
-    "foreign": (1, "Integrity(Decode)"),
-    "organic": (1, "Integrity(Decode)"),
-    "reserved": (0, "Integrity(Decode)"),
-    "gap": (1, "Integrity(Gap)"),
-    "checksum": (0, "Integrity(Checksum)"),
-    "close": (1, "Transport(Closed)"),
-    "timeout": (0, "Expired(0)"),
-}
+FAILURES = MappingProxyType(
+    {
+        "wrong-ack": (0, "Protocol(Correlation)"),
+        "foreign": (1, "Integrity(Decode)"),
+        "organic": (1, "Integrity(Decode)"),
+        "reserved": (0, "Integrity(Decode)"),
+        "gap": (1, "Integrity(Gap)"),
+        "checksum": (0, "Integrity(Checksum)"),
+        "close": (1, "Transport(Closed)"),
+        "timeout": (0, "Expired(0)"),
+    }
+)
 
 
 def writer_failure(artifact: Artifact, pipe: str) -> None:

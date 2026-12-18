@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Literal
 
 from workshop.builder.depth import Depth, Units
@@ -24,18 +25,22 @@ class Reset:
     error: str | None
 
 
-SCRIPTS = {
-    "reset": Reset((2, 34), (2, 34), None),
-    "stale_reset": Reset((20, 33), (20, 33), "Integrity(Unmatched)"),
-    "mismatched_delta": Reset((2, 34), (3, 34), "Integrity(Unmatched)"),
-    "reset_refused": Reset(None, None, "Budget"),
-}
+SCRIPTS = MappingProxyType(
+    {
+        "reset": Reset((2, 34), (2, 34), None),
+        "stale_reset": Reset((20, 33), (20, 33), "Integrity(Unmatched)"),
+        "mismatched_delta": Reset((2, 34), (3, 34), "Integrity(Unmatched)"),
+        "reset_refused": Reset(None, None, "Budget"),
+    }
+)
 
 
-HANDOFF = {
-    "incremental_handoff": Reset((2, 34), (2, 34), None),
-    "replacement_close": Reset(None, None, "Transport(Closed)"),
-}
+HANDOFF = MappingProxyType(
+    {
+        "incremental_handoff": Reset((2, 34), (2, 34), None),
+        "replacement_close": Reset(None, None, "Transport(Closed)"),
+    }
+)
 
 
 def fixture(mode: Literal["direct", "prefix"], weight: int = 2) -> Depth:
