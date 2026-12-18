@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Callable, Generator, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any
@@ -79,6 +79,10 @@ class Session:
         raise ValueError("Select a completed trial.")
 
 
+def _connect(folder: int, mode: str) -> sqlite3.Connection:
+    return sqlite3.connect(f"file:/proc/self/fd/{folder}/trials.db?mode={mode}", uri=True)
+
+
 @contextmanager
 def _storage(folder: int, mode: str) -> Generator[optuna.storages.RDBStorage]:
     # Disposing an engine allows the next checkout to create another pool.
@@ -88,7 +92,7 @@ def _storage(folder: int, mode: str) -> Generator[optuna.storages.RDBStorage]:
     def connect() -> sqlite3.Connection:
         if not active:
             raise ValueError("The study session is closed.")
-        return sqlite3.connect(f"file:/proc/self/fd/{folder}/trials.db?mode={mode}", uri=True)
+        return _connect(folder, mode)
 
     storage = optuna.storages.RDBStorage(
         "sqlite:///trials.db", engine_kwargs={"creator": connect}, skip_table_creation=mode != "rwc"
@@ -101,7 +105,7 @@ def _storage(folder: int, mode: str) -> Generator[optuna.storages.RDBStorage]:
         storage.engine.dispose()
 
 
-def _backend(stack: ExitStack, folder: int) -> int:
+def _backend(stack: ExitStack, folder: int, *, recover: bool = False) -> int:
     backend = stack.enter_context(files.directory(folder, "optuna"))
     with os.scandir(backend) as entries:
         names = {e.name for e in islice(entries, 3)}
@@ -110,6 +114,11 @@ def _backend(stack: ExitStack, folder: int) -> int:
     for file in names:
         with files.regular(backend, file):
             pass
+    if recover and "trials.db-journal" in names:
+        # A schema read lets SQLite roll back a hot journal before the read-only
+        # Optuna checks. Never open Optuna writable to perform this recovery.
+        with closing(_connect(backend, "rw")) as db:
+            db.execute("PRAGMA schema_version").fetchone()
     return backend
 
 
@@ -275,7 +284,7 @@ def open_study(
                     study.set_user_attr("ceiling", definition.trial_ceiling)
                 os.fsync(temp)
                 files.commit(folder, stage, "optuna")
-        backend = _backend(stack, folder)
+        backend = _backend(stack, folder, recover=resume_digest is not None)
         with _storage(backend, "ro") as storage:
             key, ceiling = _check(storage, definition, digest)
             count = storage.get_n_trials(key)
