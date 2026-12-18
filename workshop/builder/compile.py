@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import signal
+import stat
 import subprocess
 import tomllib
 from pathlib import Path
@@ -57,7 +58,7 @@ _DIRECT: dict[str, dict[str, list[str]]] = {
 
 
 def _local(path: Path) -> bytes:
-    if path.resolve() != ROOT / path:
+    if path.resolve() != ROOT / path or not path.is_file():
         raise ValueError(f"Expected a local source file: {path}")
     return path.read_bytes()
 
@@ -296,10 +297,12 @@ def workspace_files(root: Path) -> set[str]:
         raise ValueError("Invalid generated workspace")
     files: set[str] = set()
     for path in root.rglob("*"):
-        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError(f"Invalid generated workspace member: {path}")
-        if path.is_file():
-            files.add(str(path.relative_to(root)))
+        files.add(str(path.relative_to(root)))
     return files
 
 
@@ -359,14 +362,14 @@ def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
     cache = cache.absolute()
     manifest = root / "Cargo.toml"
     settings = _settings(recipe.compiler.profile)
+    if workspace_files(root) != recipe.files.keys():
+        raise ValueError("Generated workspace differs from recipe")
     if (
         file_digest(manifest) != recipe.files["Cargo.toml"]
         or tomllib.loads(manifest.read_text()).get("profile", {}) != settings
     ):
         raise ValueError("Manifest conflicts with compiler profile")
     target = recipe.compiler.target
-    if workspace_files(root) != recipe.files.keys():
-        raise ValueError("Generated workspace differs from recipe")
     if any(file_digest(root / path) != sha for path, sha in recipe.files.items()):
         raise ValueError("Generated source or lock differs from recipe")
     if recipe.compiler != Compiler.host(root, recipe.compiler.profile):

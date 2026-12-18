@@ -18,6 +18,27 @@ from workshop.conformance.bybit_reset import fixture
 from workshop.registry.catalog import digest
 
 
+@pytest.mark.parametrize("name", ["src/main.rs", "Cargo.lock"])
+def test_writable_projection_refuses_hard_links(tmp_path: Path, name: str) -> None:
+    root = tmp_path / "source"
+    external = tmp_path / "other" / name
+    external.parent.mkdir(parents=True)
+    external.write_bytes(b"independent projection")
+    member = root / name
+    member.parent.mkdir(parents=True)
+    member.hardlink_to(external)
+    with (
+        patch.object(compile.Compiler, "host") as compiler,
+        patch.object(compile, "_tree") as tree,
+        pytest.raises(ValueError, match="workspace"),
+    ):
+        compile.prepare(root, BASE)
+    assert external.read_bytes() == b"independent projection"
+    assert not (root / "Cargo.toml").exists()
+    compiler.assert_not_called()
+    tree.assert_not_called()
+
+
 def test_stale_compiler_inputs(tmp_path: Path) -> None:
     root = tmp_path / "source"
     cache = tmp_path / "cargo"
