@@ -1,7 +1,10 @@
 """Retained synthetic rows and substitute processes only. No campaign or build."""
 
 import json
+import signal
+import socket
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import patch
@@ -29,8 +32,11 @@ def study(monkeypatch: pytest.MonkeyPatch) -> live.Study:
         protocol="e08-depth-v1",
         rate=1000,
         host="test",
+        node="test-node",
+        affinity=(10, 11),
         checkout="a" * 40,
     )
+    monkeypatch.setattr(optimization.platform, "node", lambda: "test-node")
     monkeypatch.setattr(optimization.run, "host_identity", lambda: definition.host)
     monkeypatch.setattr(optimization, "revision", lambda: definition.checkout)
 
@@ -125,7 +131,11 @@ def test_failure_retention(
             launch()
         assert runner.call_count == 1
     marker = tmp_path / str(attempt) / "supervisor.failed"
-    assert json.loads(marker.read_text()) == {"phase": "build", "reason": reason}
+    assert json.loads(marker.read_text()) == {
+        "phase": "build",
+        "reason": reason,
+        "request": file_digest(marker.parent / "request.json"),
+    }
 
 
 def test_admission_and_preflight_failure(tmp_path: Path, study: live.Study) -> None:
@@ -188,22 +198,101 @@ def test_attempt_pin_and_reopen(tmp_path: Path, study: live.Study) -> None:
     ) -> subprocess.CompletedProcess[str]:
         if command[-1] == "measure":
             write(path, "manifest.json", {})
-            with pytest.raises(FileNotFoundError):
+            with pytest.raises(ValueError, match="pin"):
                 archive.audit(study, pin)
         return subprocess.CompletedProcess(command, 0, "", "")
 
+    def reviewed(root: Path, definition: live.Study, pinned: live.Campaign) -> live.Comparison:
+        assert root == path and definition == study
+        return result.model_copy(update={"campaign": pinned})
+
     with (
         patch.object(optimization.processes, "run", side_effect=substitute) as runner,
-        patch.object(optimization, "_depth", return_value=result),
+        patch.object(optimization, "_depth", side_effect=reviewed),
     ):
-        assert (
-            optimization.execute_depth(
-                archive, study, attempt=attempt, authorized_study=study.digest, timeout_seconds=60
-            )
-            == result
+        measured = optimization.execute_depth(
+            archive, study, attempt=attempt, authorized_study=study.digest, timeout_seconds=60
         )
-        assert [c.args[0][-1] for c in runner.call_args_list] == [path, "check", "measure"]
-        assert archive.audit(study, pin) == result
+        assert measured.campaign.receipt == file_digest(path / "complete")
+        assert measured.campaign.manifest == pin.manifest
+        assert [c.args[0][-1] for c in runner.call_args_list] == ["build", "check", "measure"]
+        assert archive.audit(study, measured.campaign).campaign == measured.campaign
         with pytest.raises(ValueError, match="different study"):
-            archive.audit(study.model_copy(update={"rate": 10000}), pin)
+            archive.audit(study.model_copy(update={"rate": 10000}), measured.campaign)
+        for target in ("request.json", "complete"):
+            saved = (path / target).read_bytes()
+            (path / target).write_bytes(saved + b" ")
+            with pytest.raises(ValueError):
+                archive.audit(study, measured.campaign)
+            (path / target).write_bytes(saved)
+        with (
+            patch.object(optimization.platform, "node", return_value="other"),
+            pytest.raises(ValueError, match="drift"),
+        ):
+            archive.audit(study, measured.campaign)
+        with (
+            patch.object(optimization.os, "sched_getaffinity", return_value={10, 11, 12}),
+            pytest.raises(ValueError, match="drift"),
+        ):
+            archive.audit(study, measured.campaign)
+        with (
+            patch.object(optimization.Path, "cwd", return_value=tmp_path),
+            pytest.raises(ValueError, match="drift"),
+        ):
+            archive.audit(study, measured.campaign)
+        (path / "request.json").unlink()
+        (path / "complete").unlink()
+        with pytest.raises(FileNotFoundError):
+            archive.audit(study, measured.campaign)
         assert runner.call_count == 3
+
+
+@pytest.mark.parametrize("event", ["outer", "nested", "cancel"])
+def test_owned_tool_tree(event: str) -> None:
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind("")
+        listener.listen()
+        listener.settimeout(3)
+        tool = (
+            "import os,signal,socket\n"
+            "signal.alarm(10)\n"
+            "if os.fork()==0:\n"
+            "    signal.alarm(10)\n"
+            "    s=socket.socket(socket.AF_UNIX)\n"
+            f"    s.connect({listener.getsockname()!r})\n"
+            "signal.pause()\n"
+        )
+        inner = 1 if event == "nested" else 8
+        driver = (
+            "import sys\n"
+            "from workshop.conformance import processes\n"
+            "processes.own_session()\n"
+            f"processes.run([sys.executable,'-c',{tool!r}],timeout={inner})"
+        )
+        command = [sys.executable, "-c", driver]
+        if event == "nested":
+            result = optimization.processes.run(command, timeout=5)
+            assert result.returncode == -signal.SIGKILL
+        elif event == "outer":
+            with pytest.raises(subprocess.TimeoutExpired):
+                optimization.processes.run(command, timeout=1)
+        else:
+
+            def cancel(*args: object, **kwargs: object) -> None:
+                with listener.accept()[0] as peer:
+                    peers.append(peer.dup())
+                raise KeyboardInterrupt
+
+            peers: list[socket.socket] = []
+            with (
+                patch.object(subprocess.Popen, "communicate", side_effect=cancel),
+                pytest.raises(KeyboardInterrupt),
+            ):
+                optimization.processes.run(command, timeout=5)
+            with peers[0] as child:
+                child.settimeout(2)
+                assert child.recv(1) == b""
+            return
+        with listener.accept()[0] as child:
+            child.settimeout(2)
+            assert child.recv(1) == b""

@@ -9,6 +9,19 @@ from pathlib import Path
 from workshop.conformance.sources import LoadedSource
 
 SOURCE = LoadedSource(__file__)
+_owner: int | None = None
+
+
+def own_session() -> None:
+    """Keep nested tools in a disposable session leader’s process group.
+
+    Call only at child startup. A nested deadline terminates the whole session
+    leader's group, including the calling driver, so no linker can outlive it.
+    """
+    global _owner
+    if os.getsid(0) != os.getpid():
+        raise ValueError("Expected a private session leader.")
+    _owner = os.getpid()
 
 
 def run(
@@ -21,6 +34,7 @@ def run(
     check: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Capture a text command, terminating its private process group on timeout."""
+    nested = _owner == os.getpid()
     with subprocess.Popen(
         command,
         stdin=subprocess.PIPE if input is not None else None,
@@ -29,13 +43,15 @@ def run(
         text=True,
         env=env,
         cwd=cwd,
-        start_new_session=True,
+        start_new_session=not nested,
     ) as process:
         try:
             stdout, stderr = process.communicate(input, timeout=timeout)
         except BaseException:
             # The driver may still have a generated peer, compiler or linker.
             # Signal before reaping the leader so its PID cannot be reused.
+            if nested:
+                os.killpg(os.getpid(), signal.SIGKILL)
             if process.returncode is None:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)

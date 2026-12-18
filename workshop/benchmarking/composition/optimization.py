@@ -1,8 +1,10 @@
 """Bridge retained E08 and compiler-pair campaigns to Forge. No implicit measurements."""
 
 import asyncio
+import hashlib
 import json
 import os
+import platform
 import socket
 import subprocess
 import sys
@@ -13,13 +15,85 @@ from typing import cast
 from uuid import UUID
 
 from forge.lab.optimization import live, placement
-from workshop.benchmarking import matched
-from workshop.benchmarking.composition import compiler_study, run
+from workshop.benchmarking import analytics, matched, verify_cents
+from workshop.benchmarking.composition import build, compiler_study, run
 from workshop.benchmarking.verify_cents import revision
-from workshop.builder import analytics_choice
+from workshop.builder import analytics_choice, compile
 from workshop.conformance import processes
-from workshop.conformance.sources import file_digest
+from workshop.conformance.evidence import canonical
+from workshop.conformance.sources import LoadedSource, file_digest
 from workshop.registry.catalog import digest
+
+CHECKOUT = Path(__file__).resolve().parents[3]
+SOURCES = tuple(
+    LoadedSource(path)
+    for path in (
+        __file__,
+        build.__file__,
+        run.__file__,
+        live.__file__,
+        placement.__file__,
+        analytics_choice.__file__,
+        analytics.__file__,
+        compile.__file__,
+        compiler_study.__file__,
+        verify_cents.__file__,
+        matched.__file__,
+    )
+) + (processes.SOURCE,)
+
+
+def _environment(study: live.Study) -> None:
+    if (
+        not __debug__
+        or Path.cwd() != CHECKOUT
+        or any(key in os.environ for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"))
+        or study.node is not None
+        and platform.node() != study.node
+        or study.affinity is not None
+        and tuple(sorted(os.sched_getaffinity(0))) != study.affinity
+        or run.host_identity() != study.host
+        or revision() != study.checkout
+    ):
+        raise ValueError("Host, allocation or checkout drift.")
+    for source in SOURCES:
+        if not Path(source.path).resolve().is_relative_to(CHECKOUT):
+            raise ValueError("Imported source outside the authorized checkout.")
+        source.checked_digest()
+
+
+def _request(study: live.Study, attempt: UUID) -> bytes:
+    return canonical(
+        {
+            "protocol": "supervised-e08-v1",
+            "study": study.model_dump(mode="json"),
+            "attempt": str(attempt),
+            "sources": [s.checked_digest() for s in SOURCES],
+        }
+    ).encode()
+
+
+def _receipt(study: live.Study, campaign: live.Campaign) -> bytes:
+    return canonical(
+        {
+            "request": hashlib.sha256(_request(study, campaign.attempt)).hexdigest(),
+            "manifest": campaign.manifest,
+        }
+    ).encode()
+
+
+def _supervision(path: Path, study: live.Study, campaign: live.Campaign) -> None:
+    if campaign.receipt is None:
+        if any(os.path.lexists(path / name) for name in ("request.json", "complete")):
+            raise ValueError("Missing supervised campaign pin.")
+        return
+    if (
+        study.protocol != "e08-depth-v1"
+        or not study.affinity
+        or matched.retained_bytes(path, "request.json") != _request(study, campaign.attempt)
+        or matched.checked(path, "complete", campaign.receipt) != _receipt(study, campaign)
+    ):
+        raise ValueError("Interrupted or different study attempt.")
 
 
 def _service(rows: list[tuple[int, int, int, int, int]], rate: live.Rate, p99: int) -> bool:
@@ -133,21 +207,14 @@ class Archive:
         if path.resolve(strict=True) != path or not path.is_dir():
             raise ValueError("Expected an unaliased campaign directory.")
         run.eligible(path)
-        if (path / "request.json").exists():
-            expected = {"study": study.model_dump(mode="json"), "attempt": str(campaign.attempt)}
-            if (
-                json.loads(matched.retained_bytes(path, "request.json")) != expected
-                or matched.retained_bytes(path, "complete") != campaign.manifest.encode()
-            ):
-                raise ValueError("Interrupted or different study attempt.")
+        _environment(study)
+        _supervision(path, study, campaign)
         matched.checked(path, "manifest.json", campaign.manifest)
-        if not __debug__ or run.host_identity() != study.host or revision() != study.checkout:
-            raise ValueError("Unexpected environment.")
         audit = _depth if study.protocol == "e08-depth-v1" else _compiler
         result = audit(path, study, campaign)
         matched.recheck(path, {"manifest.json": campaign.manifest})
-        if run.host_identity() != study.host or revision() != study.checkout:
-            raise ValueError("Changed environment.")
+        _supervision(path, study, campaign)
+        _environment(study)
         return result
 
 
@@ -164,6 +231,7 @@ def execute_depth(
     if (
         not __debug__
         or study.protocol != "e08-depth-v1"
+        or not study.affinity
         or study.digest != authorized_study
         or type(attempt) is not UUID
         or type(timeout_seconds) is not int
@@ -171,8 +239,7 @@ def execute_depth(
     ):
         raise ValueError("Expected an approved bounded E08 request.")
     root = archive.root.resolve(strict=True)
-    checkout = Path(__file__).resolve().parents[3]
-    if Path.cwd() != checkout or root.is_relative_to(checkout):
+    if Path.cwd() != CHECKOUT or root.is_relative_to(CHECKOUT):
         raise ValueError("Use the checkout root and a separate campaign directory.")
     path = root / str(attempt)
     affinity = os.sched_getaffinity(0)
@@ -182,12 +249,7 @@ def execute_depth(
     deadline = time.monotonic() + timeout_seconds
 
     def guard() -> float:
-        if (
-            affinity != os.sched_getaffinity(0)
-            or study.host != run.host_identity()
-            or study.checkout != revision()
-        ):
-            raise ValueError("Host or checkout drift.")
+        _environment(study)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("Campaign budget exhausted.")
@@ -198,15 +260,20 @@ def execute_depth(
         lock.bind(b"\0marketforge-e08-peer-10-client-11")
         guard()
         path.mkdir(mode=0o700)
-        request = {"study": study.model_dump(mode="json"), "attempt": str(attempt)}
-        (path / "request.json").write_text(json.dumps(request))
+        request = _request(study, attempt)
+        (path / "request.json").write_bytes(request)
         phase = "build"
         try:
             for phase in ("build", "check", "measure"):
-                module = "build" if phase == "build" else "run"
                 result = processes.run(
-                    [sys.executable, "-m", f"workshop.benchmarking.composition.{module}", path]
-                    + ([] if phase == "build" else [phase]),
+                    [
+                        sys.executable,
+                        "-m",
+                        "workshop.benchmarking.composition.optimization",
+                        path,
+                        study.digest,
+                        phase,
+                    ],
                     env={**os.environ, "CARGO_NET_OFFLINE": "true", "CARGO_BUILD_JOBS": "1"},
                     timeout=guard(),
                 )
@@ -218,13 +285,46 @@ def execute_depth(
             result_audit = _depth(path, study, campaign)
             matched.recheck(path, {"manifest.json": campaign.manifest})
             guard()
-            (path / "complete").write_text(campaign.manifest)
-            return result_audit
+            receipt = _receipt(study, campaign)
+            (path / "complete").write_bytes(receipt)
+            campaign = campaign.model_copy(update={"receipt": hashlib.sha256(receipt).hexdigest()})
+            _supervision(path, study, campaign)
+            return result_audit.model_copy(update={"campaign": campaign})
         except BaseException as exc:
             reason = type(exc).__name__
             if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
                 reason = "timeout"
             elif isinstance(exc, KeyboardInterrupt):
                 reason = "cancelled"
-            (path / "supervisor.failed").write_text(json.dumps({"phase": phase, "reason": reason}))
+            (path / "supervisor.failed").write_text(
+                json.dumps(
+                    {
+                        "phase": phase,
+                        "reason": reason,
+                        "request": hashlib.sha256(request).hexdigest(),
+                    }
+                )
+            )
             raise
+
+
+if __name__ == "__main__":
+    processes.own_session()
+    directory = Path(sys.argv[1])
+    raw = matched.retained_bytes(directory, "request.json")
+    definition = live.Study.model_validate_json(json.dumps(json.loads(raw)["study"]))
+    if (
+        not definition.affinity
+        or definition.protocol != "e08-depth-v1"
+        or raw != _request(definition, UUID(directory.name))
+        or definition.digest != sys.argv[2]
+        or sys.argv[3] not in ("build", "check", "measure")
+    ):
+        raise ValueError("Unexpected supervised phase.")
+    _environment(definition)
+    if sys.argv[3] == "build":
+        build.build(directory)
+    else:
+        run.main(directory, check=sys.argv[3] == "check")
+        if os.sched_getaffinity(0) != {10}:
+            raise ValueError("Incorrect peer affinity.")

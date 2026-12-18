@@ -22,11 +22,13 @@ def result(rate: live.Rate) -> live.Comparison:
         protocol="e08-depth-v1",
         rate=rate,
         host="fixture",
+        node="fixture-node",
+        affinity=(10, 11),
         checkout="a" * 40,
     )
     return live.Comparison(
         study=study,
-        campaign=live.Campaign(attempt=UUID(int=rate), manifest=sha(rate)),
+        campaign=live.Campaign(attempt=UUID(int=rate), manifest=sha(rate), receipt=sha(rate + 200)),
         builds=(
             live.Build(plan=sha(1), recipe=sha(2), executable=sha(3)),
             live.Build(plan=sha(4), recipe=sha(5), executable=sha(6)),
@@ -112,6 +114,16 @@ def test_explicit_profile(tmp_path: Path) -> None:
 def test_reject_inapplicable_validation() -> None:
     a, b = result(1000), result(10000)
     audit = Mock(return_value=a)
+    with pytest.raises(ValueError, match="supervised"):
+        live.validate(
+            a.study,
+            option="prefix",
+            search=a.campaign.model_copy(update={"receipt": None}),
+            selected_digest=a.digest,
+            validation=b.campaign,
+            audit=audit,
+        )
+    audit.assert_not_called()
     with pytest.raises(ValueError, match="Inapplicable selection"):
         live.validate(
             a.study,
