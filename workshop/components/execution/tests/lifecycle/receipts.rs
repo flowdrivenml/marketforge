@@ -297,3 +297,59 @@ fn bybit_service_interruptions_cannot_clear_lookup() {
         }
     }
 }
+
+#[test]
+fn okx_triggered_cancellation_refusal_cannot_close_a_different_operation() {
+    let (mut t, place) = pending(OkxDemo);
+    let rejected = Receipt {
+        decision: Decision::Rejected,
+        code: Some("1"),
+        item_code: Some("51412"),
+        order_id: None,
+        ..acknowledgment(OkxDemo)
+    };
+    let before = *t.action(place).unwrap();
+    assert_eq!(
+        t.record(place, OWNER, None, 0, rejected),
+        Err(Fault::Invalid(Error::Status))
+    );
+    assert_eq!(*t.action(place).unwrap(), before);
+    assert!(t.action(place).unwrap().needs_lookup());
+    t.record(place, OWNER, None, 0, acknowledgment(OkxDemo))
+        .unwrap();
+    let amend = t
+        .reserve(
+            0,
+            Intent::Amend {
+                amend_id: Some("amend"),
+                total: None,
+                price: Some("11"),
+                cancel_on_fail: true,
+            },
+        )
+        .unwrap();
+    t.transmit(amend, SendState::Written).unwrap();
+    assert_eq!(
+        t.record(amend, OWNER, None, 0, rejected),
+        Err(Fault::Invalid(Error::Status))
+    );
+    let ambiguous = Receipt {
+        decision: Decision::Unresolved,
+        ..rejected
+    };
+    t.record(amend, OWNER, None, 0, ambiguous).unwrap();
+    assert!(t.action(amend).unwrap().needs_lookup());
+
+    let cancel = t.reserve(0, Intent::Cancel).unwrap();
+    t.transmit(cancel, SendState::Written).unwrap();
+    for code in [None, Some("51008")] {
+        assert_eq!(
+            t.record(cancel, OWNER, None, 0, Receipt { code, ..rejected }),
+            Err(Fault::Invalid(Error::Status))
+        );
+        assert!(t.action(cancel).unwrap().needs_lookup());
+    }
+    t.record(cancel, OWNER, None, 0, rejected).unwrap();
+    assert!(!t.action(cancel).unwrap().needs_lookup());
+    assert_eq!(t.order_id(), Some("123"));
+}

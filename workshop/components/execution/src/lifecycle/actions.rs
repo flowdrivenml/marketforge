@@ -366,6 +366,12 @@ impl Tracker<'_> {
             Err(TimingError::UnexpectedItemTime | TimingError::Reversed) => {}
         }
         if definitive {
+            if environment == Environment::OkxDemo
+                && input.item_code == Some("51412")
+                && state.kind != Kind::Cancel
+            {
+                return Err(Error::Status.into());
+            }
             crate::account::check_decision(
                 environment,
                 input.code,

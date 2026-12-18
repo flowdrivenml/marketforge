@@ -83,6 +83,10 @@ are checked per item at receipt admission and as a group in G02.
 Definitive numeric codes must use canonical signed integer spelling.
 Whitespace or leading zeros cannot turn a service interruption into a
 refusal. OKX envelope 51412 cannot supply a definitive decision.
+An item carrying 51412 can establish refusal only for an attempted
+cancellation under envelope 1 or 2. The G03 classifier must still prove
+the native cancellation reason before handing off that item. An ambiguous
+item remains unresolved and retains its lookup obligation.
 Same-family unresolved receipts can preserve clock diagnostics without
 binding the placement.
 
@@ -373,7 +377,8 @@ return a nonzero exit with a diagnostic on stderr.
 
 ### Version 1 assumptions
 
-- One UTF-8 JSON request up to 1 MiB. Use `version` 1 and `mode` either
+- One UTF-8 JSON object up to 1 MiB. Each event also requires a JSON
+  object with unique named fields. Use `version` 1 and `mode` either
   `replay` (batch) or `paper` (one admission at a time). Both consume the
   same array of 1–4096 events and share [one implementation](src/paper.rs).
   Feed an already running `Paper<P>` directly for incremental local use.
