@@ -30,6 +30,7 @@ from workshop.builder.depth import Depth, DepthPair
 from workshop.builder.generate import validate
 from workshop.builder.inputs import ROOT, current, file_digest
 from workshop.builder.plan import Plan, Trades, resolve
+from workshop.conformance import processes
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
 from workshop.conformance.workers import run_owned
@@ -195,14 +196,7 @@ def _stage(
     sha = _validate(staging, recipe)
     if recipe.compiler.cpu is not None:
         host_cpu.preflight(recipe.compiler.cpu)
-    probe = subprocess.run(
-        [binary],
-        cwd=staging,
-        env={},
-        capture_output=True,
-        timeout=10,
-        text=True,
-    )
+    probe = processes.run([binary], cwd=staging, env={}, timeout=10)
     if probe.returncode != 1 or "expected PEER ACK_MS FRAME_LIMIT" not in probe.stderr:
         raise ValueError("Unexpected generated entry point")
     return recipe, sha, False

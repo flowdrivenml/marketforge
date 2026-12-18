@@ -3,9 +3,7 @@
 import hashlib
 import logging
 import os
-import signal
 import stat
-import subprocess
 import tomllib
 from pathlib import Path
 from typing import Literal
@@ -19,6 +17,7 @@ from workshop.builder.generate import emit
 from workshop.builder.generate_depth import emit_depth
 from workshop.builder.inputs import ROOT, file_digest
 from workshop.builder.plan import Trades
+from workshop.conformance import processes
 from workshop.registry.catalog import Record, digest
 
 Profile = Literal["release", "thin-lto", "x86-64-v2"]
@@ -186,42 +185,24 @@ def _environment(root: Path) -> dict[str, str]:
     # Use rustup only for discovery. Native build scripts and the linker must
     # never find a different cc, ld or ar through a user installation directory.
     for name in ("cargo", "rustc"):
-        env[name.upper()] = subprocess.check_output(
+        tool = processes.run(
             [home / ".cargo/bin/rustup", "which", name],
             cwd=root,
             env=env,
-            text=True,
+            check=True,
             timeout=10,
-        ).strip()
+        )
+        env[name.upper()] = tool.stdout.strip()
     return env
 
 
 def _output(root: Path, tool: str, *args: str) -> str:
     env = _environment(root)
     command = (env.get(tool.upper(), tool), *args)
-    with subprocess.Popen(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-        cwd=root,
-        start_new_session=True,
-    ) as process:
-        try:
-            stdout, stderr = process.communicate(timeout=_TOOL_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            # Cargo may still have active compilers or linkers holding files in staging.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            raise
-        if process.returncode:
-            raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+    result = processes.run(command, env=env, cwd=root, timeout=_TOOL_TIMEOUT, check=True)
     if tool == "cargo" and args[0] == "build":
-        logging.getLogger(__name__).debug("%s", stderr)
-    return stdout.strip()
+        logging.getLogger(__name__).debug("%s", result.stderr)
+    return result.stdout.strip()
 
 
 class Compiler(Record):
