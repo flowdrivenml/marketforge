@@ -142,6 +142,12 @@ class Ledger[T: Hashable]:
             return replace(history[-1], reused=reuse and history[-1].outcome == Outcome.PASSED)
         return Observation[T](case, Outcome.NOT_VERIFIED, "No observation for this exact scope")
 
+    def matches(self, checked: tuple[Observation[T], ...]) -> bool:
+        """Check already validated observations against this session without yielding."""
+        return bool(checked) and all(
+            self._lookup(item.scope, reuse=item.reused) == item for item in checked
+        )
+
     async def _check(
         self,
         scopes: Callable[[], tuple[T, ...]],

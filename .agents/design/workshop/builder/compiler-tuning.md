@@ -246,9 +246,11 @@ Each arm reports the validated manifest recipe, executable length and
 both observations with subject, arguments, driver, environment and
 harness pins. Only the portable release profile varies between the arms.
 An expected shared allowance refusal passes its own behavioral control.
-A final session lookup must preserve the observation for each case,
-including its verdict and observation time. A warm lookup can change the
-reuse indicator. File lengths describe the exact bytes under comparison.
+Each scope must survive a fresh lookup. After both builds complete, check
+the two sets against their current session verdicts together without
+yielding. The observations must still agree, including their verdicts
+and observation times. A warm lookup can change the reuse indicator.
+File lengths describe the exact bytes under comparison.
 Timing and default-profile decisions require separate evidence.
 
 ## 4. Compilation input checks
