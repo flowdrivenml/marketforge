@@ -44,7 +44,7 @@ notional is 52 at the combined scale of 5. Incomplete bars are reported
 separately. Keep the executable and canonical input SHA-256 values with
 the report. They identify this computation, independently of any
 registered experiment.
-Forge checks v1 fields, units and bar closure. Completed bars and
+Forge checks v1 fields, units and closure timestamps. Rust owns the sampling rules. Completed bars and
 the partial tail must account for the original trades in order.
 Paper receipts must reconcile fills, reservations and fees with the
 input offers and position cap. An unexpected child exit or signal

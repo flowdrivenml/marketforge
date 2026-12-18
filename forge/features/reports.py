@@ -47,7 +47,7 @@ class Paper(_Record):
         events = {event["time_ms"]: event for event in request["events"]}
         filled = spent = reserved = limit = 0
         ceiling = min(request["goal"], request["max_position"])
-        eligible = 0
+        eligible = placed = 0
         order = None
         last_fill = previous = -1
         for row in self.trace:
@@ -64,6 +64,7 @@ class Paper(_Record):
                 ):
                     raise ValueError("Invalid placement.")
                 reserved, limit, order = row.quantity, row.price, row.order
+                placed = row.time_ms
                 eligible = row.available_ms + request["latency_ms"]
             elif row.action == "fill":
                 if (
@@ -72,7 +73,9 @@ class Paper(_Record):
                     or row.price != quote["ask"]
                     or row.price > limit
                     or row.order != order
+                    or row.time_ms <= placed
                     or row.time_ms < eligible
+                    or quote.get("signal", "quote") != "quote"
                 ):
                     raise ValueError("Invalid fill.")
                 last_fill = row.time_ms

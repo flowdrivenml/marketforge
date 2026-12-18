@@ -281,3 +281,15 @@ async def test_conserve_source_observations_and_execution_ledger(workspace: Path
         install(paths, "paper", program=f"echo '{body}'")
         with pytest.raises(MarketForgeError, match="v1 contract"):
             await workloads.run(paths, "paper", offer)
+
+    zero = {**offer, "latency_ms": 0}
+    immediate = [*order["trace"]]
+    immediate[1] = {**immediate[1], "time_ms": 0, "available_ms": 0}
+    zero["events"] = [{**offer["events"][0], "ask": 99, "size": 3}, *offer["events"][1:]]
+    install(paths, "paper", program=f"echo '{json.dumps({**order, 'trace': immediate})}'")
+    with pytest.raises(MarketForgeError, match="v1 contract"):
+        await workloads.run(paths, "paper", zero)
+    offer["events"][1]["signal"] = "gap"
+    install(paths, "paper", program=f"echo '{json.dumps(order)}'")
+    with pytest.raises(MarketForgeError, match="v1 contract"):
+        await workloads.run(paths, "paper", offer)
