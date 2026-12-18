@@ -143,17 +143,25 @@ def _bridge(
         )
 
 
+_BOOK_STREAM = "StreamId { subscription: 0, generation: 1 }"
+_REFUSALS = {
+    "binance-identity": "Integrity(Decode)",
+    "binance-tail": (
+        f"Recovery(Failure {{ attempt: Attempt {{ stream: {_BOOK_STREAM}, request: 0, number: 1 }}, "
+        'error: Decode(Json(Error("EOF while parsing an object", line: 1, column: 1))), '
+        "transmission: None })"
+    ),
+    "gate-null": "Integrity(Decode)",
+    "okx-positional": "Integrity(Decode)",
+    "okx-checksum": "Integrity(Checksum)",
+    "bybit-inexact": "Backpressure",
+}
+
+
 def run_peer(binary: Path, case: str) -> list[str]:
     """Drive one bounded generated executable and check its publication boundary."""
     bridge = case.startswith("binance")
-    fails = case in (
-        "binance-identity",
-        "binance-tail",
-        "gate-null",
-        "okx-positional",
-        "okx-checksum",
-        "bybit-inexact",
-    )
+    refusal = _REFUSALS.get(case)
     count = (
         2 if bridge or case in ("gate-null", "okx-reset", "bybit-restart", "bybit-inexact") else 1
     )
@@ -251,25 +259,26 @@ def run_peer(binary: Path, case: str) -> list[str]:
             finally:
                 if proc.poll() is None:
                     proc.kill()
-            lines = (prefix + output).decode().splitlines()
-            assert (proc.returncode != 0) == fails, (lines, err)
-            if case == "bybit-inexact":
-                assert b"Backpressure" in err, err
+            transcript = prefix + output
+            assert transcript.endswith(b"\n"), (transcript, err)
+            lines = transcript.decode().splitlines()
             visible = [s for s in lines if s.startswith(("published ", "observation "))]
-            assert len(visible) == (
-                int(case in ("gate-null", "bybit-inexact", "binance-identity")) if fails else count
-            ), (lines, err)
-            assert any(s.startswith("invalidated ") for s in lines), lines
-            if case == "binance-identity":
-                assert b"Decode" in err, err
-                assert [line.split()[0] for line in lines] == [
-                    "recovering",
-                    "published",
-                    "invalidated",
-                ]
-                assert lines[-1].startswith("invalidated ") and "analytics=" in visible[0]
-                assert not select.select([http], [], [], 0)[0]
-            if bridge and not fails:
+            assert lines[-1].startswith("invalidated "), lines
+            if refusal is not None:
+                assert (proc.returncode, err) == (1, f"Error: {refusal}\n".encode()), (lines, err)
+                expected = [f"recovering {_BOOK_STREAM}"] if bridge else []
+                if case in ("gate-null", "bybit-inexact", "binance-identity"):
+                    assert len(visible) == 1 and visible[0].startswith(f"published {_BOOK_STREAM} ")
+                    expected.extend(visible)
+                assert lines == [*expected, f"invalidated {_BOOK_STREAM}"], lines
+                if bridge:
+                    assert not select.select([http], [], [], 0)[0]
+                    if visible:
+                        assert "analytics=" in visible[0]
+                return lines
+            assert (proc.returncode, err) == (0, b""), (lines, err)
+            assert len(visible) == count, lines
+            if bridge:
                 assert "recovered=true" in visible[0] and "changes=None" in visible[0]
                 assert ("recovered=true" in visible[1]) == (case == "binance-gap")
             return lines
