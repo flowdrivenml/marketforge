@@ -9,7 +9,7 @@ from math import ceil, sqrt
 from pathlib import Path
 from statistics import mean, stdev
 from tempfile import TemporaryDirectory
-from typing import Literal, Self
+from typing import Literal, Protocol, Self
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -150,7 +150,15 @@ def frame_counts(case: str) -> tuple[int, int]:
     return (1024, 32768) if case in TRADE else (256, 4096)
 
 
-def warmup_start(trace: Control | Trace, warm: int, rate: int) -> int:
+class ProcessTrace(Protocol):
+    rows: list[tuple[int, int, int, int, int]]
+    warmup_ns: int
+    cold_ns: int
+    upgrade_ns: int
+    subscription_ns: int
+
+
+def warmup_start(trace: ProcessTrace, warm: int, rate: int) -> int:
     # The peer schedules one continuous series of absolute 16-frame bursts.
     due, _, receipt, _, _ = trace.rows[0]
     epoch = due - warm * 10**9 // rate
@@ -158,6 +166,15 @@ def warmup_start(trace: Control | Trace, warm: int, rate: int) -> int:
     if epoch <= 0 or not earliest <= trace.warmup_ns <= receipt - epoch:
         raise ValueError("Invalid warmup timing")
     return epoch
+
+
+def check_launch(trace: ProcessTrace, warm: int, rate: int, previous: int) -> None:
+    # run.trial records all three intervals before the acknowledgement send.
+    # The peer then adds 2 ms to its clock to schedule the first warmup burst.
+    epoch = warmup_start(trace, warm, rate)
+    startup = trace.cold_ns + trace.upgrade_ns + trace.subscription_ns + 2_000_000
+    if epoch - startup <= previous:
+        raise ValueError("Overlapping or reused process runs")
 
 
 def control_reference(case: str, reset: bool) -> tuple[str, str]:
@@ -170,7 +187,7 @@ def control_reference(case: str, reset: bool) -> tuple[str, str]:
     return digest([checksum, 50000, 16, 32, 16]), digest(values)
 
 
-def verify_controls(case: str, proof: Preflight) -> None:
+def verify_controls(case: str, proof: Preflight, previous: int = 0) -> int:
     if not proof.cancel.terminated or proof.cancel.admitted or proof.cancel.committed:
         raise ValueError("Invalid cancellation evidence")
     for mode, c in (
@@ -202,9 +219,11 @@ def verify_controls(case: str, proof: Preflight) -> None:
         ):
             raise ValueError(f"Invalid {mode} outcome")
         validate_rows(c.rows, 50000)
-        warmup_start(c, 16, 50000)
+        check_launch(c, 16, 50000, previous)
+        previous = c.rows[-1][-1]
         if mode == "delay" and c.rows[0][4] - c.rows[0][3] < 10000000:
             raise ValueError("Missing consumer delay")
+    return previous
 
 
 def project_sources(folder: Path, case: str, arm: str) -> dict[str, str]:
@@ -492,6 +511,9 @@ def audit(
     ):
         raise ValueError("Invalid build inventory")
     references = {case: reference(case) for case in TRADE + DEPTH}
+    # Preflight and measurement are separate invocations. Compare monotonic
+    # stamps only within the sequential launches of the same invocation.
+    prior_control = 0
     oracles: dict[tuple[str, str], Oracle] = {}
     for key, b in builds.items():
         if b.binary != f"{b.case}-{b.arm}":
@@ -521,7 +543,7 @@ def audit(
             files[name] = expected
         files[b.binary + ".check"] = b.conformance
         oracle = Preflight.model_validate_json(checked(root, b.binary + ".check", b.conformance))
-        verify_controls(b.case, oracle)
+        prior_control = verify_controls(b.case, oracle, prior_control)
         if (
             oracle.diagnostic
             or not oracle.complete(frame_counts(b.case)[1])
@@ -558,8 +580,7 @@ def audit(
         files[t.file] = t.sha256
         result = summarize(trace, t, oracles[t.case, t.arm])
         warm, _ = frame_counts(t.case)
-        if warmup_start(trace, warm, t.rate) <= previous:
-            raise ValueError("Overlapping or reused process runs")
+        check_launch(trace, warm, t.rate, previous)
         observations.append(digest(trace.rows))
         previous = result.last
         trials[t.cell].append(t)

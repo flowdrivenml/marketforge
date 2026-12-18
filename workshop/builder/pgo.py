@@ -191,6 +191,30 @@ def _inventory(folder: Path, count: int) -> dict[str, str]:
     return {name: file_digest(folder / name) for name in sorted(files)}
 
 
+def _build(
+    source: Path, recipe: compile.Recipe, parent: Path, identity: str, mode: compile.Pgo
+) -> tuple[Path, invocations.Commands]:
+    """The immutable entry name pins the complete recording before any replay."""
+    if parent.resolve() != parent:
+        raise ValueError("Unexpected experimental build path")
+    parent.mkdir(parents=True, exist_ok=True)
+    found = list(parent.glob(f"{identity}-*"))
+    if not found:
+        with TemporaryDirectory(dir=parent) as tmp:
+            stage = Path(tmp) / "build"
+            commands = invocations.build(source, recipe, stage, mode)
+            path = parent / f"{identity}-{digest(commands.model_dump())}"
+            artifact.publish_new(stage, path)
+    else:
+        (path,) = found
+        compile.verify_inputs(source, recipe)
+    commands = invocations.verify(path, recipe, mode)
+    pin = digest(commands.model_dump())
+    if path.name != f"{identity}-{pin}" or file_digest(path / "commands.json") != pin:
+        raise ValueError("Cached compiler receipt changed")
+    return path, commands
+
+
 def _compare(
     item: artifact.Artifact,
     training: tuple[Replay, ...],
@@ -229,10 +253,9 @@ def _compare(
         }
 
     config = inputs()
-    cache = store / "checked-builds"
-    generate = cache / "generate" / recipe.identity
+    cache = store / "checked-builds" / invocations.SOURCE.checked_digest()
     gate()
-    recording = invocations.build(source, recipe, generate, "generate")
+    generate, recording = _build(source, recipe, cache / "generate", recipe.identity, "generate")
     instrumented = generate / recipe.binary
     compiled = recording.executable
     config["generate_commands"] = file_digest(generate / "commands.json")
@@ -275,8 +298,7 @@ def _compare(
     profile = folder / "merged.profdata"
     consumption = {"profile": inventory, "inputs": config, "flag": "-Cprofile-use=merged.profdata"}
     identity = digest(consumption)
-    target = cache / "use" / identity
-    consuming = invocations.build(source, recipe, target, profile)
+    target, consuming = _build(source, recipe, cache / "use", identity, profile)
     candidate = target / recipe.binary
     candidate_sha = consuming.executable
     use_commands = file_digest(target / "commands.json")
@@ -392,9 +414,9 @@ def review(
     recipe = compile.Recipe.model_validate(report["baseline"])
     store = control.report.parent
     profile = control.profile
-    cache = store / "checked-builds"
-    generate = cache / "generate" / recipe.identity
-    target = cache / "use" / digest(use)
+    cache = store / "checked-builds" / invocations.SOURCE.checked_digest()
+    generate = cache / "generate" / f"{recipe.identity}-{inputs['generate_commands']}"
+    target = cache / "use" / f"{digest(use)}-{report['use_commands']}"
     retained = _inventory(profile.parent, len(training))
     outputs = tuple(report["outputs"])
     if (

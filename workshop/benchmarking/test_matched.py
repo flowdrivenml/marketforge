@@ -72,6 +72,15 @@ def write(root: Path, file: str, payload: object) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def next_control(control: m.Control, mode: str, diagnostic: str, step: int) -> m.Control:
+    offset = 20_000_000 * step
+    rows = [
+        (d + offset, s + offset, r + offset, a + offset, c + offset)
+        for d, s, r, a, c in control.rows
+    ]
+    return control.model_copy(update={"mode": mode, "diagnostic": diagnostic, "rows": rows})
+
+
 @pytest.fixture
 def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / str(uuid4())
@@ -115,7 +124,7 @@ def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             )
             rows_control: list[tuple[int, int, int, int, int]] = []
             for i in range(32):
-                due = 1_000_000 + i // 16 * 320000
+                due = (len(builds) + 1) * 100_000_000 + i // 16 * 320000
                 receipt = due + i * 10 + int(i > 0) * 10000000
                 rows_control.append(
                     (due, due, receipt, receipt, receipt + 10000000 * int(i == 0) + 1)
@@ -148,12 +157,8 @@ def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                     invalidated=1,
                     cancel=m.Cancellation(terminated=True, admitted=0, committed=0),
                     delay=control,
-                    error=control.model_copy(
-                        update={"mode": "error", "diagnostic": "Error: Integrity(Decode)\n"}
-                    ),
-                    close=control.model_copy(
-                        update={"mode": "close", "diagnostic": "Error: Transport(Closed)\n"}
-                    ),
+                    close=next_control(control, "close", "Error: Transport(Closed)\n", 1),
+                    error=next_control(control, "error", "Error: Integrity(Decode)\n", 2),
                     binding=binding,
                     binary_sha256=binary,
                     actual=refs[case][1],
@@ -296,14 +301,17 @@ def test_failed_proof(campaign: Path, fault: str) -> None:
         m.audit(campaign, "local")
 
 
-def test_overlapping_warmup(campaign: Path) -> None:
+@pytest.mark.parametrize("gap", ["warmup", "startup"])
+def test_overlapping_warmup(campaign: Path, gap: str) -> None:
     path = campaign / "manifest.json"
     manifest = m.Manifest.model_validate_json(path.read_bytes())
     prior, trial = manifest.trials[:2]
     first = m.Trace.model_validate_json((campaign / prior.file).read_bytes())
     second = m.Trace.model_validate_json((campaign / trial.file).read_bytes())
-    # Measured intervals are disjoint, but run two's warmup starts before run one ends.
-    shift = second.rows[0][0] - first.rows[-1][-1] - 1_000_000
+    # Measured intervals are disjoint. The second launch nonetheless overlaps
+    # in its warmup or the connection phases preceding the first warmup burst.
+    spacing = 1_000_000 if gap == "warmup" else 256 * 10**9 // trial.rate + 2_003_200
+    shift = second.rows[0][0] - first.rows[-1][-1] - spacing
     second.rows[:] = [
         (d - shift, s - shift, r - shift, a - shift, c - shift) for d, s, r, a, c in second.rows
     ]
@@ -342,7 +350,7 @@ async def test_archive(campaign: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "fault", ["cancel", "delay", "close", "error", "output", "swapped", "mode", "warmup"]
+    "fault", ["cancel", "delay", "close", "error", "output", "swapped", "mode", "warmup", "overlap"]
 )
 def test_failed_controls(campaign: Path, fault: str) -> None:
     path = campaign / "manifest.json"
@@ -360,6 +368,8 @@ def test_failed_controls(campaign: Path, fault: str) -> None:
         data["delay"]["rows"][0] = (due, src, receipt, start, start + 1)
     elif fault == "warmup":
         data["close"]["warmup_ns"] = 320001
+    elif fault == "overlap":
+        data["close"]["rows"] = data["delay"]["rows"]
     elif fault == "swapped":
         data["close"]["mode"] = "delay"
     elif fault == "output":

@@ -1148,11 +1148,15 @@ The comparison retains experimental files and makes no speed claim.
 
 Each new recording and consuming build uses a fresh Cargo target. Its
 [command record](invocations.py) in `checked-builds` retains the executable
-digest and the Cargo and rustc arguments for every crate. The check covers
-the final binary, target dependencies, host tools and the exact merged
-profile used by rustc. An older private cache without these records stays
-separate. Reuse rechecks the generated source, lock, graph, compiler,
-command records and executable. Retain the report SHA-256 independently.
+digest and the Cargo and rustc arguments for every crate. Each command
+must match a cold Cargo artifact, including host tools and build scripts.
+The verifier checks the locked package inventory, follows each external
+crate reference to an earlier output, and requires the expected release
+settings and exact profile flag on every target. Unrecognized code
+generation settings fail closed. Cache entry names bind the recipe or
+profile-use identity to the command record digest. Reuse rechecks the
+generated source, lock, graph, compiler, command records and executable.
+Retain the report SHA-256 independently.
 Use `pgo.review(control, pin, training, holdout)` to check the local
 comparison and recover the expected output digests without another
 compilation or replay. It requires the retained files and toolchain.
@@ -1162,8 +1166,11 @@ compilation or replay. It requires the retained files and toolchain.
 [Compiler study](../benchmarking/composition/compiler_study.py) keeps
 measurement separate from construction. Both measurement entry points
 require separate authorization, a clean pinned checkout, reserved
-resources and a fresh output directory outside the checkout. The caller
-must enforce hard time and disk limits and stop on interference. An
+resources and a fresh output directory outside the checkout. Run from
+the root of the checkout supplying the imported modules, without Git
+directory, worktree or index overrides. Symlink aliases back into the
+checkout are rejected. The caller must enforce hard time and disk limits
+and stop on interference. An
 `attempt.failed` marker excludes incomplete evidence.
 
 * For the [proposed P3 protocol](../../.agents/tasks/34-builder-milestone-closure/APPROVALS.md),
@@ -1172,8 +1179,8 @@ must enforce hard time and disk limits and stop on interference. An
   The compiler digest is `digest(compiler.model_dump())` from the generated
   release recipe using `workshop.registry.catalog.digest`. Supply
   `Conditions(node=node, compiler=compiler_sha256, isolation=reservation,
-  noise=observations, objective="scheduled-completion-p99-ns")` to `measure(out, host=host, checkout=checkout,
-  conditions=conditions)`. Preflight retains the declaration before any
+  noise=observations, objective="scheduled-completion-p99-ns")` to
+  `measure(out, host=host, checkout=checkout, conditions=conditions)`. Preflight retains the declaration before any
   cold build. The operator owns isolation and interference monitoring.
   Keep the resulting manifest SHA-256 independently. Use
   `audit(out, host=host, checkout=checkout, conditions=conditions,

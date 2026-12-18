@@ -434,7 +434,7 @@ def compile_target(
     cache: Path,
     pgo: Pgo,
     *,
-    capture: Callable[[tuple[str, ...], str], None] | None = None,
+    capture: Callable[[tuple[str, ...], str, str], None] | None = None,
 ) -> Path:
     """Keep target-only LLVM flags out of host build scripts and ordinary builds."""
     root = Path(os.path.abspath(root))
@@ -446,7 +446,7 @@ def compile_target(
         _output(root, "cargo", *args)
     else:
         env = _environment(root)
-        command = (env["CARGO"], *args)
+        command = (env["CARGO"], *args, "--message-format=json")
         result = processes.run(command, env=env, cwd=root, timeout=_TOOL_TIMEOUT, check=True)
-        capture(command, result.stderr)
+        capture(command, result.stderr, result.stdout)
     return cache / recipe.compiler.target / "release" / recipe.binary

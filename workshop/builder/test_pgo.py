@@ -89,6 +89,13 @@ async def test_profile_use() -> None:
     foreign = (commands.rustc[0] + (flag,), *commands.rustc[1:])
     for units in (
         foreign,
+        (commands.rustc[0], commands.rustc[-2], commands.rustc[-1]),
+        (
+            *commands.rustc[:-1],
+            commands.rustc[-1] + ("-C", "panic=abort", "-C", "codegen-units=256"),
+        ),
+        (*commands.rustc[:-1], commands.rustc[-1] + ("--codegen=panic=abort",)),
+        (*commands.rustc[:-1], commands.rustc[-1] + ("--extern", "extra=/missing.rlib")),
         (*commands.rustc[:-1], tuple(arg for arg in commands.rustc[-1] if arg != flag)),
         (
             *commands.rustc[:-1],
@@ -98,6 +105,30 @@ async def test_profile_use() -> None:
     ):
         with pytest.raises(ValueError):
             invocations.check(commands.model_copy(update={"rustc": units}), recipe, first.profile)
+
+    def malformed(select: list[int]) -> invocations.Commands:
+        return commands.model_copy(
+            update={
+                "units": tuple(commands.units[i] for i in select),
+                "rustc": tuple(commands.rustc[i] for i in select),
+            }
+        )
+
+    all_indices = list(range(len(commands.units)))
+    script = next(i for i, unit in enumerate(commands.units) if unit.kind == "custom-build")
+    for selected in ([0, -2, -1], [0, *all_indices], [i for i in all_indices if i != script]):
+        with pytest.raises(ValueError):
+            invocations.check(malformed(selected), recipe, first.profile)
+
+    def wrong_digest(path: Path | str) -> str:
+        return "f" * 64 if Path(path) == log else file_digest(path)
+
+    with (
+        patch.object(pgo, "file_digest", side_effect=wrong_digest),
+        patch.object(pgo, "replay", side_effect=AssertionError("unexpected execution")),
+        pytest.raises(ValueError, match="Cached compiler receipt changed"),
+    ):
+        await compare(17)
     warm = await compare(21)
     assert warm.reused and warm.profile == first.profile and warm.report != first.report
     assert data["outputs"] != json.loads(warm.report.read_bytes())["outputs"]

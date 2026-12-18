@@ -10,7 +10,7 @@ from workshop.benchmarking import matched
 from workshop.benchmarking.composition import compiler_study as study
 from workshop.builder import compile, invocations
 from workshop.conformance.evidence import canonical
-from workshop.conformance.sources import file_digest
+from workshop.conformance.sources import LoadedSource, file_digest
 from workshop.registry.catalog import digest
 
 CONDITIONS = study.Conditions(
@@ -74,9 +74,11 @@ def test_reference_rows() -> None:
         ("delay", sample("delay", 1), 999_680_000),
         ("sample-1", raw, 744_000_000),
     ):
-        study.check(value, mode, previous=epoch - 1)
-        with pytest.raises(ValueError, match="Overlapping"):
-            study.check(value, mode, previous=epoch)
+        earliest = epoch - 2_003_000
+        study.check(value, mode, previous=earliest - 1)
+        for previous in (earliest, epoch - 1, epoch):
+            with pytest.raises(ValueError, match="Overlapping"):
+                study.check(value, mode, previous=previous)
     for key, value in (
         ("warmup_ns", 1),
         ("committed", 4095),
@@ -108,6 +110,56 @@ def test_aborted_before_build(tmp_path: Path) -> None:
         study.measure(tmp_path / "study", host="synthetic", checkout="x", conditions=CONDITIONS)
     with pytest.raises(ValueError, match="interrupted"):
         study.audit(tmp_path / "study", host="synthetic", checkout="x", manifest_sha256="0" * 64)
+
+
+def test_checkout_and_output_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import Mock
+
+    from workshop.builder.plan import Plan
+
+    alias = tmp_path / "alias"
+    alias.symlink_to(study.CHECKOUT)
+    with (
+        patch.object(study.os, "sched_getaffinity", return_value={10}),
+        patch.object(study.platform, "node", return_value="lab"),
+        patch.object(study.run, "host_identity", return_value="fixture"),
+        patch.object(study, "revision", return_value="x") as revision,
+    ):
+        for root in (study.CHECKOUT, alias):
+            folder = root / "target" / tmp_path.name
+            assert not folder.exists()
+            with pytest.raises(ValueError, match="outside the checkout"):
+                study.measure(folder, host="fixture", checkout="x", conditions=CONDITIONS)
+            with pytest.raises(ValueError, match="outside the checkout"):
+                study.measure_pgo(
+                    Mock(spec=Plan),
+                    (),
+                    (),
+                    folder,
+                    host="lab",
+                    cpu=10,
+                    checkout="x",
+                    profdata=tmp_path,
+                    control_sha256="a" * 64,
+                    objective="c04-session-processing-ns",
+                )
+            assert not folder.exists()
+        with (
+            patch.dict(study.os.environ, {"GIT_DIR": str(tmp_path)}),
+            pytest.raises(ValueError, match="own checkout"),
+        ):
+            study.context("fixture", "x", CONDITIONS)
+        foreign = tmp_path / "foreign.py"
+        foreign.write_text("external")
+        with (
+            patch.object(study, "SOURCES", (LoadedSource(str(foreign)),)),
+            pytest.raises(ValueError, match="outside the checkout"),
+        ):
+            study.context("fixture", "x", CONDITIONS)
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(ValueError, match="own checkout"):
+            study.context("fixture", "x", CONDITIONS)
+        revision.assert_not_called()
 
 
 def test_preflight() -> None:
@@ -152,7 +204,7 @@ def recipe(folder: Path, profile: compile.Profile) -> compile.Recipe:
             profile=profile,
         ),
         files={name: file_digest(folder / name) for name in compile.workspace_files(folder)},
-        graph=(),
+        graph=("generated-trades v0.1.0 (.) ", "dep v1.0.0 "),
     )
 
 
@@ -164,16 +216,96 @@ def fake_build(
     binary = directory / recipe.binary
     binary.write_text(recipe.compiler.profile)
     tool = "/usr/bin/true"
-    args = ("--crate-type", "bin", "--target", "target", "-C", "opt-level=3")
-    flags = ("-C", "lto=thin") if recipe.compiler.profile == "thin-lto" else ()
+    thin = recipe.compiler.profile == "thin-lto"
+    release = directory / "target" / "release"
+    host = directory / "release/build/dep-0000000000000001"
+    suffix = "0000000000000001"
+    common = (
+        "-C",
+        "strip=debuginfo",
+        "-C",
+        f"metadata={suffix}",
+        "-C",
+        f"extra-filename=-{suffix}",
+    )
+    target = ("--out-dir", str(release / "deps"), "--target", "target", "-C", "opt-level=3")
+    library = release / "deps" / f"libdep-{suffix}.rlib"
     commands = invocations.Commands(
         recipe=recipe.identity,
         executable=file_digest(binary),
-        cargo=(tool, *compile.build_args(recipe, directory, pgo, verbose=True)),
+        cargo=(
+            tool,
+            *compile.build_args(recipe, directory, pgo, verbose=True),
+            "--message-format=json",
+        ),
+        units=(
+            invocations.Unit(
+                package="dep@1.0.0",
+                runs_build_script=True,
+                name="build-script-build",
+                source="build.rs",
+                kind="custom-build",
+                outputs=(str(host / "build-script-build"),),
+            ),
+            invocations.Unit(
+                package="dep@1.0.0",
+                runs_build_script=True,
+                name="dep",
+                source="src/lib.rs",
+                kind="lib",
+                outputs=(str(library), str(library.with_suffix(".rmeta"))),
+            ),
+            invocations.Unit(
+                package="generated-trades@0.1.0",
+                runs_build_script=False,
+                name="generated-trades",
+                source="src/main.rs",
+                kind="bin",
+                outputs=(str(release / "generated-trades"),),
+            ),
+        ),
         rustc=(
-            (tool, "--crate-name", "build_script_build"),
-            (tool, "--crate-name", "dep", *args),
-            (tool, "--crate-name", "generated_trades", *args, *flags),
+            (
+                tool,
+                "--crate-name",
+                "build_script_build",
+                "build.rs",
+                "--crate-type",
+                "bin",
+                *common,
+                "--out-dir",
+                str(host),
+                "-C",
+                "debug-assertions=off",
+                "-C",
+                "embed-bitcode=no",
+            ),
+            (
+                tool,
+                "--crate-name",
+                "dep",
+                "src/lib.rs",
+                "--crate-type",
+                "lib",
+                *common,
+                *target,
+                "-C",
+                "linker-plugin-lto" if thin else "embed-bitcode=no",
+            ),
+            (
+                tool,
+                "--crate-name",
+                "generated_trades",
+                "src/main.rs",
+                "--crate-type",
+                "bin",
+                *common,
+                *target,
+                "-C",
+                "lto=thin" if thin else "embed-bitcode=no",
+                "--extern",
+                f"dep={library}",
+            ),
         ),
     )
     (directory / "commands.json").write_text(canonical(commands.model_dump()))
