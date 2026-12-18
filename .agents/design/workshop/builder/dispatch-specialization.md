@@ -369,3 +369,20 @@ one argument leaves the other pending. Preserve native rejection scope,
 including request-level errors. Never correlate by accept order or a
 process-wide ID map. A dedicated error at local zero can still belong to
 logical position one.
+
+### 5.1 Distinct native channels
+
+An explicit mixed spot pair keeps each instrument's requested channel
+in the emitted settings. The public `trades` socket reports grouped trades
+with their count and final trade ID. The business `trades-all` socket
+reports individual trades and refuses a grouped count. The two owners
+retain independent request IDs, deadlines and limits. Section 1.2 applies
+to writer behavior and sibling cancellation.
+
+The [loopback oracle](../../../../engine/src/live/tests/combined/okx_pair.rs)
+matches each upgrade path to the native subscribe request. It exercises
+both channel assignments to BTC-USDT and ETH-USDT with unequal fixed scales.
+The case selector reports its effective acknowledgment deadline and cap
+only after successful comparison. The mixed expiry case uses 500 ms,
+the other cases 10,000 ms. Shared success uses a limit of two frames.
+All other cases use one frame per socket.
