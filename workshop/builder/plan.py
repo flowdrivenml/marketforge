@@ -212,7 +212,7 @@ class Plan(Record):
 
 
 def _select(
-    bindings: Iterable[Binding], spec: Trades, owner: int, group: tuple[int, ...]
+    bindings: Inventory, spec: Trades, owner: int, group: tuple[int, ...]
 ) -> dict[str, Binding]:
     rows = list(bindings)
 
@@ -234,7 +234,7 @@ def _select(
         return selected[role]
 
     _trade_providers(spec, owner, group, provider)
-    return dict(sorted(selected.items()))
+    return {role: bindings.validate(binding) for role, binding in sorted(selected.items())}
 
 
 def _trade_providers(
@@ -251,6 +251,8 @@ def _trade_providers(
             raise ValueError(f"connection {owner} {role}: mismatched {field}")
 
     socket = connection("socket", "websocket.transport")
+    role = spec.connection_role(owner, "socket")
+    _default_transport(socket, f"{role}: conflicting capabilities")
     limit = socket.capabilities.get("single_frame_payload_limit")
     if type(limit) is not int or limit < spec.frame_bytes:
         raise ValueError(f"socket frame requirement {spec.frame_bytes} exceeds {limit}")
@@ -272,6 +274,14 @@ def _trade_providers(
     if not isinstance(endpoint, str) or not endpoint:
         raise ValueError(f"connection {owner} requests: missing endpoint")
     check("heartbeat", "endpoint", heart.configuration.get("endpoint"), endpoint)
+    if "application_interval_and_timeout" not in heart.configuration:
+        raise ValueError(f"connection {owner} heartbeat: missing application_interval_and_timeout")
+    check(
+        "heartbeat",
+        "application_probes",
+        heart.capabilities.get("application_probes"),
+        heart.configuration["application_interval_and_timeout"] is not None,
+    )
     for capability in ("atomic_frame", "borrowed"):
         check("projection", capability, fused.capabilities.get(capability), True)
     if spec.encoding == "sbe":
@@ -503,8 +513,8 @@ async def _findings(
     return findings
 
 
-def _depth_transport(binding: Binding, provider: str, session: str) -> None:
-    # Generated depth owners construct the native transport with its defaults.
+def _default_transport(binding: Binding, context: str) -> None:
+    # Both generated paths construct their native transports with defaults.
     defaults = binding.declaration.defaults
     config = binding.configuration
     for field in sorted(defaults.keys() | config.keys()):
@@ -513,7 +523,7 @@ def _depth_transport(binding: Binding, provider: str, session: str) -> None:
             or field not in defaults
             or canonical(config[field]) != canonical(defaults[field])
         ):
-            raise ValueError(f"{provider} -> {session}: mismatched default {field}")
+            raise ValueError(f"{context}: mismatched default {field}")
     if binding.declaration.contract == "websocket.transport":
         frame = config.get("max_frame_bytes")
         message = config.get("max_message_bytes")
@@ -525,7 +535,7 @@ def _depth_transport(binding: Binding, provider: str, session: str) -> None:
             or limit <= 0
             or limit != min(frame, message)
         ):
-            raise ValueError(f"{provider} -> {session}: mismatched single_frame_payload_limit")
+            raise ValueError(f"{context}: mismatched single_frame_payload_limit")
 
 
 def _depth_uses(
@@ -699,7 +709,9 @@ def _compatibility(
             socket, session, sink = (prefix + field for field in ("socket", "session", "consumer"))
             feed = f"{stream}.feed"
             occurrences[sink] = Occurrence(owner=stream, node=None)
-            _depth_transport(bind(stream, socket, "websocket.transport"), socket, session)
+            _default_transport(
+                bind(stream, socket, "websocket.transport"), f"{socket} -> {session}"
+            )
             catalog = bind(stream, feed, "exchanges.websocket")
             if catalog.capabilities.get("control") != {"format": "json"}:
                 raise ValueError(f"{feed} -> {session}: mismatched control")
@@ -730,7 +742,9 @@ def _compatibility(
                 )
             )
             if member.snapshot:
-                _depth_transport(bind(stream, "snapshot", "http.transport"), "snapshot", session)
+                _default_transport(
+                    bind(stream, "snapshot", "http.transport"), f"snapshot -> {session}"
+                )
                 edges.append(Edge(owner=stream, provider="snapshot", consumer=session, kind="data"))
     if nodes.keys() != {role for role, occurrence in occurrences.items() if occurrence.node}:
         raise ValueError("Unexpected provider in composition")

@@ -76,6 +76,15 @@ A blanket acyclicity check on runtime wiring would reject working plans.
 Use typed relationships to validate structure. Human-readable wire values
 are presentation, not a grammar.
 
+The C04 trade path and D13 depth path both instantiate the native
+WebSocket defaults. Reconcile each socket's declared configuration with
+these defaults and require its advertised payload ceiling to equal the
+smaller of its positive frame and message capacities. A trade request
+can require that exact ceiling. Compare the heartbeat probe claim with
+the selected native timing configuration before interpreting disabled
+probes. Revalidate each selected binding against its original typed
+inventory export before relying on its guarantees.
+
 Retain the cause of each refusal at its source occurrence or aggregate
 constraint. Keep incompatible evidence, missing mandatory proof and
 unresolved optional proof distinguishable. A passing count contributes
