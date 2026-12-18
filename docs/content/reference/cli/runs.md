@@ -22,7 +22,9 @@ the reported instant. A process ID is reusable. The signed
 the producer clock is ahead. Check the reporting interval and sample
 time before relying on an observation. Neither a ready flag nor a
 successful read establishes present liveness, ownership or authority
-to control a process. Malformed, incomplete and oversized reports fail.
+to control a process. Forge rejects readiness without a committed frame
+and checks that the bootstrap high agrees with the bars at their declared
+price scale. Malformed, incomplete and oversized reports fail.
 
 ## Browse the selected registry
 

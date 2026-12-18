@@ -1,6 +1,7 @@
 """Read one producer-owned local report without discovering or controlling processes."""
 
 import json
+from decimal import Decimal
 from pathlib import Path
 from time import time_ns
 from typing import Annotated, Literal
@@ -39,7 +40,8 @@ class _Health(_Report):
 
     def summary(self) -> dict[str, object]:
         if (
-            (self.connected and not self.running)
+            (not self.frames and (self.valid or self.rows))
+            or (self.connected and not self.running)
             or ((self.live or self.valid) and not self.connected)
             or self.ready != (self.live and self.valid and not self.degraded)
             or (isinstance(self, _Shutdown) and self.running)
@@ -110,6 +112,8 @@ class _Bootstrap(_Report):
 
     def summary(self) -> dict[str, object]:
         count = len(self.applied)
+        # Compare native units exactly, independent of the caller's decimal context.
+        numerator, denominator = Decimal(self.high).as_integer_ratio()
         if (
             not self.activated
             or self.connected
@@ -123,6 +127,7 @@ class _Bootstrap(_Report):
             or self.timing.drain_ns > self.timing.startup_ns
             or any(bar.available_ns is None for bar in self.bars)
             or sum(bar.ticks for bar in self.bars) != count
+            or numerator * 10**self.price_scale != max(bar.high for bar in self.bars) * denominator
         ):
             raise ValueError("Inconsistent bootstrap completion.")
         return {

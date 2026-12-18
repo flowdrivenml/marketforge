@@ -59,6 +59,8 @@ def test_refresh_reports_age_without_claiming_liveness(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "changes",
     [
+        {"frames": 0, "rows": 0},
+        {"frames": 0, "valid": False, "ready": False},
         {"version": True},
         {"version": 2},
         {"interval_ns": 999999},
@@ -168,6 +170,8 @@ def test_redirected_bootstrap_is_flat_and_bounded(tmp_path: Path) -> None:
         body.replace('"catch_up_events": 1', '"catch_up_events": 2'),
         body.replace('"drain_ns": 5', '"drain_ns": 201'),
         body.replace('"cut": 13', '"cut": 12'),
+        body.replace('"price_scale": 2', '"price_scale": 3'),
+        body.replace('"high": "100.7"', '"high": "100.700000000000000000000000001"'),
     ):
         path.write_text(bad)
         with pytest.raises(MarketForgeError):

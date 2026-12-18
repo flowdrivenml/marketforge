@@ -154,6 +154,21 @@ lookup reads one trial and leaves the current completed count
 uninspected. If the study has moved, restore its original storage
 and refresh before attempting a comparison.
 
+### Follow a local observation
+
+Choose **Live, bootstrap and collector · local** in Run sources. Enter
+the path to a trade `health.json` or `shutdown.json`, a collector
+`complete-v1` or a [saved bootstrap report](offline-live.md). Relative
+paths start at Forge's working directory. Press **Enter**, click
+**Refresh** or use **Ctrl+R** for one read. Correct a missing path and
+retry without leaving the viewer.
+
+**F5** enables automatic refresh every two seconds. Press **F5** again
+to freeze the displayed sample. Age is calculated at read time. Editing
+the path stops refresh and clears the old sample. **Escape** or **Back**
+closes the viewer. None of these actions controls the producer. A saved
+record cannot confirm that a process is still alive or ready.
+
 ## Follow Workshop evidence
 
 Open **Workshop → Components**. Choose a binding and press **F2**

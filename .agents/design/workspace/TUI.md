@@ -290,6 +290,13 @@ Never silently substitute current configurations for unavailable historical conf
 
 ## 9. Interactive Monitoring
 
+[Runs observation](../../../forge/tui/observation.py) uses the same
+[bounded local reader](../../../forge/orchestration/observation.py) as
+`mf runs observe FILE`. It reads only an explicitly selected report.
+A manual refresh or optional two-second timer projects producer values
+and signed age at read time. Pause, path changes and navigation invalidate
+outstanding results. This grants no process control or remote monitoring.
+
 Extend existing operation monitoring through domain-specific progress projections.
 
 Support applicable measurements:
