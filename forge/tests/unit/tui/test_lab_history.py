@@ -1,0 +1,127 @@
+"""Offline and registered Lab views keep project and registry scope distinct."""
+
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import pytest
+
+from forge.lab import Research, projects
+from forge.lab.optimization import StudyDefinition
+from forge.shared.errors import MarketForgeError
+from forge.shared.paths import ProjectPaths
+from forge.tests.unit.lab.test_studies import study as study
+from forge.tests.unit.tui.test_build_views import settled, snapshot, workspace
+from forge.tui import lab
+from forge.tui.screens import Detail
+
+
+@pytest.mark.asyncio
+async def test_history_inventory(study: StudyDefinition) -> None:
+    pytest.importorskip("optuna")
+    from forge.lab.optimization.sessions import open_study
+
+    project = Research.open(str(study.project_id))
+    app = workspace(project.paths.root)
+    with open_study(project, study) as session:
+        session.optimize(lambda _: 1.0, n_trials=1)
+    before = snapshot(project.experiments)
+    with patch.object(lab, "database_dsn", side_effect=AssertionError):
+        page = await lab.history_page(app, "Studies", project.project.id, "", 0, 10)
+        assert page.project == project.project and not page.more and not page.issues
+        (row,) = page.rows
+        assert row.name == str(study.study_id)
+        assert lab.columns(row)[0].label == "Study UUID"
+    assert snapshot(project.experiments) == before
+    with patch.object(lab, "database_dsn", side_effect=MarketForgeError("offline")):
+        page = await lab.history_page(app, "Results", project.project.id, "", 0, 10)
+        assert page.project == project.project and not page.rows and page.issues
+    db = project.experiments / "studies" / str(study.study_id) / "optuna/trials.db"
+    db.write_bytes(b"damaged")
+    damaged = snapshot(project.experiments)
+    page = await lab.history_page(app, "Studies", project.project.id, "", 0, 10)
+    assert page.issues and page.rows[0].state == "Storage unavailable"
+    assert db.read_bytes() == b"damaged" and snapshot(project.experiments) == damaged
+
+
+@pytest.mark.asyncio
+async def test_study_details(study: StudyDefinition) -> None:
+    pytest.importorskip("optuna")
+    from forge.lab.optimization.sessions import open_study
+
+    project = Research.open(str(study.project_id))
+    with open_study(project, study) as session:
+        session.optimize(lambda _: 1.0, n_trials=11)
+    app = workspace(project.paths.root)
+    app.initial_area = "Lab"
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settled(app)
+        app.select_lab(project.project.id)
+        await app.switch("Lab", "Studies")
+        await settled(app)
+        (row,) = app.state.rows.values()
+        await lab.inspect(app, row)
+        await pilot.pause()
+        assert isinstance(app.screen, Detail) and "COMPLETE" in app.screen.value_text
+        assert "Next trials" in app.screen.actions
+        await pilot.press("escape")
+        await lab.inspect_history(app, row, offset=10)
+        await pilot.pause()
+        assert isinstance(app.screen, Detail) and '"number": 10' in app.screen.value_text
+        assert "Previous trials" in app.screen.actions
+
+
+@pytest.mark.asyncio
+async def test_registered_comparison(tmp_path: Path) -> None:
+    (tmp_path / "engine").mkdir()
+    (tmp_path / "forge").mkdir()
+    (tmp_path / "forge/pyproject.toml").touch()
+    project = projects.initialize(ProjectPaths.resolve(root=tmp_path), "compare")
+    app = workspace(tmp_path)
+    app.initial_area = "Lab"
+    identity = str(uuid4())
+    app.database_id = identity
+    summaries = [
+        dict(
+            result_id=str(uuid4()),
+            project_id=project.id,
+            digest="a" * 64,
+            registered_at="2026-01-01",
+        )
+        for _ in range(2)
+    ]
+    comparison = dict(
+        left=summaries[0],
+        right=summaries[1],
+        matching_inputs=False,
+        parameters={"secret": "private", "x": 1},
+    )
+    with (
+        patch.object(lab, "database_dsn", return_value="fixture"),
+        patch.object(lab, "database_connection"),
+        patch.object(lab, "registry_id", return_value=identity),
+        patch.object(lab.registry, "results", return_value=summaries),
+        patch.object(lab.registry, "compare", return_value=comparison) as compared,
+    ):
+        async with app.run_test(size=(132, 34)) as pilot:
+            await settled(app)
+            app.select_lab(project.id)
+            await app.switch("Lab", "Results")
+            await settled(app)
+            first, second = app.state.rows.values()
+            lab.history_actions(app, first)["Pin result"]()
+            app.resource_table().focus()
+            await pilot.press("down")
+            assert "Compare with pinned" in lab.history_actions(app, second)
+            await lab.inspect_history(app, second, compare=True)
+            await pilot.pause()
+            assert isinstance(app.screen, Detail)
+            assert (
+                "matching_inputs" in app.screen.value_text
+                and "private" not in app.screen.value_text
+            )
+            await pilot.press("escape")
+            app.database_id = str(uuid4())
+            await lab.inspect_history(app, second, compare=True)
+            assert app.screen == app.root_screen
+            compared.assert_awaited_once()
