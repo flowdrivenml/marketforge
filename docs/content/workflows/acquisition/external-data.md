@@ -69,8 +69,11 @@ Selecting a member for inspection does not change a registration recipe.
 
 Registration checks that the sampled event time fits signed 64-bit Unix
 nanoseconds exactly. Trade timestamps permit fractional or scientific Unix
-seconds and require integers for finer Unix units. Depth timestamps permit
-exact fractions in any declared Unix unit. ISO timestamps require a valid
+seconds and require integer syntax for finer Unix units. For example, a JSON
+trade timestamp of `1e0` fails a milliseconds profile even though its value
+is an integer. Depth timestamps permit exact fractions in any declared
+Unix unit. The sampler checks the decimal mantissa before applying the
+exponent, as the normalizer does. ISO timestamps require a valid
 calendar date, an explicit offset and at most nine fractional digits.
 
 Duplicate JSON object keys and nonfinite numbers invalidate a sampled
@@ -85,7 +88,12 @@ Not necessarily.
 
 The current bounded sampler supports particular CSV and JSONL identity paths.
 
-For example, the specialized XLSX sample path does not provide the same native identity sampling behavior.
+For ZIP-wrapped XLSX, preflight checks for a single `.xlsx` member with
+a workbook ZIP signature. It cannot verify native identity or cell values.
+The shared ZIP sampler accepts stored or deflated members, rejects ZIP64
+directories and limits the central directory to 8 MiB. Reading the selected
+member has a separate 2 MiB input budget and a 65,536-byte decoded prefix.
+Workbook decoding and worksheet validation happen during normalization.
 
 ### What happens if the source format is unsupported?
 
