@@ -58,22 +58,35 @@ def enroll(layout: Path, instance: str) -> Path:
 
 @dataclass(frozen=True)
 class Report:
-    target: str
-    instance: str
+    target: Token
+    instance: Token
     service: str
-    candidate: str | None
-    active: str | None
+    candidate: Digest | None
+    active: Digest | None
     outcome: str
     rollback: str | None
     ready: bool
     reasons: tuple[str, ...]
     actions: tuple[str, ...]
     ok: bool
-    selected: str | None
-    pending: str | None
+    selected: Digest | None
+    pending: Digest | None
     build_target: str
     attempt: str | None = None
     recorded_ns: int | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            self.service != f"marketforge-{self.instance}.service"
+            or (
+                self.ready and (self.active is None or self.selected != self.active or self.pending)
+            )
+            or (
+                self.outcome in ("activated", "unchanged")
+                and (not self.ok or not self.ready or self.active != self.candidate)
+            )
+        ):
+            raise ValueError("Inconsistent deployment status.")
 
 
 REPORT = TypeAdapter(Report)
@@ -145,10 +158,11 @@ class Activation:
         status: bool = False,
         rollback: str | None = None,
         expected: str | None = None,
+        reviewed: Report | None = None,
     ) -> Report:
         if rollback is not None and not re.fullmatch(r"[a-f0-9]{64}", rollback):
             raise ValueError("Invalid release ID.")
-        if sum((plan, status, rollback is not None)) > 1 or (
+        if (status and (plan or rollback is not None)) or (
             package is not None and (status or rollback is not None)
         ):
             raise ValueError("Conflicting deployment actions.")
@@ -170,6 +184,8 @@ class Activation:
             )
             recorded = None if plan or status else time.time_ns()
             attempt = f"{recorded:020d}-{uuid4().hex}" if recorded is not None else None
+            if outcome in ("activated", "unchanged") and (not ready or active != release):
+                outcome, ok = "readiness-lost", False
             result = Report(
                 self.target,
                 self.instance,
@@ -204,6 +220,20 @@ class Activation:
             state = self._state()
             selected = self._selected()
             running = self.service.running()
+            if reviewed is not None and (
+                not reviewed.ok
+                or reviewed.outcome not in ("planned", "unchanged")
+                or (
+                    reviewed.target,
+                    reviewed.instance,
+                    reviewed.candidate,
+                    reviewed.active,
+                    reviewed.selected,
+                    reviewed.pending,
+                )
+                != (self.target, self.instance, release, running, selected, state.pending)
+            ):
+                raise ValueError("Deployment selection changed after review.")
             if (
                 selected != state.healthy and (not state.pending or selected != state.pending)
             ) or running not in (None, selected):
