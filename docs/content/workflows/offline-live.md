@@ -43,6 +43,21 @@ numeric IDs would be an invalid assumption here. Trade 91 arrives after
 activation and closes the second bar using the partial state created at
 startup. Both bars are checked against continuous computation.
 
+## Inspect the producer records
+
+Use the same directory to inspect the collector marker and a fresh
+handover through [Forge Runs](../reference/cli/runs.md). Redirect only
+the JSON stdout from Live.
+
+```bash
+mf runs observe "$work/example/complete-v1"
+target/debug/marketforge-live bootstrap-fixture "$work/example" > "$work/handover.json"
+mf --json runs observe "$work/handover.json"
+```
+
+Reading a report does not reopen the trade feed or revalidate the
+underlying Parquet files. Rerun the offline reader to check the files.
+
 ## Recover from failure
 
 - For an existing destination, inspect the previous run. Choose a new

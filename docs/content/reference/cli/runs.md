@@ -2,6 +2,28 @@
 
 Runs covers logical Forge operations, attempts, child runs, and retained evidence. Start with [inspect execution history](../../workflows/inspection/runs.md) for practical examples. Use [registry identity](../../concepts/identity.md#registry-identity) to choose the environment. Production is the default, and `--testing` and `--production` are mutually exclusive.
 
+## Observe an explicit local file
+
+`mf runs observe FILE` reads one local report up to 64 KiB without
+database initialization or a network connection. Relative paths start
+at the working directory. Supply the trade observer's `health.json` or
+`shutdown.json`, the collector's `complete-v1`, or a saved
+`bootstrap-fixture` stdout document. Use a regular file without symlinks.
+See [offline startup](../../workflows/offline-live.md) for a complete example.
+
+```bash
+mf runs observe reports/health.json
+mf --json runs observe reports/shutdown.json
+```
+
+The `kind` field identifies the record. Recorded status describes only
+the reported instant. A process ID is reusable. The signed
+`sample_age_ms` is null when wall time was unavailable and negative when
+the producer clock is ahead. Check the reporting interval and sample
+time before relying on an observation. Neither a ready flag nor a
+successful read establishes present liveness, ownership or authority
+to control a process. Malformed, incomplete and oversized reports fail.
+
 ## Browse the selected registry
 
 | Command | Arguments and options | Effect |

@@ -79,6 +79,13 @@ def configure_storage(parser: argparse.ArgumentParser) -> None:
 
 def configure_runs(parser: argparse.ArgumentParser) -> None:
     actions = parser.add_subparsers(dest="maintenance_action", required=True)
+    observe = actions.add_parser(
+        "observe", help="Inspect a local Live, bootstrap or collector report."
+    )
+    observe.set_defaults(service_handler=run)
+    observe.add_argument(
+        "observation", type=Path, metavar="FILE", help="Explicit local report path."
+    )
     deletion = actions.add_parser("delete", help="Review or apply an exact run deletion plan.")
     deletion.set_defaults(service_handler=run)
     add_database_options(deletion)
@@ -192,6 +199,20 @@ def run_history(
     ):
         settings = context.settings.presentation.model_copy(update={"color": "never"})
         console = create_console(settings, stream=cast(TextIO, console.file))
+    if action == "observe":
+        from forge.orchestration.observation import read
+
+        value = read(arguments.observation)
+        if console is None:
+            emit(context, value, True)
+        else:
+            fields = tuple(
+                (run_views.label(k), str(v) if v is not None else "Unknown")
+                for k, v in value.items()
+            )
+            run_terminal.facts(console, fields, "Recorded observation")
+            console.print("Current liveness and ownership are unchecked.")
+        return 0
     if action == "delete":
         if arguments.apply:
             if (
