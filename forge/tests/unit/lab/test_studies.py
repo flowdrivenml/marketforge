@@ -563,3 +563,57 @@ async def test_registered_history_integrity(study: StudyDefinition) -> None:
         load(invalid)
         with pytest.raises(ValueError, match="Invalid registered result evidence"):
             await registry.compare(conn, result, uuid4())
+
+
+def test_resume_at_queued_ceiling(study: StudyDefinition) -> None:
+    pytest.importorskip("optuna")
+    from forge.lab.optimization.sessions import open_study
+
+    project = Research.open(str(study.project_id))
+    definition = study.model_copy(update={"trial_ceiling": 2})
+    with open_study(project, definition) as session:
+        session.study.enqueue_trial({"target": 100})
+        session.optimize(lambda t: abs(t.suggest_int("target", 100, 125) - 125), n_trials=1)
+    with open_study(project, definition, resume_digest=definition.digest) as session:
+        session.study.enqueue_trial({"target": 125})
+        with pytest.raises(ValueError, match="budget"):
+            session.optimize(lambda _: 0.0, n_trials=2)
+        session.optimize(lambda t: abs(t.suggest_int("target", 100, 125) - 125), n_trials=1)
+        assert [trial.value for trial in session.study.trials] == [25.0, 0.0]
+        with pytest.raises(ValueError, match="budget"):
+            session.optimize(lambda _: 0.0, n_trials=1)
+
+
+def test_queued_slots_and_terminal_states(study: StudyDefinition) -> None:
+    pytest.importorskip("optuna")
+    from optuna.trial import TrialState
+
+    from forge.lab.optimization.sessions import open_study
+    from forge.lab.tracking.registry import observe_trial
+
+    project = Research.open(str(study.project_id))
+    definition = study.model_copy(update={"trial_ceiling": 5})
+    with open_study(project, definition) as session:
+        session.study.tell(session.study.ask(), state=TrialState.PRUNED)
+        session.study.tell(session.study.ask(), state=TrialState.FAIL)
+        session.study.enqueue_trial({"x": 1})
+        session.study.enqueue_trial({"x": 2})
+        session.optimize(lambda t: t.suggest_int("x", 1, 2), n_trials=1)
+    with open_study(project, definition, resume_digest=definition.digest) as session:
+        with pytest.raises(ValueError, match="budget"):
+            session.optimize(lambda _: 1.0, n_trials=3)
+        session.optimize(lambda t: t.suggest_int("x", 1, 2), n_trials=2)
+        assert len(session.study.trials) == 5 and session.study.trials[3].value == 2.0
+        chosen = session.selection(2, method="first")
+        session.study.enqueue_trial({"x": 2})
+        with pytest.raises(ValueError, match="budget"):
+            session.optimize(lambda _: 1.0, n_trials=1)
+        with pytest.raises(ValueError, match="budget"):
+            session.selection(2, method="first")
+    with pytest.raises(ValueError, match="budget"):
+        observe_trial(project, chosen)
+    with (
+        pytest.raises(ValueError, match="ceiling"),
+        open_study(project, definition, resume_digest=definition.digest),
+    ):
+        pass
