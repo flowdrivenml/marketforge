@@ -1,11 +1,13 @@
 """Preserve public grouped and business individual OKX trade intent through construction."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from forge.deployment.generated import Pins, stage
 from forge.tui.build_inventory import Key, detail
-from workshop.builder.artifact import build
+from workshop.builder.artifact import Artifact, build
 from workshop.builder.generate import emit
 from workshop.builder.inputs import ROOT, file_digest
 from workshop.builder.plan import Limits, resolve
@@ -55,7 +57,7 @@ async def test_endpoint_exclusion() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mixed_release() -> None:
+async def test_mixed_release(tmp_path: Path) -> None:
     request = mixed_request()
     decision = await choose(request)
     forward = emit(request.base)
@@ -69,6 +71,31 @@ async def test_mixed_release() -> None:
     assert not record.error and record.topology
     assert record.topology.groups == ((0,), (1,))
     assert record.topology.feeds == ("okx", "okx-all")
+    verify_inert_package(pinned, tmp_path)
     changed = decision.model_copy(update={"shared_refusal": None})
     with pytest.raises(ValueError, match="Stale trade decision"):
         await construct(changed)
+
+
+def verify_inert_package(pinned: Artifact, tmp_path: Path) -> None:
+    # Carry the actual generated executable and independent assessment across
+    # the packaging boundary. This package has no activation authority.
+    pins = Pins(
+        build=pinned.build, executable=pinned.sha256, assessment=file_digest(pinned.assessment)
+    )
+    store = pinned.assessment.parent
+    with pytest.raises(ValueError, match="ABI floor"):
+        stage(
+            store, tmp_path, instance="live", pins=pins, min_glibc="2.0", min_writable_bytes=2**27
+        )
+    assert not list(tmp_path.iterdir())
+    bundle = stage(
+        store, tmp_path, instance="live", pins=pins, min_glibc="2.99", min_writable_bytes=2**27
+    )
+    staged = tmp_path / bundle.release
+    assert bundle.pins == pins and bundle.composition == "unverified"
+    assert bundle.binary == pinned.executable.name
+    assert any(v.startswith("GLIBC_") for v in bundle.runtime.symbol_versions)
+    assert file_digest(staged / bundle.binary) == pinned.sha256
+    assert not (staged / bundle.binary).stat().st_mode & 0o111
+    assert (staged / "assessment.json").read_bytes() == pinned.assessment.read_bytes()
