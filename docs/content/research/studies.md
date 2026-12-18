@@ -110,7 +110,15 @@ The seeded sampler restarts with the seed plus the stored trial count
 modulo 2³². A resumed sequence may differ from uninterrupted execution.
 
 If initial creation stopped before storage publication, retry the same
-declaration without a resume digest. If trials remain unresolved, inspect
+declaration without a resume digest. After an abrupt SQLite writer exit,
+keep `trials.db` and `trials.db-journal` together. Read-only inspection may
+be unavailable until recovery. Close all writers and resume the original
+study with its saved digest. After verifying the declaration and file
+identities, the exclusive session lets SQLite roll back any unfinished
+transaction before checking the Optuna backend. Never delete the journal
+to force a restart.
+
+If trials remain unresolved, inspect
 `session.interrupted` before optimizing again. Reconcile each trial with
 its actual outcome or use `session.fail_interrupted(number)` to mark a
 failed attempt. Use native Optuna handles only inside the session.

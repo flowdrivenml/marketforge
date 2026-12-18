@@ -618,3 +618,58 @@ def test_queued_slots_and_terminal_states(study: StudyDefinition) -> None:
         open_study(project, definition, resume_digest=definition.digest),
     ):
         pass
+
+
+def test_resume_recovers_hot_journal(study: StudyDefinition) -> None:
+    pytest.importorskip("optuna")
+    from forge.lab.optimization.sessions import history, open_study
+
+    project = Research.open(str(study.project_id))
+    with open_study(project, study) as session:
+        session.optimize(lambda _: 4.0, n_trials=1)
+    backend = project.experiments / "studies" / str(study.study_id) / "optuna"
+    database = backend / "trials.db"
+    journal = backend / "trials.db-journal"
+    original = database.read_bytes()
+    # Spill an uncommitted transaction before abrupt process loss.
+    code = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+db.execute("PRAGMA synchronous=FULL")
+db.execute("PRAGMA cache_size=2")
+db.execute("PRAGMA cache_spill=ON")
+db.execute("BEGIN IMMEDIATE")
+db.execute("CREATE TABLE spill (body BLOB)")
+for _ in range(64):
+    db.execute("INSERT INTO spill VALUES (zeroblob(4096))")
+os._exit(0)
+"""
+    subprocess.run([sys.executable, "-c", code, database], check=True, timeout=10)
+    dirty = database.read_bytes(), journal.read_bytes()
+    assert dirty[0] != original and len(dirty[1]) > 512
+    with pytest.raises(ValueError):
+        history(project, study.study_id, digest=study.digest)
+    with pytest.raises(ValueError), open_study(project, study, resume_digest="0" * 64):
+        pass
+    with (
+        pytest.raises(ValueError),
+        open_study(project, study.model_copy(update={"seed": 8}), resume_digest=study.digest),
+    ):
+        pass
+    alias = project.experiments / "journal-alias"
+    alias.hardlink_to(journal)
+    with (
+        pytest.raises(ValueError, match="unaliased"),
+        open_study(project, study, resume_digest=study.digest),
+    ):
+        pass
+    alias.unlink()
+    assert (database.read_bytes(), journal.read_bytes()) == dirty
+    with open_study(project, study, resume_digest=study.digest) as session:
+        assert [trial.value for trial in session.study.trials] == [4.0]
+        assert not journal.exists()
+        assert database.read_bytes() == original
+        session.optimize(lambda _: 3.0, n_trials=1)
+    page = history(project, study.study_id, digest=study.digest)
+    assert [trial["values"] for trial in page["trials"]] == [[4.0], [3.0]]
