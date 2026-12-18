@@ -2,6 +2,7 @@
 
 import asyncio
 import fcntl
+import json
 import os
 import shutil
 import subprocess
@@ -69,7 +70,12 @@ class Artifact:
         if isinstance(spec, DepthPair):
             spec = DepthPair.model_validate(spec, strict=True).ordinary
         limit = "none" if spec.frame_limit is None else str(spec.frame_limit)
-        if file_digest(self.executable) != self.sha256:
+        if (
+            self.executable.is_symlink()
+            or not self.executable.is_file()
+            or not os.access(self.executable, os.X_OK)
+            or file_digest(self.executable) != self.sha256
+        ):
             raise ValueError("Executable changed after validation")
         if (isinstance(spec, Depth) and spec.snapshot is not None) != (http is not None):
             raise ValueError("HTTP peer must match the selected recovery mode")
@@ -122,6 +128,49 @@ def _validate(folder: Path, recipe: Recipe) -> str:
     return sha
 
 
+def _cache(store: Path, recipe: Recipe) -> Path:
+    path = store / "intermediate" / digest(recipe.compiler.model_dump())
+    if path.resolve() != path.absolute():
+        raise ValueError("Expected private Cargo intermediates")
+    return path
+
+
+def _discard(item: Artifact) -> bool:
+    folder = item.executable.parent
+    manifest = folder / "manifest.json"
+    if folder.is_symlink() or manifest.is_symlink() or not manifest.is_file():
+        raise ValueError("Expected a committed artifact")
+    recipe = Recipe.model_validate(json.loads(manifest.read_bytes())["recipe"])
+    if (
+        item.build != recipe.identity
+        or item.executable.name != recipe.binary
+        or folder.name != f"{item.build}-{item.sha256}"
+        or _validate(folder, recipe) != item.sha256
+    ):
+        raise ValueError("Mismatched artifact for cache removal")
+    cache = _cache(folder.parent, recipe)
+    if not cache.exists():
+        return False
+    tag = cache / "CACHEDIR.TAG"
+    if (
+        cache.stat().st_uid != os.getuid()
+        or tag.is_symlink()
+        or not tag.is_file()
+        or not tag.read_bytes().startswith(b"Signature: 8a477f597d28d172789f06886806bc55")
+    ):
+        raise ValueError("Unrecognized Cargo cache")
+    # Detach first. A failed cleanup cannot leave a partial cache eligible for reuse.
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".retired-") as directory:
+        cache.rename(Path(directory) / "intermediate")
+    return True
+
+
+async def discard_intermediates(item: Artifact) -> bool:
+    """Discard only the shared Cargo cache for this artifact's store and compiler."""
+    async with _writer(item.executable.parent.parent):
+        return await run_owned(_discard, item)
+
+
 def _stage(
     store: Path, staging: Path, plan: Plan, *, profile: Profile = "release"
 ) -> tuple[Recipe, str, bool]:
@@ -138,7 +187,7 @@ def _stage(
         return recipe, sha, True
 
     # Private Cargo intermediates are never hard-linked into immutable artifacts.
-    cache = store / "intermediate" / digest(recipe.compiler.model_dump())
+    cache = _cache(store, recipe)
     binary = staging / recipe.binary
     shutil.copyfile(compile_release(source, recipe, cache), binary)
     binary.chmod(0o500)
@@ -200,7 +249,7 @@ def _commit(
     receipt = store / f"assessment-{digest(assessment)}.json"
     contents = canonical(assessment)
     if receipt.exists():
-        if receipt.is_symlink() or receipt.read_text() != contents:
+        if receipt.is_symlink() or not receipt.is_file() or receipt.read_text() != contents:
             raise ValueError("Corrupt assessment")
     else:
         temp = staging.parent / "assessment.json"
