@@ -2,7 +2,9 @@
 
 import asyncio
 import os
+import re
 import tempfile
+from unittest.mock import patch
 
 import pytest
 
@@ -91,6 +93,31 @@ def test_paired_depth() -> None:
 @pytest.fixture(scope="module")
 def prefix_pair() -> Artifact:
     return release(paired("prefix"))
+
+
+def test_ordered_publication(prefix_pair: Artifact) -> None:
+    # Pair and single controls use the same generator. Challenge the independent
+    # oracle even if every generated control makes the same side-order mistake.
+    with patch.object(paired_depth, "check_publication", wraps=check_publication) as checked:
+        run(prefix_pair, "ordinary-first")
+    assert checked.call_count == 4
+    for call in checked.call_args_list:
+        line, *args = call.args
+        bid, ask = re.findall(r"Liquidity \{ .*?complete: false \}", line)
+        for original, altered in (
+            (f"({bid}, {ask})", f"({ask}, {bid})"),
+            (f"({bid}, {ask})", f"({bid}, {ask}, {bid})"),
+            ("exchange: Okx", "exchange: Bybit"),
+            ("market: Spot", "market: Linear"),
+            ("occupied: 1", "occupied: 2"),
+            ("complete: false", "complete: true"),
+            ("quote_scale: 2", "quote_scale: 3"),
+            ("generation: 1, ordinal:", "generation: 2, ordinal:"),
+        ):
+            changed = line.replace(original, altered, 1)
+            assert changed != line
+            with pytest.raises(AssertionError):
+                check_publication(changed, *args)
 
 
 @pytest.mark.parametrize("scenario", FAILURES)
