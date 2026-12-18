@@ -44,10 +44,13 @@ notional is 52 at the combined scale of 5. Incomplete bars are reported
 separately. Keep the executable and canonical input SHA-256 values with
 the report. They identify this computation, independently of any
 registered experiment.
-Forge checks v1 fields, units and closure timestamps. Rust owns the sampling rules. Completed bars and
-the partial tail must account for the original trades in order.
-Paper receipts must reconcile fills, reservations and fees with the
-input offers and position cap. An unexpected child exit or signal
+Forge checks that completed bars close on the first threshold crossing,
+including temporary imbalances that later reverse. A time bar covers a
+right-closed interval and becomes available on the first observation in
+a later interval. Every trade must appear once in order, including any
+partial tail. Paper receipts must reconcile each child order, fill,
+withdrawal, reservation, fee and final state with the input events.
+An unresolved placement retains its reservation and cannot receive fills. An unexpected child exit or signal
 is a failed workload.
 
 For a [selected historical stream](notebooks.md), use a normalized or

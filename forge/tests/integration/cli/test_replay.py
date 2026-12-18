@@ -293,3 +293,86 @@ async def test_conserve_source_observations_and_execution_ledger(workspace: Path
     install(paths, "paper", program=f"echo '{json.dumps(order)}'")
     with pytest.raises(MarketForgeError, match="v1 contract"):
         await workloads.run(paths, "paper", offer)
+
+
+@pytest.mark.asyncio
+@pytest.mark.engine
+@pytest.mark.parametrize(
+    ("sampling", "threshold"),
+    [
+        ("ticks", 2),
+        ("volume", 4),
+        ("notional", 52),
+        ("time_ns", 2),
+        ("tick_imbalance", 2),
+        ("volume_imbalance", 4),
+        ("notional_imbalance", 52),
+    ],
+)
+async def test_first_crossing_cannot_be_hidden_by_a_balanced_tail(
+    workspace: Path, sampling: str, threshold: int
+) -> None:
+    paths = ProjectPaths.resolve(root=workspace)
+    ticks = [
+        {"time_ns": i, "price": 13, "quantity": 2, "side": side}
+        for i, side in enumerate(("sell", "sell", "buy", "buy"), 1)
+    ]
+    request = {
+        "version": 1,
+        "stream": "example",
+        "price_scale": 2,
+        "quantity_scale": 2,
+        "sampling": sampling,
+        "threshold": threshold,
+        "trades": ticks,
+    }
+    install(paths, "spectra")
+    report = (await workloads.run(paths, "spectra", request))["report"]
+    assert report["bars"][0]["ticks"] == 2
+    assert report["bars"][0]["available_ns"] == (3 if sampling == "time_ns" else 2)
+    # Exact OHLC and every total agree even though a required closure is absent.
+    unclosed = (await workloads.run(paths, "spectra", {**request, "threshold": 1000}))["report"]
+    assert unclosed["partial"]["delta"] == 0
+    body = json.dumps({**unclosed, "threshold": threshold})
+    install(paths, "spectra", program=f"echo '{body}'")
+    with pytest.raises(MarketForgeError, match="v1 contract"):
+        await workloads.run(paths, "spectra", request)
+
+
+@pytest.mark.asyncio
+@pytest.mark.engine
+async def test_paper_cancellation_and_terminal_evidence(workspace: Path) -> None:
+    paths = ProjectPaths.resolve(root=workspace)
+    offer = workloads.read("paper", ROOT / "workshop/components/execution/examples/paper.json")
+    events = offer["events"]
+    stop = {**offer, "events": [events[0], {**events[1], "signal": "stop"}]}
+    lost = {**offer, "events": [{**events[0], "signal": "lose_placement"}, *events[1:]]}
+    resume = {
+        **offer,
+        "policy": "direct",
+        "events": [
+            events[0],
+            {**events[1], "signal": "gap"},
+            {**events[2], "signal": "resume"},
+            events[3],
+        ],
+    }
+    install(paths, "paper")
+    stopped = (await workloads.run(paths, "paper", stop))["report"]
+    uncertain = (await workloads.run(paths, "paper", lost))["report"]
+    resumed = (await workloads.run(paths, "paper", resume))["report"]
+    successful = (await workloads.run(paths, "paper", offer))["report"]
+    assert uncertain["status"] == "uncertain" and uncertain["reserved"] == 10
+    assert resumed["status"] == "working" and resumed["filled"] == 6
+    place, action, cancel, closed = stopped["trace"]
+    assert stopped["status"] == "stopped" and closed["reserved"] == 0
+    for request, report in [
+        (stop, {**stopped, "reserved": 10, "trace": [place]}),
+        (stop, {**stopped, "trace": [place, action, closed]}),
+        (stop, {**stopped, "trace": [place, action, cancel, {**closed, "order": 2}]}),
+        (lost, successful),
+        (resume, {**resumed, "status": "filled"}),
+    ]:
+        install(paths, "paper", program=f"echo '{json.dumps(report)}'")
+        with pytest.raises(MarketForgeError, match="v1 contract"):
+            await workloads.run(paths, "paper", request)

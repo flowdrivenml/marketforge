@@ -1,5 +1,6 @@
 """Version 1 Rust report contracts for untrusted process output."""
 
+from collections.abc import Iterator
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -43,58 +44,93 @@ class Paper(_Record):
     status: Literal["waiting", "working", "paused", "stopped", "uncertain", "filled", "refused"]
 
     def verify(self, request: dict[str, Any]) -> None:
-        """Reconcile the receipt against admitted quotes without repeating the strategy."""
-        events = {event["time_ms"]: event for event in request["events"]}
-        filled = spent = reserved = limit = 0
-        ceiling = min(request["goal"], request["max_position"])
-        eligible = placed = 0
-        order = None
-        last_fill = previous = -1
-        for row in self.trace:
-            quote = events[row.time_ms]
-            if row.time_ms < previous or row.available_ms != quote["available_ms"]:
-                raise ValueError("Unrelated trace.")
-            previous = row.time_ms
-            if row.action == "place":
-                if (
-                    reserved
-                    or not row.quantity
-                    or not 0 < row.price <= request["max_price"]
-                    or row.order is None
-                ):
-                    raise ValueError("Invalid placement.")
-                reserved, limit, order = row.quantity, row.price, row.order
-                placed = row.time_ms
-                eligible = row.available_ms + request["latency_ms"]
-            elif row.action == "fill":
-                if (
-                    last_fill == row.time_ms
-                    or not 0 < row.quantity <= quote["size"]
-                    or row.price != quote["ask"]
-                    or row.price > limit
-                    or row.order != order
-                    or row.time_ms <= placed
-                    or row.time_ms < eligible
-                    or quote.get("signal", "quote") != "quote"
-                ):
-                    raise ValueError("Invalid fill.")
-                last_fill = row.time_ms
-                reserved -= row.quantity
-                filled += row.quantity
-                spent += row.quantity * row.price
-            elif row.action == "cancelled":
-                if row.quantity != reserved:
-                    raise ValueError("Invalid withdrawal.")
-                reserved = 0
-            if reserved != row.reserved or filled + reserved > ceiling:
-                raise ValueError("Invalid exposure.")
+        """Check the ordered ledger against admitted events and the outstanding child."""
+        rows = iter(self.trace)
+        filled = spent = reserved = limit = eligible = 0
+        order = cancel_due = None
+        status = "waiting"
+        latency = request["latency_ms"]
+        goal = request["goal"]
+
+        def consume(action: str, quantity: int = 0, price: int = 0) -> None:
+            row = next(rows, None)
+            if (
+                row is None
+                or row.time_ms != now
+                or row.available_ms != available
+                or row.action != action
+                or row.order != order
+                or row.quantity != quantity
+                or row.price != price
+                or row.reserved != reserved
+            ):
+                raise ValueError("Invalid execution transition.")
+
+        for number, quote in enumerate(request["events"], 1):
+            now, available = quote["time_ms"], quote["available_ms"]
+            signal, ask = quote.get("signal", "quote"), quote["ask"]
+            if status in {"stopped", "uncertain", "filled"}:
+                break
+            if signal in {"gap", "stop"}:
+                status = "paused" if signal == "gap" else "stopped"
+                consume("pause" if signal == "gap" else "stop")
+                if reserved:
+                    if cancel_due is None:
+                        consume("cancel", reserved, limit)
+                    rest, reserved = reserved, 0
+                    consume("cancelled", rest)
+                    order = cancel_due = None
+                continue
+            if status == "paused":
+                if signal != "resume":
+                    continue
+                consume("resume")
+            elif signal == "resume":
+                raise ValueError("Unexpected resume.")
+
+            if reserved:
+                if signal != "quote":
+                    raise ValueError("Unexpected signal while working.")
+                if now >= eligible and ask <= limit and (cancel_due is None or now <= cancel_due):
+                    qty = min(quote["size"], reserved)
+                    if qty:
+                        reserved -= qty
+                        filled += qty
+                        spent += qty * ask
+                        consume("fill", qty, ask)
+                    if not reserved:
+                        status = "filled"
+                        break
+                if cancel_due is not None and now >= cancel_due:
+                    rest, reserved = reserved, 0
+                    consume("cancelled", rest)
+                    order = cancel_due = None
+                elif cancel_due is None and request["policy"] == "reprice" and ask != limit:
+                    consume("cancel", reserved, limit)
+                    cancel_due = available + latency
+            if not reserved:
+                if ask > request["max_price"] or goal > request["max_position"]:
+                    if signal == "lose_placement":
+                        raise ValueError("Uncertain order was never admitted.")
+                    status = "refused"
+                    consume("refused", goal - filled, ask)
+                    continue
+                reserved, limit, order = goal - filled, ask, number
+                eligible = available + latency
+                consume("place", reserved, limit)
+                status = "working"
+                if signal == "lose_placement":
+                    consume("uncertain", reserved, limit)
+                    status = "uncertain"
+
         if (
             not self.trace
+            or next(rows, None) is not None
             or self.reserved != reserved
             or self.filled != filled
             or self.spent != spent
             or self.fee_1e4 != spent * request["fee_bps"]
-            or (self.status == "filled") != (filled == request["goal"])
+            or self.status != status
         ):
             raise ValueError("Inconsistent execution totals.")
 
@@ -155,14 +191,48 @@ class Spectra(_Record):
             raise ValueError("Inconsistent bar closure.")
         return self
 
+    def _closures(self, ticks: list[dict[str, Any]]) -> Iterator[tuple[int, int | None]]:
+        """Yield exclusive ends with the first instant each window is observable."""
+        threshold = self.threshold
+        sampling = self.sampling.removesuffix("_imbalance")
+        signed = sampling != self.sampling
+        measure = end = 0
+        previous = -1
+        for index, tick in enumerate(ticks):
+            now = tick["time_ns"]
+            if (
+                now < previous
+                or tick["price"] <= 0
+                or tick["side"] not in ("buy", "sell")
+                or tick["quantity"] <= 0
+            ):
+                raise ValueError("Invalid trade.")
+            if sampling == "time_ns":
+                # Epoch bins are right-closed. A new bin reveals the previous close.
+                if index and (previous - 1) // threshold != (now - 1) // threshold:
+                    end = index
+                    yield end, now
+            else:
+                amount = 1 if sampling in {"tick", "ticks"} else tick["quantity"]
+                if sampling == "notional":
+                    amount *= tick["price"]
+                measure += -amount if signed and tick["side"] == "sell" else amount
+                if abs(measure) >= threshold:
+                    end = index + 1
+                    yield end, now
+                    measure = 0
+            previous = now
+        if end < len(ticks):
+            yield len(ticks), None
+
     def verify(self, request: dict[str, Any]) -> None:
         """Reconcile whole trades in order, including any incomplete tail."""
         ticks = request["trades"]
         offset = 0
-        for bar in [*self.bars, *([self.partial] if self.partial else [])]:
-            end = offset + bar.ticks
-            if end > len(ticks):
-                raise ValueError("Extra trades.")
+        bars = [*self.bars, *([self.partial] if self.partial else [])]
+        for bar, (end, available) in zip(bars, self._closures(ticks), strict=True):
+            if bar.ticks != end - offset or bar.available_ns != available:
+                raise ValueError("Invalid bar boundary.")
             group = ticks[offset:end]
             prices = [tick["price"] for tick in group]
             if (
@@ -175,10 +245,4 @@ class Spectra(_Record):
                 or bar.notional != sum(t["quantity"] * t["price"] for t in group)
             ):
                 raise ValueError("Bar does not match trade inputs.")
-            if bar.available_ns is not None:
-                closing = end if self.sampling == "time_ns" else end - 1
-                if closing >= len(ticks) or bar.available_ns != ticks[closing]["time_ns"]:
-                    raise ValueError("Bar availability does not match trade inputs.")
             offset = end
-        if offset != len(ticks):
-            raise ValueError("Missing trades.")
