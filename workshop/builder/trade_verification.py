@@ -1,6 +1,5 @@
 """Verify one current trade plan, or look up exact observations without running peers."""
 
-import asyncio
 from pathlib import Path
 
 from workshop.builder.artifact import build
@@ -10,6 +9,7 @@ from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.observations import validate_mode
 from workshop.conformance.trade_cases import Result, Session, Suite
 from workshop.conformance.trade_driver import driver_path
+from workshop.conformance.workers import run_owned
 from workshop.registry.store import Connection
 
 
@@ -40,7 +40,7 @@ async def check(
     if not names or len(set(names)) != len(names) or not set(names) <= set(supported):
         raise ValueError(f"Expected distinct supported {suite.layout} scenarios")
     a = await build(plan, profile=profile, store=store, db=db, catalog=catalog)
-    driver = await asyncio.to_thread(driver_path)
+    driver = await run_owned(driver_path)
 
     async def recheck() -> None:
         current = await build(plan, profile=profile, store=store, db=db, catalog=catalog)
@@ -48,7 +48,7 @@ async def check(
             not current.reused
             or current.assessment != a.assessment
             or current.executable != a.executable
-            or await asyncio.to_thread(driver_path) != driver
+            or await run_owned(driver_path) != driver
         ):
             raise ValueError("Trade verification inputs changed")
 

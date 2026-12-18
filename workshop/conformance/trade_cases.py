@@ -93,27 +93,17 @@ class Suite:
         if not names or len(set(names)) != len(names) or not set(names) <= set(supported):
             raise ValueError(f"Expected distinct supported {self.layout} scenarios")
         root = ROOT / "engine/src/live/tests"
-        harness = digest(
-            tuple(
-                file_digest(p)
-                for p in (
-                    adapter,
-                    helper,
-                    self.source,
-                    __file__,
-                    observations.__file__,
-                    trade_driver.__file__,
-                    root / "live_trades.rs",
-                    root / "support/bitget.rs",
-                    root / "combined/generated.rs",
-                    root / "combined/dedicated.rs",
-                    *(
-                        (root / f"combined/{self.layout}.rs",)
-                        if self.layout != "shared_trio"
-                        else ()
-                    ),
-                )
-            )
+        harness = observations.harness_digest(
+            adapter,
+            helper,
+            self.source,
+            __file__,
+            trade_driver.__file__,
+            root / "live_trades.rs",
+            root / "support/bitget.rs",
+            root / "combined/generated.rs",
+            root / "combined/dedicated.rs",
+            *((root / f"combined/{self.layout}.rs",) if self.layout != "shared_trio" else ()),
         )
         environment = digest((platform.uname(), sys.version, self.test))
         binary = file_digest(driver)

@@ -4,6 +4,7 @@ import asyncio
 from collections import deque
 from collections.abc import Awaitable, Callable, Hashable
 from dataclasses import dataclass, replace
+from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -17,6 +18,11 @@ from workshop.builder.inputs import file_digest
 from workshop.conformance import workers
 from workshop.conformance.evidence import Outcome
 from workshop.registry.catalog import digest
+
+
+def harness_digest(*sources: str | Path) -> str:
+    """Bind the suite's invocation and oracle to the shared observation and worker code."""
+    return digest(tuple(file_digest(path) for path in (*sources, __file__, workers.__file__)))
 
 
 @dataclass(frozen=True)
