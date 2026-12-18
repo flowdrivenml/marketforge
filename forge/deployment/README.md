@@ -173,3 +173,44 @@ Use `forge.deployment.local.history(paths, target, instance, fixture)`
 to read the latest 20 records and pass the last row's `attempt` as
 `before=` to read older records. These observations describe past
 actions. Refresh status to check the current selection.
+
+## Linux adapter boundary
+
+The local CLI never invokes the remote adapter. For adapter tests
+`forge.deployment.linux.exchange` takes an explicit command runner.
+It constructs a fixed OpenSSH request with strict host-key checking,
+batch mode, connection and operation deadlines, disabled forwarding
+and a canonical JSON body. A preview sends only the configuration
+and expected identity. Activation transfers the known notify fixture
+and its manifest. The receiver rederives the complete package before
+installation. Unknown programs are refused, including generated Live
+artifacts that lack their own readiness contract.
+
+The Linux helper and unit are experimental. A future authorized VM
+exercise requires the following separately administered resources.
+
+- A Linux x86-64 glibc guest with a trusted SSH alias, a dedicated
+  deploy identity, a non-root service account per instance, and a
+  locked Python 3.12+ installation with the Forge-compatible Pydantic
+  release available to isolated `/usr/bin/python3`.
+- A private layout writable by the deploy identity. Application
+  accounts need traversal and read access to selected releases only.
+  `activation.enroll(layout, instance)` prepares per-instance storage
+  idempotently and refuses to replace missing state for an existing
+  release. Provision access independently of routine requests.
+- The reproducible `linux.helper()` zipapp at
+  `/usr/local/libexec/marketforge-deploy`, a root-managed canonical
+  `linux.Enrollment` record at `/etc/marketforge/instances/<instance>.json`
+  and the corresponding `Enrollment.unit_file()` under its exact
+  `Enrollment.unit` name. Only the assigned deploy identity should
+  have permission to start and stop that instance. Keep the helper,
+  records and units outside its write authority.
+
+The helper observes kernel CPU membership, Linux flags, libc, layout
+and writable space. It checks systemd unit type and account, and
+requires active state with the release identity in the readiness
+status. Failures or a lost transport require fresh status inspection.
+The test transport substitutes both SSH and systemd. VM provisioning,
+installed-unit verification, real service persistence, remote acceptance
+and generated Live deployment remain unverified. No fixture result
+authorizes activation of a trading instance.

@@ -14,7 +14,7 @@ from pydantic import TypeAdapter
 from forge.shared.paths import ProjectPaths
 
 from . import Digest, Facts, Token, canonical_json, load_profile
-from .activation import REPORT, Activation, Report, State
+from .activation import REPORT, Activation, Report, enroll
 from .release import PROGRAM, Config, directory, package, read, write
 
 
@@ -91,18 +91,9 @@ def create_fixture(
         write(marker, target.encode())
     if read(marker) != target.encode():
         raise ValueError("Fixture target mismatch.")
-    instances = fixture / "instances"
-    instances.mkdir(exist_ok=True)
-    root = directory(instances) / instance
-    if not root.exists():
-        root.mkdir()
-        (root / "incoming").mkdir()
-        (root / "releases").mkdir()
-        write(root / "deploy.lock", b"")
-        write(root / "deployment.json", canonical_json(State(healthy=None, pending=None)))
+    root = enroll(fixture, instance)
+    if not os.path.lexists(root / "supervisor.json"):
         FixtureService(root).stop()
-    directory(root)
-    (root / "attempts").mkdir(exist_ok=True)
     if facts is not None or not os.path.lexists(fixture / "facts.json"):
         supplied = facts or Facts(
             os_name="linux",
