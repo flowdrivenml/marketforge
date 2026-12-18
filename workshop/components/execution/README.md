@@ -377,7 +377,8 @@ return a nonzero exit with a diagnostic on stderr.
 
 ### Version 1 assumptions
 
-- One UTF-8 JSON request up to 1 MiB. Use `version` 1 and `mode` either
+- One UTF-8 JSON object up to 1 MiB. Each event also requires a JSON
+  object with unique named fields. Use `version` 1 and `mode` either
   `replay` (batch) or `paper` (one admission at a time). Both consume the
   same array of 1–4096 events and share [one implementation](src/paper.rs).
   Feed an already running `Paper<P>` directly for incremental local use.

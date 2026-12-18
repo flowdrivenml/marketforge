@@ -1,7 +1,31 @@
 use marketforge_execution::paper::{Direct, Event, Outcome, Paper, Plan, Policy, Reprice, replay};
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Serialize};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::process::ExitCode;
+
+// Derived struct deserializers also accept positional arrays. Require
+// named fields without losing duplicate-key detection in a Value map.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Named<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
+            type Value = Object<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        d.deserialize_map(Named(std::marker::PhantomData))
+    }
+}
 
 #[derive(Deserialize, Serialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
@@ -28,7 +52,7 @@ struct Request {
     max_price: u32,
     latency_ms: u64,
     fee_bps: u16,
-    events: Vec<Event>,
+    events: Vec<Object<Event>>,
 }
 
 #[derive(Serialize)]
@@ -40,7 +64,7 @@ struct Response {
 }
 
 fn execute(
-    request: &Request,
+    request: Request,
     policy: impl Policy,
 ) -> Result<Outcome, marketforge_execution::paper::Error> {
     let plan = Plan {
@@ -51,11 +75,14 @@ fn execute(
         fee_bps: request.fee_bps,
     };
     match request.mode {
-        Mode::Replay => replay(plan, policy, &request.events),
+        Mode::Replay => {
+            let events: Vec<_> = request.events.into_iter().map(|event| event.0).collect();
+            replay(plan, policy, &events)
+        }
         Mode::Paper => {
             let mut session = Paper::new(plan, policy)?;
-            for event in &request.events {
-                session = session.admit(*event)?;
+            for Object(event) in request.events {
+                session = session.admit(event)?;
             }
             session.finish()
         }
@@ -82,7 +109,7 @@ fn run() -> Result<(), String> {
     if data.len() as u64 > MAX {
         return Err("request exceeds 1 MiB".into());
     }
-    let request: Request = serde_json::from_slice(&data).map_err(|e| {
+    let Object(request): Object<Request> = serde_json::from_slice(&data).map_err(|e| {
         format!(
             "invalid request at line {}, column {}",
             e.line(),
@@ -92,20 +119,23 @@ fn run() -> Result<(), String> {
     if request.version != 1 {
         return Err("unsupported request version".into());
     }
+    let mode = request.mode;
     let outcome = match request.policy {
-        Strategy::Direct => execute(&request, Direct),
-        Strategy::Reprice => execute(&request, Reprice),
+        Strategy::Direct => execute(request, Direct),
+        Strategy::Reprice => execute(request, Reprice),
     }
     .map_err(|e| format!("simulation failed: {e:?}"))?;
+    let mut output = io::stdout().lock();
     serde_json::to_writer(
-        io::stdout().lock(),
+        &mut output,
         &Response {
             version: 1,
-            mode: request.mode,
+            mode,
             outcome,
         },
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    output.flush().map_err(|e| e.to_string())
 }
 
 fn main() -> ExitCode {

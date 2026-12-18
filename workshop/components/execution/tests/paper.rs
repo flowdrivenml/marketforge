@@ -284,11 +284,16 @@ fn recorded_and_streaming_executables_agree_and_refuse_unknown_fields() {
     assert_eq!(recorded["mode"], "replay");
     recorded["mode"] = "paper".into();
     assert_eq!(recorded, run(&sample.replace("replay", "paper")));
+    let mut positional: serde_json::Value = serde_json::from_str(sample).unwrap();
+    positional["events"][0] = serde_json::json!([0, 0, 100, 2, "quote"]);
     for request in [
         sample.replace("replay", "live"),
         sample.replacen('{', "{\"endpoint\":\"invalid\",", 1),
         sample.replace("\"version\": 1", "\"version\": 2"),
         format!("{sample} null"),
+        r#"[1,"replay","direct",10,10,110,1,1,[{"time_ms":0,"available_ms":0,"ask":100,"size":2}]]"#.to_string(),
+        positional.to_string(),
+        sample.replacen('{',r#"{"version":1,"#,1),
     ] {
         let result = process(&request);
         assert!(!result.status.success());
