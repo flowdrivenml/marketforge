@@ -6,22 +6,36 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from workshop.conformance.sources import LoadedSource
+from workshop.conformance.sources import LoadedSource, regular_file
 
 SOURCE = LoadedSource(__file__)
 _owner: int | None = None
+_timeout_marker: Path | None = None
+_TIMEOUT = b"nested-timeout-v1\n"
 
 
-def own_session() -> None:
+def own_session(*, timeout_marker: Path | None = None) -> None:
     """Keep nested tools in a disposable session leader’s process group.
 
     Call only at child startup. A nested deadline terminates the whole session
     leader's group, including the calling driver, so no linker can outlive it.
     """
-    global _owner
+    global _owner, _timeout_marker
     if os.getsid(0) != os.getpid():
         raise ValueError("Expected a private session leader.")
     _owner = os.getpid()
+    _timeout_marker = timeout_marker
+
+
+def nested_timeout(marker: Path) -> bool:
+    """Require the exact phase marker. A signal alone cannot identify its cause."""
+    try:
+        if marker.is_symlink():
+            return False
+        with regular_file(marker) as stream:
+            return stream.read(len(_TIMEOUT) + 1) == _TIMEOUT
+    except (OSError, ValueError):
+        return False
 
 
 def run(
@@ -47,11 +61,17 @@ def run(
     ) as process:
         try:
             stdout, stderr = process.communicate(input, timeout=timeout)
-        except BaseException:
+        except BaseException as exc:
             # The driver may still have a generated peer, compiler or linker.
             # Signal before reaping the leader so its PID cannot be reused.
             if nested:
-                os.killpg(os.getpid(), signal.SIGKILL)
+                try:
+                    if isinstance(exc, subprocess.TimeoutExpired) and _timeout_marker is not None:
+                        with _timeout_marker.open("xb") as stream:
+                            stream.write(_TIMEOUT)
+                finally:
+                    # Even a failed marker write must not strand the owned tree.
+                    os.killpg(os.getpid(), signal.SIGKILL)
             if process.returncode is None:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)

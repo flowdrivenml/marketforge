@@ -247,8 +247,8 @@ def test_attempt_pin_and_reopen(tmp_path: Path, study: live.Study) -> None:
         assert runner.call_count == 3
 
 
-@pytest.mark.parametrize("event", ["outer", "nested", "cancel"])
-def test_owned_tool_tree(event: str) -> None:
+@pytest.mark.parametrize("event", ["outer", "nested", "occupied", "cancel"])
+def test_owned_tool_tree(event: str, tmp_path: Path) -> None:
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind("")
         listener.listen()
@@ -262,20 +262,31 @@ def test_owned_tool_tree(event: str) -> None:
             f"    s.connect({listener.getsockname()!r})\n"
             "signal.pause()\n"
         )
-        inner = 1 if event == "nested" else 8
+        marker = tmp_path / "nested.failed"
+        if event == "occupied":
+            marker.write_bytes(b"preserve")
+        inner = 1 if event in {"nested", "occupied"} else 8
         driver = (
             "import sys\n"
+            "from pathlib import Path\n"
             "from workshop.conformance import processes\n"
-            "processes.own_session()\n"
+            f"processes.own_session(timeout_marker=Path({str(marker)!r}))\n"
             f"processes.run([sys.executable,'-c',{tool!r}],timeout={inner})"
         )
         command = [sys.executable, "-c", driver]
-        if event == "nested":
+        if event in {"nested", "occupied"}:
             result = optimization.processes.run(command, timeout=5)
             assert result.returncode == -signal.SIGKILL
+            assert optimization.processes.nested_timeout(marker) == (event == "nested")
+            if event == "occupied":
+                assert marker.read_bytes() == b"preserve"
+            else:
+                marker.write_bytes(marker.read_bytes() + b"x")
+                assert not optimization.processes.nested_timeout(marker)
         elif event == "outer":
             with pytest.raises(subprocess.TimeoutExpired):
                 optimization.processes.run(command, timeout=1)
+            assert not marker.exists()
         else:
 
             def cancel(*args: object, **kwargs: object) -> None:
@@ -296,3 +307,75 @@ def test_owned_tool_tree(event: str) -> None:
         with listener.accept()[0] as child:
             child.settimeout(2)
             assert child.recv(1) == b""
+
+
+@pytest.mark.parametrize("code", [-signal.SIGKILL, -signal.SIGTERM, 17])
+def test_unmarked_phase_failure(tmp_path: Path, study: live.Study, code: int) -> None:
+    attempt = uuid4()
+    directory = tmp_path / str(attempt)
+    child = subprocess.CompletedProcess(["fixture"], code, "diagnostic", "")
+    with (
+        patch.object(optimization.processes, "run", return_value=child),
+        pytest.raises(subprocess.CalledProcessError),
+    ):
+        optimization.execute_depth(
+            optimization.Archive(tmp_path),
+            study,
+            attempt=attempt,
+            authorized_study=study.digest,
+            timeout_seconds=10,
+        )
+    failure = json.loads((directory / "supervisor.failed").read_bytes())
+    assert failure["reason"] == ("unexpected-termination" if code < 0 else "phase-exit")
+    assert failure["returncode"] == code
+    assert failure.get("signal") == (-code if code < 0 else None)
+    assert not (directory / "complete").exists()
+
+
+def test_owned_deadline_reason(tmp_path: Path, study: live.Study) -> None:
+    attempt = uuid4()
+    directory = tmp_path / str(attempt)
+    run_child = optimization.processes.run
+
+    def substitute(
+        command: Sequence[str | Path], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        # Run the actual phase entry point and private session with a disposable
+        # substitute for the build. No toolchain or campaign invocation.
+        script = """
+import runpy, sys
+from unittest.mock import patch
+from workshop.benchmarking.composition import build, run
+from workshop.conformance import processes
+def nested(directory):
+    processes.run([sys.executable, "-c", "import time; time.sleep(8)"], timeout=0.2)
+with (patch.object(build,"build",nested), patch.object(run,"host_identity",return_value="test"),
+      patch("platform.node",return_value="test-node"), patch("os.sched_getaffinity",return_value={10,11}),
+      patch("workshop.benchmarking.verify_cents.revision",return_value="a"*40)):
+    runpy.run_module("workshop.benchmarking.composition.optimization", run_name="__main__")
+"""
+        return run_child([sys.executable, "-c", script, *command[-3:]], timeout=5)
+
+    with (
+        patch.object(optimization.processes, "run", side_effect=substitute),
+        pytest.raises(subprocess.CalledProcessError),
+    ):
+        optimization.execute_depth(
+            optimization.Archive(tmp_path),
+            study,
+            attempt=attempt,
+            authorized_study=study.digest,
+            timeout_seconds=10,
+        )
+    failure = json.loads((directory / "supervisor.failed").read_bytes())
+    assert failure["phase"] == "build" and failure["reason"] == "timeout", (
+        directory / "build.log"
+    ).read_text()
+    assert failure["returncode"] == -signal.SIGKILL and failure["signal"] == signal.SIGKILL
+    (marker,) = directory.glob("*.timeout.failed")
+    assert failure["request"] == file_digest(directory / "request.json")
+    assert failure["request"] in marker.name
+    assert 0 < marker.stat().st_size <= 64
+    with pytest.raises(ValueError, match="interrupted"):
+        optimization.run.eligible(directory)
+    assert not (directory / "complete").exists()

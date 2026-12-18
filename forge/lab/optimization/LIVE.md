@@ -111,7 +111,17 @@ It serializes participating supervisors in the Linux network namespace,
 runs offline one-job builds and isolated check and measurement processes,
 then audits before accepting the attempt. Each disposable phase leader
 keeps nested tools in its own process group. A nested deadline kills the
-entire phase. Ordinary Conformance runs still create separate sessions.
+entire phase. Before cleanup the leader attempts an exclusive, fixed-size
+`<phase>-<request-sha256>.timeout.failed` marker. The supervisor records
+`timeout` for an outer deadline or a SIGKILL with the matching nested
+marker. An unmarked signal is an `unexpected-termination`, even when the
+marker could not be written. A nonzero normal exit is a `phase-exit`.
+For a failed process `supervisor.failed` retains the signed `returncode`
+and, for signal deaths, the positive `signal` number. Cancellation remains
+distinct. Preserve these files alongside the phase logs. No failure
+marker can authorize a measurement or retry.
+
+Ordinary Conformance runs still create separate sessions.
 The shared process helper contributes to the Conformance harness digest,
 so prior evidence cannot stand in for verification of this helper. The deadline bounds subprocesses
 and is checked before and after the synchronous audit. Keep the request,
