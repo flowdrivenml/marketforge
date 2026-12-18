@@ -315,3 +315,56 @@ while True:
         if not task.done():
             task.cancel()
             await task
+
+
+@pytest.mark.asyncio
+async def test_repeated_recovery_of_reused_merge_preserves_distinct_intents(
+    run: service.PipelineRun,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = tmp_path / "prepared.json"
+    requested = tmp_path / "requested.json"
+    report = tmp_path / "prepared-report.json"
+    intent = tmp_path / "original-intent.json"
+    destination = tmp_path / "committed"
+    destination.mkdir()
+    for path in (job, requested):
+        write_job(path, {"output_id": "new"})
+    write_job(report, {})
+    write_job(intent, {"submitted_sha256": "0" * 64, "path": str(destination)})
+    stage = run.stage("merge")
+    run.save_preparation(stage, {"job_path": str(job), "report_path": str(report)}, "job_path")
+    # Simulate the original retained report shape, before a separate reuse pin.
+    stage.update(
+        execution_intent=str(intent),
+        execution_intent_sha256=service.checksum(intent),
+        state="complete",
+        primary_file_ids=[3],
+        attempts=[{}],
+        result={"disposition": "reused", "requested_submission_path": str(requested)},
+    )
+    run.save()
+    registration = AsyncMock(
+        return_value={
+            "registration": "registered",
+            "catalogue_dataset_ids": {"primary": 3},
+            "registration_receipt": "registered.json",
+        }
+    )
+    monkeypatch.setattr(service.merge, "register", registration)
+    files = service.RegisteredFiles((2,))
+    for _ in range(2):
+        run = service.resume(run.context, run.report["run_id"])
+        await run.merge(files)
+        assert run.stage("merge")["primary_file_ids"] == [3]
+        assert run.stage("merge")["requested_submission_path"] == str(requested)
+    assert registration.await_count == 2
+    destination.rmdir()
+    with pytest.raises(service.Blocked, match="merged publication is unavailable"):
+        await run.merge(files)
+    destination.mkdir()
+    requested.write_text("{}")
+    with pytest.raises(service.Blocked, match="Retained artifact changed"):
+        await run.merge(files)
+    assert registration.await_count == 2

@@ -397,6 +397,7 @@ class PipelineRun:
         stage.setdefault("preparations", []).append(stage["prepared"])
         stage.pop("candidate", None)
         stage.pop("execution_intent", None)
+        stage.pop("requested_submission_path", None)
         stage.pop("execution_intent_sha256", None)
         self.save()
 
@@ -699,14 +700,18 @@ class PipelineRun:
         intent = self.inspect_intent(stage)
         if intent is not None:
             prior = read(intent)
-            reused = stage.get("result", {}).get("disposition") == "reused"
-            if (
-                not reused
-                and prior["submitted_sha256"] != stage["prepared"]["job_sha256"]
-                or reused
-                and checksum(Path(stage["result"]["requested_submission_path"]))
-                != stage["prepared"]["job_sha256"]
-            ):
+            # The canonical intent of reused work has different output identities.
+            # Keep the requested submission independent of registration receipts,
+            # which replace the stage result on every recovery.
+            requested = stage.get("requested_submission_path")
+            result = stage.get("result", {})
+            if requested is None and result.get("disposition") == "reused":
+                requested = result["requested_submission_path"]
+            digest = stage["prepared"]["job_sha256"]
+            if requested is not None:
+                retained(Path(requested), digest)
+                stage["requested_submission_path"] = requested
+            elif prior["submitted_sha256"] != digest:
                 raise Blocked("Merge intent differs from the retained submitted job.")
             if await joined_io(lambda: output_present(Path(prior["path"]))):
                 self.inspect_preparation(stage)
@@ -718,7 +723,9 @@ class PipelineRun:
                     recovered=True,
                 )
                 return
-        elif stage["state"] == "complete":
+            if stage["state"] == "complete" or "primary_file_ids" in stage:
+                raise Blocked("A retained merged publication is unavailable.")
+        elif stage["state"] == "complete" or "primary_file_ids" in stage:
             raise Blocked("Merge registration recovery requires the original execution intent.")
         if "prepared" not in stage or intent is not None:
             self.transition(name, "prepare", "running")
@@ -765,6 +772,7 @@ class PipelineRun:
             engine_runner=self.engine_runner(name),
         )
         if original_intent := result.get("execution_intent_reference"):
+            stage["requested_submission_path"] = result["requested_submission_path"]
             stage["execution_intent"] = original_intent
             stage["execution_intent_sha256"] = checksum(Path(original_intent))
         self.finish(name, result)
