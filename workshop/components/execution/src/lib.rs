@@ -10,6 +10,8 @@ use marketforge_sdk::numerical::{DecodeNumber, Denomination};
 mod account;
 mod intents;
 pub mod lifecycle;
+#[cfg(feature = "paper")]
+pub mod paper;
 
 pub use account::{balance, check_reply, is_indeterminate_code, is_timeout, margin};
 pub use intents::{BybitIntent, OkxIntent, TradeMode};

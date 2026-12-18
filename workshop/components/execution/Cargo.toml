@@ -8,3 +8,13 @@ publish = false
 marketforge-conversion.workspace = true
 marketforge-sdk.workspace = true
 marketforge-numerical.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+[features]
+paper = ["dep:serde", "dep:serde_json"]
+
+[[bin]]
+name = "marketforge-paper"
+path = "src/paper_main.rs"
+required-features = ["paper"]
