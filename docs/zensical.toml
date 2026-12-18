@@ -41,6 +41,7 @@ nav = [
       { "Merge" = "workflows/merge.md" },
       { "Conversion" = "workflows/conversion.md" },
       { "Historical pipeline" = "workflows/pipeline.md" },
+      { "Rehearse a release" = "workflows/rehearsal.md" },
       { "Inspection" = ["workflows/inspection/datasets.md", "workflows/inspection/runs.md"] },
     ] },
     { "Concepts" = ["concepts/index.md", "concepts/data-model.md", "concepts/identity.md", "concepts/configuration.md", "concepts/time.md", "concepts/depth.md", "concepts/ordering.md", "concepts/normalization.md", "concepts/merge.md", "concepts/conversion.md", "concepts/evidence.md", "concepts/execution.md", "concepts/glossary.md"] },

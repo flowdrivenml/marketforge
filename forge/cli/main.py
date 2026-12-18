@@ -26,6 +26,7 @@ from forge.cli.commands.config import show_config
 from forge.cli.commands.conversion import configure as configure_conversion
 from forge.cli.commands.database import migrate_database, show_database_status
 from forge.cli.commands.datasets import configure as configure_datasets
+from forge.cli.commands.deploy import configure as configure_deploy
 from forge.cli.commands.engine import configure as configure_engine
 from forge.cli.commands.imports import configure as configure_imports
 from forge.cli.commands.initialization import configure as configure_initialization
@@ -123,6 +124,9 @@ def build_parser() -> HelpParser:
 
     tui = commands.add_parser("tui", help="Open the interactive Forge workspace.")
     add_database_options(tui)
+    configure_deploy(
+        commands.add_parser("deploy", help="Plan or rehearse a Linux release in a local fixture.")
+    )
     configure_research(commands.add_parser("research", help="Manage local research projects."))
     configure_template(commands.add_parser("template", help="Manage local notebook templates."))
 

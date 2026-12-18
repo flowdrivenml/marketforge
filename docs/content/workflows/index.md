@@ -17,5 +17,6 @@ Start with the outcome you need. For the objects and guarantees shared by these 
 | Inspect file contents, coverage, or lineage | [CLI dataset inspection](inspection/datasets.md) and [Python notebooks](../research/notebooks.md) |
 | Inspect execution results and retained evidence | [Runs](inspection/runs.md) |
 | Browse or launch operations interactively | [Forge workspace](forge-tui.md) |
+| Exercise startup failure and rollback locally | [Rehearse a Linux release](rehearsal.md) |
 
 For an interrupted run or environment problem, go to [troubleshooting and recovery](../maintenance/index.md). For exact fields and output contracts, use the [reference](../reference/index.md).

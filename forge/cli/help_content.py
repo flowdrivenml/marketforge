@@ -8,7 +8,7 @@ GROUPS = (
     ("DATA ENGINEERING", ("acquisition", "normalize", "merge", "convert", "pipeline")),
     ("DATA & MARKETS", ("datasets", "storage", "markets", "catalog")),
     ("RESEARCH", ("research", "template")),
-    ("OPERATIONS & SYSTEM", ("runs", "engine", "database", "config")),
+    ("OPERATIONS & SYSTEM", ("runs", "engine", "deploy", "database", "config")),
 )
 
 COMMAND_GROUPS = {
