@@ -1,6 +1,10 @@
 # MarketForge Optimization
 
-Status: Planned architecture.
+[Local studies](STUDIES.md) support sequential Optuna research and
+explicit Python objectives. The [Live adapter](../../../forge/lab/optimization/LIVE.md)
+supports a separate controlled workflow. The domain and priority tables
+describe architectural scope. They do not establish measured improvements
+or readiness for remote execution.
 
 ## 1. Objective
 

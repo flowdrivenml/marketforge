@@ -429,6 +429,51 @@ async def test_selected_parameter_comparison(study: StudyDefinition) -> None:
     with patch.object(registry, "detail", side_effect=[first, second]):
         comparison = await registry.compare(AsyncMock(), baseline, candidate)
     assert not comparison["matching_evaluation"] and not comparison["matching_inputs"]
+    assert "trial_observation" in comparison["missing_evidence"]
     assert comparison["differences"]["parameters"] == []
     assert comparison["differences"]["trial_parameters"] == ["flag", "null", "number"]
     assert comparison["differences"]["study_definition"] == ["evaluation"]
+
+
+def test_registration_time_observation(study: StudyDefinition) -> None:
+    pytest.importorskip("optuna")
+    from optuna.trial import TrialState
+
+    from forge.lab.optimization import Selection
+    from forge.lab.optimization.sessions import open_study
+    from forge.lab.tracking.registry import observe_trial
+
+    project = Research.open(str(study.project_id))
+    memory = study.model_copy(update={"storage": "memory@1"})
+    with open_study(project, memory) as session:
+        session.optimize(lambda _: 1.0, n_trials=1)
+        selected = session.selection(0, method="first")
+        assert observe_trial(project, selected) == dict(
+            status="unavailable", completed=None, baseline_digest=None
+        )
+
+    with open_study(project, study) as session:
+        session.optimize(lambda trial: float(trial.suggest_int("x", 1, 1)), n_trials=1)
+        chosen = session.selection(0, method="first")
+        assert observe_trial(project, chosen)["status"] == "unavailable"
+    more = study.model_copy(update={"trial_ceiling": study.trial_ceiling + 1})
+    with open_study(project, more, resume_digest=study.digest) as session:
+        session.study.tell(session.study.ask(), state=TrialState.PRUNED)
+        session.study.tell(session.study.ask(), state=TrialState.FAIL)
+        session.optimize(lambda _: 2.0, n_trials=1)
+        extended = session.selection(0, method="first")
+    assert chosen.completed == 1
+    assert extended.baseline_digest == study.digest
+    assert Selection.model_validate_json(extended.model_dump_json()) == extended
+    expected = dict(status="observed", completed=2, baseline_digest=study.digest)
+    assert observe_trial(project, chosen) == expected
+    assert observe_trial(project, extended) == expected
+    with pytest.raises(ValueError, match="differs"):
+        observe_trial(project, chosen.model_copy(update={"parameters": {"x": True}}))
+    with pytest.raises(ValueError, match="digest"):
+        observe_trial(project, extended.model_copy(update={"baseline_digest": "0" * 64}))
+    folder = project.experiments / "studies" / str(study.study_id)
+    (folder / "optuna").rename(project.experiments / "saved")
+    assert observe_trial(project, extended) == dict(
+        status="unavailable", completed=None, baseline_digest=study.digest
+    )

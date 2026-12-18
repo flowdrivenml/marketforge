@@ -1,6 +1,14 @@
 # MarketForge Research — Implementation Plan
 
-R01 is implemented in [Forge](../../../forge/lab/projects/__init__.py). R02 is available through the [notebook API](../../../forge/lab/research.py). R03.1–R03.3 publish, discover, validate and verify [local unregistered snapshots](../../../forge/lab/tracking/__init__.py). Database registration and comparison remain planned.
+R01–R02 provide local [projects](../../../forge/lab/projects/__init__.py)
+and the [notebook API](../../../forge/lab/research.py). R03 publishes
+[local snapshots](../../../forge/lab/tracking/__init__.py) independently
+of explicit [PostgreSQL registration](../../../forge/lab/tracking/registry.py).
+R04 supports optional [sequential Optuna studies](../../../forge/lab/optimization/sessions.py).
+R05 compares declared evidence and flags missing provenance. See the
+[executable workflows](../../../docs/content/research/studies.md) for
+supported commands and limits. Independent reproduction still requires
+additional evidence.
 
 ## 1. Development Contract
 
@@ -12,7 +20,7 @@ Read:
 - [Research Projects](PROJECTS.md)
 - [Research Tracking](TRACKING.md)
 - [Optimization](OPTIMIZATION.md)
-- [Repository Architecture](../../platform/repository-structure.md)
+- [Repository Architecture](../platform/repository-structure.md)
 
 Inspect current implementations before development.
 
@@ -247,10 +255,11 @@ contents from changed, missing or unavailable external evidence and
 registered inputs that were never rechecked. Never silently substitute
 another run. Local results remain unregistered.
 
-Reserve the registered results and comparison commands in
-[Projects](PROJECTS.md) for later services. Local inspection must work
-without database access, scientific extras, a notebook or a running
-kernel.
+Use `mf research snapshots` for local inspection without database
+access, scientific extras, a notebook or a running kernel. The separate
+[registered results and comparison commands](PROJECTS.md#3-forge-cli)
+use one verified registry. Registration leaves the local label and
+snapshot bytes unchanged.
 
 ### 6.4 Validating saved declarations
 
@@ -326,7 +335,10 @@ Implement:
 - Native notebook-defined objectives.
 - Explicit registration of selected trials.
 
-Preserve native Optuna study access.
+Preserve native Optuna study access. The current session adapter
+provides it inside the study context. Register a captured selection after
+closing the writer so [registration](OPTIMIZATION.md#9-result-registration)
+can independently observe the completed count.
 
 Acceptance criteria:
 

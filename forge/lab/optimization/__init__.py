@@ -149,6 +149,9 @@ class Selection(_Record):
     """Explicit, immutable declaration of one completed trial at selection time."""
 
     definition: StudyDefinition
+    baseline_digest: str | None = Field(
+        default=None, pattern=r"^[a-f0-9]{64}$", exclude_if=lambda value: value is None
+    )
     backend_version: Label
     trial_number: int = Field(ge=0)
     completed: int = Field(gt=0)

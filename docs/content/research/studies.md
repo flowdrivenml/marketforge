@@ -136,7 +136,17 @@ async with database_connection(dsn, testing=True) as connection:
 print(record["result_id"])
 ```
 
-An identical retry returns the same registered identity. Conflicting
+Close the study before registering. `record["payload"]["selection"]["completed"]`
+counts completed trials at selection. The separate `trial_observation`
+in the payload records the baseline digest and completed count observed
+during first registration. Failed and pruned trials stay outside this
+count. For in-memory studies, busy or missing storage, or missing Optuna,
+the observation is unavailable and its count is null. A mismatched study
+or trial fails verification. Older records can lack this observation.
+Comparisons flag missing registration counts in `missing_evidence`.
+
+An identical retry returns the same registered identity and observation,
+even after later trials. Conflicting
 evidence for the same project and run is rejected. Artifact files remain
 local. `mf research snapshots liquidity RUN_UUID` verifies local files.
 The local snapshot keeps its original unregistered label after registration.
