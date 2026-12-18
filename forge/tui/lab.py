@@ -13,6 +13,7 @@ from textual.widgets import Input
 from forge.historical.archives.storage.files import disk
 from forge.lab import Research, projects, tracking
 from forge.lab.optimization import baselines
+from forge.lab.projects import bundles, templates
 from forge.lab.tracking import registry
 from forge.shared.database.connection import (
     database_connection,
@@ -24,6 +25,7 @@ from forge.shared.database.connection import (
 from forge.shared.errors import MarketForgeError
 from forge.shared.ownership import WorkspaceOwnership
 from forge.shared.paths import ProjectPaths
+from forge.shared.presentation.redaction import redact_fields
 from forge.shared.terminal.window import GhosttyWindow
 from forge.tui.actions import Action, Field
 from forge.tui.clipboard import safe_text, sensitive_field
@@ -132,12 +134,44 @@ def current(paths: ProjectPaths, project: projects.Project) -> projects.Project:
     return project
 
 
-def publish(paths: ProjectPaths, project: projects.Project | None, name: str) -> str:
+def _parameters(text: str) -> dict[str, object]:
+    def unique(items: list[tuple[str, object]]) -> dict[str, object]:
+        values = dict(items)
+        if len(values) != len(items):
+            raise MarketForgeError("Duplicate template parameters.")
+        return values
+
+    try:
+        values = json.loads(text or "{}", object_pairs_hook=unique)
+    except (ValueError, RecursionError):
+        values = None
+    if not isinstance(values, dict):
+        raise MarketForgeError("Enter template parameters as a JSON object.")
+    return cast(dict[str, object], values)
+
+
+def publish(
+    paths: ProjectPaths,
+    project: projects.Project | None,
+    name: str,
+    reference: str,
+    inputs: dict[str, object],
+    confirmation: str | None,
+) -> str:
     with WorkspaceOwnership(paths):
         if project is None:
-            return projects.initialize(paths, name).id
+            if not reference:
+                return projects.initialize(paths, name).id
+            result = bundles.generate(paths, name, reference, inputs, confirmation)
+            assert result.project is not None
+            return result.project.id
         current(paths, project)
-        item = projects.notebook(paths, project.id, name)
+        if reference:
+            item = templates.generate(
+                paths, project.id, name, reference, inputs, confirmation
+            ).notebook
+        else:
+            item = projects.notebook(paths, project.id, name)
         return f"{project.id}:{item.name}"
 
 
@@ -152,7 +186,19 @@ async def create(app: "ForgeApp") -> None:
         return
     values = await app.push_screen_wait(
         Form(
-            Action(title, "Lab", (Field("name", "Name", required=True),)),
+            Action(
+                title,
+                "Lab",
+                (
+                    Field("name", "Name", required=True),
+                    Field(
+                        "template",
+                        "Template (optional)",
+                        placeholder="Reference from mf template list",
+                    ),
+                    Field("parameters", "Parameters (JSON object)", placeholder="{}"),
+                ),
+            ),
             local=True,
             submit_label="Preview",
         )
@@ -172,13 +218,28 @@ async def create(app: "ForgeApp") -> None:
             if project
             else paths.root / "workspace/research" / name
         )
+        scope = str(target)
+        reference = str(values.get("template") or "")
+        inputs = _parameters(str(values.get("parameters") or ""))
+        confirmation = None
+        if reference:
+            if project:
+                preview = await disk(templates.generate, paths, project.id, name, reference, inputs)
+                summary = f"{preview.cells} cells"
+            else:
+                preview = await disk(bundles.generate, paths, name, reference, inputs)
+                summary = "\n".join(preview.files)
+            confirmation = preview.preview
+            scope += f"\n{preview.reference}\n{summary}\nFingerprint {preview.fingerprint}"
+        elif inputs:
+            raise MarketForgeError("Choose a template before supplying parameters.")
         if version != app.version or not await app.push_screen_wait(
-            Confirm(title, str(target), confirm_label="Create")
+            Confirm(title, scope, confirm_label="Create")
         ):
             return
         if version != app.version or paths != app.context.paths:
             return
-        identity = await disk(publish, paths, project, name)
+        identity = await disk(publish, paths, project, name, reference, inputs, confirmation)
         if app.version == version:
             app.state.filter = identity
             app.query_one("#filter", Input).value = identity
@@ -431,17 +492,7 @@ async def history_page(
 
 
 def _render(value: object) -> str:
-    def clean(item: object) -> object:
-        if isinstance(item, dict):
-            return {
-                k: "[redacted]" if sensitive_field(k) else clean(v)
-                for k, v in cast(dict[str, object], item).items()
-            }
-        if isinstance(item, list):
-            return [clean(v) for v in cast(list[object], item)]
-        return item
-
-    return json.dumps(clean(value), indent=2, ensure_ascii=False)
+    return json.dumps(redact_fields(value), indent=2, ensure_ascii=False)
 
 
 def _study_text(project: Research, key: UUID, item: History, offset: int) -> tuple[str, bool]:
