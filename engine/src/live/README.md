@@ -38,7 +38,12 @@ quote units.
 Inspect the JSON result. The ordered trade IDs must be
 `[11,7,100,23,60,13,71,91]`, with four buys and a high price of `100.7`.
 The separate synthetic depth stream must reach sequence 4. The result
-reports the depth fingerprint and peak startup charges. `activated=true`
+reports the depth fingerprint and peak startup charges. The recorder begins
+at ID 7 and spans one epoch. Of three buffered trades, two overlap and one
+advances the recovered state (`catch_up_events`). Compare all fields except
+`timing` on repeat runs. Its monotonic nanoseconds cover trade startup
+through activation preparation and the nested buffer drain, including
+duplicate checks. These are operational diagnostics. `activated=true`
 records a successful transition. `connected=false` reflects the subsequent
 shutdown. An invalid recording yields a nonzero exit and no success
 record. No strategy, order or venue operation occurs.

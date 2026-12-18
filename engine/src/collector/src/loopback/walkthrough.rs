@@ -320,9 +320,10 @@ impl Owner {
         }
         let mut owner = self.start.take().unwrap();
         owner.fence(self.prefix.take().unwrap())?;
-        let (live, report) = owner.activate(GENERATION)?;
-        for row in &report.applied {
-            self.apply(*row)?;
+        let (live, mut report) = owner.activate(GENERATION)?;
+        // Retain only splice diagnostics after initializing the consumer.
+        for row in std::mem::take(&mut report.applied) {
+            self.apply(row)?;
         }
         self.live = Some(live);
         self.handover = Some(report);
@@ -495,6 +496,9 @@ async fn start(root: &Path) -> io::Result<Value> {
     Ok(json!({
         "operation":"bootstrap-fixture","source":"loopback","activated":true,"connected":false,
         "generation":GENERATION,"history":splice.history_rows,"cut":splice.cut_id,
+        "recorder_first_id":splice.recorder_first_id,"recorder_epochs":splice.recorder_epochs,
+        "catch_up_events":splice.peak_events - splice.duplicates,
+        "timing":{"startup_ns":splice.elapsed.as_nanos(),"drain_ns":splice.drain.as_nanos()},
         "boundary":splice.boundary,"duplicates":splice.duplicates,"buffer_events":splice.peak_events,
         "buffer_bytes":splice.peak_bytes,"applied":observed,"buy_count":state.buys,
         "high":state.high.map(|p|p.normalize().to_string()),
@@ -576,7 +580,11 @@ mod bootstrap {
                     owner.admit(GENERATION, frame.as_bytes(), 7).unwrap();
                 }
                 assert_eq!(activated.try_recv(), Ok(()));
-                assert_eq!(owner.handover.as_ref().unwrap().boundary, horizon - 4);
+                let splice = owner.handover.as_ref().unwrap();
+                assert_eq!(splice.boundary, horizon - 4);
+                assert_eq!(splice.applied.capacity(), 0);
+                assert!(owner.start.is_none() && owner.prefix.is_none());
+                assert!(owner.begin.is_none() && owner.ready.is_none());
                 assert_eq!(owner.bars.partial().unwrap().ticks, (horizon - 4) as u64);
                 for frame in &frames[horizon..] {
                     owner.admit(GENERATION, frame.as_bytes(), 8).unwrap();

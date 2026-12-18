@@ -26,7 +26,17 @@ fn persisted_fixture_is_repeatable_and_refuses_partial_or_retired_state() {
     assert_eq!(observation["native_coverage"], "unknown");
     assert_eq!(observation["durable"], false);
     assert!(!record().status.success());
-    let a = bootstrap_fixture(&root).unwrap();
+    let replay = || {
+        let mut report = bootstrap_fixture(&root).unwrap();
+        let timing = report.as_object_mut().unwrap().remove("timing").unwrap();
+        let startup = timing["startup_ns"].as_u64().unwrap();
+        assert!(timing["drain_ns"].as_u64().unwrap() <= startup);
+        report
+    };
+    let a = replay();
+    assert_eq!(a["recorder_first_id"], 7);
+    assert_eq!(a["recorder_epochs"], 1);
+    assert_eq!(a["catch_up_events"], 1);
     assert_eq!(a["applied"], json!([11, 7, 100, 23, 60, 13, 71, 91]));
     assert_eq!(a["cut"], 13);
     assert_eq!(a["boundary"], 3);
@@ -44,7 +54,7 @@ fn persisted_fixture_is_repeatable_and_refuses_partial_or_retired_state() {
     assert_eq!(a["high"], "100.7");
     assert_eq!(a["connected"], false);
     assert_eq!(a["activated"], true);
-    assert_eq!(bootstrap_fixture(&root).unwrap(), a);
+    assert_eq!(replay(), a);
     for spool in ["depth", "trades"] {
         let file = fs::File::open(root.join(spool).join("inventory.lock")).unwrap();
         file.try_lock().unwrap();
@@ -66,7 +76,7 @@ fn persisted_fixture_is_repeatable_and_refuses_partial_or_retired_state() {
         assert!(bootstrap_fixture(&root).is_err(), "accepted {relative}");
         fs::write(&file, clean).unwrap();
     }
-    assert_eq!(bootstrap_fixture(&root).unwrap(), a);
+    assert_eq!(replay(), a);
     assert!(marketforge_collector::depth::retire(&root.join("depth"), (1, 1)).unwrap());
     assert!(bootstrap_fixture(&root).is_err());
 }

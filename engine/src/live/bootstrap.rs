@@ -404,6 +404,7 @@ impl Startup {
                 applied.push(point);
             }
         }
+        let drain = draining.elapsed();
         if state.count != rows.len() {
             return Err(Error::other("consumer not ready"));
         }
@@ -420,7 +421,7 @@ impl Startup {
             peak_bytes: self.pending.len() * size_of::<Observation>(),
             duplicates: prefix.end - start,
             elapsed: self.started.elapsed(),
-            drain: draining.elapsed(),
+            drain,
             applied,
         };
         Ok((
