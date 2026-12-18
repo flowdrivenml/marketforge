@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from workshop.builder import pgo
+from workshop.builder import compile, invocations, pgo
 from workshop.builder.plan import resolve
 from workshop.builder.test_shared_trio import trio
 from workshop.conformance.sources import file_digest
@@ -74,6 +74,30 @@ async def test_profile_use() -> None:
     }
     assert len(data["use"]["profile"]) == 3
     assert [case["name"] for case in data["controls"]] == ["Accepted", "Exhausted"]
+    independent = file_digest(first.report)
+    assert pgo.review(first, independent, training, (replay(17, 17000),)) == tuple(data["outputs"])
+    with pytest.raises(ValueError, match="control pin"):
+        pgo.review(first, "a" * 64, training, (replay(17, 17000),))
+    with pytest.raises(ValueError, match="changed PGO"):
+        pgo.review(first, independent, training, (replay(18, 17000),))
+    # A consuming target must use the exact pinned profile and host units must stay ordinary.
+    recipe = compile.Recipe.model_validate(data["baseline"])
+    log = first.candidate.with_name("commands.json")
+    commands = invocations.verify(first.candidate.parent, recipe, first.profile)
+    assert data["use_commands"] == file_digest(log)
+    flag = f"-Cprofile-use={first.profile}"
+    foreign = (commands.rustc[0] + (flag,), *commands.rustc[1:])
+    for units in (
+        foreign,
+        (*commands.rustc[:-1], tuple(arg for arg in commands.rustc[-1] if arg != flag)),
+        (
+            *commands.rustc[:-1],
+            tuple(arg if arg != flag else flag + ".other" for arg in commands.rustc[-1]),
+        ),
+        commands.rustc[:-1],
+    ):
+        with pytest.raises(ValueError):
+            invocations.check(commands.model_copy(update={"rustc": units}), recipe, first.profile)
     warm = await compare(21)
     assert warm.reused and warm.profile == first.profile and warm.report != first.report
     assert data["outputs"] != json.loads(warm.report.read_bytes())["outputs"]

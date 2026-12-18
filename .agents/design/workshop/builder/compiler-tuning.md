@@ -303,14 +303,20 @@ authoritative deployment and retained-experiment references under
 
 The [local procedure](../../../../workshop/builder/README.md#check-llvm-profile-generation-and-use-locally)
 keeps LLVM generation and consumption in separate target directories.
-Host build scripts retain host flags. Only the optional experiment consumes
-profiles. Neither the recording executable nor its profile-use candidate
+Each fresh experimental build records actual Cargo and rustc arguments.
+The verifier checks target code generation, host build scripts and
+procedural macros, and the final link. Only target units receive the
+selected generation or merged-profile flag. Neither experimental binary
 receives a deployable C06 receipt. The approved release recipe stays
 independent. Archived comparisons have no authority over a new check.
 
 [Paired evaluation](../../../../workshop/benchmarking/composition/compiler_study.py)
 reuses the E08 sink, integer oracle, burst schedule and three-pair rule
-for release and Thin LTO. It also exposes a separate processing-counter
-protocol for the shared-trio PGO diagnostic. These protocols answer
+for release and Thin LTO. It pins the designated node, release compiler
+and declared host conditions. Each control and sample must begin warmup
+after the preceding run's final commit. Audit rechecks retained sources,
+lock, compiler and commands against the reconstructed recipes. A separate
+processing-counter protocol for the shared-trio PGO diagnostic requires
+independent control and manifest digests. These protocols answer
 different questions. Neither establishes improvement without authorized
 execution and independent review of the retained evidence.

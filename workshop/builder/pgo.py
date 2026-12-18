@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 
-from workshop.builder import artifact, compile, depth_peers
+from workshop.builder import artifact, compile, depth_peers, invocations
 from workshop.builder.inputs import ROOT, current
 from workshop.builder.plan import Plan, Trades
 from workshop.builder.profile_comparison import CASES
@@ -191,21 +191,6 @@ def _inventory(folder: Path, count: int) -> dict[str, str]:
     return {name: file_digest(folder / name) for name in sorted(files)}
 
 
-def _pin(binary: Path) -> str:
-    """Refuse an altered incremental output before invoking it."""
-    if binary.resolve() != binary or not binary.is_file():
-        raise ValueError("Invalid compiler output")
-    sha = file_digest(binary)
-    pin = binary.with_suffix(".sha256")
-    if pin.exists() or pin.is_symlink():
-        if pin.is_symlink() or not pin.is_file() or pin.read_bytes() != sha.encode():
-            raise ValueError("PGO executable changed in cache")
-    else:
-        with pin.open("x") as f:
-            f.write(sha)
-    return sha
-
-
 def _compare(
     item: artifact.Artifact,
     training: tuple[Replay, ...],
@@ -236,20 +221,21 @@ def _compare(
             "subject": asdict(observations.subject(item)),
             "tool": tool_identity(tool, recipe),
             "training": [r.metadata() for r in training],
-            "adapter": observations.harness_digest(SOURCE, COMPILER, depth_peers.SOURCE),
+            "adapter": observations.harness_digest(
+                SOURCE, COMPILER, depth_peers.SOURCE, invocations.SOURCE
+            ),
             "generate": "-Cprofile-generate",
             "merge": "--failure-mode=any -j 1",
         }
 
     config = inputs()
-    cache = store / "intermediate"
-    if (cache / "generate" / recipe.identity).resolve() != cache / "generate" / recipe.identity:
-        raise ValueError("Unexpected intermediate path")
+    cache = store / "checked-builds"
+    generate = cache / "generate" / recipe.identity
     gate()
-    instrumented = compile.compile_target(
-        source, recipe, cache / "generate" / recipe.identity, "generate"
-    )
-    compiled = _pin(instrumented)
+    recording = invocations.build(source, recipe, generate, "generate")
+    instrumented = generate / recipe.binary
+    compiled = recording.executable
+    config["generate_commands"] = file_digest(generate / "commands.json")
     config["instrumented"] = compiled
     key = digest(config)
     paths = list(store.glob(f"{key}-*"))
@@ -273,7 +259,12 @@ def _compare(
             gate()
             inventory = merge_profiles(tool, stage, len(training))
             if (
-                inputs() != {k: v for k, v in config.items() if k != "instrumented"}
+                inputs()
+                != {
+                    k: v
+                    for k, v in config.items()
+                    if k not in ("instrumented", "generate_commands")
+                }
                 or file_digest(instrumented) != compiled
             ):
                 raise ValueError("Profile inputs changed")
@@ -285,10 +276,10 @@ def _compare(
     consumption = {"profile": inventory, "inputs": config, "flag": "-Cprofile-use=merged.profdata"}
     identity = digest(consumption)
     target = cache / "use" / identity
-    if target.resolve() != target:
-        raise ValueError("Unexpected intermediate path")
-    candidate = compile.compile_target(source, recipe, target, profile)
-    candidate_sha = _pin(candidate)
+    consuming = invocations.build(source, recipe, target, profile)
+    candidate = target / recipe.binary
+    candidate_sha = consuming.executable
+    use_commands = file_digest(target / "commands.json")
     controlled = observations.Subject(
         item.plan.identity, digest((config, identity, candidate_sha)), identity, candidate_sha
     )
@@ -313,7 +304,15 @@ def _compare(
             raise ValueError("Holdout differs from release")
         results.append(expected)
     if (
-        config != {**inputs(), "instrumented": file_digest(instrumented)}
+        config
+        != {
+            **inputs(),
+            "instrumented": file_digest(instrumented),
+            "generate_commands": file_digest(generate / "commands.json"),
+        }
+        or invocations.verify(generate, recipe, "generate") != recording
+        or invocations.verify(target, recipe, profile) != consuming
+        or file_digest(target / "commands.json") != use_commands
         or inventory != _inventory(folder, len(training))
         or file_digest(candidate) != candidate_sha
         or artifact.validate_contents(source.parent, recipe) != item.sha256
@@ -326,6 +325,7 @@ def _compare(
         "schema": "pgo-control-v1",
         "baseline": recipe.model_dump(),
         "use": consumption,
+        "use_commands": use_commands,
         "candidate": asdict(controlled),
         "controls": [asdict(case) for case in scopes],
         "holdout": [r.metadata() for r in holdout],
@@ -369,3 +369,61 @@ async def compare(
         return await run_cancellable(
             lambda stop: _compare(item, training, holdout, profdata, store, stop)
         )
+
+
+def review(
+    control: Comparison,
+    pin: str,
+    training: tuple[Replay, ...],
+    holdout: tuple[Replay, ...],
+) -> tuple[str, ...]:
+    """Inspect an independently pinned local control without compiling or replaying."""
+    split(training, holdout)
+    if (
+        control.report.name != f"comparison-{pin}.json"
+        or control.report.resolve() != control.report
+        or file_digest(control.report) != pin
+    ):
+        raise ValueError("Invalid PGO control pin")
+    report = json.loads(control.report.read_bytes())
+    use = report["use"]
+    inputs = use["inputs"]
+    subject = inputs["subject"]
+    recipe = compile.Recipe.model_validate(report["baseline"])
+    store = control.report.parent
+    profile = control.profile
+    cache = store / "checked-builds"
+    generate = cache / "generate" / recipe.identity
+    target = cache / "use" / digest(use)
+    retained = _inventory(profile.parent, len(training))
+    outputs = tuple(report["outputs"])
+    if (
+        digest(report) != pin
+        or report["schema"] != "pgo-control-v1"
+        or canonical(inputs["training"]) != canonical([t.metadata() for t in training])
+        or canonical(report["holdout"]) != canonical([t.metadata() for t in holdout])
+        or len(outputs) != len(holdout)
+        or any(type(v) is not str or not re.fullmatch("[a-f0-9]{64}", v) for v in outputs)
+        or [scope["name"] for scope in report["controls"]] != list(CASES)
+        or recipe.identity != inputs["recipe"]
+        or subject["build"] != recipe.identity
+        or artifact.validate_contents(control.baseline.parent, recipe) != subject["executable"]
+        or control.baseline.name != recipe.binary
+        or file_digest(control.baseline.parent.parent / f"assessment-{subject['assessment']}.json")
+        != subject["assessment"]
+        or profile != store / f"{digest(inputs)}-{digest((inputs, retained))}" / "merged.profdata"
+        or retained != use["profile"]
+        or control.candidate != target / recipe.binary
+        or file_digest(generate / "commands.json") != inputs["generate_commands"]
+        or file_digest(target / "commands.json") != report["use_commands"]
+        or invocations.verify(generate, recipe, "generate").executable != inputs["instrumented"]
+        or invocations.verify(target, recipe, profile).executable
+        != report["candidate"]["executable"]
+        or report["candidate"]["build"] != digest(use)
+        or report["candidate"]["selection"] != subject["selection"]
+        or inputs["adapter"]
+        != observations.harness_digest(SOURCE, COMPILER, depth_peers.SOURCE, invocations.SOURCE)
+    ):
+        raise ValueError("Unexpected or changed PGO control")
+    compile.verify_inputs(control.baseline.parent / "source", recipe)
+    return outputs

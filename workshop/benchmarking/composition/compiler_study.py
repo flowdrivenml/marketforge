@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import time
 from pathlib import Path
@@ -16,12 +17,13 @@ from pydantic import Field
 from workshop.benchmarking import matched
 from workshop.benchmarking.composition import build, run
 from workshop.benchmarking.verify_cents import revision
-from workshop.builder import compile, pgo
+from workshop.builder import compile, invocations, pgo
 from workshop.builder.generate import validate
 from workshop.builder.plan import Plan, resolve
+from workshop.conformance import processes
 from workshop.conformance.evidence import Sha256, canonical
 from workshop.conformance.sources import LoadedSource, file_digest
-from workshop.registry.catalog import digest
+from workshop.registry.catalog import Record, digest
 
 CASE = "bybit-prefix"
 PROFILES: tuple[Literal["release", "thin-lto"], ...] = ("release", "thin-lto")
@@ -30,8 +32,25 @@ ORDER = tuple((p, mode) for p in PROFILES for mode in ("delay", "error")) + tupl
 )
 SOURCES = tuple(
     LoadedSource(path)
-    for path in (__file__, run.__file__, build.__file__, matched.__file__, compile.__file__)
+    for path in (
+        __file__,
+        run.__file__,
+        build.__file__,
+        matched.__file__,
+        compile.__file__,
+        invocations.__file__,
+    )
 )
+
+
+class Conditions(Record):
+    """The reserved host and operator's preflight observations."""
+
+    node: str = Field(pattern=r"^\S+$")
+    compiler: Sha256
+    objective: Literal["scheduled-completion-p99-ns"]
+    isolation: str = Field(pattern=r"\S", max_length=1024)
+    noise: str = Field(pattern=r"\S", max_length=1024)
 
 
 class Sample(matched.Result):
@@ -40,7 +59,7 @@ class Sample(matched.Result):
     rows: list[tuple[int, int, int, int, int]] = Field(min_length=4096, max_length=4096)
 
 
-def check(raw: bytes, mode: str) -> int | None:
+def check(raw: bytes, mode: str, previous: int = 0) -> tuple[int, int | None]:
     if mode in ("delay", "error"):
         control = matched.Control.model_validate_json(raw)
         script, expected = matched.control_reference(CASE, False)
@@ -57,8 +76,9 @@ def check(raw: bytes, mode: str) -> int | None:
         ):
             raise ValueError("Invalid compiler preflight")
         matched.validate_rows(control.rows, 50000)
-        matched.warmup_start(control, 16, 50000)
-        return None
+        if matched.warmup_start(control, 16, 50000) <= previous:
+            raise ValueError("Overlapping or reused process runs")
+        return control.rows[-1][-1], None
     if mode not in ("sample-1", "sample-2", "sample-3"):
         raise ValueError("Unknown compiler sample")
     sample = Sample.model_validate_json(raw)
@@ -78,7 +98,9 @@ def check(raw: bytes, mode: str) -> int | None:
     epoch = due - 256_000_000
     if epoch <= 0 or not 240_000_000 <= sample.warmup_ns <= receipt - epoch:
         raise ValueError("Invalid compiler warmup")
-    return int(matched.distribution(rows["completion"])["p99"])
+    if epoch <= previous:
+        raise ValueError("Overlapping or reused process runs")
+    return sample.rows[-1][-1], int(matched.distribution(rows["completion"])["p99"])
 
 
 def projection(folder: Path, profile: compile.Profile) -> compile.Recipe:
@@ -89,8 +111,15 @@ def projection(folder: Path, profile: compile.Profile) -> compile.Recipe:
     return recipe.model_copy(update={"files": files})
 
 
-def context(host: str, checkout: str) -> dict[str, object]:
-    if not __debug__ or host != run.host_identity() or checkout != revision():
+def context(host: str, checkout: str, conditions: Conditions) -> dict[str, object]:
+    conditions = Conditions.model_validate(conditions.model_dump())
+    if (
+        not __debug__
+        or platform.system() != "Linux"
+        or host != run.host_identity()
+        or conditions.node != platform.node()
+        or checkout != revision()
+    ):
         raise ValueError("Host or checkout differs from the study")
     spec = build.SPECS[CASE]
     plan = asyncio.run(resolve(spec))
@@ -98,11 +127,12 @@ def context(host: str, checkout: str) -> dict[str, object]:
     if plan.rejected or plan.status != "experimental":
         raise ValueError("Unresolved prefix plan")
     return {
-        "schema": "compiler-pairs-v1",
+        "schema": "compiler-pairs-v2",
         "case": CASE,
         "host": host,
         "revision": checkout,
-        "node": platform.node(),
+        "conditions": conditions.model_dump(),
+        "affinity": {"peer": 10, "child": 11},
         "sources": [s.checked_digest() for s in SOURCES],
         "plan": plan.identity,
         "order": ORDER,
@@ -115,34 +145,77 @@ def context(host: str, checkout: str) -> dict[str, object]:
     }
 
 
+def comparable(recipes: dict[str, compile.Recipe], conditions: Conditions) -> None:
+    base, thin = (recipes[name] for name in PROFILES)
+    if (
+        digest(base.compiler.model_dump()) != conditions.compiler
+        or base.compiler.profile != "release"
+        or thin.compiler != base.compiler.model_copy(update={"profile": "thin-lto"})
+        or base.graph != thin.graph
+        or base.files.keys() != thin.files.keys()
+        or {name for name in base.files if base.files[name] != thin.files[name]} != {"Cargo.toml"}
+    ):
+        raise ValueError("Mismatched compiler subjects")
+
+
+def _verify_builds(root: Path, recipes: dict[str, compile.Recipe], pins: dict[str, str]) -> None:
+    for profile, recipe in recipes.items():
+        folder = root / f"{profile}.src"
+        if compile.workspace_files(folder) != recipe.files.keys() or any(
+            file_digest(folder / name) != sha for name, sha in recipe.files.items()
+        ):
+            raise ValueError("Retained compiler sources changed")
+        receipt = invocations.verify(root / f"{profile}.build", recipe, None)
+        if (
+            receipt.executable != pins[profile]
+            or file_digest(root / profile) != pins[profile]
+            or file_digest(root / f"{profile}.build/commands.json")
+            != pins[f"{profile}.build/commands.json"]
+        ):
+            raise ValueError("Retained compiler outputs changed")
+
+
 def audit(
-    out: Path, *, host: str, checkout: str, manifest_sha256: str
+    out: Path,
+    *,
+    host: str,
+    checkout: str,
+    manifest_sha256: str,
+    conditions: Conditions | None = None,
 ) -> tuple[tuple[tuple[int, int], ...], str]:
     """Recompute every required input before returning ordered paired p99 values."""
     root = out.resolve()
     run.eligible(root)
     manifest = json.loads(matched.checked(root, "manifest.json", manifest_sha256))
-    recipes: dict[str, object] = {}
+    retained = Conditions.model_validate(manifest.get("conditions"))
+    if conditions is not None and conditions != retained:
+        raise ValueError("Compiler study conditions changed")
+    inputs = context(host, checkout, retained)
+    recipes: dict[str, compile.Recipe] = {}
     pins: dict[str, str] = {}
     for profile in PROFILES:
         with TemporaryDirectory() as tmp:
-            recipe = projection(Path(tmp), profile)
-        recipes[profile] = recipe.model_dump()
+            recipes[profile] = projection(Path(tmp), profile)
         pins[profile] = file_digest(root / profile)
+        record = f"{profile}.build/commands.json"
+        pins[record] = file_digest(root / record)
+    pins["preflight.json"] = hashlib.sha256(canonical(inputs).encode()).hexdigest()
     pairs: dict[tuple[str, str], int] = {}
+    previous = 0
     for profile, mode in ORDER:
         name = f"{profile}-{mode}.json"
         pins[name] = file_digest(root / name)
         entry = json.loads(matched.checked(root, name, pins[name]))
         if (entry["profile"], entry["mode"], entry["executable"]) != (profile, mode, pins[profile]):
             raise ValueError("Compiler trial identity mismatch")
-        result = check(canonical(entry["observation"]).encode(), mode)
+        previous, result = check(canonical(entry["observation"]).encode(), mode, previous)
         if result is not None:
             pairs[profile, mode] = result
-    if canonical(manifest) != canonical(
-        {**context(host, checkout), "recipes": recipes, "pins": pins}
-    ):
+    expected = {**inputs, "recipes": {k: v.model_dump() for k, v in recipes.items()}, "pins": pins}
+    if canonical(manifest) != canonical(expected) or context(host, checkout, retained) != inputs:
         raise ValueError("Compiler study inputs changed")
+    comparable(recipes, retained)
+    _verify_builds(root, recipes, pins)
     matched.recheck(root, {**pins, "manifest.json": manifest_sha256})
     values = tuple(
         (pairs["release", f"sample-{r}"], pairs["thin-lto", f"sample-{r}"]) for r in (1, 2, 3)
@@ -150,22 +223,26 @@ def audit(
     return values, matched.direction(values)
 
 
-def measure(out: Path, *, host: str, checkout: str) -> str:
+def measure(out: Path, *, host: str, checkout: str, conditions: Conditions) -> str:
     """Requires separate study authorization, a reserved host and external hard limits."""
     if os.sched_getaffinity(0) != {10}:
         raise ValueError("Pin the peer to CPU 10 before entry")
+    out = out.absolute()
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     marker = out / "attempt.failed"
     marker.touch()
     deadline = time.monotonic() + 1800
-    inputs = context(host, checkout)
-    recipes: dict[str, object] = {}
-    pins: dict[str, str] = {}
+    inputs = context(host, checkout, conditions)
+    preflight = out / "preflight.json"
+    preflight.write_text(canonical(inputs))
+    recipes: dict[str, compile.Recipe] = {}
+    pins = {"preflight.json": file_digest(preflight)}
 
     def guard() -> None:
         if (
             time.monotonic() >= deadline
             or os.sched_getaffinity(0) != {10}
+            or conditions.node != platform.node()
             or host != run.host_identity()
             or checkout != revision()
             or sum(p.stat().st_size for p in out.rglob("*") if p.is_file()) > 8 * 1024**3
@@ -175,16 +252,26 @@ def measure(out: Path, *, host: str, checkout: str) -> str:
             if file_digest(out / name) != sha:
                 raise ValueError("Study input changed")
 
+    processes.run(["/usr/bin/taskset", "-c", "11", "/usr/bin/true"], env={}, timeout=5, check=True)
     for profile in PROFILES:
+        folder = out / f"{profile}.src"
+        recipes[profile] = projection(folder, profile)
+    comparable(recipes, conditions)
+    for profile, recipe in recipes.items():
         guard()
         folder = out / f"{profile}.src"
-        recipe = projection(folder, profile)
-        binary = compile.compile_release(folder, recipe, out / f"{profile}.target")
-        shutil.copy2(binary, out / profile)
-        pins[profile] = file_digest(out / profile)
-        recipes[profile] = recipe.model_dump()
+        build_dir = out / f"{profile}.build"
+        commands = invocations.build(folder, recipe, build_dir, None)
+        shutil.copy2(build_dir / recipe.binary, out / profile)
+        pins[profile] = commands.executable
+        record = f"{profile}.build/commands.json"
+        pins[record] = file_digest(out / record)
+    _verify_builds(out, recipes, pins)
+    previous = 0
     for profile, mode in ORDER:
         guard()
+        if (profile, mode) == ("release", "sample-1"):
+            _verify_builds(out, recipes, pins)
         sample = mode.startswith("sample-")
         trial = run.trial(
             out / profile, CASE, 1000 if sample else 50000, "sample" if sample else mode
@@ -195,15 +282,86 @@ def measure(out: Path, *, host: str, checkout: str) -> str:
         ).encode()
         (out / name).write_bytes(raw)
         pins[name] = hashlib.sha256(raw).hexdigest()
-        check(canonical(trial).encode(), mode)
-    if context(host, checkout) != inputs:
+        previous, _ = check(canonical(trial).encode(), mode, previous)
+    if context(host, checkout, conditions) != inputs:
         raise ValueError("Stale experiment")
+    _verify_builds(out, recipes, pins)
     guard()
     manifest = out / "manifest.json"
-    manifest.write_text(canonical({**inputs, "recipes": recipes, "pins": pins}))
+    manifest.write_text(
+        canonical(
+            {**inputs, "recipes": {k: v.model_dump() for k, v in recipes.items()}, "pins": pins}
+        )
+    )
     sha = file_digest(manifest)
     marker.unlink()
     return sha
+
+
+_PGO_ORDER: tuple[tuple[int, Literal["release", "pgo"]], ...] = (
+    (1, "release"),
+    (1, "pgo"),
+    (2, "pgo"),
+    (2, "release"),
+    (3, "release"),
+    (3, "pgo"),
+)
+
+
+class Session(Record):
+    started_ns: int = Field(gt=0)
+    ended_ns: int = Field(gt=0)
+    processing_ns: int = Field(gt=0)
+    output: Sha256
+
+
+class CounterTrial(Record):
+    run: int
+    arm: Literal["release", "pgo"]
+    executable: Sha256
+    sessions: tuple[Session, ...] = Field(min_length=1, max_length=64)
+
+
+def _sessions(sessions: tuple[Session, ...], expected: tuple[str, ...], previous: int) -> int:
+    if tuple(s.output for s in sessions) != expected:
+        raise ValueError("Holdout behavior changed")
+    for session in sessions:
+        if (
+            session.started_ns <= previous
+            or session.processing_ns > session.ended_ns - session.started_ns
+        ):
+            raise ValueError("Overlapping, repeated or impossible PGO session")
+        previous = session.ended_ns
+    return previous
+
+
+def _pgo_context(
+    checkout: str, host: str, cpu: int, control_sha256: str, objective: str
+) -> dict[str, object]:
+    if objective != "c04-session-processing-ns":
+        raise ValueError("Unsupported PGO objective")
+    if not re.fullmatch("[a-f0-9]{64}", control_sha256):
+        raise ValueError("Invalid PGO control pin")
+    if (
+        not __debug__
+        or type(cpu) is not int
+        or cpu < 0
+        or not host
+        or host != platform.node()
+        or checkout != revision()
+    ):
+        raise ValueError("PGO host or checkout changed")
+    return {
+        "schema": "pgo-processing-v2",
+        "objective": objective,
+        "control": control_sha256,
+        "host": host,
+        "platform": platform.platform(),
+        "cpu": cpu,
+        "revision": checkout,
+        "source": SOURCES[0].checked_digest(),
+        "ordered_runs": [f"{name}-{number}.json" for number, name in _PGO_ORDER],
+    }
 
 
 def measure_pgo(
@@ -216,79 +374,100 @@ def measure_pgo(
     host: str,
     cpu: int,
     profdata: Path,
+    control_sha256: str,
+    objective: str,
 ) -> str:
     """Optional C04 processing counters only. A representative campaign requires approval."""
-    if (
-        not __debug__
-        or os.sched_getaffinity(0) != {cpu}
-        or host != platform.node()
-        or checkout != revision()
-        or out.exists()
-    ):
+    context = _pgo_context(checkout, host, cpu, control_sha256, objective)
+    if os.sched_getaffinity(0) != {cpu} or out.exists():
         raise ValueError("Expected a fresh study on the designated host")
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    marker = out / "attempt.failed"
+    marker.touch()
     control = asyncio.run(pgo.compare(plan, training=training, holdout=holdout, profdata=profdata))
-    manifest = json.loads(control.report.read_bytes())
-    pin = digest(manifest)
-    if (
-        control.report.name != f"comparison-{pin}.json"
-        or manifest["schema"] != "pgo-control-v1"
-        or canonical(manifest["holdout"]) != canonical([s.metadata() for s in holdout])
-        or len(manifest["outputs"]) != len(holdout)
-    ):
-        raise ValueError("Unexpected holdout or comparison")
+    expected = pgo.review(control, control_sha256, training, holdout)
     binaries = {"release": control.baseline, "pgo": control.candidate}
-    pins = {
-        "release": manifest["use"]["inputs"]["subject"]["executable"],
-        "pgo": manifest["candidate"]["executable"],
-    }
+    pins = {name: file_digest(binary) for name, binary in binaries.items()}
+    profile = file_digest(control.profile)
 
     def guard() -> None:
         if (
             os.sched_getaffinity(0) != {cpu}
-            or host != platform.node()
-            or checkout != revision()
-            or file_digest(control.report) != pin
+            or _pgo_context(checkout, host, cpu, control_sha256, objective) != context
+            or file_digest(control.report) != control_sha256
             or any(file_digest(b) != pins[name] for name, b in binaries.items())
-            or file_digest(control.profile) != manifest["use"]["profile"]["merged.profdata"]
+            or file_digest(control.profile) != profile
         ):
             raise ValueError("Changed PGO inputs")
 
-    guard()
-    out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    marker = out / "attempt.failed"
-    marker.touch()
     files: dict[str, str] = {}
-    for run_id in (1, 2, 3):
-        for name in ("pgo", "release") if run_id == 2 else ("release", "pgo"):
+    previous = 0
+    for run_id, name in _PGO_ORDER:
+        sessions: list[Session] = []
+        for trace in holdout:
             guard()
-            times: list[int] = []
-            for trace, expected in zip(holdout, manifest["outputs"], strict=True):
-                output, ns = pgo.replay(binaries[name], trace)
-                if output != expected or int(ns) <= 0:
-                    raise ValueError("Holdout behavior or counter changed")
-                times.append(int(ns))
-            file = f"{name}-{run_id}.json"
-            raw = canonical(
-                {"run": run_id, "executable": pins[name], "arm": name, "processing_ns": times}
-            ).encode()
-            (out / file).write_bytes(raw)
-            files[file] = hashlib.sha256(raw).hexdigest()
+            started = time.monotonic_ns()
+            output, ns = pgo.replay(binaries[name], trace)
+            ended = time.monotonic_ns()
+            sessions.append(
+                Session(started_ns=started, ended_ns=ended, processing_ns=int(ns), output=output)
+            )
+        trial = CounterTrial(run=run_id, executable=pins[name], arm=name, sessions=tuple(sessions))
+        file = f"{name}-{run_id}.json"
+        raw = canonical(trial.model_dump()).encode()
+        (out / file).write_bytes(raw)
+        files[file] = hashlib.sha256(raw).hexdigest()
+        previous = _sessions(trial.sessions, expected, previous)
     guard()
+    if expected != pgo.review(control, control_sha256, training, holdout):
+        raise ValueError("Changed PGO control")
     for file, sha in files.items():
         matched.checked(out.resolve(), file, sha)
     report = out / "manifest.json"
-    report.write_text(
-        canonical(
-            {
-                "schema": "pgo-processing-v1",
-                "control": pin,
-                "host": host,
-                "cpu": cpu,
-                "revision": checkout,
-                "ordered_runs": list(files),
-                "files": files,
-            }
-        )
-    )
+    report.write_text(canonical({**context, "files": files}))
+    sha = file_digest(report)
     marker.unlink()
-    return file_digest(report)
+    return sha
+
+
+def audit_pgo(
+    out: Path,
+    control: pgo.Comparison,
+    training: tuple[pgo.Replay, ...],
+    holdout: tuple[pgo.Replay, ...],
+    *,
+    checkout: str,
+    host: str,
+    cpu: int,
+    control_sha256: str,
+    objective: str,
+    manifest_sha256: str,
+) -> tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]:
+    """Recover release and PGO counters by session and pair. Never infer a winner."""
+    root = out.resolve()
+    run.eligible(root)
+    manifest = json.loads(matched.checked(root, "manifest.json", manifest_sha256))
+    context = _pgo_context(checkout, host, cpu, control_sha256, objective)
+    expected = pgo.review(control, control_sha256, training, holdout)
+    pins = {"release": file_digest(control.baseline), "pgo": file_digest(control.candidate)}
+    files: dict[str, str] = {}
+    pairs: dict[tuple[int, str], tuple[int, ...]] = {}
+    previous = 0
+    for number, name in _PGO_ORDER:
+        file = f"{name}-{number}.json"
+        files[file] = file_digest(root / file)
+        trial = CounterTrial.model_validate_json(
+            matched.checked(root, file, files[file]), strict=True
+        )
+        if (trial.run, trial.arm, trial.executable) != (number, name, pins[name]):
+            raise ValueError("PGO trial identity mismatch")
+        previous = _sessions(trial.sessions, expected, previous)
+        pairs[number, name] = tuple(s.processing_ns for s in trial.sessions)
+    if (
+        canonical(manifest) != canonical({**context, "files": files})
+        or _pgo_context(checkout, host, cpu, control_sha256, objective) != context
+        or pgo.review(control, control_sha256, training, holdout) != expected
+    ):
+        raise ValueError("PGO study inputs changed")
+    matched.recheck(root, {**files, "manifest.json": manifest_sha256})
+    return tuple((pairs[i, "release"], pairs[i, "pgo"]) for i in (1, 2, 3))
