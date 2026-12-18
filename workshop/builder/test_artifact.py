@@ -102,6 +102,7 @@ def peer(
         "fixture": file_digest("engine/src/live/tests/live_trades.rs"),
         "bitget": file_digest("engine/src/live/tests/support/bitget.rs"),
         "suite": file_digest("engine/src/live/tests/combined/generated.rs"),
+        "dedicated": file_digest("engine/src/live/tests/combined/dedicated.rs"),
         "driver": file_digest(driver),
         "assessment": file_digest(a.assessment),
         "plan": a.plan.identity,
@@ -112,20 +113,17 @@ def peer(
         env["C06_ISOLATED"] = str(spec.allocation.isolated)
         report.update(
             groups=spec.groups,
-            dedicated=file_digest("engine/src/live/tests/combined/dedicated.rs"),
             hybrid=file_digest("engine/src/live/tests/combined/hybrid.rs"),
         )
     elif spec.allocation == "dedicated_trio":
         report.update(
             groups=spec.groups,
-            dedicated=file_digest("engine/src/live/tests/combined/dedicated.rs"),
             trio=file_digest("engine/src/live/tests/combined/trio.rs"),
         )
     if shared is not None:
         env["C06_SHARED_TRADES"] = str(shared.executable)
         env["C06_REVERSED"] = "1" if reverse else "0"
         report.update(
-            dedicated=file_digest("engine/src/live/tests/combined/dedicated.rs"),
             reversed=env["C06_REVERSED"],
         )
         if not reverse:

@@ -34,6 +34,21 @@ def pair(request: pytest.FixtureRequest) -> Artifact:
     return asyncio.run(build(asyncio.run(resolve(request.param))))
 
 
+def test_single_connection_peer_validation() -> None:
+    single = asyncio.run(build(asyncio.run(resolve(selection("json", False, 1)))))
+    assert single.command("catalog")[1] == "catalog"
+    for peer in ("127.0.0.1:0", "[::1%1]:123", "192.0.2.1:123"):
+        result = subprocess.run(
+            [single.executable, peer, "100", "1"],
+            cwd="/",
+            env={},
+            capture_output=True,
+            timeout=5,
+        )
+        assert result.returncode == 1 and not result.stdout
+        assert b"expected a loopback peer with nonzero port" in result.stderr
+
+
 def test_command_boundaries(pair: Artifact) -> None:
     for peer in ("127.0.0.1:1234", "127.0.0.2:1", "[::1]:65535"):
         assert pair.command(peer)[1:] == (peer, "10000", "2")
