@@ -332,3 +332,15 @@ async def test_cache_retirement_preserves_private_attempt_evidence(tmp_path: Pat
     assert not runner.cached(root, pins)
     receipt = runner.result(root, job, expected=state.result_sha256)
     assert isinstance(receipt.report, reports.Paper) and receipt.report.filled == 10
+
+
+@pytest.mark.engine
+@pytest.mark.asyncio
+async def test_relative_target_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    root, job = setup(Path("."))
+    assert not root.is_absolute()
+    assert runner.submit(root, job).state == "queued"
+    state = await runner.execute(root, job)
+    assert state.state == "completed", state
+    assert runner.result(root, job).report == runner.result(tmp_path / root, job).report

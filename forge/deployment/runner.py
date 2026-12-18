@@ -152,7 +152,8 @@ def _capacity(folder: Path, limit: int) -> None:
 
 
 def _engine(root: Path, inputs: Inputs) -> ProjectPaths:
-    location = _slot(root, "artifacts", f"{inputs.target}-{inputs.executable}")
+    # Execution changes cwd to the staged project after checking its pins.
+    location = _slot(root, "artifacts", f"{inputs.target}-{inputs.executable}").absolute()
     return ProjectPaths(location, location / "data")
 
 

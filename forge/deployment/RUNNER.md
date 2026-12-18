@@ -49,6 +49,10 @@ Other changes require different workload bytes. The attempt also pins the
 canonical JSON actually passed to Rust after overrides. Keep `reviewed` and
 the returned status on the client to identify an attempt across restarts.
 
+Use the same directory for all operations. A relative target is interpreted
+from each caller's working directory. Retain its absolute path for clients
+started elsewhere.
+
 ## Execute and reconnect
 
 Pass the independently reviewed bytes to the target owner. Run this
