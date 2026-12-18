@@ -11,6 +11,29 @@ its own request. Replies already buffered at upgrade or during an earlier
 write fail correlation. A reply received during the matching flush is
 eligible. This check is independent of application heartbeat timing.
 
+## Offline bootstrap
+
+The optional `bootstrap-fixture` feature adds `bootstrap-fixture DIRECTORY`
+to the Live executable. Follow the [collector walkthrough](../collector/README.md#run-the-offline-handover)
+to create its input. Default and ordinary trade and depth builds keep the
+collector and its Parquet startup reader out of their dependency graph.
+
+The command verifies a finite synthetic feed. It starts admission on
+generation 19 before the temporary worker loads the three-row historical
+prefix, pins collector publications, and restores depth. Overlapping
+sequence evidence and canonical financial values must agree. The second
+Live admission fences replay at trade 13. The first two buffered trades
+are verified duplicates. The third arrives during handover. Trade 91
+is delivered to the initialized consumer on the same connection.
+
+Inspect the JSON result. The ordered trade IDs must be
+`[11,7,100,23,60,13,71,91]`, with four buys and a high price of `100.7`.
+The separate synthetic depth stream must reach sequence 4. The result
+reports the depth fingerprint and peak startup charges. `activated=true`
+records a successful transition. `connected=false` reflects the subsequent
+shutdown. An invalid recording yields a nonzero exit and no success
+record. No strategy, order or venue operation occurs.
+
 ## Selecting a session
 
 Supply the following arguments to the feature-enabled `marketforge-live` binary.

@@ -42,6 +42,11 @@ impl Reader {
         Self(Inventory::VariableMultiEpoch(source.0.clone()))
     }
 
+    /// Startup must be able to retire even while another process holds the inventory lock.
+    pub(crate) fn for_startup(source: &Source) -> Self {
+        Self(Inventory::Startup(source.0.clone()))
+    }
+
     /// Return discovery hints in collector order. Gaps after retention
     /// remain visible through each selection's epoch and positions.
     /// Discovery scans all reservations and retains a snapshot per segment.

@@ -2177,6 +2177,7 @@ dependencies = [
  "marketforge-admission",
  "marketforge-book-analytics",
  "marketforge-books",
+ "marketforge-collector",
  "marketforge-conversion",
  "marketforge-depth",
  "marketforge-depth-decoding",

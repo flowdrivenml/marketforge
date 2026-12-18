@@ -5,9 +5,11 @@ edition = "2024"
 publish = false
 
 [features]
-loopback = ["dep:marketforge-exchanges", "dep:marketforge-websocket", "dep:marketforge-sdk", "dep:marketforge-heartbeat", "dep:tokio"]
+loopback = ["dep:futures-util", "dep:tokio-tungstenite", "dep:marketforge-exchanges", "dep:marketforge-websocket", "dep:marketforge-sdk", "dep:marketforge-heartbeat", "dep:tokio"]
 
 [dependencies]
+tokio-tungstenite = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
 sha2 = "0.11"
 arrow-array = "60"
 marketforge-exchanges = {workspace=true,optional=true}
@@ -29,7 +31,5 @@ parquet = { version = "60", features = ["arrow", "zstd"] }
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 marketforge-fixtures = { path = "../../../workshop/fixtures" }
-tokio-tungstenite.workspace = true
-futures-util.workspace = true
 marketforge-engine = { path = "../..", default-features = false, features = ["historical"] }
 arrow-schema = "60"

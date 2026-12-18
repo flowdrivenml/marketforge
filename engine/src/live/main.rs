@@ -11,6 +11,28 @@ mod trade_command;
 pub mod trade_recovery;
 
 fn main() -> std::process::ExitCode {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "bootstrap-fixture")
+    {
+        #[cfg(feature = "bootstrap-fixture")]
+        if let [root] = std::env::args_os().skip(2).collect::<Vec<_>>().as_slice() {
+            return match marketforge_collector::loopback::walkthrough::bootstrap_fixture(
+                std::path::Path::new(root),
+            ) {
+                Ok(result) => {
+                    println!("{result}");
+                    std::process::ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("Offline bootstrap failed: {error}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
+        }
+        eprintln!("Use bootstrap-fixture DIRECTORY with the bootstrap-fixture feature");
+        return std::process::ExitCode::FAILURE;
+    }
     #[cfg(feature = "live-depth")]
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "depth") {
         return match depth_command::execute() {

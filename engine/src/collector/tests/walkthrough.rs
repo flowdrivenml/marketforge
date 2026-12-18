@@ -1,0 +1,62 @@
+//! Exercise the real collector command and a fresh Live fixture runtime.
+#![cfg(feature = "loopback")]
+use marketforge_collector::loopback::walkthrough::bootstrap_fixture;
+use serde_json::{Value, json};
+use std::{fs, process::Command};
+
+#[test]
+fn persisted_fixture_is_repeatable_and_refuses_partial_or_retired_state() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("run");
+    let record = || {
+        Command::new(env!("CARGO_BIN_EXE_marketforge-collector"))
+            .arg("record-fixture")
+            .arg(&root)
+            .output()
+            .unwrap()
+    };
+    let result = record();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let observation: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(observation["committed"], 5);
+    assert_eq!(observation["native_coverage"], "unknown");
+    assert_eq!(observation["durable"], false);
+    assert!(!record().status.success());
+    let a = bootstrap_fixture(&root).unwrap();
+    assert_eq!(a["applied"], json!([11, 7, 100, 23, 60, 13, 71, 91]));
+    assert_eq!(a["cut"], 13);
+    assert_eq!(a["depth_sequence"], 4);
+    assert_eq!(a["generation"], 19);
+    assert_eq!(a["high"], "100.7");
+    assert_eq!(a["connected"], false);
+    assert_eq!(a["activated"], true);
+    assert_eq!(bootstrap_fixture(&root).unwrap(), a);
+    for spool in ["depth", "trades"] {
+        let file = fs::File::open(root.join(spool).join("inventory.lock")).unwrap();
+        file.try_lock().unwrap();
+        assert_eq!(
+            bootstrap_fixture(&root).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        file.unlock().unwrap();
+    }
+    for relative in [
+        "complete-v1",
+        "history.parquet",
+        "depth/committed/1/1/events.parquet",
+        "trades/committed/1/1/manifest.json",
+    ] {
+        let file = root.join(relative);
+        let clean = fs::read(&file).unwrap();
+        fs::write(&file, b"broken").unwrap();
+        assert!(bootstrap_fixture(&root).is_err(), "accepted {relative}");
+        fs::write(&file, clean).unwrap();
+    }
+    assert_eq!(bootstrap_fixture(&root).unwrap(), a);
+    assert!(marketforge_collector::depth::retire(&root.join("depth"), (1, 1)).unwrap());
+    assert!(bootstrap_fixture(&root).is_err());
+}

@@ -304,7 +304,7 @@ fn check_manifest(dir: &Path, epoch: u64, ordinal: u64) -> io::Result<Manifest> 
 
 fn inventory(root: &Path) -> io::Result<(Lease, std::path::PathBuf)> {
     spool::directory(root)?;
-    let guard = spool::inventory_lock(root)?;
+    let guard = spool::try_inventory_lock(root)?;
     spool::check_binding(&spool::existing_lock(&root.join("writer.lock"))?, BINDING)?;
     let committed = root.join("committed");
     spool::directory(&committed)?;

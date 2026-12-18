@@ -57,7 +57,14 @@ impl Pinned {
 
 pub(crate) fn inventory_for(root: &Path, identity: &crate::Identity) -> io::Result<(Lease, u64)> {
     spool::directory(root)?;
-    let guard = spool::inventory_lock(root)?;
+    bound_inventory(root, identity, spool::inventory_lock(root)?)
+}
+
+fn bound_inventory(
+    root: &Path,
+    identity: &crate::Identity,
+    guard: Lease,
+) -> io::Result<(Lease, u64)> {
     spool::check_binding(
         &spool::existing_lock(&root.join("writer.lock"))?,
         &identity.binding()?,
@@ -97,6 +104,8 @@ pub(crate) enum Inventory {
     Variable(crate::Identity),
     #[cfg(feature = "loopback")]
     VariableMultiEpoch(crate::Identity),
+    #[cfg(feature = "loopback")]
+    Startup(crate::Identity),
 }
 
 impl Inventory {
@@ -105,6 +114,11 @@ impl Inventory {
             Self::Fixed => inventory_for(root, &source()),
             #[cfg(feature = "loopback")]
             Self::VariableMultiEpoch(identity) => inventory_for(root, identity),
+            #[cfg(feature = "loopback")]
+            Self::Startup(identity) => {
+                spool::directory(root)?;
+                bound_inventory(root, identity, spool::try_inventory_lock(root)?)
+            }
             #[cfg(feature = "loopback")]
             Self::Variable(identity) => {
                 let (guard, last) = inventory_for(root, identity)?;
@@ -129,7 +143,9 @@ impl Inventory {
                 Ok(m)
             }
             #[cfg(feature = "loopback")]
-            Self::Variable(identity) | Self::VariableMultiEpoch(identity) => {
+            Self::Variable(identity)
+            | Self::VariableMultiEpoch(identity)
+            | Self::Startup(identity) => {
                 let m = manifest::validate_for(dir, epoch, ordinal, identity)?;
                 if m.last > crate::loopback::variable::MAX_ROWS as u64 {
                     return Err(io::Error::other("unexpected variable interval"));
@@ -162,6 +178,12 @@ impl Inventory {
                     .and_then(|s| s.parse::<u64>().ok())
                     .filter(|n| name == n.to_string().as_str())
                     .ok_or_else(|| io::Error::other("invalid segment name"))?;
+                #[cfg(feature = "loopback")]
+                if matches!(self, Self::Startup(_))
+                    && result.len() >= crate::loopback::variable::MAX_ROWS
+                {
+                    return Err(io::Error::other("startup inventory exceeds fixture budget"));
+                }
                 result.push(Selection {
                     epoch,
                     ordinal,

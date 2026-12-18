@@ -7,6 +7,44 @@ no catalogue, exchange session, database or production binding. Run
 `cargo test --frozen -p marketforge-collector` to include independent Lab
 verification. Only verification targets request Engine's historical feature.
 
+## Run the offline handover
+
+Use a private working directory on a local filesystem. The two processes
+share files only. Each opens its own temporary loopback peer. No exchange,
+database, endpoint configuration or credentials are needed. From the
+repository root, use a cached Rust toolchain and dependencies.
+
+~~~sh
+cargo build --frozen -j 1 -p marketforge-collector -p marketforge-live --features marketforge-live/bootstrap-fixture --bins
+work=$(mktemp -d)
+target/debug/marketforge-collector record-fixture "$work/example"
+target/debug/marketforge-live bootstrap-fixture "$work/example"
+target/debug/marketforge-live bootstrap-fixture "$work/example"
+~~~
+
+The [collector command](src/loopback/walkthrough.rs) requires an absent
+destination. It writes one historical file, five individual trades under
+`trades/` and two reconstructed depth segments under `depth/`. A successful
+writer reports five accepted and five committed trades. The completion
+record `complete-v1` is published last. The original acquisition receipts
+are local to each capture, so independent recordings need not be byte
+identical. The example uses fixture terms and establishes no exchange
+coverage or power-loss durability.
+
+The [Live command](../live/README.md#offline-bootstrap) opens another
+connection, replays the files under pins and checks the complete financial
+trace. Both Live commands should report the same ordered IDs, book
+fingerprint and consumer values. Each exits after a controlled WebSocket
+close. The example leaves the files under `$work` for inspection.
+
+Trying the recording again at the same path must fail without replacing
+files. For a failed or incomplete capture use a new destination. A
+missing marker, retired input, altered publication or conflicting
+financial row must prevent a successful bootstrap report. A busy inventory
+fails promptly. Retry after the competing operation ends. Do not repair
+a recording by editing manifests or creating a marker manually. The
+[regression test](tests/walkthrough.rs) exercises these failure paths.
+
 ## Ownership and admission
 
 The fixture explicitly supplies stream `fixture.binance.spot.trade`,
@@ -118,7 +156,7 @@ cargo test --frozen -p marketforge-collector --features loopback --lib loopback:
 The optional [loopback composition](src/loopback.rs) exposes `run` for a
 fresh private temporary spool and an explicit literal loopback socket.
 Missing, non-loopback or zero-port destinations fail before startup.
-The CLI still runs the original five-row fixture. No catalogue or venue
+Without arguments the CLI runs the original five-row fixture. No catalogue or venue
 connection is available through this fixed trace.
 
 The synthetic stream `fixture.loopback.binance.trade` uses generation 7,
