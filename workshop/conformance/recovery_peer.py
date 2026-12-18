@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from queue import Queue
+from threading import Timer
 from typing import BinaryIO
 
 from workshop.builder.artifact import Artifact
@@ -17,6 +18,7 @@ from workshop.builder.depth_peers import frame, receive, upgrade
 from workshop.conformance import bybit_reset
 
 WAIT = 5
+SCRIPT_TIMEOUT = 30
 STREAM = "StreamId { subscription: 0, generation: 1 }"
 
 
@@ -338,6 +340,8 @@ def run(artifact: Artifact, name: str) -> tuple[str, ...]:
             ) as child,
             ThreadPoolExecutor(max_workers=2) as pool,
         ):
+            watchdog = Timer(SCRIPT_TIMEOUT, child.kill)
+            watchdog.start()
             try:
                 assert child.stdout and child.stderr
                 output = pool.submit(_drain, child.stdout, lines)
@@ -369,6 +373,8 @@ def run(artifact: Artifact, name: str) -> tuple[str, ...]:
                     )
                     return tuple(trace)
             finally:
+                watchdog.cancel()
+                watchdog.join()
                 if child.poll() is None:
                     child.kill()
                 child.wait(timeout=WAIT)
