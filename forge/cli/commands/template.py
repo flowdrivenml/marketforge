@@ -7,19 +7,19 @@ from pathlib import Path
 from rich.text import Text
 
 from forge.lab import projects
-from forge.lab.projects import templates
+from forge.lab.projects import bundles, templates
 from forge.shared.errors import MarketForgeError
-from forge.shared.templates import resolve
+from forge.shared.templates import Template, resolve
 from forge.startup.context import ApplicationContext
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
     commands = parser.add_subparsers(dest="template_command", required=True)
     for action, help_text in (
-        ("list", "List notebook templates."),
+        ("list", "List notebook and project templates."),
         ("show", "Show a template descriptor and source fingerprint."),
         ("validate", "Validate template structure without running cells."),
-        ("create", "Import a notebook as a local template."),
+        ("create", "Import a notebook or selected project files."),
     ):
         sub = commands.add_parser(action, help=help_text)
         sub.add_argument(
@@ -29,7 +29,17 @@ def configure(parser: argparse.ArgumentParser) -> None:
             sub.add_argument("reference", help="Template name or qualified reference.")
         if action == "create":
             sub.add_argument(
-                "--from", dest="source", required=True, type=Path, help="Existing .ipynb file."
+                "--include",
+                action="append",
+                default=[],
+                help="Relative project file to import. Repeat to select more.",
+            )
+            sub.add_argument(
+                "--from",
+                dest="source",
+                required=True,
+                type=Path,
+                help="Existing .ipynb file or project directory with --include.",
             )
     parser.set_defaults(service_handler=run)
 
@@ -40,11 +50,16 @@ def run(arguments: argparse.Namespace, context: ApplicationContext) -> int:
     action = arguments.template_command
     output: dict[str, object] = {"schema_version": 1}
     if action == "create":
-        path = templates.create(paths, project, arguments.reference, arguments.source)
+        if arguments.include:
+            if project:
+                raise MarketForgeError("Project bundles are workspace templates.")
+            path = bundles.create(paths, arguments.reference, arguments.source, arguments.include)
+        else:
+            path = templates.create(paths, project, arguments.reference, arguments.source)
         output["path"] = str(path)
         message = str(path)
     else:
-        items = templates.inventory(paths, project)
+        items: list[Template] = [*templates.inventory(paths, project), *bundles.inventory(paths)]
         if action == "list":
             refs = sorted(i.reference for i in items)
             output["templates"] = refs
@@ -52,7 +67,10 @@ def run(arguments: argparse.Namespace, context: ApplicationContext) -> int:
         else:
             item = resolve(items, arguments.reference)
             if action == "validate":
-                templates.validate(item)
+                if isinstance(item, templates.Notebook):
+                    templates.validate(item)
+                elif isinstance(item, bundles.Bundle):
+                    bundles.validate(item)
                 output["valid"] = True
             output.update(
                 reference=item.reference,

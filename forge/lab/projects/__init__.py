@@ -151,6 +151,8 @@ def discover(paths: ProjectPaths, *, limit: int | None = None) -> Inventory:
         except FileNotFoundError:
             return Inventory((), ())
         for name in _names(fd, limit):
+            if re.fullmatch(r"\.[0-9a-f-]{36}\.tmp", name):
+                continue
             directory = root / name
             try:
                 mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
@@ -196,12 +198,16 @@ def _publish(fd: int, name: str, content: str) -> None:
         os.unlink(temp, dir_fd=fd)
 
 
+def descriptor(project: Project) -> str:
+    return f'schema_version = 1\n\n[project]\nid = "{project.id}"\nname = "{project.name}"\n'
+
+
 def initialize(paths: ProjectPaths, name: str) -> Project:
     _validate(name)
     if any(p.name == name for p in discover(paths).projects):
         raise MarketForgeError("Project name already exists.")
     project = Project(str(uuid4()), name, _root(paths) / name)
-    text = f'schema_version = 1\n\n[project]\nid = "{project.id}"\nname = "{name}"\n'
+    text = descriptor(project)
     with ExitStack() as stack:
         parent = _directory(stack, _root(paths), create=True)
         os.mkdir(name, dir_fd=parent)
