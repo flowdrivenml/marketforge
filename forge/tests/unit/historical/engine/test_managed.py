@@ -1,5 +1,6 @@
 """Managed build failure/publication contracts, isolated from real installations."""
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -38,7 +39,9 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     cargo.write_text("""#!/usr/bin/env python3
 import json,os,sys
 if '--version' in sys.argv:
- print('cargo fake');sys.exit(0)
+ print('cargo fake');sys.exit(int(os.environ.get('FAKE_MODE') == 'version-failure'))
+with open(os.environ['FAKE_ARTIFACT'] + '.json', 'w') as stream:
+ json.dump({'argv': sys.argv[1:], 'compiler': os.environ.get('RUSTC')}, stream)
 mode=os.environ.get('FAKE_MODE','ok')
 if mode=='fail': sys.exit(1)
 if mode!='missing':
@@ -50,7 +53,10 @@ if mode!='missing':
     (tools / "rustc").chmod(0o755)
     monkeypatch.setenv("PATH", str(tools) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("FAKE_ARTIFACT", str(artifact))
-    monkeypatch.delenv("CARGO_BUILD_TARGET", raising=False)
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo-home"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    for name in ("RUSTC", "CARGO_BUILD_RUSTC", "CARGO_BUILD_TARGET"):
+        monkeypatch.delenv(name, raising=False)
     return paths, artifact
 
 
@@ -59,6 +65,7 @@ def test_plan_is_read_only_and_exact(fake: Any) -> None:
     proposed = plan(paths, TARGETS["normalize"], offline=True, jobs=4)
     argv = proposed["command"]
     assert "--locked" in argv and "--offline" in argv
+    assert argv[argv.index("--target") + 1] == "<rustc-host>"
     assert argv[argv.index("--features") + 1] == "historical,monitor-tui"
     assert argv[argv.index("--jobs") + 1] == "4"
     assert not {"--bins", "--all-targets", "--workspace", "--all-features"} & set(argv)
@@ -105,7 +112,7 @@ def test_install_is_independent_and_verified(fake: Any) -> None:
     assert inventory(paths)["targets"][0]["status"] == "checksum_mismatch"
 
 
-@pytest.mark.parametrize("mode", ["fail", "missing", "ambiguous"])
+@pytest.mark.parametrize("mode", ["fail", "missing", "ambiguous", "version-failure"])
 def test_failed_build_preserves_old_bytes(
     fake: Any, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
@@ -180,3 +187,93 @@ def test_bounded_supervision_reaps_only_owned_children(tmp_path: Path) -> None:
     finally:
         unrelated.terminate()
         unrelated.wait(timeout=5)
+
+
+@pytest.mark.parametrize("relative", [False, True])
+def test_foreign_target_from_effective_cargo_home_is_refused_before_build(
+    fake: Any, monkeypatch: pytest.MonkeyPatch, relative: bool
+) -> None:
+    paths, artifact = fake
+    cargo_home = paths.root / "engine" / "alternate"
+    cargo_home.mkdir()
+    monkeypatch.setenv("CARGO_HOME", "alternate" if relative else str(cargo_home))
+    (cargo_home / "config.toml").write_text('[build]\ntarget = "aarch64-apple-darwin"')
+    with pytest.raises(MarketForgeError, match="incompatible"):
+        build(paths, TARGETS["normalize"])
+    assert not artifact.with_suffix(".json").exists()
+    assert not paths.bin_dir.exists()
+
+
+@pytest.mark.parametrize("configured_by", ["RUSTC", "CARGO_BUILD_RUSTC", "config"])
+def test_compiler_probe_and_cargo_use_the_same_native_target(
+    fake: Any, monkeypatch: pytest.MonkeyPatch, configured_by: str
+) -> None:
+    paths, artifact = fake
+    # Global config outside CARGO_HOME must not override this project.
+    home_config = Path.home() / ".cargo"
+    home_config.mkdir(parents=True)
+    (home_config / "config").write_text('[build]\ntarget = "another-host"')
+    compiler = paths.root / "tools" / "selected"
+    compiler.parent.mkdir()
+    compiler.write_text(
+        "#!/bin/sh\nprintf '%s\\n' 'rustc selected' 'host: x86_64-unknown-linux-gnu'\n"
+    )
+    compiler.chmod(0o755)
+    local = paths.root / ".cargo"
+    local.mkdir()
+    if configured_by == "config":
+        (local / "config.toml").write_text('[build]\nrustc = "tools/selected"')
+    else:
+        (local / "config.toml").write_text('[build]\nrustc = "missing"')
+        monkeypatch.setenv(configured_by, "../tools/selected")
+    entry = build(paths, TARGETS["normalize"], offline=True, jobs=1)
+    called = json.loads(artifact.with_suffix(".json").read_text())
+    argv = called["argv"]
+    assert argv.count("--target") == 1
+    assert argv[argv.index("--target") + 1] == "x86_64-unknown-linux-gnu"
+    assert Path(called["compiler"]).samefile(compiler)
+    assert entry["rustc"] == "rustc selected\nhost: x86_64-unknown-linux-gnu"
+    assert entry["effective_target"] == entry["host"] == "x86_64-unknown-linux-gnu"
+
+
+@pytest.mark.parametrize("host", ["", "host: ", "host: one\nhost: two"])
+def test_invalid_compiler_host_never_reaches_cargo(
+    fake: Any, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    paths, artifact = fake
+    compiler = paths.root / "invalid"
+    compiler.write_text(f"#!/bin/sh\nprintf '%s\\n' 'rustc invalid' '{host}'\n")
+    compiler.chmod(0o755)
+    monkeypatch.setenv("RUSTC", str(compiler))
+    with pytest.raises(MarketForgeError, match="Rust host"):
+        build(paths, TARGETS["normalize"])
+    assert not artifact.with_suffix(".json").exists()
+
+
+def test_config_precedence_and_missing_compiler(fake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    paths, artifact = fake
+    local = paths.root / "engine" / ".cargo"
+    local.mkdir()
+    (local / "config").write_text('[build]\ntarget = "x86_64-unknown-linux-gnu"')
+    (local / "config.toml").write_text('[build]\ntarget = "another-host"')
+    entry = build(paths, TARGETS["normalize"])
+    assert entry["effective_target"] == "x86_64-unknown-linux-gnu"
+    artifact.with_suffix(".json").unlink()
+    monkeypatch.setenv("RUSTC", "absent-test-compiler")
+    proposed = plan(paths, TARGETS["normalize"])
+    assert proposed["missing_prerequisites"] == ["absent-test-compiler"]
+    with pytest.raises(MarketForgeError, match="Missing build prerequisites"):
+        build(paths, TARGETS["normalize"])
+    assert not artifact.with_suffix(".json").exists()
+    assert resolve(paths).read_bytes() == artifact.read_bytes()
+
+
+@pytest.mark.parametrize("contents", ["[build", "build = 1", "build.rustc = 42"])
+def test_invalid_build_config_fails_before_invoking_cargo(fake: Any, contents: str) -> None:
+    paths, artifact = fake
+    local = paths.root / ".cargo"
+    local.mkdir()
+    (local / "config.toml").write_text(contents)
+    with pytest.raises(MarketForgeError, match="Cargo"):
+        build(paths, TARGETS["normalize"])
+    assert not artifact.with_suffix(".json").exists()
