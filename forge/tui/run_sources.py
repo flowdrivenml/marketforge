@@ -17,12 +17,14 @@ from forge.tui import lab
 from forge.tui.clipboard import safe_text
 from forge.tui.controller import document
 from forge.tui.inspection import ActionMenu
+from forge.tui.observation import Observation
 from forge.tui.resources import Row
 from forge.tui.screens import Detail
 
 if TYPE_CHECKING:
     from forge.tui.app import ForgeApp
 
+_REPORTS = "Live, bootstrap and collector · local"
 _PROJECT_VIEWS = {
     "Experiment snapshots · local": "Snapshots",
     "Studies and trials · local": "Studies",
@@ -59,7 +61,7 @@ async def choose(app: "ForgeApp") -> None:
         return
     controller = app.controller
     latest = controller.current
-    options = list(_DESTINATIONS)
+    options = [*_DESTINATIONS, _REPORTS]
     if available:
         options[2:2] = _PROJECT_VIEWS
     if latest:
@@ -69,6 +71,9 @@ async def choose(app: "ForgeApp") -> None:
         options.insert(0, escape(f"{label} · {title} · {state}"))
     choice = await app.push_screen_wait(ActionMenu(f"Run sources · {count}", tuple(options)))
     if not choice or not current():
+        return
+    if choice == _REPORTS:
+        app.push_screen(Observation())
         return
     if choice in _DESTINATIONS:
         await app.switch(*_DESTINATIONS[choice])
