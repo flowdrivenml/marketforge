@@ -83,6 +83,7 @@ from forge.tui import (
     market_recipes,
     overview,
     releases,
+    workshop,
 )
 from forge.tui import catalogue as catalogue_ui
 from forge.tui import workspace_dashboard as dashboard
@@ -770,6 +771,12 @@ class ForgeApp(App[str]):
                 if local.project is None:
                     self.select_lab(None)
                 rows, more, issues = local.rows, local.more, local.issues
+            elif area == "Workshop":
+                rows, more, issues = await workshop.page(
+                    self, view, search, offset, self.page_size()
+                )
+                if paths != self.context.paths:
+                    return
             elif area == "Instances":
                 if self.build_root != root:
                     self.build_baseline = None
@@ -817,7 +824,7 @@ class ForgeApp(App[str]):
         page = self.state
         page.rows = {row.id: row for row in rows}
         page.more = more
-        if area in {"Instances", "Lab"}:
+        if area in {"Instances", "Lab", "Workshop"}:
             self.local_page_version = version
             if page.selection not in page.rows:
                 page.selection = None
@@ -1249,6 +1256,8 @@ class ForgeApp(App[str]):
             return
 
         def row_columns(row: Row) -> tuple[Cell, ...]:
+            if self.area == "Workshop":
+                return workshop.columns(row)
             if self.area == "Lab":
                 return lab.columns(row)
             if isinstance(row.value, releases.Instance):
@@ -1397,7 +1406,7 @@ class ForgeApp(App[str]):
         screen.query_one("#context-menu", Button).disabled = self.area != "Overview" and not (
             row
             or self.related(row)
-            or self.area in {"Data", "Runs", "Catalogue", "Workflows", "Lab"}
+            or self.area in {"Data", "Runs", "Catalogue", "Workflows", "Lab", "Workshop"}
             or (self.area == "Instances" and self.build_baseline is not None)
         )
 
@@ -1407,7 +1416,7 @@ class ForgeApp(App[str]):
             return
         if event.row_key.value in self.state.rows:
             old = self.state.selection
-            if self.area in {"Lab", "Instances"} and old != event.row_key.value:
+            if self.area in {"Lab", "Instances", "Workshop"} and old != event.row_key.value:
                 self.local_detail_version += 1
             self.state.selection = event.row_key.value
             if self.area != "Overview":
@@ -1489,6 +1498,9 @@ class ForgeApp(App[str]):
         self.push_screen(Detail(title, message, raw=True, error=failed))
 
     async def inspect_row(self, row: Row) -> None:
+        if self.area == "Workshop":
+            await workshop.inspect(self, row)
+            return
         if self.area == "Lab":
             await lab.inspect(self, row)
             return
@@ -4056,6 +4068,10 @@ class ForgeApp(App[str]):
         *,
         anchor: tuple[int, int] | None = None,
     ) -> None:
+        if self.area == "Workshop":
+            if choices := workshop.actions(self, row):
+                self.show_data_actions(self.view, choices, anchor=anchor)
+            return
         if self.area == "Instances" and self.view == "Releases":
             if choices := releases.actions(self, row):
                 self.show_data_actions("Local release", choices, anchor=anchor)

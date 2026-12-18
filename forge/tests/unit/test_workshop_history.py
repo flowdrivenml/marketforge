@@ -126,3 +126,39 @@ async def test_verified_workspace(tmp_path: Path) -> None:
         await ui.inspect(app, row)
         assert browse.await_count == 3
         cast(Mock, app.push_screen).assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (138, 40)])
+async def test_history_navigation(tmp_path: Path, size: tuple[int, int]) -> None:
+    from forge.tests.unit.tui.test_build_views import settled
+
+    app = workspace(tmp_path)
+    app.database_id = "registry"
+    with (
+        patch("forge.tui.app.selected_registry_id", return_value="registry"),
+        patch.object(workshop, "browse", return_value=PAGE) as browse,
+    ):
+        async with app.run_test(size=size) as pilot:
+            await app.switch("Workshop", "Validation")
+            await settled(app)
+            await pilot.pause()
+            assert app.state.selection == ITEM.id
+            assert app.local_page_version == app.version
+            browse.return_value = DETAIL
+            app.resource_table().focus()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, Detail)
+            assert browse.await_args and browse.await_args.kwargs["identity"] == ITEM.id
+            await pilot.press("escape", "f2")
+            assert app.screen is not app.root_screen
+            await pilot.press("escape")
+            browse.side_effect = MarketForgeError("offline")
+            await app.switch("Workshop", "Components")
+            await settled(app)
+            assert not app.state.rows
+            browse.side_effect = None
+            await pilot.press("ctrl+r")
+            await settled(app)
+            assert app.state.rows[ITEM.id].kind == "Components"

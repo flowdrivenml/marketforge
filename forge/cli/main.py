@@ -46,6 +46,7 @@ from forge.cli.commands.recipe_deletion import configure_delete
 from forge.cli.commands.registration import configure as configure_registration
 from forge.cli.commands.research import configure as configure_research
 from forge.cli.commands.template import configure as configure_template
+from forge.cli.commands.workshop import configure as configure_workshop
 from forge.cli.environment import add_database_options
 from forge.cli.help import HelpParser
 from forge.cli.sorting import add_sorting
@@ -126,6 +127,9 @@ def build_parser() -> HelpParser:
     add_database_options(tui)
     configure_deploy(
         commands.add_parser("deploy", help="Plan or rehearse a Linux release in a local fixture.")
+    )
+    configure_workshop(
+        commands.add_parser("workshop", help="Inspect registered components and recorded evidence.")
     )
     configure_research(commands.add_parser("research", help="Manage local research projects."))
     configure_template(commands.add_parser("template", help="Manage local notebook templates."))

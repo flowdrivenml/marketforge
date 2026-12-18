@@ -75,6 +75,11 @@ NAVIGATION = Navigation(
         ("Projects", "Notebooks", "Snapshots", "Studies", "Results"),
         "Find project or notebook",
     ),
+    Area(
+        "Workshop",
+        ("Components", "Validation", "Benchmarks"),
+        "Find implementation, binding or verification",
+    ),
 )
 AREAS = tuple(NAVIGATION.areas)
 VIEWS = {name: area.views for name, area in NAVIGATION.areas.items()}
