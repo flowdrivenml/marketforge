@@ -85,7 +85,7 @@ def run(item: Artifact, case: Case) -> None:
                 assert {line(), line()} == {notice("invalidated", i, 1) for i in (0, 1)}
                 assert child.wait(timeout=peer.WAIT) == 1
                 err = child.stderr.read().decode()
-                assert f"stream 0: {case.expected}" in err, err
+                assert err == f'Error: "stream 0: {case.expected}"\n', err
                 assert not output.read() and not select.select([listener], [], [], 0)[0]
                 return
             for i in (0, 1):
@@ -113,7 +113,7 @@ def run(item: Artifact, case: Case) -> None:
             if case.name == "continuity":
                 assert code == 0 and not err, err
             else:
-                assert code == 1 and f"stream 0: {case.expected}" in err, err
+                assert code == 1 and err == f'Error: "stream 0: {case.expected}"\n', err
             assert not select.select([listener], [], [], 0)[0]
         finally:
             if child.poll() is None:

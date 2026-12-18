@@ -129,6 +129,12 @@ the initiating stream and cause. Cancellation revokes the sibling's view
 without attributing the integrity failure to its data. This joint lifetime
 is diagnostic policy. See [Builder §§7.9–7.11](DESIGN.md#79-invalidation-propagation).
 
+The [paired oracle](../../../../workshop/conformance/paired_depth.py)
+checks each complete publication including the route, ordered bid and
+ask totals, versions and change records. Normalize only the bounded
+receipt time. Require the exact initiating stream and cause on terminal
+failure in both v1 and v2.
+
 ### 6.3 Revocation under output pressure
 
 D10 installs `Delivery` before connecting. Its terminal `close` invokes

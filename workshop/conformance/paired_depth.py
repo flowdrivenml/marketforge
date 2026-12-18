@@ -226,7 +226,7 @@ def run(
         reader.result(timeout=WAIT)
         if scenario in FAILURES:
             owner, cause = FAILURES[scenario]
-            assert code == 1 and f"stream {owner}: {cause}" in error, error
+            assert code == 1 and error == f'Error: "stream {owner}: {cause}"\n', error
             pending = {
                 i for i in members if not trace[i] or not trace[i][-1].startswith("invalidated")
             }
