@@ -22,6 +22,29 @@ SBE = TRIO.model_copy(update={"encoding": "sbe"})
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("spec", [SBE, BOOK, BOOKS, BRIDGE])
+async def test_proof_refusal_roundtrip(spec: Trades | Depth | DepthPair) -> None:
+    initial = await resolve(spec)
+    requirements = tuple(dict.fromkeys(r for n in initial.nodes.values() for r in n.requirements))
+    mandatory = {"require_verified": requirements}
+    if isinstance(spec, DepthPair):
+        spec = spec.model_copy(update={"ordinary": spec.ordinary.model_copy(update=mandatory)})
+    else:
+        spec = spec.model_copy(update=mandatory)
+    rejected = await resolve(spec)
+    expected = [
+        (role, requirement)
+        for role, node in initial.nodes.items()
+        for requirement in node.candidate.binding.declaration.requirements
+    ]
+    assert len(expected) > 2
+    assert [r.split(":")[0] for r in rejected.rejected] == [f"{k} {r}" for k, r in expected]
+    restored = Plan.model_validate_json(rejected.snapshot())
+    assert restored.compatibility.rejected == rejected.rejected
+    assert restored.compatibility.table() == rejected.compatibility.table()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("spec", "sockets", "slots"),
     [

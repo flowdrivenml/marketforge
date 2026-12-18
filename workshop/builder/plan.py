@@ -758,10 +758,10 @@ def _compatibility(
             socket, session, sink = (prefix + field for field in ("socket", "session", "consumer"))
             feed = f"{stream}.feed"
             occurrences[sink] = Occurrence(owner=stream, node=None)
+            catalog = bind(stream, feed, "exchanges.websocket")
             _default_transport(
                 bind(stream, socket, "websocket.transport"), f"{socket} -> {session}"
             )
-            catalog = bind(stream, feed, "exchanges.websocket")
             if catalog.capabilities.get("control") != {"format": "json"}:
                 raise ValueError(f"{feed} -> {session}: mismatched control")
             uses = _depth_uses(
@@ -797,9 +797,13 @@ def _compatibility(
                 edges.append(Edge(owner=stream, provider="snapshot", consumer=session, kind="data"))
     if nodes.keys() != {role for role, occurrence in occurrences.items() if occurrence.node}:
         raise ValueError("Unexpected provider in composition")
-    # Keep rejection ordering in legacy discovery order, including for
-    # unconstrained imports requiring proof from more than one provider.
-    ordered = {role: occurrences[role] for role in nodes}
+    # Canonical JSON sorts node keys. Recover native discovery order from
+    # the composition, never the incoming mapping. C04 sorts each export,
+    # D13 binds feed, socket, session and optional snapshot in that order.
+    roles = [role for role, occurrence in occurrences.items() if occurrence.node]
+    if isinstance(spec, Trades):
+        roles.sort(key=lambda role: (occurrences[role].owner, role))
+    ordered = {role: occurrences[role] for role in roles}
     ordered.update(occurrences)
     return assess_graph(
         ordered,

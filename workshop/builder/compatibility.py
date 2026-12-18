@@ -172,7 +172,8 @@ def assess_graph(
             raise ValueError(f"{role}: missing findings {missing}, undeclared findings {extra}")
         if node.revision != node.candidate.revision or node.identity != node.candidate.identity:
             raise ValueError(f"{role}: provider revision or identity differs from candidate")
-        for requirement, finding in node.requirements.items():
+        for requirement in node.candidate.binding.declaration.requirements:
+            finding = node.requirements[requirement]
             if finding.status == "verified":
                 try:
                     finding.check_verified(node.candidate, requirement)

@@ -79,6 +79,11 @@ compares the complete snapshot. After consulting evidence, resolution
 checks the selected source and build inputs again. Cancellation waits for
 any active native inspection to finish before returning control.
 
+Preserve the order of refusal reasons across canonical JSON round trips.
+For trades, visit each owner's roles in sorted order. For depth, visit
+the feed, socket, session and any snapshot in stream order. Within a
+role use the declaration's requirement order.
+
 Check each actual connection against its owner and selected contracts.
 For example, the SBE classifier and projection must serve the same
 request group. A depth publication and revocation must reach the same
