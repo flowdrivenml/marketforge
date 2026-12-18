@@ -1,6 +1,5 @@
-"""Resolve a development plan for the handwritten static Live trade composition."""
+"""Resolve current native providers and evidence for generated Live trade and depth plans."""
 
-import asyncio
 import subprocess
 from collections.abc import Callable, Iterable
 from typing import Literal, Self
@@ -24,6 +23,7 @@ from workshop.builder.depth import Depth, DepthPair, inspect_depth
 from workshop.builder.inputs import Inputs, current
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import Outcome, Scope, canonical
+from workshop.conformance.workers import run_owned
 from workshop.registry.catalog import Binding, Candidate, Inventory, Record, Values, digest
 from workshop.registry.evidence import AmbiguousBinding, adverse, assess
 from workshop.registry.store import Connection, Query, discover
@@ -220,8 +220,25 @@ class Plan(Record):
         return digest(resolved)
 
     @property
+    def execution_summary(self) -> str:
+        """Expand the serialized startup description with the selected reconnect contract."""
+        self._checked()
+        spec = self.specification
+        if isinstance(spec, DepthPair) and spec.reconnect == "native-v2":
+            return (
+                f"{self.execution} at startup, ordinary can retry once into generation 2, "
+                f"RPI stays in generation 1, {spec.ordinary.frame_limit} publications per owner "
+                "across attempts"
+            )
+        return self.execution
+
+    @property
     def compatibility(self) -> Compatibility:
         self._checked()
+        provenance = self.inputs.provenance
+        for role, node in self.nodes.items():
+            if node.candidate.provenance != provenance:
+                raise ValueError(f"{role}: provider provenance differs from plan inputs")
         return _compatibility(self.specification, self.nodes, self.wiring)
 
     def snapshot(self) -> str:
@@ -803,10 +820,10 @@ async def resolve(
             if isinstance(spec, DepthPair)
             else Depth.model_validate(spec, strict=True)
         )
-        inputs, bindings = await asyncio.to_thread(inspect_depth, spec)
+        inputs, bindings = await run_owned(inspect_depth, spec)
     else:
         spec = Trades.model_validate(spec, strict=True)
-        inputs, bindings = await asyncio.to_thread(_inspect, spec)
+        inputs, bindings = await run_owned(_inspect, spec)
     nodes: dict[str, Node] = {}
     cache: dict[str, Node] = {}
     for role, binding in bindings.items():
@@ -814,7 +831,7 @@ async def resolve(
         if candidate.identity not in cache:
             cases = ()
             if catalog and binding.declaration.contract == "exchanges.websocket":
-                cases = await asyncio.to_thread(catalog.required, candidate)
+                cases = await run_owned(catalog.required, candidate)
             findings = await _findings(candidate, db, cases)
             cache[candidate.identity] = Node(
                 candidate=candidate,
@@ -920,6 +937,16 @@ async def resolve(
             status="incompatible" if rejected else "experimental",
             rejected=rejected,
         )
+    if db is not None or catalog is not None:
+        # Discovery already brackets the native exports. Evidence reads can
+        # suspend after that check while the selected source graph changes.
+        if isinstance(spec, Trades):
+            latest = await run_owned(current)
+        else:
+            member = spec.members[0]
+            latest = await run_owned(current, member.features, analytics=member.analytics != "none")
+        if inputs != latest:
+            raise ValueError("Source or build inputs changed during evidence assessment")
     if imported is not None and imported != plan.snapshot():
         raise ValueError("Imported plan differs from fresh declarations, settings or evidence")
     return plan

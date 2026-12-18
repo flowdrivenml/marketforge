@@ -65,7 +65,19 @@ Require every bound occurrence to report exactly its declared requirements and
 match its stored node revision and identity to its candidate. Reconstructed
 depth requires the generation contract selected by its version. The v1
 contract specifies one loopback generation. The paired v2 contract binds
-per-owner retry policy and cumulative publication limits.
+per-owner retry policy and cumulative publication limits. The serialized
+execution field describes startup for both versions. Use
+`Plan.execution_summary` to include the v2 retry boundary without changing
+historical snapshot identity.
+
+When inspecting a stored plan, check provider provenance against the
+enclosing build inputs and require repeated occurrences of one binding to
+agree on claims and findings. One result ID can name only one case and
+outcome. A failed result must veto admission. These structural checks
+cannot authenticate a saved verdict. Import still repeats discovery and
+compares the complete snapshot. After consulting evidence, resolution
+checks the selected source and build inputs again. Cancellation waits for
+any active native inspection to finish before returning control.
 
 Check each actual connection against its owner and selected contracts.
 For example, the SBE classifier and projection must serve the same
@@ -89,6 +101,8 @@ Retain the cause of each refusal at its source occurrence or aggregate
 constraint. Keep incompatible evidence, missing mandatory proof and
 unresolved optional proof distinguishable. A passing count contributes
 no conformance evidence. Report every contribution in stable role order.
+`Plan.compatibility.table()` displays each occurrence's requirements,
+mandatory flags, evidence states and reasons in stable order.
 
 ### 1.2 Aggregate limits and identity
 
