@@ -15,7 +15,7 @@ from workshop.builder.compatibility import Limits
 from workshop.builder.hybrid_verification import verify
 from workshop.builder.plan import Plan, resolve
 from workshop.conformance import hybrid_cases as h
-from workshop.conformance import trade_cases, trio_cases
+from workshop.conformance import processes, trade_cases, trio_cases
 from workshop.conformance.evidence import Outcome, canonical
 from workshop.conformance.trade_driver import driver_path, selection
 
@@ -161,7 +161,7 @@ async def test_integrity(tmp_path: Path, trio: bool) -> None:
             artifact, "release", names, other, str(snapshot), reuse=True, recheck=unchanged
         )
     )[0].outcome == Outcome.NOT_VERIFIED
-    with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("driver", 90)):
+    with patch.object(processes, "run", side_effect=subprocess.TimeoutExpired("driver", 90)):
         (timeout,) = await session.evaluate(*args, reuse=False, recheck=unchanged)
     assert timeout.outcome == Outcome.EXECUTION_ERROR
     assert not (await session.evaluate(*args, reuse=True, recheck=unchanged))[0].reused
@@ -177,7 +177,7 @@ async def test_integrity(tmp_path: Path, trio: bool) -> None:
         (101, f"test {session.suite.test} ... FAILED", Outcome.FAILED),
     ]:
         with patch.object(
-            subprocess, "run", return_value=subprocess.CompletedProcess([], status, stdout, "")
+            processes, "run", return_value=subprocess.CompletedProcess([], status, stdout, "")
         ):
             (rerun,) = await session.evaluate(*args, reuse=False, recheck=unchanged)
         assert rerun.outcome == expected

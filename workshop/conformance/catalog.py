@@ -8,9 +8,9 @@ from workshop.benchmarking.verify_cents import (
     cargo_build,
     digest,
     environment,
-    output,
 )
 from workshop.conformance.evidence import Build, Scope
+from workshop.conformance.processes import output
 from workshop.registry.catalog import Candidate
 from workshop.registry.catalog import digest as fingerprint
 

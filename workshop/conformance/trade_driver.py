@@ -1,12 +1,12 @@
 """Controlled synthetic Bitget bindings and locked independent C04 driver."""
 
 import json
-import subprocess
 from pathlib import Path
 from typing import Literal
 
 from workshop.builder.inputs import ROOT
 from workshop.builder.plan import Hybrid, Subscription, Trades
+from workshop.conformance import processes
 
 
 def selection(
@@ -34,7 +34,7 @@ def selection(
 
 def driver_path() -> Path:
     # Capture the actual independent test executable as well as all fixture sources.
-    metadata = subprocess.check_output(
+    metadata = processes.run(
         [
             "cargo",
             "test",
@@ -49,11 +49,11 @@ def driver_path() -> Path:
             "--no-run",
             "--message-format=json",
         ],
-        text=True,
+        check=True,
         cwd=ROOT,
         timeout=300,
     )
-    messages = [json.loads(line) for line in metadata.splitlines()]
+    messages = [json.loads(line) for line in metadata.stdout.splitlines()]
     (driver,) = (
         m["executable"]
         for m in messages

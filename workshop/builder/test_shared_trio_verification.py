@@ -12,7 +12,7 @@ from workshop.builder import trade_verification
 from workshop.builder.inputs import file_digest
 from workshop.builder.plan import resolve
 from workshop.builder.test_shared_trio import trio
-from workshop.conformance import hybrid_cases, shared_trio_cases, trade_cases, trio_cases
+from workshop.conformance import hybrid_cases, processes, shared_trio_cases, trade_cases, trio_cases
 from workshop.conformance.evidence import Outcome
 from workshop.conformance.observations import Subject
 
@@ -97,7 +97,7 @@ def test_shared_driver_protocol(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
             )
         )
         with patch.object(
-            subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout)
+            processes, "run", return_value=subprocess.CompletedProcess([], 0, stdout)
         ) as run:
             assert trade_cases.observe(case, driver, driver).outcome == expected
             assert run.call_args.args[0] == [

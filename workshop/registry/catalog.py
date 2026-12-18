@@ -1,12 +1,12 @@
 """Explicit discovery. Only locally selected typed providers are authorities."""
 
 import hashlib
-import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
+from workshop.conformance import processes
 from workshop.conformance.evidence import canonical
 
 Values = dict[str, JsonValue]
@@ -73,7 +73,7 @@ class Candidate(Record):
 
 
 def _builtin(trades: str | None, depth: str | None) -> str:
-    return subprocess.check_output(
+    return processes.run(
         [
             "cargo",
             "run",
@@ -88,12 +88,11 @@ def _builtin(trades: str | None, depth: str | None) -> str:
             *(["--", "--depth"] if depth is not None else []),
             *(["--", "--trades"] if trades is not None else []),
         ],
-        input=trades if depth is None else depth,
-        stderr=subprocess.PIPE,
+        input=(trades or "") if depth is None else depth,
         cwd=Path(__file__).resolve().parents[2],
-        text=True,
+        check=True,
         timeout=300,
-    )
+    ).stdout
 
 
 def _read(provider: Provider) -> Iterator[Binding]:

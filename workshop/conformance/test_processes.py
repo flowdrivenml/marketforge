@@ -3,11 +3,16 @@
 import socket
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from workshop.conformance import processes
+from workshop.builder import inputs
+from workshop.conformance import processes, trade_cases, trade_driver
+from workshop.conformance.evidence import Outcome
+from workshop.conformance.test_history import TRADE
+from workshop.registry.catalog import Inventory
 
 
 def test_checked_output(tmp_path: Path) -> None:
@@ -39,12 +44,23 @@ def test_checked_output(tmp_path: Path) -> None:
     assert processes.output(sys.executable, "-c", "print(' ready ')") == "ready"
 
 
-def test_deadline(tmp_path: Path) -> None:
+@pytest.mark.parametrize("role", ["comparison", "driver", "registry", "inputs"])
+def test_deadline(tmp_path: Path, role: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    communicate = subprocess.Popen[str].communicate
+
+    def shortened(
+        process: subprocess.Popen[str], input: str | None = None, timeout: float | None = None
+    ) -> tuple[str, str]:
+        assert timeout == (90 if role == "comparison" else 300)
+        return communicate(process, input, timeout=1)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", shortened)
+    monkeypatch.setenv("PATH", str(tmp_path))
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind("")
         listener.listen()
         listener.settimeout(2)
-        tool = tmp_path / "driver"
+        tool = tmp_path / "cargo"
         tool.write_text(
             f"#!{sys.executable}\n"
             "import os, signal, socket\n"
@@ -55,8 +71,19 @@ def test_deadline(tmp_path: Path) -> None:
             "signal.pause()\n"
         )
         tool.chmod(0o700)
-        with pytest.raises(subprocess.TimeoutExpired):
-            processes.run([tool], timeout=1)
+        if role == "comparison":
+            sha = inputs.file_digest(tool)
+            case = replace(TRADE, driver=sha, subject=replace(TRADE.subject, executable=sha))
+            result = trade_cases.observe(case, tool, tool)
+            assert result.outcome == Outcome.EXECUTION_ERROR and result.detail == "TimeoutExpired"
+        else:
+            with pytest.raises(subprocess.TimeoutExpired):
+                if role == "driver":
+                    trade_driver.driver_path()
+                elif role == "registry":
+                    Inventory(trades="{}")
+                else:
+                    inputs.current()
         with listener.accept()[0] as child:
             child.settimeout(2)
             assert child.recv(1) == b""
