@@ -60,9 +60,9 @@ def assess(
     if request.nonwaiting and placement == "inline":
         reasons.append("callback can wait on stdout")
     if request.max_threads is not None and threads > request.max_threads:
-        reasons.append("additional writer thread exceeds budget")
+        reasons.append(f"request max_threads: {threads} exceeds {request.max_threads}")
     if request.max_lines is not None and lines > request.max_lines:
-        reasons.append("four queued lines exceed budget")
+        reasons.append(f"request max_lines: {lines} exceeds {request.max_lines}")
     return Alternative(placement=placement, threads=threads, lines=lines, rejected=tuple(reasons))
 
 
