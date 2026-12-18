@@ -106,7 +106,7 @@ def directory(path: Path) -> Path:
     return path
 
 
-def read(path: Path, mode: int | None = None) -> bytes:
+def read(path: Path, mode: int | None = None, *, limit: int = 65536) -> bytes:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
@@ -116,8 +116,8 @@ def read(path: Path, mode: int | None = None) -> bytes:
             or (mode is not None and stat.S_IMODE(info.st_mode) != mode)
         ):
             raise ValueError("Invalid deployment file or permissions.")
-        data = stream.read(65537)
-        if len(data) > 65536:
+        data = stream.read(limit + 1)
+        if len(data) > limit:
             raise ValueError("Oversized deployment file.")
         return data
 
