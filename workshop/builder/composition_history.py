@@ -6,6 +6,7 @@ from pathlib import Path
 
 from workshop.builder import (
     hybrid_verification,
+    okx_pair_verification,
     reconnect_verification,
     recovery_verification,
     shared_trio_verification,
@@ -18,6 +19,7 @@ from workshop.builder.plan import Plan
 from workshop.conformance import (
     history,
     hybrid_cases,
+    okx_pair_cases,
     paired_cases,
     reconnect_cases,
     recovery_cases,
@@ -93,6 +95,31 @@ async def inspect_shared_trio(
         lambda: shared_trio_verification.verify(
             plan,
             shared_trio_cases.Session(),
+            reuse=True,
+            profile=profile,
+            store=store,
+            db=db,
+            catalog=catalog,
+        ),
+        connection,
+        receipts,
+    )
+
+
+async def inspect_okx_pair(
+    plan: Plan,
+    connection: Connection,
+    receipts: tuple[history.Receipt, ...],
+    *,
+    profile: Profile = "release",
+    store: Path | None = None,
+    db: Connection | None = None,
+    catalog: CatalogVerification | None = None,
+) -> Inspection[trade_cases.Case]:
+    return await _inspect(
+        lambda: okx_pair_verification.verify(
+            plan,
+            okx_pair_cases.Session(),
             reuse=True,
             profile=profile,
             store=store,
