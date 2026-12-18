@@ -1,5 +1,6 @@
 """Contract checks at the generated compiler and launch boundaries."""
 
+import asyncio
 import os
 import socket
 import subprocess
@@ -11,7 +12,7 @@ import pytest
 
 from workshop.builder import compile
 from workshop.builder.artifact import Artifact, build, discard_intermediates
-from workshop.builder.inputs import file_digest
+from workshop.builder.inputs import Inputs, file_digest
 from workshop.builder.plan import resolve
 from workshop.builder.test_artifact import BASE
 from workshop.conformance.bybit_reset import fixture
@@ -150,3 +151,25 @@ async def test_discard_intermediates(tmp_path: Path) -> None:
     item.assessment.mkdir()
     with pytest.raises(ValueError, match="Corrupt assessment"):
         await build(plan, store=store)
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_final_validation(tmp_path: Path) -> None:
+    plan = await resolve(BASE)
+    original = await build(plan)
+    store = tmp_path / "store"
+    loop = asyncio.get_running_loop()
+
+    def cancel() -> Inputs:
+        # A caller can request cancellation while the final Cargo lookup runs.
+        loop.call_soon_threadsafe(publishing.cancel)
+        return plan.inputs
+
+    with (
+        patch("workshop.builder.artifact.compile_release", return_value=original.executable),
+        patch("workshop.builder.artifact.current", side_effect=cancel),
+    ):
+        publishing = asyncio.create_task(build(plan, store=store))
+        with pytest.raises(asyncio.CancelledError):
+            await publishing
+    assert not list(store.iterdir())
