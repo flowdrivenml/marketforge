@@ -594,6 +594,7 @@ Distinguish a shared frame allowance from separate allowances.
 For an explicit mixed OKX pair, display its ordered public grouped and
 business individual channels under the two dedicated owners. Treat a
 change in that mapping separately from a change in owner indices.
+Check available feed bindings against the recorded channel and endpoint.
 For depth distinguish single output placement from paired ownership.
 An omitted placement on a recognizable original single denotes inline.
 Derive the two feeds of a pair only from the known ordinary specification.
@@ -604,6 +605,7 @@ counts, backoff and cumulative publication caps before displaying the
 per-owner allowances. Keep the saved startup description available.
 The [v2 policy](../workshop/builder/depth-integrity-composition.md#111-reconnect-ownership-decision)
 governs subsequent attempts. Older pairs retain their single generation.
+Reject v2 session metadata when the specification omits the policy.
 
 Keep each role occurrence visible even when identities repeat. Relate
 recorded provider and consumer links to individual requirement statuses

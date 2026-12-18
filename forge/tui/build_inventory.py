@@ -217,7 +217,7 @@ def _topology(kind: str, spec: Document, nodes: Document) -> Topology | None:
     if kind == "trades":
         if "reconnect" in spec:
             raise _InvalidDetail("Unexpected depth reconnect policy")
-        return _trade_topology(spec)
+        return _trade_topology(spec, nodes)
     return _depth_topology(spec, nodes)
 
 
@@ -230,7 +230,15 @@ def _revision(binding: Document) -> int | None:
     return revision
 
 
-def _trade_topology(spec: Document) -> Topology | None:
+def _recorded_binding(nodes: Document, role: str) -> Document | None:
+    """Some historical summaries carry only identity and requirements."""
+    node = _object(nodes.get(role, {}))
+    if "candidate" not in node:
+        return None
+    return _object(_object(node["candidate"])["binding"])
+
+
+def _trade_topology(spec: Document, nodes: Document) -> Topology | None:
     subscriptions = [_object(item) for item in _list(spec["subscriptions"], 3)]
     symbols = tuple(_token(item["symbol"]) for item in subscriptions)
     indices = tuple(range(len(symbols)))
@@ -281,6 +289,23 @@ def _trade_topology(spec: Document) -> Topology | None:
         and spec.get("market") == "spot"
         and all(sub.get("native") == "base" for sub in subscriptions)
     )
+    if okx_pair:
+        for index, feed in enumerate(feeds or ("okx", "okx")):
+            binding = _recorded_binding(nodes, f"{index}.feed")
+            if binding is None:
+                continue
+            config = _object(binding["configuration"])
+            channel, endpoint = (
+                ("trades", "public") if feed == "okx" else ("trades-all", "business")
+            )
+            if (
+                config.get("name") != channel
+                or config.get("endpoint") != endpoint
+                or config.get("market") != "spot"
+                or config.get("exchange") != "okx"
+                or _object(config["data"]).get("format") != "json"
+            ):
+                raise _InvalidDetail("Inconsistent OKX trade channel")
     if allocation == "shared_trio" or okx_pair:
         for field in ("price_scale", "quantity_scale"):
             scales = [sub.get(field) for sub in subscriptions]
@@ -341,13 +366,26 @@ def _book_store(depth: Document, *, minimum: int, required: bool) -> BookStore:
 
 def _pair_reconnects(spec: Document, depth: Document, nodes: Document) -> tuple[int, ...]:
     if "reconnect" not in spec:
+        for role in ("0.session", "1.session"):
+            binding = _recorded_binding(nodes, role)
+            if binding is None:
+                continue
+            declaration = _object(binding["declaration"])
+            config = _object(binding["configuration"])
+            if (
+                declaration.get("version") == "2"
+                or declaration.get("revision") == "2"
+                or config.keys() & {"reconnects", "backoff_ms", "v2_publication_cap"}
+            ):
+                raise _InvalidDetail("Missing paired reconnect policy")
         return ()
     if spec["reconnect"] != "native-v2":
         raise _InvalidDetail("Unknown depth reconnect policy")
     cap = _positive(depth.get("frame_limit"))
     for owner, feed in enumerate(("books", "books-rpi")):
-        node = _object(nodes[f"{owner}.session"])
-        binding = _object(_object(node["candidate"])["binding"])
+        binding = _recorded_binding(nodes, f"{owner}.session")
+        if binding is None:
+            raise _InvalidDetail("Missing paired session binding")
         declaration = _object(binding["declaration"])
         config = _object(binding["configuration"])
         if (
@@ -379,8 +417,8 @@ def _depth_topology(spec: Document, nodes: Document) -> Topology:
         }
         if (
             spec.keys() - {"ordinary", "limits", "rpi_store", "reconnect"}
-            or "reconnect" in depth
-            or "rpi_store" in depth
+            or depth.keys()
+            & {"reconnect", "rpi_store", "second_feed", "subscriptions", "allocation"}
             or any(type(depth.get(k)) is not type(v) or depth[k] != v for k, v in expected.items())
             or depth.get("storage") in (None, "none")
             or depth.get("snapshot") is not None
@@ -406,10 +444,7 @@ def _depth_topology(spec: Document, nodes: Document) -> Topology:
     else:
         depth = spec
         if (
-            "rpi_store" in spec
-            or "reconnect" in spec
-            or "subscriptions" in spec
-            or "allocation" in spec
+            spec.keys() & {"rpi_store", "reconnect", "second_feed", "subscriptions", "allocation"}
             or spec.get("venue") not in ("bitget", "bitget-usdc", "binance", "bybit", "gate", "okx")
             or spec.get("placement", "inline") not in ("inline", "writer")
         ):

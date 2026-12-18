@@ -546,6 +546,10 @@ def test_pair_reconnect_policy(tmp_path: Path) -> None:
         configs[1][field] = original
     unknown = publish(tmp_path, "depth", specification=dict(base, reconnect="v3"), nodes=nodes)
     assert detail(tmp_path, unknown).error
+    assert detail(tmp_path, publish(tmp_path, "depth", specification=base, nodes=nodes)).error
+    crossed = dict(ORDINARY, second_feed="okx-all")
+    for bad_spec in (crossed, {"ordinary": crossed}):
+        assert detail(tmp_path, publish(tmp_path, "depth", specification=bad_spec)).error
 
 
 def test_mixed_okx_history(tmp_path: Path) -> None:
@@ -563,6 +567,24 @@ def test_mixed_okx_history(tmp_path: Path) -> None:
     assert "Mixed OKX feeds  Changed" in report
     assert "BTC-USDT\n  OKX public trades (grouped)" in report
     assert "BTC-USDT\n  OKX business trades-all (individual)" in report
+    config = {
+        "name": "trades-all",
+        "endpoint": "business",
+        "exchange": "okx",
+        "market": "spot",
+        "data": {"format": "json"},
+    }
+    nodes = {
+        "1.feed": {
+            "identity": "d" * 64,
+            "requirements": {},
+            "candidate": {"binding": {"configuration": config}},
+        }
+    }
+    assert not detail(tmp_path, publish(tmp_path, specification=base, nodes=nodes)).error
+    omitted = {k: v for k, v in base.items() if k != "second_feed"}
+    for incompatible in (omitted, dict(base, feed="okx-all", second_feed="okx")):
+        assert detail(tmp_path, publish(tmp_path, specification=incompatible, nodes=nodes)).error
     for invalid in (
         dict(base, allocation="one_connection"),
         dict(base, market="linear"),
