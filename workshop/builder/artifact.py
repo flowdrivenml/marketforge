@@ -23,6 +23,7 @@ from workshop.builder.compile import (
     fingerprints,
     prepare,
     profile_sources,
+    workspace_files,
 )
 from workshop.builder.depth import Depth, DepthPair
 from workshop.builder.generate import validate
@@ -30,6 +31,7 @@ from workshop.builder.inputs import ROOT, current, file_digest
 from workshop.builder.plan import Plan, Trades, resolve
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
+from workshop.conformance.workers import run_owned
 from workshop.registry.catalog import digest
 from workshop.registry.store import Connection
 
@@ -58,20 +60,21 @@ class Artifact:
     cpu: host_cpu.Cpu | None = None
 
     def command(self, peer: str, *, http: str | None = None) -> tuple[str, ...]:
-        """Explicit trade allocations and depth pairs require one literal loopback listener."""
+        """Only an ordinary trade connection can select its catalog endpoint."""
         if self.cpu is not None:
             host_cpu.preflight(self.cpu)
         spec = self.plan.specification
-        if isinstance(spec, DepthPair):
+        if peer != "catalog" or not isinstance(spec, Trades) or spec.loopback_only:
             _check_loopback(peer)
+        if isinstance(spec, DepthPair):
             spec = DepthPair.model_validate(spec, strict=True).ordinary
         limit = "none" if spec.frame_limit is None else str(spec.frame_limit)
         if file_digest(self.executable) != self.sha256:
             raise ValueError("Executable changed after validation")
         if (isinstance(spec, Depth) and spec.snapshot is not None) != (http is not None):
             raise ValueError("HTTP peer must match the selected recovery mode")
-        if isinstance(spec, Trades) and spec.loopback_only:
-            _check_loopback(peer)
+        if http is not None:
+            _check_loopback(http)
         return (str(self.executable), peer, str(spec.ack_ms), limit, *([http] if http else []))
 
 
@@ -106,13 +109,7 @@ def _manifest(recipe: Recipe, sha: str) -> str:
 
 def _validate(folder: Path, recipe: Recipe) -> str:
     expected = {f"source/{p}": sha for p, sha in recipe.files.items()}
-    files: set[str] = set()
-    for path in folder.rglob("*"):
-        if path.is_symlink() or not (path.is_dir() or path.is_file()):
-            raise ValueError("Invalid artifact member")
-        if path.is_file():
-            files.add(str(path.relative_to(folder)))
-    if folder.is_symlink() or files != {*expected, recipe.binary, "manifest.json"}:
+    if workspace_files(folder) != {*expected, recipe.binary, "manifest.json"}:
         raise ValueError("Incomplete artifact")
     binary = folder / recipe.binary
     sha = file_digest(binary)
@@ -235,23 +232,10 @@ async def build(
         validate(fresh)
         with tempfile.TemporaryDirectory(dir=store, prefix=".pending-") as directory:
             staging = Path(directory) / "artifact"
-            # Runner shutdown cancels every Task, including a shielded to_thread
-            # Task. Keep a private executor Future tied to actual completion.
+            # Retire the staging worker before releasing its directory and the writer lock.
             stage = _stage if profile == "release" else partial(_stage, profile=profile)
-            worker = asyncio.get_running_loop().run_in_executor(None, stage, store, staging, fresh)
             try:
-                recipe, sha, reused = await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                # Every wait must survive a fresh cancellation. Drain late
-                # failures without replacing the caller's cancellation.
-                while not worker.done():
-                    try:
-                        await asyncio.wait((worker,))
-                    except asyncio.CancelledError:
-                        continue
-                if not worker.cancelled():
-                    worker.exception()
-                raise
+                recipe, sha, reused = await run_owned(stage, store, staging, fresh)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 report = {
                     "plan": fresh.identity,

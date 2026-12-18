@@ -245,5 +245,29 @@ Each arm reports the validated manifest recipe, executable length and
 both observations with subject, arguments, driver, environment and
 harness pins. Only the portable release profile varies between the arms.
 An expected shared allowance refusal passes its own behavioral control.
-File lengths describe the exact bytes under comparison. Timing and
+A final session lookup must preserve the observation for each case,
+including its verdict and observation time. A warm lookup can change the
+reuse indicator. File lengths describe the exact bytes under comparison. Timing and
 default-profile decisions require separate evidence.
+
+## 4. Compilation input checks
+
+Materialize the requested sources into a dedicated workspace. A previous
+projection can be rewritten there only if every existing file belongs to
+the new projection. In particular, Cargo can discover an extra build script
+without a manifest change. Keep Cargo intermediates outside the source
+tree.
+
+Before starting a release build, check the exact file set and contents
+including the pruned lock, active compiler and native tools, selected
+profile and locked dependency graph against the prepared recipe.
+The [compiler](../../../../workshop/builder/compile.py) applies these checks
+to portable, CPU-specific and explicitly projected verification recipes.
+Use one Cargo job for generated builds. The private store still validates
+the assembled artifact and refreshes the plan before commitment or reuse.
+
+The compiler driver runs in its own process group. On a timeout,
+terminate the group so compiler and linker children cannot continue
+writing after the staging worker releases its workspace. Cancellation
+of a pending worker skips compilation. A started worker retires before
+the store lock is released.

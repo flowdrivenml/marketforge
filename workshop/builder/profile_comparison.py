@@ -67,7 +67,11 @@ async def compare(
         current = await shared.verify(
             plan, session, profile=p, cases=CASES, reuse=True, store=store
         )
-        if tuple(r.scope for r in current) != tuple(r.scope for r in results):
+        # A concurrent check can supersede an observation without changing its scope.
+        if len(current) != len(results) or any(
+            replace(now, reused=then.reused) != then
+            for now, then in zip(current, results, strict=True)
+        ):
             raise ValueError("Compiler control inputs changed")
         arms.append(_arm(await build(plan, profile=p, store=store), p, results))
     release, thin = arms
