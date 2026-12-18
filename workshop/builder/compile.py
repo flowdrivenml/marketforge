@@ -276,10 +276,51 @@ def _pins(path: Path) -> set[tuple[str, str, str, str]]:
     }
 
 
+def workspace_files(root: Path) -> set[str]:
+    """Inventory regular files without following aliases into other build trees."""
+    if root.is_symlink():
+        raise ValueError("Invalid generated workspace")
+    files: set[str] = set()
+    for path in root.rglob("*"):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise ValueError(f"Invalid generated workspace member: {path}")
+        if path.is_file():
+            files.add(str(path.relative_to(root)))
+    return files
+
+
+def _tree(root: Path, binary: str, target: str, *, locked: bool) -> str:
+    return _output(
+        root,
+        "cargo",
+        "tree",
+        "--offline",
+        "--target",
+        target,
+        "-p",
+        binary,
+        "-e",
+        "normal,build",
+        "--prefix",
+        "none",
+        "--format",
+        "{p} {f}",
+        *(("--locked",) if locked else ()),
+    )
+
+
+def _graph(root: Path, binary: str, target: str) -> tuple[str, ...]:
+    graph = _tree(root, binary, target, locked=True).replace(str(root), ".")
+    return tuple(graph.splitlines())
+
+
 def prepare(
     root: Path, spec: Trades | Depth | DepthPair, *, profile: Profile = "release"
 ) -> Recipe:
     files = profile_sources(spec, profile)
+    # Cargo auto-discovers files such as build.rs even without a manifest entry.
+    if workspace_files(root) - {*files, "Cargo.lock"}:
+        raise ValueError("Unexpected files in generated workspace")
     for name, contents in files.items():
         dest = root / name
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -287,30 +328,14 @@ def prepare(
     compiler = Compiler.host(root, profile)
     lock = root / "Cargo.lock"
     lock.write_bytes(_local(Path("Cargo.lock")))
-    tree = (
-        "cargo",
-        "tree",
-        "--offline",
-        "--target",
-        compiler.target,
-        "-p",
-        _binary(files),
-        "-e",
-        "normal,build",
-        "--prefix",
-        "none",
-        "--format",
-        "{p} {f}",
-    )
     # Prune unrelated workspace members while retaining existing dependency pins.
-    _output(root, *tree)
+    _tree(root, _binary(files), compiler.target, locked=False)
     if not _pins(lock) <= _pins(ROOT / "Cargo.lock"):
         raise ValueError("Generated dependency outside the workspace lock")
-    graph = _output(root, *tree, "--locked").replace(str(root), ".")
     return Recipe(
         compiler=compiler,
         files={**fingerprints(files), "Cargo.lock": file_digest(lock)},
-        graph=tuple(graph.splitlines()),
+        graph=_graph(root, _binary(files), compiler.target),
     )
 
 
@@ -323,10 +348,18 @@ def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
     ):
         raise ValueError("Manifest conflicts with compiler profile")
     target = recipe.compiler.target
+    if workspace_files(root) != recipe.files.keys():
+        raise ValueError("Generated workspace differs from recipe")
+    if any(file_digest(root / path) != sha for path, sha in recipe.files.items()):
+        raise ValueError("Generated source or lock differs from recipe")
+    if recipe.compiler != Compiler.host(root, recipe.compiler.profile):
+        raise ValueError("CPU or compiler contract changed before compilation")
+    if recipe.graph != _graph(root, recipe.binary, target):
+        raise ValueError("Resolved dependency graph differs from recipe")
     flags: tuple[str, ...] = ()
     if recipe.compiler.profile == "x86-64-v2":
-        if recipe.compiler.cpu is None or recipe.compiler != Compiler.host(root, "x86-64-v2"):
-            raise ValueError("CPU compiler contract changed before compilation")
+        if recipe.compiler.cpu is None:
+            raise ValueError("Missing CPU compiler contract")
         flags = ("--config", f'target.{target}.rustflags=["{recipe.compiler.cpu.flag}"]')
     elif recipe.compiler.cpu is not None:
         raise ValueError("Portable compiler profile conflicts with CPU contract")
@@ -346,6 +379,6 @@ def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
         "--target-dir",
         str(cache),
         "--jobs",
-        "4",
+        "1",
     )
     return cache / target / "release" / recipe.binary
