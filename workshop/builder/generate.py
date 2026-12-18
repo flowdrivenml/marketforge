@@ -93,10 +93,14 @@ def _decoder(scale: int | None, signed: bool) -> str:
 
 
 def _configuration(encoding: str, spec: Trades) -> str:
-    if spec.loopback_only:
-        factory = "|| " if len(spec.groups) > 1 else ""
-        return f"""    let addr: std::net::SocketAddr = peer.parse()?;
-    if !addr.ip().is_loopback() || addr.port() == 0 || peer.contains('%') {{
+    address = (
+        "Some(peer.parse()?)"
+        if spec.loopback_only
+        else 'if peer == "catalog" { None } else { Some(peer.parse()?) }'
+    )
+    factory = "|| " if len(spec.groups) > 1 else ""
+    return f"""    let addr: Option<std::net::SocketAddr> = {address};
+    if addr.is_some_and(|addr| !addr.ip().is_loopback() || addr.port() == 0) || peer.contains('%') {{
         return Err("expected a loopback peer with nonzero port".into());
     }}
     let ack_timeout = Duration::from_millis(ack.parse()?);
@@ -105,17 +109,10 @@ def _configuration(encoding: str, spec: Trades) -> str:
         return Err("expected positive acknowledgment timeout and frame limit".into());
     }}
     let config = {factory}Config {{
-        peer: Some(addr),
+        peer: addr,
         encoding: {encoding},
         frame_limit,
         ack_timeout,
-        ..Default::default()
-    }};"""
-    return f"""    let config = Config {{
-        peer: if peer == "catalog" {{ None }} else {{ Some(peer.parse()?) }},
-        encoding: {encoding},
-        frame_limit: if limit == "none" {{ None }} else {{ Some(limit.parse()?) }},
-        ack_timeout: Duration::from_millis(ack.parse()?),
         ..Default::default()
     }};"""
 

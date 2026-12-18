@@ -112,7 +112,9 @@ Use the existing command arguments. The dedicated pair accepts one literal
 loopback socket address with a nonzero port. Both connections use that
 listener. Reject missing or invalid arguments, including `catalog`, before
 connecting. Validate at the executable boundary even for direct invocation.
-The existing single-connection entry point retains its current peer contract.
+The original one-connection entry point also accepts `catalog`.
+Every trade executable validates a supplied socket address as literal
+loopback with a nonzero port and no IPv6 scope suffix before connecting.
 
 The generator drives both C04 futures with `tokio::try_join!` on one
 current-thread runtime and watches the writer in the outer select. Each

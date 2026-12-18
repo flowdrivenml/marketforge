@@ -130,34 +130,21 @@ async fn compare<D: Field + Debug, const N: usize>(
     });
     let ((), result) = tokio::join!(serve(peer, &symbols, encoding, case), client);
     let (peer, config) = listener(encoding).await;
-    let mut child = Command::new(executable)
-        .env_clear()
-        .current_dir("/")
-        .args([
-            config.peer.unwrap().to_string(),
-            "10000".into(),
-            N.to_string(),
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    if timeout(LIMIT, async {
-        serve(peer, &symbols, encoding, case).await;
-        while child.try_wait().unwrap().is_none() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+    let limit = N.to_string();
+    let ((), (ok, stdout, stderr)) = timeout(LIMIT, async {
+        tokio::join!(
+            serve(peer, &symbols, encoding, case),
+            pair::launch(
+                executable,
+                config.peer.unwrap(),
+                10000,
+                &limit,
+                pair::Pipe::Read
+            )
+        )
     })
     .await
-    .is_err()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("generated connection stalled")
-    }
-    let output = child.wait_with_output().unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    .expect("generated connection stalled");
     match case {
         Scenario::Accepted | Scenario::Short => {
             let count = if matches!(case, Scenario::Short) {
@@ -170,7 +157,7 @@ async fn compare<D: Field + Debug, const N: usize>(
                 (report.frames, report.rows, report.early_rows),
                 (count, 2 * count, 2)
             );
-            assert!(output.status.success(), "{stderr}");
+            assert!(ok, "{stderr}");
             let mut lines = stdout.lines();
             for frame in expected {
                 assert_eq!(check_receipt(lines.next().unwrap(), start), frame);
@@ -185,7 +172,7 @@ async fn compare<D: Field + Debug, const N: usize>(
         }
         Scenario::Exhausted => {
             assert!(matches!(result, Err(Error::Incomplete)));
-            assert!(!output.status.success());
+            assert!(!ok);
             assert_eq!(stderr.trim(), "Error: Incomplete");
             assert_eq!(expected.len(), N);
             assert_eq!(
@@ -210,7 +197,7 @@ async fn compare<D: Field + Debug, const N: usize>(
                 "{err:?}"
             );
             assert!(expected.is_empty() && stdout.is_empty());
-            assert!(!output.status.success());
+            assert!(!ok);
             assert_eq!(stderr.trim(), format!("Error: {err:?}"));
         }
     }
@@ -218,24 +205,13 @@ async fn compare<D: Field + Debug, const N: usize>(
 
 async fn output_failure(executable: &Path, closed: bool) {
     let (peer, config) = listener(Encoding::Json).await;
-    let mut child = Command::new(executable)
-        .env_clear()
-        .current_dir("/")
-        .args([
-            config.peer.unwrap().to_string(),
-            "10000".into(),
-            "none".into(),
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    if closed {
-        drop(child.stdout.take());
-    }
-    // A closed pipe must interrupt even an idle socket. An unread pipe must
-    // saturate the bounded queue without blocking the connection owner.
-    if timeout(LIMIT, async {
+    let pipe = if closed {
+        pair::Pipe::Closed
+    } else {
+        pair::Pipe::Stalled
+    };
+    // Keep an idle socket open while the writer either exits or saturates its queue.
+    let server = async {
         let mut ws = accept(peer, &[A]).await;
         ws.send(confirm(A)).await.unwrap();
         for _ in 0..if closed { 1 } else { 1024 } {
@@ -243,20 +219,17 @@ async fn output_failure(executable: &Path, closed: bool) {
                 break;
             }
         }
-        while child.try_wait().unwrap().is_none() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        ws
+    };
+    let (_socket, (ok, _, stderr)) = timeout(LIMIT, async {
+        tokio::join!(
+            server,
+            pair::launch(executable, config.peer.unwrap(), 10000, "none", pipe)
+        )
     })
     .await
-    .is_err()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-        panic!("diagnostic output stalled shutdown")
-    }
-    let output = child.wait_with_output().unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(!output.status.success());
+    .expect("diagnostic output stalled shutdown");
+    assert!(!ok);
     if closed {
         assert!(stderr.contains("BrokenPipe"), "{stderr}");
     } else {
