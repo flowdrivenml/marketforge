@@ -85,6 +85,7 @@ async def supervise(
     tui: bool = False,
     foreground: bool = False,
     input_fd: int | None = None,
+    signal_is_interruption: bool = True,
 ) -> tuple[int, bool]:
     """Keep process groups and log readers within the lifetime of the caller."""
     require_dispatch()
@@ -184,13 +185,17 @@ async def supervise(
         if isinstance(error, OSError):
             raise error
     code = waiting.result()
-    return code, interrupted or code in {
-        130,
-        -signal.SIGINT,
-        -signal.SIGTERM,
-        -signal.SIGKILL,
-        -signal.SIGHUP,
-    }
+    return code, interrupted or (
+        signal_is_interruption
+        and code
+        in {
+            130,
+            -signal.SIGINT,
+            -signal.SIGTERM,
+            -signal.SIGKILL,
+            -signal.SIGHUP,
+        }
+    )
 
 
 async def check(

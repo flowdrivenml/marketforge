@@ -9,6 +9,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Never, cast
 
+from pydantic import ValidationError
+
+from forge.features import reports
 from forge.historical.archives.storage.files import disk
 from forge.historical.engine import managed
 from forge.historical.engine.process import supervise
@@ -71,19 +74,16 @@ def _output(directory: Path, target: str, request: dict[str, Any], status: int) 
     if len(data) >= 16 * 1024**2:
         raise MarketForgeError("Research report reached the capture limit. Narrow the request.")
     report = _decode(data, "engine report")
-    if target == "spectra":
-        keys = ("stream", "price_scale", "quantity_scale", "sampling", "threshold")
-        valid = isinstance(report.get("bars"), list) and "partial" in report
-    else:
-        keys = ("mode",)
-        valid = (
-            isinstance(report.get("trace"), list)
-            and isinstance(report.get("status"), str)
-            and all(
-                type(report.get(key)) is int for key in ("filled", "spent", "fee_1e4", "reserved")
-            )
-        )
-    if not valid or any(
+    try:
+        if target == "spectra":
+            keys = ("stream", "price_scale", "quantity_scale", "sampling", "threshold")
+            reports.Spectra.model_validate(report)
+        else:
+            keys = ("mode",)
+            reports.Paper.model_validate(report)
+    except ValidationError:
+        raise MarketForgeError("The engine report does not match the v1 contract.") from None
+    if any(
         key not in request
         or type(report.get(key)) is not type(request[key])
         or report.get(key) != request[key]
@@ -118,7 +118,12 @@ async def run(
             binary, digest = await disk(managed.verified, paths, target)
             async with asyncio.timeout(deadline_seconds) as timer:
                 code, interrupted = await supervise(
-                    [str(binary)], paths.root, directory, input_fd=stream.fileno(), grace=1
+                    [str(binary)],
+                    paths.root,
+                    directory,
+                    input_fd=stream.fileno(),
+                    grace=1,
+                    signal_is_interruption=False,
                 )
             if timer.expired():
                 raise MarketForgeError("Research workload timed out.")

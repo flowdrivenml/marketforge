@@ -177,3 +177,58 @@ async def test_workspace_replay_and_cancellation(workspace: Path) -> None:
     install(paths, "paper")
     result = await app.controller.launch(action, values)
     assert document(document(result.result).get("report"))["spent"] == 997
+
+
+def test_unrequested_termination_is_a_cli_failure(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = ProjectPaths.resolve(root=workspace)
+    workload = ROOT / "workshop/components/execution/examples/paper.json"
+    for program, code in [("exit 130", 130), ("kill -TERM $$", -15)]:
+        install(paths, "paper", program=program)
+        assert (
+            main(
+                [
+                    "--project-root",
+                    str(workspace),
+                    "--json",
+                    "research",
+                    "replay",
+                    "paper",
+                    str(workload),
+                ]
+            )
+            == 2
+        )
+        assert f"exit {code}" in json.loads(capsys.readouterr().err)["error"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_malformed_report_rows(workspace: Path) -> None:
+    paths = ProjectPaths.resolve(root=workspace)
+    request = {"version": 1, "mode": "paper"}
+    valid = dict(request, trace=[], filled=0, spent=0, reserved=0, fee_1e4=0, status="waiting")
+    for field, value in (
+        ("trace", [False]),
+        ("filled", -1),
+        ("spent", True),
+        ("status", "rejected"),
+        ("fee_1e4", 2**128),
+    ):
+        body = json.dumps({**valid, field: value})
+        install(paths, "paper", program=f"echo '{body}'")
+        with pytest.raises(MarketForgeError, match="v1 contract"):
+            await workloads.run(paths, "paper", request)
+    config = {
+        "version": 1,
+        "stream": "demo",
+        "price_scale": 2,
+        "quantity_scale": 2,
+        "sampling": "ticks",
+        "threshold": 2,
+    }
+    for bars, partial in (([{"delta": None}], None), ([], 3)):
+        body = json.dumps(dict(config, bars=bars, partial=partial))
+        install(paths, "spectra", program=f"echo '{body}'")
+        with pytest.raises(MarketForgeError, match="v1 contract"):
+            await workloads.run(paths, "spectra", config)

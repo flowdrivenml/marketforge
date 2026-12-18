@@ -44,6 +44,9 @@ notional is 52 at the combined scale of 5. Incomplete bars are reported
 separately. Keep the executable and canonical input SHA-256 values with
 the report. They identify this computation, independently of any
 registered experiment.
+Forge checks the v1 report fields, unit bounds, bar closure and signed volume
+consistency before returning the result. An unexpected child exit or signal
+is a failed workload.
 
 For a [selected historical stream](notebooks.md), use a normalized or
 merged selection on the event clock. Verify from the source contract
