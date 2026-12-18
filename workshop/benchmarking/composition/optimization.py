@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import signal
 import socket
 import subprocess
 import sys
@@ -218,6 +219,10 @@ class Archive:
         return result
 
 
+def _timeout_marker(directory: Path, phase: str, request: bytes) -> Path:
+    return directory / f"{phase}-{hashlib.sha256(request).hexdigest()}.timeout.failed"
+
+
 def execute_depth(
     archive: Archive,
     study: live.Study,
@@ -292,15 +297,27 @@ def execute_depth(
             return result_audit.model_copy(update={"campaign": campaign})
         except BaseException as exc:
             reason = type(exc).__name__
+            status: dict[str, int] = {}
             if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
                 reason = "timeout"
             elif isinstance(exc, KeyboardInterrupt):
                 reason = "cancelled"
+            elif isinstance(exc, subprocess.CalledProcessError):
+                status["returncode"] = exc.returncode
+                reason = "phase-exit"
+                if exc.returncode < 0:
+                    status["signal"] = -exc.returncode
+                    reason = "unexpected-termination"
+                    if exc.returncode == -signal.SIGKILL and processes.nested_timeout(
+                        _timeout_marker(path, phase, request)
+                    ):
+                        reason = "timeout"
             (path / "supervisor.failed").write_text(
                 json.dumps(
                     {
                         "phase": phase,
                         "reason": reason,
+                        **status,
                         "request": hashlib.sha256(request).hexdigest(),
                     }
                 )
@@ -309,7 +326,6 @@ def execute_depth(
 
 
 if __name__ == "__main__":
-    processes.own_session()
     directory = Path(sys.argv[1])
     raw = matched.retained_bytes(directory, "request.json")
     definition = live.Study.model_validate_json(json.dumps(json.loads(raw)["study"]))
@@ -321,6 +337,7 @@ if __name__ == "__main__":
         or sys.argv[3] not in ("build", "check", "measure")
     ):
         raise ValueError("Unexpected supervised phase.")
+    processes.own_session(timeout_marker=_timeout_marker(directory, sys.argv[3], raw))
     _environment(definition)
     if sys.argv[3] == "build":
         build.build(directory)
