@@ -255,9 +255,10 @@ Timing and default-profile decisions require separate evidence.
 
 Materialize the requested sources into a dedicated workspace. A previous
 projection can be rewritten there only if every existing file belongs to
-the new projection. In particular, Cargo can discover an extra build script
-without a manifest change. Keep Cargo intermediates outside the source
-tree.
+the new projection. Require regular files with a single link before any
+write so another projection cannot change through a hard link. Cargo can
+discover an extra build script without a manifest change. Keep Cargo
+intermediates outside the source tree.
 
 Before starting a release build, check the exact file set and contents
 including the pruned lock, active compiler and native tools, selected

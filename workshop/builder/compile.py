@@ -3,8 +3,7 @@
 import hashlib
 import logging
 import os
-import signal
-import subprocess
+import stat
 import tomllib
 from pathlib import Path
 from typing import Literal
@@ -18,6 +17,7 @@ from workshop.builder.generate import emit
 from workshop.builder.generate_depth import emit_depth
 from workshop.builder.inputs import ROOT, file_digest
 from workshop.builder.plan import Trades
+from workshop.conformance import processes
 from workshop.registry.catalog import Record, digest
 
 Profile = Literal["release", "thin-lto", "x86-64-v2"]
@@ -57,7 +57,7 @@ _DIRECT: dict[str, dict[str, list[str]]] = {
 
 
 def _local(path: Path) -> bytes:
-    if path.resolve() != ROOT / path:
+    if path.resolve() != ROOT / path or not path.is_file():
         raise ValueError(f"Expected a local source file: {path}")
     return path.read_bytes()
 
@@ -185,42 +185,24 @@ def _environment(root: Path) -> dict[str, str]:
     # Use rustup only for discovery. Native build scripts and the linker must
     # never find a different cc, ld or ar through a user installation directory.
     for name in ("cargo", "rustc"):
-        env[name.upper()] = subprocess.check_output(
+        tool = processes.run(
             [home / ".cargo/bin/rustup", "which", name],
             cwd=root,
             env=env,
-            text=True,
+            check=True,
             timeout=10,
-        ).strip()
+        )
+        env[name.upper()] = tool.stdout.strip()
     return env
 
 
 def _output(root: Path, tool: str, *args: str) -> str:
     env = _environment(root)
     command = (env.get(tool.upper(), tool), *args)
-    with subprocess.Popen(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-        cwd=root,
-        start_new_session=True,
-    ) as process:
-        try:
-            stdout, stderr = process.communicate(timeout=_TOOL_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            # Cargo may still have active compilers or linkers holding files in staging.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            raise
-        if process.returncode:
-            raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+    result = processes.run(command, env=env, cwd=root, timeout=_TOOL_TIMEOUT, check=True)
     if tool == "cargo" and args[0] == "build":
-        logging.getLogger(__name__).debug("%s", stderr)
-    return stdout.strip()
+        logging.getLogger(__name__).debug("%s", result.stderr)
+    return result.stdout.strip()
 
 
 class Compiler(Record):
@@ -296,10 +278,12 @@ def workspace_files(root: Path) -> set[str]:
         raise ValueError("Invalid generated workspace")
     files: set[str] = set()
     for path in root.rglob("*"):
-        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError(f"Invalid generated workspace member: {path}")
-        if path.is_file():
-            files.add(str(path.relative_to(root)))
+        files.add(str(path.relative_to(root)))
     return files
 
 
@@ -359,14 +343,14 @@ def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
     cache = cache.absolute()
     manifest = root / "Cargo.toml"
     settings = _settings(recipe.compiler.profile)
+    if workspace_files(root) != recipe.files.keys():
+        raise ValueError("Generated workspace differs from recipe")
     if (
         file_digest(manifest) != recipe.files["Cargo.toml"]
         or tomllib.loads(manifest.read_text()).get("profile", {}) != settings
     ):
         raise ValueError("Manifest conflicts with compiler profile")
     target = recipe.compiler.target
-    if workspace_files(root) != recipe.files.keys():
-        raise ValueError("Generated workspace differs from recipe")
     if any(file_digest(root / path) != sha for path, sha in recipe.files.items()):
         raise ValueError("Generated source or lock differs from recipe")
     if recipe.compiler != Compiler.host(root, recipe.compiler.profile):
