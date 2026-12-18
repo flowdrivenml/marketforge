@@ -179,3 +179,7 @@ required-features = ["live-depth"]
 [[example]]
 name = "trade_topology"
 required-features = ["live-trades"]
+
+[[example]]
+name = "runtime_control"
+required-features = ["live-trades"]
