@@ -496,7 +496,9 @@ Every `Recorder::publish` takes one complete two-sided snapshot and up to
 snapshots. Row-group and file budgets control physical rollover inside
 a segment. The writer stages canonical levels, event indexes, segments,
 boundary states, payload digests and pin together, then publishes by
-directory rename. A failed stage stays invisible. Restart with a fresh
+directory rename. The manifest must be a named JSON object within 4096
+bytes. Discovery, replay and retirement reject positional arrays.
+A failed stage stays invisible. Restart with a fresh
 writer epoch. Retain the returned epoch and ordinal for selection or
 use `depth::discover` on a fresh process. Discovery scans at most 32 epoch
 reservations and 32 publication hints under the inventory lock. Larger

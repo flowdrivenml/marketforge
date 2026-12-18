@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, TryLockError},
-    io::{self, Error},
+    io::{self, Error, Read},
     path::Path,
 };
 
@@ -290,7 +290,16 @@ fn hint(dir: &Path, epoch: u64, ordinal: u64) -> io::Result<Manifest> {
     if !meta.is_file() || meta.len() > 4096 {
         return Err(Error::other("invalid depth manifest"));
     }
-    let m: Manifest = serde_json::from_slice(&fs::read(path)?)?;
+    let mut bytes = Vec::new();
+    File::open(path)?.take(4097).read_to_end(&mut bytes)?;
+    // Serde also accepts positional arrays for structs. The publication
+    // contract requires a named record and a bounded, unchanged member.
+    if bytes.len() as u64 != meta.len()
+        || bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{')
+    {
+        return Err(Error::other("invalid depth manifest"));
+    }
+    let m: Manifest = serde_json::from_slice(&bytes)?;
     if (m.version, m.epoch, m.ordinal) != (1, epoch, ordinal)
         || !(1..=MAX_EVENTS as u64).contains(&m.events)
         || !(1..=m.events).contains(&m.parts)
@@ -662,6 +671,13 @@ mod tests {
         let parent = root.join("committed/1");
         let path = parent.join("1/manifest.json");
         let mut m: Manifest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let positional = (
+            m.version, m.epoch, m.ordinal, m.events, m.levels, m.parts, m.digest,
+        );
+        fs::write(&path, serde_json::to_vec(&positional).unwrap()).unwrap();
+        assert!(discover(root).is_err());
+        assert!(retire(root, (1, 1)).is_err());
+        assert!(path.exists());
         m.parts = u64::MAX;
         fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
         assert!(discover(root).is_err());
