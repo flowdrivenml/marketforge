@@ -98,7 +98,7 @@ def _open_store(store: Path) -> int:
 
 
 @asynccontextmanager
-async def _writer(store: Path) -> AsyncGenerator[None]:
+async def store_writer(store: Path) -> AsyncGenerator[None]:
     fd = _open_store(store)
     try:
         async with asyncio.timeout(900):
@@ -117,7 +117,7 @@ def _manifest(recipe: Recipe, sha: str) -> str:
     return canonical({"recipe": recipe.model_dump(), "build": recipe.identity, "executable": sha})
 
 
-def _validate(folder: Path, recipe: Recipe) -> str:
+def validate_contents(folder: Path, recipe: Recipe) -> str:
     expected = {f"source/{p}": sha for p, sha in recipe.files.items()}
     if workspace_files(folder) != {*expected, recipe.binary, "manifest.json"}:
         raise ValueError("Incomplete artifact")
@@ -149,7 +149,7 @@ def _discard(item: Artifact) -> bool:
         item.build != recipe.identity
         or item.executable.name != recipe.binary
         or folder.name != f"{item.build}-{item.sha256}"
-        or _validate(folder, recipe) != item.sha256
+        or validate_contents(folder, recipe) != item.sha256
     ):
         raise ValueError("Mismatched artifact for cache removal")
     cache = _cache(folder.parent, recipe)
@@ -171,7 +171,7 @@ def _discard(item: Artifact) -> bool:
 
 async def discard_intermediates(item: Artifact) -> bool:
     """Discard only the shared Cargo cache for this artifact's store and compiler."""
-    async with _writer(item.executable.parent.parent):
+    async with store_writer(item.executable.parent.parent):
         return await run_owned(_discard, item)
 
 
@@ -185,7 +185,7 @@ def _stage(
         if len(entries) != 1:
             raise ValueError("Ambiguous artifact cache")
         entry = entries[0]
-        sha = _validate(entry, recipe)
+        sha = validate_contents(entry, recipe)
         if entry.name != f"{recipe.identity}-{sha}":
             raise ValueError("Mismatched cached binary")
         return recipe, sha, True
@@ -196,7 +196,7 @@ def _stage(
     shutil.copyfile(compile_release(source, recipe, cache), binary)
     binary.chmod(0o500)
     (staging / "manifest.json").write_text(_manifest(recipe, file_digest(binary)))
-    sha = _validate(staging, recipe)
+    sha = validate_contents(staging, recipe)
     if recipe.compiler.cpu is not None:
         host_cpu.preflight(recipe.compiler.cpu)
     probe = processes.run([binary], cwd=staging, env={}, timeout=10)
@@ -205,7 +205,7 @@ def _stage(
     return recipe, sha, False
 
 
-def _publish(source: Path, final: Path) -> None:
+def publish_new(source: Path, final: Path) -> None:
     if final.exists() or final.is_symlink():
         raise ValueError("Artifact already exists")
     source.rename(final)
@@ -230,7 +230,7 @@ def _prepare_commit(
     ):
         raise ValueError("Compilation inputs changed during construction")
     folder = store / f"{recipe.identity}-{sha}"
-    if _validate(folder if reused else staging, recipe) != sha:
+    if validate_contents(folder if reused else staging, recipe) != sha:
         raise ValueError("Artifact changed before commitment")
 
     # Re-assessment never mutates the executable, manifest or any earlier finding.
@@ -270,7 +270,7 @@ async def build(
         store = ROOT / "target/workshop" / kind
     store = ROOT / store
     imported = plan.snapshot()
-    async with _writer(store):
+    async with store_writer(store):
         fresh = await resolve(plan.specification, db=db, catalog=catalog, imported=imported)
         if fresh.status != "experimental" or fresh.rejected:
             raise ValueError(f"Requirements unsatisfied: {fresh.rejected}")
@@ -297,7 +297,7 @@ async def build(
             )
             # No suspension between publishing a complete binary and its assessment.
             if not reused:
-                _publish(staging, item.executable.parent)
+                publish_new(staging, item.executable.parent)
             if receipt is not None:
-                _publish(receipt, item.assessment)
+                publish_new(receipt, item.assessment)
             return item

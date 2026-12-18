@@ -1,0 +1,108 @@
+"""Small synthetic SBE checks of the optional LLVM path, with no timing campaign."""
+
+import json
+import shutil
+import struct
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from workshop.builder import pgo
+from workshop.builder.plan import resolve
+from workshop.builder.test_shared_trio import trio
+from workshop.conformance.sources import file_digest
+from workshop.registry.catalog import digest
+
+
+def replay(first: int, stamp: int) -> pgo.Replay:
+    def data(symbol: bytes) -> bytes:
+        header = struct.pack("<4HbbQ6xHH", 16, 1003, 1, 5, -2, -3, stamp + 2000, 40, 2)
+        return (
+            header
+            + b"".join(
+                struct.pack("<4QB7x", stamp + i * 1000, first + i, 1234 + i, 123 + i, 1 - i)
+                for i in range(2)
+            )
+            + b"\x07"
+            + symbol
+        )
+
+    return pgo.Replay(
+        digest(("synthetic", first, stamp)), (data(b"SOLUSDT"), data(b"BTCUSDT"), data(b"ETHUSDT"))
+    )
+
+
+def test_split() -> None:
+    trace = replay(11, 11000)
+    pgo.split((trace,), (replay(13, 13000),))
+    for other in (
+        trace,
+        replay(12, 15000),
+        replay(20, 12000),
+        replay(20, 10000),
+        replace(trace, acquisition=""),
+        replace(trace, frames=(b"x", *trace.frames[1:])),
+    ):
+        with pytest.raises(ValueError):
+            pgo.split((trace,), (other,))
+    with pytest.raises(ValueError):
+        pgo.split((), (trace,))
+
+
+@pytest.mark.asyncio
+async def test_profile_use() -> None:
+    tool = shutil.which("llvm-profdata-21")
+    if tool is None:
+        pytest.skip("Requires LLVM 21 profile tools")
+    plan = await resolve(trio("sbe", True))
+    training = (replay(11, 11000), replay(13, 13000))
+
+    async def compare(first: int) -> pgo.Comparison:
+        return await pgo.compare(
+            plan, training=training, holdout=(replay(first, 17000),), profdata=Path(tool)
+        )
+
+    first = await compare(17)
+    assert first.baseline != first.candidate and first.profile.stat().st_size > 0
+    data = json.loads(first.report.read_bytes())
+    assert data["candidate"]["executable"] == file_digest(first.candidate)
+    assert data["candidate"]["executable"] != file_digest(first.baseline)
+    assert data["use"]["profile"] == {
+        p.name: file_digest(p) for p in first.profile.parent.iterdir()
+    }
+    assert len(data["use"]["profile"]) == 3
+    assert [case["name"] for case in data["controls"]] == ["Accepted", "Exhausted"]
+    warm = await compare(21)
+    assert warm.reused and warm.profile == first.profile and warm.report != first.report
+    assert data["outputs"] != json.loads(warm.report.read_bytes())["outputs"]
+
+    # Observe corruption without modifying any committed profile bytes.
+    def changed(path: Path | str) -> str:
+        return "f" * 64 if Path(path).suffix == ".profraw" else file_digest(path)
+
+    with (
+        patch.object(pgo, "file_digest", side_effect=changed),
+        pytest.raises(ValueError, match="cached profiles"),
+    ):
+        await compare(17)
+    with (
+        patch.object(pgo, "replay", side_effect=[("baseline", "1"), ("changed", "1")]),
+        pytest.raises(ValueError, match="Holdout differs"),
+    ):
+        await compare(17)
+
+
+def test_bad_tool_and_profile_set(tmp_path: Path) -> None:
+    from workshop.builder.compile import Compiler, Recipe
+
+    compiler = Compiler(
+        rustc="LLVM version: 1.2.3", cargo="fixture", target="target", environment="env", tools={}
+    )
+    with pytest.raises(ValueError, match="Incompatible LLVM"):
+        pgo.tool_identity(Path("/usr/bin/echo"), Recipe(compiler=compiler, files={}, graph=()))
+    (tmp_path / "0.profraw").write_bytes(b"fixture")
+    (tmp_path / "1.profraw").hardlink_to(tmp_path / "0.profraw")
+    with pytest.raises(ValueError, match="workspace member"):
+        pgo.merge_profiles(Path("/missing"), tmp_path, 2)

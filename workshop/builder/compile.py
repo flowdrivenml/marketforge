@@ -1,6 +1,7 @@
 """Materialize a standalone local Cargo workspace for the selected composition."""
 
 import hashlib
+import json
 import logging
 import os
 import stat
@@ -339,6 +340,13 @@ def prepare(
 
 
 def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
+    return compile_target(root, recipe, cache, None)
+
+
+def compile_target(
+    root: Path, recipe: Recipe, cache: Path, pgo: Literal["generate"] | Path | None
+) -> Path:
+    """Keep target-only LLVM flags out of host build scripts and ordinary builds."""
     root = Path(os.path.abspath(root))
     cache = cache.absolute()
     manifest = root / "Cargo.toml"
@@ -364,6 +372,15 @@ def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
         flags = ("--config", f'target.{target}.rustflags=["{recipe.compiler.cpu.flag}"]')
     elif recipe.compiler.cpu is not None:
         raise ValueError("Portable compiler profile conflicts with CPU contract")
+    if pgo is not None:
+        if recipe.compiler.profile != "release":
+            raise ValueError("PGO requires the portable release baseline")
+        flag = (
+            "-Cprofile-generate"
+            if pgo == "generate"
+            else f"-Cprofile-use={pgo.resolve(strict=True)}"
+        )
+        flags = ("--config", f"target.{target}.rustflags={json.dumps([flag])}")
     _output(
         root,
         "cargo",
