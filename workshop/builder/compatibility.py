@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import ConfigDict, Field, StrictInt
 
-from workshop.conformance.evidence import Outcome, Scope
+from workshop.conformance.evidence import Outcome, Scope, canonical
 from workshop.registry.catalog import Candidate, Record
 from workshop.registry.evidence import validate_cases
 
@@ -118,6 +118,20 @@ class Compatibility(Record):
     require_verified: tuple[str, ...]
     rejected: tuple[str, ...]
 
+    def table(self) -> str:
+        """Render the checked evidence by occurrence, independently of admission policy."""
+        rows = ["Role\tBinding\tRequirement\tMandatory\tEvidence\tReason"]
+        for role, occurrence in sorted(self.occurrences.items()):
+            node = occurrence.node
+            if node is None:
+                continue
+            for key, finding in sorted(node.requirements.items()):
+                mandatory = "yes" if key in self.require_verified else "no"
+                rows.append(
+                    f"{role}\t{node.identity[:12]}\t{key}\t{mandatory}\t{finding.status}\t{finding.reason}"
+                )
+        return "\n".join(rows)
+
 
 def assess_graph(
     occurrences: dict[str, Occurrence],
@@ -145,6 +159,8 @@ def assess_graph(
     rejected: list[str] = []
     required = set(require_verified)
     seen: set[str] = set()
+    claims: dict[str, Node] = {}
+    references: dict[UUID, tuple[str, Outcome]] = {}
     for role, occurrence in occurrences.items():
         node = occurrence.node
         if node is None:
@@ -162,11 +178,23 @@ def assess_graph(
                     finding.check_verified(node.candidate, requirement)
                 except ValueError as exc:
                     raise ValueError(f"{role} {requirement}: {exc}") from exc
+            for result, reference in finding.evidence.items():
+                if references.setdefault(result, reference) != reference:
+                    raise ValueError(f"{role} {requirement}: conflicting result {result}")
+                if reference[1] == Outcome.FAILED and finding.status != "incompatible":
+                    raise ValueError(f"{role} {requirement}: failed result requires refusal")
             seen.add(requirement)
             if finding.status == "incompatible" or (
                 requirement in required and finding.status != "verified"
             ):
                 rejected.append(f"{role} {requirement}: {finding.reason}")
+        # A registered binding can serve multiple owners. Its immutable claims
+        # and observed history must agree even after a plan was deserialized.
+        previous = claims.setdefault(node.identity, node)
+        if previous is not node and canonical(previous.model_dump(mode="json")) != canonical(
+            node.model_dump(mode="json")
+        ):
+            raise ValueError(f"{role}: conflicting claims for the same binding")
     rejected.extend(f"{k}: no selected provider" for k in sorted(required - seen))
     sockets = sum(c.sockets for c in contributions)
     slots = sum(c.book_slots for c in contributions)

@@ -1,6 +1,6 @@
 """Structural checks for claimed proof on deserialized provider graphs."""
 
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import pytest
 
@@ -34,7 +34,7 @@ def verified(candidate: Candidate, requirement: str) -> Finding:
         status="verified",
         reason="synthetic exact pass",
         cases=(case,),
-        evidence={UUID(int=1): (case.digest(), Outcome.PASSED)},
+        evidence={uuid5(NAMESPACE_URL, case.digest()): (case.digest(), Outcome.PASSED)},
     )
 
 
