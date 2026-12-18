@@ -1,5 +1,6 @@
 """Declared scientific compatibility without optimizer or storage access."""
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -404,7 +405,7 @@ async def test_selected_parameter_comparison(study: StudyDefinition) -> None:
 
     baseline, candidate = uuid4(), uuid4()
 
-    def result(parameters: dict[str, object], definition: StudyDefinition) -> dict[str, object]:
+    def result(parameters: dict[str, object], definition: StudyDefinition) -> dict[str, Any]:
         return {
             "payload": dict(
                 selection=dict(
@@ -426,8 +427,12 @@ async def test_selected_parameter_comparison(study: StudyDefinition) -> None:
     second = result(
         dict(flag=1, number=1.0, fixed=5), study.model_copy(update={"evaluation": "different@1"})
     )
+    first["payload"]["reproduced_from"] = str(uuid4())
     with patch.object(registry, "detail", side_effect=[first, second]):
         comparison = await registry.compare(AsyncMock(), baseline, candidate)
+    assert not comparison["directly_related"]
+    assert comparison["reproducibility"] == "separate reproduction history"
+    assert comparison["reproduced_from"]["left"] == first["payload"]["reproduced_from"]
     assert not comparison["matching_evaluation"] and not comparison["matching_inputs"]
     assert "trial_observation" in comparison["missing_evidence"]
     assert comparison["differences"]["parameters"] == []
@@ -477,3 +482,84 @@ def test_registration_time_observation(study: StudyDefinition) -> None:
     assert observe_trial(project, extended) == dict(
         status="unavailable", completed=None, baseline_digest=study.digest
     )
+
+
+@pytest.mark.asyncio
+async def test_registered_history_integrity(study: StudyDefinition) -> None:
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    from forge.lab.optimization import Selection
+    from forge.lab.tracking import Metric, prepare, publish, registry
+
+    project = Research.open(str(study.project_id))
+    run, result = uuid4(), uuid4()
+    snapshot = publish(
+        project,
+        prepare(project, run, metrics={"test": Metric(value=1, meaning="example", unit="ticks")}),
+    )
+    selection = Selection(
+        definition=study,
+        backend_version="fixture",
+        trial_number=0,
+        completed=1,
+        state="COMPLETE",
+        method="first",
+        parameters={"x": 1},
+        objectives=(1.0,),
+        constraints={},
+    )
+    data = dict(
+        **snapshot.manifest["result"],
+        registration_version=1,
+        snapshot_digest=snapshot.manifest["sha256"],
+        created_ns=snapshot.manifest["created_ns"],
+        environment={},
+        selection=selection.model_dump(mode="json"),
+        reproduced_from=str(uuid4()),
+    )
+    observation = dict(status="observed", baseline_digest=study.digest, completed=2)
+    conn = AsyncMock()
+
+    def encode(value: object) -> bytes:
+        return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+    def load(raw: bytes) -> None:
+        conn.execute.return_value.fetchone.return_value = (
+            result,
+            study.project_id,
+            run,
+            datetime.now(UTC),
+            hashlib.sha256(raw).hexdigest(),
+            raw,
+        )
+
+    for record in (data, dict(data, trial_observation=observation)):
+        load(encode(record))
+        assert (await registry.detail(conn, result))["payload"] == record
+    raw = encode(data)
+    for invalid in (
+        raw.replace(b'{"artifacts":', b'{"version":1,"artifacts":'),
+        raw.replace(b'"objectives":[1.0]', b'"objectives":[NaN]'),
+        encode(dict(data, project_id=str(uuid4()))),
+        encode(dict(data, snapshot_digest="0" * 64)),
+        encode(
+            dict(
+                data,
+                metrics={
+                    "test": {
+                        "meaning": "example",
+                        "unit": "ticks",
+                        "value": {"type": "int", "value": "1.0"},
+                    }
+                },
+            )
+        ),
+        encode(dict(data, trial_observation=dict(observation, completed=0))),
+        encode({k: v for k, v in data.items() if k != "inputs"}),
+        encode({k: v for k, v in data.items() if k != "environment"}),
+    ):
+        assert invalid != raw
+        load(invalid)
+        with pytest.raises(ValueError, match="Invalid registered result evidence"):
+            await registry.compare(conn, result, uuid4())

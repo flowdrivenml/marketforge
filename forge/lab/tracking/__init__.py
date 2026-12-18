@@ -345,6 +345,14 @@ def _manifest(payload: bytes, created_ns: int) -> bytes:
     return encoded
 
 
+def verify_snapshot(result: dict[str, Any], created_ns: int, digest: str) -> None:
+    """Verify a detached registration against the original local manifest contract."""
+    payload = _encode(result)
+    _validate_payload(payload)
+    if json.loads(_manifest(payload, created_ns))["sha256"] != digest:
+        raise ValueError("Invalid snapshot digest.")
+
+
 def _read_manifest(folder: int, project_id: str, run_id: UUID) -> dict[str, Any]:
     with os.scandir(folder) as entries:
         if {entry.name for entry in islice(entries, 3)} != {"manifest.json", "artifacts"}:

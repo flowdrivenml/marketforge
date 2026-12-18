@@ -4,15 +4,16 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 from psycopg import AsyncConnection
 from psycopg.rows import TupleRow
+from pydantic import BaseModel, ConfigDict, Field
 
 from forge.lab import Research
 from forge.lab.optimization import Selection
-from forge.lab.tracking import inspect
+from forge.lab.tracking import inspect, verify_snapshot
 
 type Connection = AsyncConnection[TupleRow]
 
@@ -46,6 +47,65 @@ async def results(
     return [_summary(row) for row in await cursor.fetchall()]
 
 
+class _Observation(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    status: Literal["observed", "unavailable"]
+    completed: int | None
+    baseline_digest: str | None
+
+
+class _Registration(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    registration_version: Literal[1]
+    created_ns: int
+    snapshot_digest: str
+    environment: dict[str, str]
+    reproduced_from: UUID | None
+    selection: Selection | None
+    trial_observation: _Observation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+
+def _decode(record: dict[str, Any], raw: bytes) -> dict[str, Any]:
+    if len(raw) > 8 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != record["digest"]:
+        raise ValueError("Invalid registered result digest.")
+    decoded: object = json.loads(raw)
+    if raw != _encode(decoded) or not isinstance(decoded, dict):
+        raise ValueError("Expected canonical registered evidence.")
+    payload = cast(dict[str, Any], decoded)
+    result = payload.copy()
+    fields = {k: result.pop(k) for k in _Registration.model_fields if k in result}
+    registration = _Registration.model_validate_json(_encode(fields))
+    if (
+        _encode(registration.model_dump(mode="json")) != _encode(fields)
+        or result.get("project_id") != record["project_id"]
+        or result.get("run_id") != record["run_id"]
+        or str(registration.reproduced_from) == record["result_id"]
+        or any(not k.strip() or not v.strip() for k, v in registration.environment.items())
+    ):
+        raise ValueError("Invalid registration metadata.")
+    verify_snapshot(result, registration.created_ns, registration.snapshot_digest)
+    selection, observation = registration.selection, registration.trial_observation
+    if selection and str(selection.definition.project_id) != record["project_id"]:
+        raise ValueError("Mismatched selection project.")
+    if observation:
+        if selection is None:
+            raise ValueError("Observation without selected trial.")
+        persistent = selection.definition.storage == "sequential@1"
+        expected = (
+            (selection.baseline_digest or selection.definition.digest) if persistent else None
+        )
+        if (
+            observation.baseline_digest != expected
+            or (observation.completed is not None) != (observation.status == "observed")
+            or observation.completed is not None
+            and (not persistent or observation.completed < selection.completed)
+        ):
+            raise ValueError("Inconsistent trial observation.")
+    return payload
+
+
 async def detail(connection: Connection, result_id: UUID) -> dict[str, Any]:
     cursor = await connection.execute(
         """SELECT result_id, project_id, run_id, registered_at, digest, payload
@@ -56,15 +116,12 @@ async def detail(connection: Connection, result_id: UUID) -> dict[str, Any]:
     if row is None:
         raise ValueError("Unknown registered result.")
     record = _summary(row)
-    raw: bytes = row[5]
-    payload = json.loads(raw)
-    if (
-        hashlib.sha256(raw).hexdigest() != record["digest"]
-        or payload["project_id"] != record["project_id"]
-        or payload["run_id"] != record["run_id"]
-        or payload["registration_version"] != 1
-    ):
-        raise ValueError("Invalid registered result identity.")
+    if record["result_id"] != str(result_id):
+        raise ValueError("Mismatched result identity.")
+    try:
+        payload = _decode(record, row[5])
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise ValueError("Invalid registered result evidence.") from exc
     return record | {"payload": payload}
 
 
@@ -220,6 +277,7 @@ async def compare(connection: Connection, left: UUID, right: UUID) -> dict[str, 
         for item in (a, b)
     ):
         missing.append("trial_observation")
+    origins = {"left": a["reproduced_from"], "right": b["reproduced_from"]}
     repeated = b["reproduced_from"] == str(left) or a["reproduced_from"] == str(right)
     return dict(
         left=before,
@@ -249,6 +307,10 @@ async def compare(connection: Connection, left: UUID, right: UUID) -> dict[str, 
             )
         },
         missing_evidence=missing,
-        reproducibility="declared reproduction" if repeated else "interactive",
+        reproduced_from=origins,
+        directly_related=repeated,
+        reproducibility="declared reproduction"
+        if repeated
+        else ("separate reproduction history" if any(origins.values()) else "interactive"),
         independently_verified=False,
     )

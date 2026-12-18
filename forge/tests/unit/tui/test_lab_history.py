@@ -80,7 +80,6 @@ async def test_registered_comparison(tmp_path: Path) -> None:
     app = workspace(tmp_path)
     app.initial_area = "Lab"
     identity = str(uuid4())
-    app.database_id = identity
     summaries = [
         dict(
             result_id=str(uuid4()),
@@ -99,7 +98,7 @@ async def test_registered_comparison(tmp_path: Path) -> None:
     with (
         patch.object(lab, "database_dsn", return_value="fixture"),
         patch.object(lab, "database_connection"),
-        patch.object(lab, "registry_id", return_value=identity),
+        patch.object(lab, "registry_id", return_value=identity) as verified,
         patch.object(lab.registry, "results", return_value=summaries),
         patch.object(lab.registry, "compare", return_value=comparison) as compared,
     ):
@@ -108,6 +107,8 @@ async def test_registered_comparison(tmp_path: Path) -> None:
             app.select_lab(project.id)
             await app.switch("Lab", "Results")
             await settled(app)
+            assert app.database_id == app.controller.registry_identity == identity
+            assert app.database_indicator == "connected" and app.registry_checked
             first, second = app.state.rows.values()
             lab.history_actions(app, first)["Pin result"]()
             app.resource_table().focus()
@@ -121,6 +122,20 @@ async def test_registered_comparison(tmp_path: Path) -> None:
                 and "private" not in app.screen.value_text
             )
             await pilot.press("escape")
+            with patch.object(lab.registry, "detail", side_effect=ValueError("private")):
+                await lab.inspect_history(app, second)
+                await pilot.pause()
+                assert isinstance(app.screen, Detail)
+                assert (
+                    "Cannot reopen" in app.screen.value_text
+                    and "private" not in app.screen.value_text
+                )
+                await pilot.press("escape")
+            verified.return_value = str(uuid4())
+            rejected = await lab.history_page(app, "Results", project.id, "", 10, 10)
+            assert not rejected.rows and rejected.issues
+            assert app.database_indicator == "disconnected"
+            assert app.database_id == app.controller.registry_identity == identity
             app.database_id = str(uuid4())
             await lab.inspect_history(app, second, compare=True)
             assert app.screen == app.root_screen

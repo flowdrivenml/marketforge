@@ -91,7 +91,7 @@ def test_snapshot_commands(workspace: Path, capsys: pytest.CaptureFixture[str]) 
             prepare(
                 research,
                 run,
-                parameters={"n": 2**54 + 1},
+                parameters={"n": 2**54 + 1, "api_key": "synthetic-private"},
                 source_files=["src/model.py"],
                 metrics={
                     "rate": Metric(
@@ -122,7 +122,14 @@ def test_snapshot_commands(workspace: Path, capsys: pytest.CaptureFixture[str]) 
     assert record["parameters"]["n"] == {"type": "int", "value": str(2**54 + 1)}
     assert record["metrics"]["rate"]["value"] == {"type": "Decimal", "value": "3.00000000000000001"}
     assert main([*args, "research", "snapshots", "trial", str(ids[1])]) == 0
-    assert "[red]price[/red]" in capsys.readouterr().out
+    text = capsys.readouterr().out
+    assert "[red]price[/red]" in text and "synthetic-private" not in text
+    assert record["parameters"]["api_key"] == "[redacted]"
+    stored = research.experiments / "runs" / str(ids[1]) / "manifest.json"
+    assert (
+        json.loads(stored.read_bytes())["result"]["parameters"]["api_key"]["value"]
+        == "synthetic-private"
+    )
     (moved / "src/model.py").unlink()
     assert main([*query, project, str(ids[1])]) == 0
     assert json.loads(capsys.readouterr().out)["changes"] == ["missing: project/src/model.py"]
