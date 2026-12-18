@@ -64,6 +64,9 @@ class Trades(_TradeInput):
         "okx",
         "okx-all",
     ]
+    second_feed: Literal["okx", "okx-all"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     market: Literal["spot", "linear", "inverse"]
     encoding: Literal["json", "sbe"]
     subscriptions: tuple[Subscription, ...] = Field(min_length=1, max_length=3)
@@ -77,16 +80,26 @@ class Trades(_TradeInput):
     @property
     def okx_pair(self) -> bool:
         return (
-            self.feed == "okx"
+            (self.feed == "okx" or (self.feed == "okx-all" and self.second_feed == "okx"))
             and self.market == "spot"
             and self.encoding == "json"
             and len(self.subscriptions) == 2
             and all(s.native == "base" for s in self.subscriptions)
         )
 
+    def feed_at(self, i: int) -> str:
+        """Return the requested channel at a logical subscription position."""
+        if not 0 <= i < len(self.subscriptions):
+            raise IndexError("Unknown logical subscription")
+        return self.second_feed if i == 1 and self.second_feed is not None else self.feed
+
     @model_validator(mode="after")
     def check_allocation(self) -> Self:
         count = len(self.subscriptions)
+        if self.second_feed is not None and (
+            self.allocation != "dedicated" or not self.okx_pair or self.feed == self.second_feed
+        ):
+            raise ValueError("Mixed feeds require dedicated OKX spot JSON trades and trades-all")
         if self.allocation == "one_connection":
             if count > 2:
                 raise ValueError("One connection supports at most two subscriptions")
@@ -143,8 +156,12 @@ class Trades(_TradeInput):
 
     def export(self, owner: int) -> str:
         """Serialize only the settings accepted by the strict C04 adapter."""
+        group = self.groups[owner]
         local = self.model_copy(
-            update={"subscriptions": tuple(self.subscriptions[i] for i in self.groups[owner])}
+            update={
+                "feed": self.feed_at(group[0]),
+                "subscriptions": tuple(self.subscriptions[i] for i in group),
+            }
         )
         return local.model_dump_json(
             include={"feed", "market", "encoding", "frame_limit", "ack_ms", "subscriptions"}
@@ -307,12 +324,13 @@ def _trade_providers(
     check("projection", "instrument count", len(instruments), len(group))
     for i, selection, instrument in zip(group, selections, instruments, strict=True):
         sub = spec.subscriptions[i]
+        requested_feed = spec.feed_at(i)
         check(f"{i}.feed", "symbol", selection.get("symbol"), sub.symbol)
         check(
             f"{i}.feed",
             "product",
             selection.get("product"),
-            "usdc-futures" if spec.feed == "bitget-usdc" else None,
+            "usdc-futures" if requested_feed == "bitget-usdc" else None,
         )
         check(f"{i}.projection", "revision", instrument.get("revision"), sub.revision)
         check(f"{i}.projection", "native", instrument.get("native"), sub.native)
@@ -324,7 +342,7 @@ def _trade_providers(
         data = TypeAdapter(Values).validate_python(feed.configuration.get("data"))
         check(f"{i}.feed", "format", data.get("format"), spec.encoding)
         check(f"{i}.feed", "market", feed.configuration.get("market"), spec.market)
-        exchange = spec.feed.split("-")[0]
+        exchange = requested_feed.split("-")[0]
         check(
             f"{i}.feed",
             "exchange",
@@ -337,7 +355,7 @@ def _trade_providers(
             "okx": "trades",
             "gate": "trades",
             "okx-all": "trades-all",
-        }.get(spec.feed, "publicTrade")
+        }.get(requested_feed, "publicTrade")
         check(f"{i}.feed", "name", feed.configuration.get("name"), name)
         check(f"{i}.feed", "control", feed.capabilities.get("control"), {"format": "json"})
         for field, scale, signed in [
@@ -418,17 +436,18 @@ def _inspect(spec: Trades) -> tuple[Inputs, dict[str, Binding]]:
     before = current()
     bindings: dict[str, Binding] = {}
     for owner, group in enumerate(groups):
+        feed = spec.feed_at(group[0])
         try:
             inventory = Inventory(trades=spec.export(owner))
             bindings.update(_select(inventory, spec, owner, group))
         except subprocess.CalledProcessError as e:
             if e.stderr.strip().startswith("Error:"):
                 raise ValueError(
-                    f"incompatible C04 settings for {spec.feed} connection {owner}: {e.stderr.strip()}"
+                    f"incompatible C04 settings for {feed} connection {owner}: {e.stderr.strip()}"
                 ) from e
             raise
         except ValueError as e:
-            raise ValueError(f"{spec.feed} connection {owner}: {e}") from e
+            raise ValueError(f"{feed} connection {owner}: {e}") from e
         if current() != before:
             raise ValueError(
                 f"C04 source or build inputs changed during discovery of connection {owner}"
@@ -703,6 +722,11 @@ def _compatibility(
                     edges.append(
                         Edge(owner=owner, provider=role, consumer=projection, kind="configuration")
                     )
+        if spec.second_feed is not None:
+            first = nodes["0.requests"].candidate.binding.configuration
+            second = nodes["1.requests"].candidate.binding.configuration
+            if first["endpoint"] == second["endpoint"]:
+                raise ValueError("OKX trades and trades-all require distinct native endpoints")
     else:
         for stream, member in enumerate(spec.members):
             prefix = f"{stream}." if isinstance(spec, DepthPair) else ""
