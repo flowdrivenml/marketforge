@@ -222,3 +222,18 @@ installed release through the Python service, combine `plan=True`
 with `rollback=release_id`. The CLI keeps those switches exclusive.
 A readiness loss detected at report time is a failure even when an
 earlier readiness check succeeded.
+
+## Inspect a rehearsal in Forge
+
+Open **Instances → Releases** for fixtures prepared under
+`workspace/deployments`. Filter by target or instance. Enter previews
+the selected release. F2 offers simulated status, deployment, rollback
+and paged attempt history. Pick a recorded successful release to
+review its full identity before rollback. Back leaves the selection
+unchanged. Confirmation rechecks the approved candidate and service
+selection under the deployment lock.
+
+Inspect an owned operation in Runs or use Ctrl+O. Deployment may fail
+even when the previous service was restored successfully. Inspect
+the recovery result and refresh status before retrying. Persistent
+attempt history remains available from Releases across sessions.
