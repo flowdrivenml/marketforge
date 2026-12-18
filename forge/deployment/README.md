@@ -292,3 +292,10 @@ activation accepts this package. The diagnostic commands currently
 require explicit invocation settings and do not signal initialized
 Live readiness. A separately verified runtime contract and real Linux VM
 acceptance remain prerequisites for activation.
+
+The Linux adapter integration test substitutes transport and supervision
+while starting the installed fixture through its selected symlink.
+It keeps the child alive across requests, checks process identity on
+redeployment and observes replacement after a failed candidate. All
+children are reaped. This control is separate from the CLI rehearsal,
+which persists a simulated supervisor state.
