@@ -83,6 +83,7 @@ from forge.tui import (
     market_recipes,
     overview,
     releases,
+    run_sources,
     workshop,
 )
 from forge.tui import catalogue as catalogue_ui
@@ -536,7 +537,7 @@ class ForgeApp(App[str]):
         self.request_query()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        if self.area == "Overview" and action in {"basket", "copy_row", "filters", "context"}:
+        if self.area == "Overview" and action in {"basket", "copy_row", "filters"}:
             return False
         if action in {"basket", "row_up", "row_down", "copy_row", "filters", "workspace_help"}:
             return self.screen == self.root_screen and (
@@ -2716,6 +2717,7 @@ class ForgeApp(App[str]):
             return
         row = self.state.rows.get(self.state.selection or "")
         if self.area == "Overview":
+            self.run_worker(run_sources.choose(self))
             return
         self.row_menu(row)
 
@@ -4182,6 +4184,8 @@ class ForgeApp(App[str]):
                     actions["Copy Full Identifier"] = partial(
                         self.copy_value, row.reference or row.id
                     )
+            if self.area == "Runs":
+                actions["Run sources…"] = lambda: self.run_worker(run_sources.choose(self))
             if self.area == "Runs" and row is None:
                 for verb, label in (
                     ("index-legacy", "Review Legacy Run Indexing…"),
