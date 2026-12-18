@@ -319,3 +319,9 @@ or report success before terminal delivery and drain.
 This addresses pipe waits in a recovery callback. It provides no
 evidence for additional computational workers. The existing inline
 direct and prefix verification scopes cannot cover a writer executable.
+The opt-in queued recovery comparison binds its own inline direct control
+and queued prefix subject. At weight two it checks successful replacement
+and retirement of an outstanding HTTP request when the WebSocket closes.
+The publication cap covers two deliveries in generation one. Historical
+readback uses the same session-local authority contract as the inline
+recovery comparison.

@@ -969,9 +969,14 @@ before a second HTTP request. All cases stay within one generation.
 For a nonwaiting diagnostic pipe, select `placement="writer"` on the
 prefix Bybit full recovery fixture. Explicit selection, staged placement
 and joint selection use the same BTree with 10,000 levels per side.
-Budget one writer thread and four queue lines. The inline comparison
-above verifies its own two subjects. The [writer controls](test_recovery_writer.py)
-compare the queued trace with inline on the same recovery scripts.
+Budget one writer thread and four queue lines. To verify the cap-two, weight-two writer, resolve the inline direct
+fixture and the prefix fixture with `placement="writer"`. Pass
+`queued=True` to `recovery_verification.verify` or
+`recovery_verification.complete`. The two obligations cover a successful
+reset and a WebSocket close while the second HTTP request is outstanding.
+Use `composition_history.inspect_recovery(..., queued=True)` with those
+plans to inspect supplied receipts. A fresh session must still run its
+missing cases. Omitting `queued` selects the original inline comparison.
 
 Use `bybit_reset.handoff_fixture("direct")` and
 `bybit_reset.handoff_fixture("prefix")` from `workshop.conformance` for
