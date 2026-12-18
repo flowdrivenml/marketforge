@@ -8,6 +8,7 @@ publish = false
 loopback = ["dep:marketforge-exchanges", "dep:marketforge-websocket", "dep:marketforge-sdk", "dep:marketforge-heartbeat", "dep:tokio"]
 
 [dependencies]
+sha2 = "0.11"
 arrow-array = "60"
 marketforge-exchanges = {workspace=true,optional=true}
 marketforge-websocket = {workspace=true,optional=true}
@@ -28,7 +29,6 @@ parquet = { version = "60", features = ["arrow", "zstd"] }
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 marketforge-fixtures = { path = "../../../workshop/fixtures" }
-sha2 = "0.11"
 tokio-tungstenite.workspace = true
 futures-util.workspace = true
 marketforge-engine = { path = "../..", default-features = false, features = ["historical"] }

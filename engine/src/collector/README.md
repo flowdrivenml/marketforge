@@ -405,3 +405,72 @@ Only confirmed trades with distinct IDs enter the expected prefix.
 Trade time comes from T. Neither transmit time E nor the archive's UTC
 clock replaces the receipt timestamp. The synthetic terms declaration,
 unknown coverage and false durability still apply.
+
+## Offline splice and handover
+
+With `loopback`, the [Live startup owner](../live/bootstrap.rs) accepts
+one independently resolved v2 spot source. The offline publisher supplies
+a complete ordered population of 3–32 distinct executions covering the
+consumer's initialization interval. Keep this authority independent of
+the three acquisitions. The population is a fixture contract. Neither ID
+arithmetic nor the union of observed rows establishes Binance coverage.
+
+1. Construct `Population::from_publisher` and `Startup::new` with the active
+   generation, event and byte limits and a startup deadline. Admit confirmed
+   individual frames on the final connection owner before asking for replay.
+2. Run `Request::read` on a temporary worker with the complete canonical
+   history file, required row count, private v2 spool and first admitted ID.
+   The reader checks the history prefix, pins the committed inventory and
+   checks all publication rows. This bounded fixture allows at most 32
+   recorder rows across all epochs. Each epoch must overlap the verified
+   frontier. Within an epoch the observations follow the publisher order.
+   Compare all canonical fields except the source-local receipt time.
+3. On `Ok(None)`, wait for another commitment within the startup budget.
+   Never signal a seal to the collector. Reject other read failures. Join
+   the worker and drop outstanding requests before activation. `fence`
+   captures the current Live admission count while later arrivals remain
+   buffered. `activate` requires agreement through the cut by the fence,
+   applies the remaining suffix once and returns the initialized consumer.
+4. Continue with `Live::next` on the same connection. The finite ordinary
+   integrity window rejects late IDs, obsolete generations and exhaustion.
+   Restart a failed acquisition with fresh state. Do not retain an earlier
+   state as current after failure.
+
+The initialization report includes the ordered financial trace, splice
+IDs, peak charged bytes, backlog, duplicates, elapsed time and drain
+interval. The steady-state value owns the source, generation, integrity
+window and count, buy count and high price. It owns no reader or startup
+buffer. This path does not establish a performance advantage, bound
+blocking filesystem calls or enable arbitrary multi-input initialization.
+See the [independent socket test](src/loopback/variable/tests/bootstrap.rs).
+
+## Offline depth publications
+
+[Depth recording](src/depth.rs) uses a separate private spool for a finite
+synthetic BTCUSDT spot feed with consecutive source sequence numbers.
+Every `Recorder::publish` takes one complete two-sided snapshot and up to
+31 absolute updates. The caller chooses logical rotation at authoritative
+snapshots. Row-group and file budgets control physical rollover inside
+a segment. The writer stages canonical levels, event indexes, segments,
+boundary states, payload digests and pin together, then publishes by
+directory rename. A failed stage stays invisible. Restart with a fresh
+writer epoch. Retain the returned epoch and ordinal for selection or
+use `depth::discover` on a fresh process. Explicit `depth::retire` skips
+pinned segments and checks payload digests before detaching anything.
+
+`depth::resume` takes an ordered chain of up to 32 committed coordinates,
+pins before reading, checks payload digests and requires equal terminal
+and initial snapshots across joins. The checked final boundary restores
+the authoritative book. Require one to 32 buffered updates from one active
+generation. Each must continue the sequence and preserve the bounded,
+uncrossed two-sided state. `Book::advance` consumes the previous book, so
+a failed update cannot return a partially modified state. This contract
+covers the synthetic feed only. No venue snapshot authority, automatic
+depth retention, power-loss durability or deployment is claimed.
+
+Run both contracts from the repository root with a local dependency cache.
+
+~~~sh
+cargo test --frozen -p marketforge-collector --features loopback --lib bootstrap:: -- --test-threads=1
+cargo test --frozen -p marketforge-collector --lib depth:: -- --test-threads=1
+~~~
