@@ -1,6 +1,6 @@
 """Version 1 Rust report contracts for untrusted process output."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -41,6 +41,59 @@ class Paper(_Record):
     spent: U64
     fee_1e4: Annotated[int, Field(ge=0, lt=2**128)]
     status: Literal["waiting", "working", "paused", "stopped", "uncertain", "filled", "refused"]
+
+    def verify(self, request: dict[str, Any]) -> None:
+        """Reconcile the receipt against admitted quotes without repeating the strategy."""
+        events = {event["time_ms"]: event for event in request["events"]}
+        filled = spent = reserved = limit = 0
+        ceiling = min(request["goal"], request["max_position"])
+        eligible = 0
+        order = None
+        last_fill = previous = -1
+        for row in self.trace:
+            quote = events[row.time_ms]
+            if row.time_ms < previous or row.available_ms != quote["available_ms"]:
+                raise ValueError("Unrelated trace.")
+            previous = row.time_ms
+            if row.action == "place":
+                if (
+                    reserved
+                    or not row.quantity
+                    or not 0 < row.price <= request["max_price"]
+                    or row.order is None
+                ):
+                    raise ValueError("Invalid placement.")
+                reserved, limit, order = row.quantity, row.price, row.order
+                eligible = row.available_ms + request["latency_ms"]
+            elif row.action == "fill":
+                if (
+                    last_fill == row.time_ms
+                    or not 0 < row.quantity <= quote["size"]
+                    or row.price != quote["ask"]
+                    or row.price > limit
+                    or row.order != order
+                    or row.time_ms < eligible
+                ):
+                    raise ValueError("Invalid fill.")
+                last_fill = row.time_ms
+                reserved -= row.quantity
+                filled += row.quantity
+                spent += row.quantity * row.price
+            elif row.action == "cancelled":
+                if row.quantity != reserved:
+                    raise ValueError("Invalid withdrawal.")
+                reserved = 0
+            if reserved != row.reserved or filled + reserved > ceiling:
+                raise ValueError("Invalid exposure.")
+        if (
+            not self.trace
+            or self.reserved != reserved
+            or self.filled != filled
+            or self.spent != spent
+            or self.fee_1e4 != spent * request["fee_bps"]
+            or (self.status == "filled") != (filled == request["goal"])
+        ):
+            raise ValueError("Inconsistent execution totals.")
 
 
 class Bar(_Record):
@@ -98,3 +151,31 @@ class Spectra(_Record):
         ):
             raise ValueError("Inconsistent bar closure.")
         return self
+
+    def verify(self, request: dict[str, Any]) -> None:
+        """Reconcile whole trades in order, including any incomplete tail."""
+        ticks = request["trades"]
+        offset = 0
+        for bar in [*self.bars, *([self.partial] if self.partial else [])]:
+            end = offset + bar.ticks
+            if end > len(ticks):
+                raise ValueError("Extra trades.")
+            group = ticks[offset:end]
+            prices = [tick["price"] for tick in group]
+            if (
+                bar.first_ns != group[0]["time_ns"]
+                or bar.last_ns != group[-1]["time_ns"]
+                or (bar.open, bar.high, bar.low, bar.close)
+                != (prices[0], max(prices), min(prices), prices[-1])
+                or bar.volume != sum(t["quantity"] for t in group)
+                or bar.buy_volume != sum(t["quantity"] for t in group if t["side"] == "buy")
+                or bar.notional != sum(t["quantity"] * t["price"] for t in group)
+            ):
+                raise ValueError("Bar does not match trade inputs.")
+            if bar.available_ns is not None:
+                closing = end if self.sampling == "time_ns" else end - 1
+                if closing >= len(ticks) or bar.available_ns != ticks[closing]["time_ns"]:
+                    raise ValueError("Bar availability does not match trade inputs.")
+            offset = end
+        if offset != len(ticks):
+            raise ValueError("Missing trades.")

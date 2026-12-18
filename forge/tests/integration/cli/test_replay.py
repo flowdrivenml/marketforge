@@ -232,3 +232,52 @@ async def test_malformed_report_rows(workspace: Path) -> None:
         install(paths, "spectra", program=f"echo '{body}'")
         with pytest.raises(MarketForgeError, match="v1 contract"):
             await workloads.run(paths, "spectra", config)
+
+
+@pytest.mark.asyncio
+@pytest.mark.engine
+async def test_conserve_source_observations_and_execution_ledger(workspace: Path) -> None:
+    paths = ProjectPaths.resolve(root=workspace)
+    ticks = [{"time_ns": i, "price": 13, "quantity": 2, "side": "sell"} for i in (1, 2, 4)]
+    trades = {
+        "version": 1,
+        "stream": "example",
+        "price_scale": 2,
+        "quantity_scale": 3,
+        "sampling": "time_ns",
+        "threshold": 2,
+        "trades": ticks,
+    }
+    install(paths, "spectra")
+    bars = (await workloads.run(paths, "spectra", trades))["report"]
+    assert bars["partial"]["ticks"] == 1 and bars["bars"][0]["available_ns"] == 4
+    changed_bars: list[dict[str, object]] = [
+        {"bars": []},
+        {"partial": None},
+        {"bars": [{**bars["bars"][0], "available_ns": 3}]},
+    ]
+    for changes in changed_bars:
+        body = json.dumps({**bars, **changes})
+        install(paths, "spectra", program=f"echo '{body}'")
+        with pytest.raises(MarketForgeError, match="v1 contract"):
+            await workloads.run(paths, "spectra", trades)
+    offer = workloads.read("paper", ROOT / "workshop/components/execution/examples/paper.json")
+    install(paths, "paper")
+    order = (await workloads.run(paths, "paper", offer))["report"]
+    install(paths, "paper", program=f"echo '{json.dumps(order)}'")
+    with pytest.raises(MarketForgeError, match="v1 contract"):
+        await workloads.run(paths, "paper", {**offer, "max_position": 9})
+    lowered = [{**order["trace"][0], "price": 98}, *order["trace"][1:]]
+    ledger_changes: list[dict[str, object]] = [
+        {"spent": 995},
+        {"fee_1e4": 1},
+        {"reserved": 10},
+        {"trace": []},
+        {"filled": 9},
+        {"trace": lowered},
+    ]
+    for change in ledger_changes:
+        body = json.dumps({**order, **change})
+        install(paths, "paper", program=f"echo '{body}'")
+        with pytest.raises(MarketForgeError, match="v1 contract"):
+            await workloads.run(paths, "paper", offer)

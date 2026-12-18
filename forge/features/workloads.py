@@ -9,8 +9,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Never, cast
 
-from pydantic import ValidationError
-
 from forge.features import reports
 from forge.historical.archives.storage.files import disk
 from forge.historical.engine import managed
@@ -97,11 +95,11 @@ def _output(directory: Path, target: str, request: dict[str, Any], status: int) 
     try:
         if target == "spectra":
             keys = ("stream", "price_scale", "quantity_scale", "sampling", "threshold")
-            reports.Spectra.model_validate(report)
+            reports.Spectra.model_validate(report).verify(request)
         else:
             keys = ("mode",)
-            reports.Paper.model_validate(report)
-    except ValidationError:
+            reports.Paper.model_validate(report).verify(request)
+    except (ValueError, KeyError, TypeError, IndexError):
         raise MarketForgeError("The engine report does not match the v1 contract.") from None
     if any(
         key not in request
