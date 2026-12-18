@@ -3,6 +3,9 @@
 import asyncio
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import create_autospec, patch
 from uuid import UUID, uuid4
@@ -22,6 +25,45 @@ from workshop.conformance.evidence import Outcome, record
 from workshop.registry.catalog import digest
 
 HASH = "0" * 64
+
+
+def test_campaign_manifest_must_be_regular(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "manifest.json")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from pathlib import Path\n"
+            "from workshop.benchmarking import analytics\n"
+            "analytics.revision = lambda: 'local'\n"
+            "analytics.contrast(Path(sys.argv[1]), 1000)",
+            str(tmp_path),
+        ],
+        capture_output=True,
+        timeout=5,
+    )
+    assert result.returncode == 1 and b"Expected a regular file" in result.stderr
+
+
+def test_recipe_hash_binds_checked_bytes(campaign: Path) -> None:
+    name = "bybit-direct-generated.recipe"
+    recipe = campaign / name
+    expected = hashlib.sha256(recipe.read_bytes()).hexdigest()
+    project = m.project_sources
+
+    def replace_recipe(folder: Path, case: str, arm: str) -> dict[str, str]:
+        if (case, arm) == ("bybit-direct", "generated"):
+            recipe.write_bytes(b"replaced")
+        return project(folder, case, arm)
+
+    with patch.object(m, "project_sources", side_effect=replace_recipe):
+        samples, _ = m.audit(campaign, "local")
+    _, measurement = samples["bybit-direct", "generated", 1000]
+    assert measurement.artifacts is not None
+    assert measurement.artifacts.sha256[name] == expected
+    with pytest.raises(ValueError, match="Invalid artifact"):
+        measurement.artifacts.verify(campaign.parent)
 
 
 def write(root: Path, file: str, payload: object) -> str:

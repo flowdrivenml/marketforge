@@ -25,6 +25,7 @@ from workshop.builder.compile import Recipe, sources
 from workshop.builder.depth_peers import frame
 from workshop.builder.inputs import file_digest
 from workshop.conformance.evidence import Build, Outcome, Scope, Sha256, canonical, record
+from workshop.conformance.sources import regular_file
 from workshop.registry.catalog import digest
 
 DEPTH = ("bybit-observe", "bybit-book", "bybit-direct", "bybit-prefix", "okx-reset")
@@ -349,11 +350,28 @@ def paired(left: list[Summary], right: list[Summary]) -> dict[str, object]:
     }
 
 
-def checked(root: Path, file: str, expected: str) -> bytes:
+def evidence_path(root: Path, file: str) -> Path:
     path = (root / file).resolve()
     if Path(file).is_absolute() or not path.is_relative_to(root):
         raise ValueError("Invalid evidence path")
-    data = path.read_bytes()
+    return path
+
+
+def retained_bytes(root: Path, file: str) -> bytes:
+    with regular_file(evidence_path(root, file)) as source:
+        return source.read()
+
+
+def recheck(root: Path, retained: dict[str, str]) -> None:
+    """Revalidate the complete set of files used to establish campaign identity."""
+    for name, expected in retained.items():
+        if file_digest(evidence_path(root, name)) != expected:
+            raise ValueError(f"Invalid artifact {name}")
+    eligible(root)
+
+
+def checked(root: Path, file: str, expected: str) -> bytes:
+    data = retained_bytes(root, file)
     if hashlib.sha256(data).hexdigest() != expected:
         raise ValueError(f"Invalid artifact {file}")
     return data
@@ -380,6 +398,7 @@ def measurement(
     trials: list[Trial],
     runs: list[Summary],
     manifest_hash: str,
+    recipe_hash: str,
     campaign_hash: str,
     observations: tuple[str, ...],
 ) -> tuple[Scope, Measurement]:
@@ -420,9 +439,7 @@ def measurement(
     files = {
         "manifest.json": manifest_hash,
         b.binary: b.binary_sha256,
-        b.binary + ".recipe": hashlib.sha256(
-            (root / (b.binary + ".recipe")).read_bytes()
-        ).hexdigest(),
+        b.binary + ".recipe": recipe_hash,
         b.binary + ".check": b.conformance,
         **{t.file: t.sha256 for t in trials},
     }
@@ -461,9 +478,11 @@ def audit(
     expected_revision: str,
     *,
     completion_p99: dict[Cell, tuple[int, ...]] | None = None,
+    retained: dict[str, str] | None = None,
 ) -> tuple[Samples, dict[str, object]]:
     eligible(root)
-    data = (root / "manifest.json").read_bytes()
+    data = retained_bytes(root, "manifest.json")
+    files = {"manifest.json": hashlib.sha256(data).hexdigest()}
     m = Manifest.model_validate_json(data)
     if m.revision != expected_revision:
         raise ValueError("Stale checkout")
@@ -478,7 +497,10 @@ def audit(
         if b.binary != f"{b.case}-{b.arm}":
             raise ValueError("Invalid binary name")
         checked(root, b.binary, b.binary_sha256)
-        recipe = Recipe.model_validate_json((root / (b.binary + ".recipe")).read_bytes())
+        files[b.binary] = b.binary_sha256
+        recipe_data = retained_bytes(root, b.binary + ".recipe")
+        recipe = Recipe.model_validate_json(recipe_data)
+        files[b.binary + ".recipe"] = hashlib.sha256(recipe_data).hexdigest()
         if (
             recipe.identity != b.recipe
             or digest(recipe.graph) != b.graph
@@ -494,7 +516,10 @@ def audit(
             ):
                 raise ValueError("Stale composition sources")
         for file, expected in recipe.files.items():
-            checked(root, b.binary + ".src/" + file, expected)
+            name = b.binary + ".src/" + file
+            checked(root, name, expected)
+            files[name] = expected
+        files[b.binary + ".check"] = b.conformance
         oracle = Preflight.model_validate_json(checked(root, b.binary + ".check", b.conformance))
         verify_controls(b.case, oracle)
         if (
@@ -530,6 +555,7 @@ def audit(
         ):
             raise ValueError("Invalid trial workload")
         trace = Trace.model_validate_json(checked(root, t.file, t.sha256))
+        files[t.file] = t.sha256
         result = summarize(trace, t, oracles[t.case, t.arm])
         warm, _ = frame_counts(t.case)
         if warmup_start(trace, warm, t.rate) <= previous:
@@ -554,7 +580,8 @@ def audit(
             builds[case, arm],
             trials[cell],
             runs[cell],
-            hashlib.sha256(data).hexdigest(),
+            files["manifest.json"],
+            files[builds[case, arm].binary + ".recipe"],
             campaign_hash,
             tuple(observations),
         )
@@ -579,6 +606,8 @@ def audit(
     for arm in ARMS:
         for rate in rates("bybit-direct"):
             compare(("bybit-direct", arm, rate), ("bybit-prefix", arm, rate))
+    if retained is not None:
+        retained.update(files)
     if completion_p99 is not None:
         completion_p99.update(
             {cell: tuple(run.completion_p99() for run in group) for cell, group in runs.items()}
@@ -593,20 +622,22 @@ async def archive(
     run = UUID(root.name)
     if not samples:
         raise ValueError("Empty campaign")
-    verified, _ = audit(root, next(iter(samples.values()))[0].revision)
+    retained: dict[str, str] = {}
+    verified, _ = audit(root, next(iter(samples.values()))[0].revision, retained=retained)
     if verified != samples:
         raise ValueError("Incompatible campaign scope or incomplete samples")
     artifacts = next(iter(samples.values()))[1].artifacts
     if artifacts is None or artifacts.campaign_sha256 is None:
         raise ValueError("Missing canonical campaign identity")
-    manifest = Manifest.model_validate_json((root / "manifest.json").read_bytes())
+    checksum = retained["manifest.json"]
+    manifest = Manifest.model_validate_json(checked(root, "manifest.json", checksum))
     # Historical samples predate canonical campaign IDs. Preserve the raw
     # trace veto even if the manifest or its directory has been renamed.
     observations = sorted(artifacts.observations())
     traces = [trial.sha256 for trial in manifest.trials]
     async with connection.transaction():
         await connection.execute("SELECT pg_advisory_xact_lock(11008)")
-        checksum = hashlib.sha256((root / "manifest.json").read_bytes()).hexdigest()
+        recheck(root, retained)
         cursor = await connection.execute(
             "SELECT 1 FROM workshop_benchmarking.samples WHERE measurement #>> '{artifacts,run}'=%s "
             "OR measurement #>> '{artifacts,sha256,manifest.json}'=%s "
@@ -623,7 +654,6 @@ async def archive(
         for cell, (scope, sample) in samples.items():
             if sample.artifacts is None or sample.artifacts.run != run:
                 raise ValueError("Wrong campaign")
-            sample.artifacts.verify(root.parent)
             failed = await connection.execute(
                 "SELECT 1 FROM workshop_conformance.results WHERE scope=%s::jsonb AND outcome='failed' LIMIT 1",
                 (scope.canonical(),),
@@ -638,7 +668,7 @@ async def archive(
             ) != canonical(sample.model_dump(mode="json")):
                 raise ValueError("Evidence round trip failed")
             ids[str(cell)] = str(row)
-        eligible(root)
+        recheck(root, retained)
     return ids
 
 

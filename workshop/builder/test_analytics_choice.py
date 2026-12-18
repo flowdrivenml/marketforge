@@ -252,13 +252,28 @@ def test_applicability(synthetic: Path, fault: str, monkeypatch: pytest.MonkeyPa
         analytics.contrast(synthetic, 1000)
 
 
-def test_campaign_drift_during_projection(synthetic: Path) -> None:
+@pytest.mark.parametrize(
+    "change",
+    [
+        ("bybit-direct", "generated", 1000),
+        ("bybit-direct", "hand", 1000),
+        ("bybit-prefix", "generated", 10000),
+        "bybit-prefix-generated.src/src/main.rs",
+        "bybit-direct-hand.src/Cargo.lock",
+        "bybit-direct-generated.recipe",
+    ],
+)
+def test_campaign_drift_during_projection(synthetic: Path, change: matched.Cell | str) -> None:
     manifest = matched.Manifest.model_validate_json((synthetic / "manifest.json").read_bytes())
-    trial = next(t for t in manifest.trials if t.cell == ("bybit-direct", "generated", 1000))
+    name = (
+        change
+        if isinstance(change, str)
+        else next(t.file for t in manifest.trials if t.cell == change)
+    )
     original = analytics.recipe_identity
 
     def change_trial(case: str, arm: str) -> str:
-        (synthetic / trial.file).write_bytes(b"replaced")
+        (synthetic / name).write_bytes(b"replaced")
         return original(case, arm)
 
     with (

@@ -3,16 +3,25 @@
 import hashlib
 import os
 import stat
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from io import BufferedReader
 from pathlib import Path
 
 
-def file_digest(path: str | Path) -> str:
-    """Hash a regular source, artifact or tool without waiting for a FIFO writer."""
+@contextmanager
+def regular_file(path: str | Path) -> Generator[BufferedReader]:
+    """Open a regular source, artifact or tool without waiting for a FIFO writer."""
     # Toolchain names can legitimately be symlinks. Check the opened target.
     with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             raise ValueError(f"Expected a regular file: {path}")
+        yield f
+
+
+def file_digest(path: str | Path) -> str:
+    with regular_file(path) as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 

@@ -10,7 +10,6 @@ from uuid import UUID
 from workshop.benchmarking.composition.specs import SPECS
 from workshop.benchmarking.evidence import Artifacts
 from workshop.benchmarking.verify_cents import revision
-from workshop.builder.inputs import file_digest
 from workshop.conformance.evidence import Scope
 from workshop.registry.catalog import Record
 
@@ -57,12 +56,11 @@ def contrasts(
     directory: Path, rates: tuple[Rate, ...], *, plans: Mapping[str, str] | None = None
 ) -> tuple[Contrast, ...]:
     from workshop.benchmarking import matched
-    from workshop.benchmarking.composition.run import eligible, host_identity
+    from workshop.benchmarking.composition.run import host_identity
 
     root = directory.resolve()
     commit = revision()
-    manifest_file = root / "manifest.json"
-    manifest_bytes = manifest_file.read_bytes()
+    manifest_bytes = matched.retained_bytes(root, "manifest.json")
     manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
     manifest = matched.Manifest.model_validate_json(manifest_bytes)
     if manifest.host != host_identity() or manifest.flags != "release locked offline":
@@ -70,7 +68,10 @@ def contrasts(
     if not rates or len(set(rates)) != len(rates) or any(r not in (1000, 10000) for r in rates):
         raise ValueError("Unsupported E08 depth rate")
     completion_p99: dict[matched.Cell, tuple[int, ...]] = {}
-    samples, _ = matched.audit(root, commit, completion_p99=completion_p99)
+    retained: dict[str, str] = {}
+    samples, _ = matched.audit(root, commit, completion_p99=completion_p99, retained=retained)
+    if retained["manifest.json"] != manifest_hash:
+        raise ValueError("Campaign changed during audit")
     for binary in manifest.builds:
         if plans and binary.case in plans and plans[binary.case] != binary.plan:
             raise ValueError(f"Inapplicable E08 plan for {binary.binary}")
@@ -85,8 +86,6 @@ def contrasts(
             artifacts = measurement.artifacts
             if artifacts is None or artifacts.sha256["manifest.json"] != manifest_hash:
                 raise ValueError("Campaign changed during audit")
-            # Reopen the retained evidence after projecting every release recipe.
-            artifacts.verify(root.parent)
             artifacts.observations()
             trials = tuple(t.sha256 for t in manifest.trials if t.cell == cell)
             arms.append(Arm(scope=scope, artifacts=artifacts, trials=trials))
@@ -107,7 +106,7 @@ def contrasts(
         )
 
     results = tuple(at_rate(rate) for rate in rates)
-    eligible(root)
-    if revision() != commit or file_digest(manifest_file) != manifest_hash:
+    matched.recheck(root, retained)
+    if revision() != commit:
         raise ValueError("Checkout or campaign changed during audit")
     return results
