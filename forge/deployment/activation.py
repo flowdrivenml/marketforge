@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
-from . import Digest, Facts, Profile, Record, canonical_json, compare
+from . import Digest, Facts, Profile, Record, Token, canonical_json, compare
 from .release import Package, directory, inspect, publish, read, sync, write
 
 
@@ -30,6 +30,30 @@ class Service(Protocol):
 class State(Record):
     healthy: Digest | None
     pending: Digest | None
+
+
+def enroll(layout: Path, instance: str) -> Path:
+    """Prepare a fresh instance or verify its existing durable state, without reset."""
+    TypeAdapter(Token).validate_python(instance, strict=True)
+    instances = directory(layout) / "instances"
+    instances.mkdir(exist_ok=True)
+    root = directory(instances) / instance
+    root.mkdir(exist_ok=True)
+    directory(root)
+    for name in ("incoming", "releases", "attempts"):
+        child = root / name
+        child.mkdir(exist_ok=True)
+        directory(child)
+    state = root / "deployment.json"
+    if not os.path.lexists(state):
+        if os.path.lexists(root / "current") or any((root / "releases").iterdir()):
+            raise ValueError("Missing state for an existing installation.")
+        write(state, canonical_json(State(healthy=None, pending=None)))
+    State.model_validate_json(read(state))
+    lock = root / "deploy.lock"
+    if not os.path.lexists(lock):
+        write(lock, b"")
+    return root
 
 
 @dataclass(frozen=True)

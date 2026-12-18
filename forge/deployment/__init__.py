@@ -1,5 +1,7 @@
 """Offline target declarations and comparisons against explicitly supplied facts."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os
@@ -8,11 +10,12 @@ import stat
 import tomllib
 from contextlib import ExitStack
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator
 
-from forge.shared.paths import ProjectPaths
+if TYPE_CHECKING:
+    from forge.shared.paths import ProjectPaths
 
 _NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"
 _LIMIT = 64 * 1024
