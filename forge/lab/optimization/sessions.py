@@ -6,12 +6,16 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from itertools import islice
+from typing import Any
+from uuid import UUID
 
 try:
     import optuna
     from optuna.trial import TrialState
 except ImportError as exc:
     raise ImportError("Install the Forge lab dependency group to run Optuna studies.") from exc
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from forge.lab import Research, projects
 from forge.lab.optimization import Selection, StudyDefinition, baselines
@@ -77,6 +81,85 @@ def _storage(folder: int, mode: str) -> Generator[optuna.storages.RDBStorage]:
         storage.engine.dispose()
 
 
+def _backend(stack: ExitStack, folder: int) -> int:
+    backend = stack.enter_context(files.directory(folder, "optuna"))
+    with os.scandir(backend) as entries:
+        names = {e.name for e in islice(entries, 3)}
+    if names not in ({"trials.db"}, {"trials.db", "trials.db-journal"}):
+        raise ValueError("Unexpected study storage contents.")
+    for file in names:
+        with files.regular(backend, file):
+            pass
+    return backend
+
+
+def _check(
+    storage: optuna.storages.RDBStorage, definition: StudyDefinition, digest: str
+) -> tuple[int, int]:
+    key = storage.get_study_id_from_name(str(definition.study_id))
+    attrs = storage.get_study_user_attrs(key)
+    directions = [d.name.lower() for d in storage.get_study_directions(key)]
+    if attrs.get("identity") != {
+        "definition": digest,
+        "optuna": optuna.__version__,
+    } or directions != [o.direction for o in definition.objectives]:
+        raise ValueError("Incompatible study storage.")
+    ceiling = attrs.get("ceiling")
+    if type(ceiling) is not int or ceiling <= 0:
+        raise ValueError("Invalid trial ceiling.")
+    return key, ceiling
+
+
+def history(
+    project: Research, study_id: UUID, *, digest: str, offset: int = 0, limit: int = 25
+) -> dict[str, Any]:
+    """Read one bounded page from an inactive backend without resuming or writing it."""
+    if (
+        type(offset) is not int
+        or not 0 <= offset < 2**63 - 101
+        or type(limit) is not int
+        or not 1 <= limit <= 100
+    ):
+        raise ValueError("Invalid history page.")
+    definition = baselines.reopen(project, study_id, digest=digest)
+    rows: list[dict[str, Any]] = []
+    with ExitStack() as stack:
+        folder = projects.open_directory(stack, project.experiments / "studies" / str(study_id))
+        fcntl.flock(folder, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        backend = _backend(stack, folder)
+        try:
+            with _storage(backend, "ro") as storage:
+                key, ceiling = _check(storage, definition, digest)
+                if ceiling < definition.trial_ceiling:
+                    raise ValueError("Trial ceiling below baseline.")
+                for number in range(offset, offset + limit + 1):
+                    try:
+                        trial_id = storage.get_trial_id_from_study_id_trial_number(key, number)
+                    except KeyError:
+                        break
+                    trial = storage.get_trial(trial_id)
+                    rows.append(
+                        dict(
+                            number=trial.number,
+                            state=trial.state.name,
+                            parameters=trial.params,
+                            values=trial.values,
+                        )
+                    )
+                return dict(
+                    trial_ceiling=ceiling,
+                    trials=rows[:limit],
+                    next_offset=offset + limit if len(rows) > limit else None,
+                )
+        except (
+            KeyError,
+            RuntimeError,
+            SQLAlchemyError,
+            optuna.exceptions.StorageInternalError,
+        ) as exc:
+            raise ValueError("Unable to inspect Optuna history.") from exc
+
+
 @contextmanager
 def open_study(
     project: Research, definition: StudyDefinition, *, resume_digest: str | None = None
@@ -125,30 +208,17 @@ def open_study(
                     study.set_user_attr("ceiling", definition.trial_ceiling)
                 os.fsync(temp)
                 files.commit(folder, stage, "optuna")
-        backend = stack.enter_context(files.directory(folder, "optuna"))
-        with os.scandir(backend) as entries:
-            names = {e.name for e in islice(entries, 3)}
-        if names not in ({"trials.db"}, {"trials.db", "trials.db-journal"}):
-            raise ValueError("Unexpected study storage contents.")
-        for file in names:
-            with files.regular(backend, file):
-                pass
+        backend = _backend(stack, folder)
         with _storage(backend, "ro") as storage:
-            saved = optuna.load_study(
-                study_name=name, storage=storage, sampler=sampler, pruner=pruner
-            )
-            if (
-                saved.user_attrs.get("identity") != identity
-                or [d.name.lower() for d in saved.directions] != directions
-            ):
-                raise ValueError("Incompatible study storage.")
-            ceiling = saved.user_attrs.get("ceiling")
-            if (
-                type(ceiling) is not int
-                or not len(saved.trials) <= ceiling <= definition.trial_ceiling
-            ):
+            key, ceiling = _check(storage, definition, digest)
+            count = storage.get_n_trials(key)
+            if not count <= ceiling <= definition.trial_ceiling:
                 raise ValueError("Incompatible trial ceiling.")
+        if count and definition.seed is not None:
+            # Give each restart boundary a stable stream without repeating seed zero's prefix.
+            sampler = samplers[definition.sampler](seed=(definition.seed + count) % 2**32)
         with _storage(backend, "rw") as storage:
+            _check(storage, definition, digest)
             study = optuna.load_study(
                 study_name=name, storage=storage, sampler=sampler, pruner=pruner
             )

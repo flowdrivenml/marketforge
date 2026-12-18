@@ -1,6 +1,7 @@
-"""Publish and compare immutable study declarations without opening trial storage."""
+"""Publish and compare immutable declarations. Inventory can also inspect local ceilings."""
 
 import os
+import re
 from contextlib import ExitStack
 from itertools import islice
 from typing import Any
@@ -37,7 +38,11 @@ def reopen(project: Research, study_id: UUID, *, digest: str) -> StudyDefinition
         parent = projects.open_directory(stack, project.experiments / "studies")
         with files.directory(parent, name) as folder:
             with os.scandir(folder) as entries:
-                if {e.name for e in islice(entries, 3)} not in ({_FILE}, {_FILE, "optuna"}):
+                names = [e.name for e in islice(entries, 65)]
+                visible = {
+                    name for name in names if not re.fullmatch(r"\.[0-9a-f-]{36}\.tmp", name)
+                }
+                if len(names) > 64 or visible not in ({_FILE}, {_FILE, "optuna"}):
                     raise ValueError("Expected one study definition.")
             if files.occupied(folder, "optuna"):
                 with files.directory(folder, "optuna"):
@@ -137,17 +142,23 @@ def discover(project: Research, *, offset: int = 0, limit: int = 25) -> dict[str
                     ):
                         raise ValueError
                     backend = files.occupied(folder, "optuna")
+                    ceiling: int | None = study.trial_ceiling
                     if backend:
-                        with (
-                            files.directory(folder, "optuna") as storage,
-                            files.regular(storage, "trials.db"),
-                        ):
-                            pass
+                        try:
+                            from forge.lab.optimization.sessions import history
+
+                            ceiling = history(
+                                project, study.study_id, digest=study.digest, limit=1
+                            )["trial_ceiling"]
+                        except (ImportError, OSError, ValueError):
+                            ceiling = None
+                            issues.append(name)
                     studies.append(
                         dict(
                             study_id=name,
                             digest=study.digest,
-                            trial_ceiling=study.trial_ceiling,
+                            trial_ceiling=ceiling,
+                            baseline_ceiling=study.trial_ceiling,
                             revision=study.revision,
                             objectives=[o.name for o in study.objectives],
                             backend=backend,

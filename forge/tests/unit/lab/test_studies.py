@@ -343,3 +343,38 @@ def test_in_memory(study: StudyDefinition) -> None:
         session.optimize(lambda _: (1.0, 2.0), n_trials=1)
         assert session.selection(0, method="pareto").objectives == (1.0, 2.0)
     assert not project.experiments.exists()
+
+
+def test_history_and_restart_seed(study: StudyDefinition) -> None:
+    pytest.importorskip("optuna")
+    from forge.lab.optimization.sessions import history, open_study
+
+    project = Research.open(str(study.project_id))
+    with (
+        patch.object(files, "commit", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        baselines.create(project, study)
+    baselines.create(project, study)
+    with (
+        patch.object(files, "commit", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+        open_study(project, study),
+    ):
+        pass
+    with open_study(project, study) as session:
+        session.optimize(lambda trial: trial.suggest_float("x", 0, 1), n_trials=1)
+    more = study.model_copy(update={"trial_ceiling": 30})
+    with open_study(project, more, resume_digest=study.digest) as session:
+        session.optimize(lambda trial: trial.suggest_float("x", 0, 1), n_trials=1)
+    db = project.experiments / "studies" / str(study.study_id) / "optuna/trials.db"
+    before = db.read_bytes()
+    item = baselines.discover(project)["studies"][0]
+    assert item["trial_ceiling"] == 30 and item["baseline_ceiling"] == study.trial_ceiling
+    first = history(project, study.study_id, digest=study.digest, limit=1)
+    second = history(project, study.study_id, digest=study.digest, offset=first["next_offset"])
+    assert second["next_offset"] is None
+    assert first["trials"][0]["parameters"] != second["trials"][0]["parameters"]
+    assert db.read_bytes() == before
+    with pytest.raises(ValueError):
+        history(project, study.study_id, digest="invalid")
