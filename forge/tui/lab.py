@@ -1,15 +1,26 @@
 """Local project browsing and explicit notebook actions."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from shlex import join
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+from uuid import UUID
 
 from pydantic import ValidationError
 from textual.widgets import Input
 
 from forge.historical.archives.storage.files import disk
 from forge.lab import Research, projects, tracking
+from forge.lab.optimization import baselines
+from forge.lab.tracking import registry
+from forge.shared.database.connection import (
+    database_connection,
+    database_dsn,
+    database_environment,
+    pinned_registry,
+    registry_id,
+)
 from forge.shared.errors import MarketForgeError
 from forge.shared.ownership import WorkspaceOwnership
 from forge.shared.paths import ProjectPaths
@@ -83,6 +94,12 @@ def snapshots(
 
 
 def columns(row: Row) -> tuple[Cell, ...]:
+    if isinstance(row.value, History):
+        return (
+            Cell("Result UUID" if row.value.registry else "Study UUID", row.name, 36),
+            Cell("Status", row.state, 26),
+            Cell("Digest", row.value.digest, 20, priority=1),
+        )
     if isinstance(row.value, (tracking.Summary, tracking.Issue)):
         summary = row.value
         return (
@@ -247,6 +264,9 @@ async def inspect_snapshot(app: "ForgeApp", row: Row) -> None:
 
 async def inspect(app: "ForgeApp", row: Row, *, details: bool = False) -> None:
     version, paths = app.version, app.context.paths
+    if app.view in {"Results", "Studies"}:
+        await inspect_history(app, row)
+        return
     if app.view == "Snapshots":
         await inspect_snapshot(app, row)
         return
@@ -323,3 +343,225 @@ async def launch(app: "ForgeApp", project: projects.Project) -> None:
                     error=True,
                 )
             )
+
+
+@dataclass(frozen=True)
+class History:
+    project: str
+    digest: str
+    registry: str | None = None
+    backend: bool = False
+    testing: bool | None = None
+
+
+def _studies(research: Research, offset: int, size: int) -> Page:
+    found = baselines.discover(research, offset=offset, limit=size)
+    selected = research.project
+    rows: list[Row] = []
+    for study in found["studies"]:
+        key = study["study_id"]
+        state = "Declaration only"
+        if study["backend"]:
+            state = (
+                f"Ceiling {study['trial_ceiling']}"
+                if study["trial_ceiling"]
+                else "Storage unavailable"
+            )
+        rows.append(
+            Row(
+                f"{selected.id}:{key}",
+                key,
+                "Study",
+                state,
+                History(selected.id, study["digest"], backend=study["backend"]),
+            )
+        )
+    warnings: list[str] = []
+    if found["issues"]:
+        warnings.append(f"{len(found['issues'])} unavailable · check Lab support and study storage")
+    if found["truncated"]:
+        warnings.append("Study scan truncated")
+    return Page(rows, found["next_offset"] is not None, selected, tuple(warnings))
+
+
+async def history_page(
+    app: "ForgeApp", view: str, selected: str | None, search: str, offset: int, size: int
+) -> Page:
+    context, expected = app.context, app.database_id
+    paths = context.paths
+    if not selected:
+        return Page([], False, None, ("Select a project in Lab → Projects first.",))
+    research = await disk(Research.open, selected, root=paths.root, data_root=paths.data_root)
+    if view == "Studies":
+        records = await disk(_studies, research, offset, size)
+    elif view == "Results":
+        try:
+            with database_environment(testing=context.testing), pinned_registry(expected):
+                async with database_connection(await disk(database_dsn, paths.root)) as connection:
+                    identity = await registry_id(connection)
+                    summaries = await registry.results(
+                        connection, UUID(selected), limit=size + 1, offset=offset
+                    )
+            if app.context is not context or app.database_id not in (None, identity):
+                raise MarketForgeError("The selected registry changed.")
+            rows = [
+                Row(
+                    f"{identity}:{selected}:{s['result_id']}",
+                    s["result_id"],
+                    "Result",
+                    s["registered_at"][:19],
+                    History(selected, s["digest"], identity, testing=context.testing),
+                )
+                for s in summaries[:size]
+            ]
+            records = Page(rows, len(summaries) > size, research.project)
+        except MarketForgeError:
+            return Page(
+                [],
+                False,
+                research.project,
+                ("Results unavailable · check registry and schema · Ctrl+R to retry",),
+            )
+    else:
+        raise ValueError("Unknown history view.")
+    matches = [
+        r for r in records.rows if search.casefold() in f"{r.name} {r.state} {r.id}".casefold()
+    ]
+    return Page(matches, records.more, records.project, records.issues)
+
+
+def _render(value: object) -> str:
+    def clean(item: object) -> object:
+        if isinstance(item, dict):
+            return {
+                k: "[redacted]" if sensitive_field(k) else clean(v)
+                for k, v in cast(dict[str, object], item).items()
+            }
+        if isinstance(item, list):
+            return [clean(v) for v in cast(list[object], item)]
+        return item
+
+    return json.dumps(clean(value), indent=2, ensure_ascii=False)
+
+
+def _study_text(project: Research, key: UUID, item: History, offset: int) -> tuple[str, bool]:
+    definition = baselines.reopen(project, key, digest=item.digest)
+    declaration = _render(definition.model_dump(mode="json"))
+    if not item.backend:
+        return "Declaration only\n" + declaration, False
+    from forge.lab.optimization.sessions import history
+
+    page = history(project, key, digest=item.digest, offset=offset, limit=10)
+    return _render(page) + "\n\nDeclaration\n" + declaration, page["next_offset"] is not None
+
+
+def _valid(app: "ForgeApp", row: Row) -> bool:
+    item = row.value
+    return (
+        isinstance(item, History)
+        and app.area == "Lab"
+        and app.view == ("Results" if item.registry else "Studies")
+        and app.version == app.local_page_version
+        and app.lab_project == item.project
+        and app.lab_paths == app.context.paths
+        and app.state.selection == row.id
+        and app.state.rows.get(row.id) is row
+        and (
+            not item.registry
+            or (app.database_id in (None, item.registry) and app.context.testing == item.testing)
+        )
+    )
+
+
+async def inspect_history(
+    app: "ForgeApp", row: Row, *, offset: int = 0, compare: bool = False
+) -> None:
+    if not _valid(app, row) or not isinstance(row.value, History):
+        return
+    item = row.value
+    context, version, baseline = app.context, app.version, app.lab_baseline
+    app.local_detail_version += 1
+    request = app.local_detail_version
+    paths = context.paths
+    actions: dict[str, Callable[[], object]] = {}
+    title = "Registered comparison" if compare else row.kind
+    failed = False
+    try:
+        project = await disk(
+            Research.open, item.project, root=paths.root, data_root=paths.data_root
+        )
+        if item.registry:
+            with database_environment(testing=context.testing), pinned_registry(item.registry):
+                async with database_connection(await disk(database_dsn, paths.root)) as connection:
+                    if compare:
+                        if (
+                            not baseline
+                            or baseline[:2] != (item.project, item.registry)
+                            or baseline[2] == row.name
+                        ):
+                            raise ValueError("Choose a different baseline.")
+                        data = await registry.compare(connection, UUID(baseline[2]), UUID(row.name))
+                        if data["left"]["project_id"] != item.project:
+                            raise ValueError("Mismatched baseline.")
+                        selected = data["right"]
+                    else:
+                        data = selected = await registry.detail(connection, UUID(row.name))
+                    if selected["project_id"] != item.project or selected["digest"] != item.digest:
+                        raise ValueError("Result changed.")
+            if compare:
+                data = {k: v for k, v in data.items() if k not in {"left", "right"}} | {
+                    "left": data["left"],
+                    "right": data["right"],
+                }
+            message = "Registry " + item.registry + "\n" + await disk(_render, data)
+        else:
+            message, more = await disk(_study_text, project, UUID(row.name), item, offset)
+            if offset:
+                actions["Previous trials"] = lambda: app.run_worker(
+                    inspect_history(app, row, offset=offset - 10)
+                )
+            if more:
+                actions["Next trials"] = lambda: app.run_worker(
+                    inspect_history(app, row, offset=offset + 10)
+                )
+    except (MarketForgeError, OSError, ValueError, ImportError):
+        failed = True
+        message = "Cannot reopen this history. Check the registry or local Lab storage and refresh with Ctrl+R."
+    if (
+        app.context is context
+        and app.version == version
+        and request == app.local_detail_version
+        and (not compare or baseline == app.lab_baseline)
+        and _valid(app, row)
+        and app.screen == app.root_screen
+    ):
+        if len(message) > 64000:
+            message = message[:64000] + "\nDisplay truncated. Inspect full values with the Lab API."
+        app.push_screen(Detail(title, message, raw=True, error=failed, actions=actions))
+
+
+def history_actions(app: "ForgeApp", row: Row | None) -> dict[str, Callable[[], object]]:
+    actions: dict[str, Callable[[], object]] = {}
+    if row is not None and _valid(app, row) and isinstance(row.value, History):
+        actions["Inspect history"] = lambda: app.run_worker(inspect_history(app, row))
+        if row.value.registry:
+            key = row.value.project, row.value.registry, row.name
+
+            def pin() -> None:
+                if _valid(app, row):
+                    app.lab_baseline = key
+                    app.notify(f"Pinned {row.name}")
+
+            actions["Pin result"] = pin
+            if app.lab_baseline and app.lab_baseline[:2] == key[:2] and app.lab_baseline != key:
+                actions["Compare with pinned"] = lambda: app.run_worker(
+                    inspect_history(app, row, compare=True)
+                )
+    if app.view == "Results" and app.lab_baseline:
+
+        def clear() -> None:
+            app.lab_baseline = None
+            app.notify("Cleared comparison baseline")
+
+        actions["Clear baseline"] = clear
+    return actions
