@@ -130,3 +130,12 @@ When an assessment encounters a malformed historical scope in the selected
 implementation, contract, revision and requirement set, `Assessment.malformed`
 reports its result UUID. The candidate cannot qualify. Assessment still
 examines all rows in the statement snapshot for exact adverse evidence.
+
+## Inspect financial bindings
+
+Call `Inventory(financial=True)` from the project root to add the
+[financial development candidates](../components/declarations/README.md#financial-development-candidates).
+Select rows with `row.declaration.family in {"spectra", "paper"}`.
+The default, trade and depth inventories remain independent. Choose one
+adapter per inventory. The export validates its typed settings and
+provides no measurement, selection or deployment authority.
