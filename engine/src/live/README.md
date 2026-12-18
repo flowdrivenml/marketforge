@@ -131,7 +131,7 @@ and integrity at creation. The writer copies the latest state before
 performing I/O. It can drop diagnostics when the 64-event channel is
 full and reports that count. Each JSONL file stops at 16 MiB. A failed
 sink is retired independently and drain errors surface after the
-financial session. Shutdown waits up to two seconds for reporting.
+financial session. If both fail, the session error precedes the reporting error. Shutdown waits up to two seconds for reporting.
 Use a fresh directory after any failure. Missing final output leaves
 shutdown unconfirmed. Plain `trades` starts no reporter.
 

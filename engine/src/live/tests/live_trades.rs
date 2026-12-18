@@ -1491,3 +1491,47 @@ async fn operational_reports_are_independent_of_trade_delivery() {
     assert_eq!(status().as_ref(), Some(&health));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(feature = "observability")]
+#[tokio::test]
+async fn simultaneous_session_and_writer_failures_are_reported() {
+    let root = std::env::temp_dir().join(format!("mf-two-errors-{}", std::process::id()));
+    let (peer, config) = listener(Encoding::Json).await;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_marketforge-live"))
+        .args(["trades", "--reports"])
+        .arg(&root)
+        .args([
+            &config.peer.unwrap().to_string(),
+            "bitget",
+            "spot",
+            "json",
+            "1",
+            "BTCUSDT@7",
+        ])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let server = async {
+        let mut ws = accept(peer, &[A]).await;
+        std::fs::create_dir(root.join("shutdown.json")).unwrap();
+        ws.send(confirm(A)).await.unwrap();
+        ws.send(Message::text("{")).await.unwrap();
+        let _ = ws.next().await;
+    };
+    if timeout(LIMIT, server).await.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("session failed to shut down");
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let (session, writer) = stderr.split_once(". Report drain failed: ").expect(&stderr);
+    assert!(
+        !session
+            .trim_start_matches("Live trade session failed: ")
+            .is_empty()
+    );
+    assert!(!writer.trim().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}

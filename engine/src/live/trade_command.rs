@@ -141,9 +141,13 @@ fn start<V: Profile, const N: usize>(
                 &mut observer,
                 capture,
             ));
-            let written = observer.finish();
-            result?;
-            written?
+            match (result, observer.finish()) {
+                (Err(session), Err(writer)) => {
+                    return Err(format!("{session}. Report drain failed: {writer}").into());
+                }
+                (Err(session), _) => return Err(session.into()),
+                (Ok(()), written) => written?,
+            }
         }
         _ => runtime.block_on(run::<V, _, _, N>(config, settings, capture))?,
     };
