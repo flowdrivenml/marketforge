@@ -82,6 +82,7 @@ from forge.tui import (
     lab,
     market_recipes,
     overview,
+    releases,
 )
 from forge.tui import catalogue as catalogue_ui
 from forge.tui import workspace_dashboard as dashboard
@@ -631,6 +632,8 @@ class ForgeApp(App[str]):
         new = self.query_one("#recipe-new", Button)
         new.display = area in {"Workflows", "Catalogue"} or self.view == "Policies"
         new.label = f"New {catalogue_ui.LABELS[self.view]}" if area == "Catalogue" else "New recipe"
+        if area == "Instances" and self.view == "Releases":
+            field.placeholder = "Find target or instance"
         if area == "Lab":
             new.display = self.view != "Snapshots"
             if self.view == "Snapshots":
@@ -766,14 +769,17 @@ class ForgeApp(App[str]):
                     self.build_baseline = None
                     self.build_root = root
                 size = self.page_size()
-                records = await disk(
-                    build_inventory.scan, root, query=search, page=offset // size, size=size
-                )
-                if root != self.context.paths.root:
+                if view == "Releases":
+                    rows, more, issues = await releases.page(self, search, offset, size)
+                else:
+                    records = await disk(
+                        build_inventory.scan, root, query=search, page=offset // size, size=size
+                    )
+                    rows = [build_views.row(record) for record in records.rows]
+                    more = offset + len(rows) < records.total
+                    issues = records.issues
+                if paths != self.context.paths:
                     return
-                rows = [build_views.row(record) for record in records.rows]
-                more = offset + len(rows) < records.total
-                issues = records.issues
             else:
                 rows, more = await self.load_rows(area, view, search, offset)
         except asyncio.CancelledError:
@@ -1192,7 +1198,7 @@ class ForgeApp(App[str]):
                 else self.view
             )
         if self.area == "Instances":
-            return "Historical assessments"
+            return "Local release fixtures" if self.view == "Releases" else "Historical assessments"
         if self.area == "Data" and self.view == "Raw":
             return "Recorded complete local archives"
         if self.area == "Runs" and self.view == "Retained":
@@ -1234,6 +1240,8 @@ class ForgeApp(App[str]):
         def row_columns(row: Row) -> tuple[Cell, ...]:
             if self.area == "Lab":
                 return lab.columns(row)
+            if isinstance(row.value, releases.Instance):
+                return releases.columns(row)
             if isinstance(row.value, build_inventory.Build):
                 return build_views.columns(row.value)
             if self.area == "Catalogue":
@@ -1472,6 +1480,9 @@ class ForgeApp(App[str]):
     async def inspect_row(self, row: Row) -> None:
         if self.area == "Lab":
             await lab.inspect(self, row)
+            return
+        if isinstance(row.value, releases.Instance):
+            await releases.inspect(self, row)
             return
         if isinstance(row.value, build_inventory.Build):
             await self.inspect_build(row, row.value)
@@ -4034,6 +4045,10 @@ class ForgeApp(App[str]):
         *,
         anchor: tuple[int, int] | None = None,
     ) -> None:
+        if self.area == "Instances" and self.view == "Releases":
+            if choices := releases.actions(self, row):
+                self.show_data_actions("Local release", choices, anchor=anchor)
+            return
         if self.area == "Instances":
             builds: dict[str, Callable[[], object]] = {}
             baseline = self.build_baseline

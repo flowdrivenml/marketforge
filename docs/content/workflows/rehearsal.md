@@ -54,3 +54,7 @@ mf --json deploy demo book --fixture "$host" --rollback RELEASE
 ```
 
 Keep mutable state and recordings outside the release directories. A rehearsal does not demonstrate host compatibility, systemd recovery or readiness of a generated Live instance. Remote operation remains gated on separate Linux VM verification.
+
+## Use the workspace
+
+In `mf tui`, open **Instances → Releases**. Search by target or instance name. Press **Enter** to preview a local candidate. **F2 → Service status** reads the current selection. **Deploy fixture** asks for confirmation and rechecks the reviewed release under the instance lock. Inspect **Attempt history** for earlier outcomes. **Roll back** lets you select a successful release and confirm its exact identity. A historical receipt describes one attempt. Refresh service status to check the present state.
