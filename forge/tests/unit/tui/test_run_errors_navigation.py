@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from rich.console import Console
-from textual.widgets import Button
+from textual.widgets import Button, Static
 
 from forge.orchestration.runs import RunInspection
 from forge.shared.config.models import AppSettings
@@ -121,6 +121,7 @@ async def test_errors_control_on_workspace_run_routes(
 
     monkeypatch.setattr(app, "load_rows", rows)
     async with app.run_test(size=size) as pilot:
+        source = app.screen
         if route in {"Retained", "Indexed", "Owned"}:
             await app.switch("Runs", route)
             table = app.query_one("#results", Results)
@@ -138,17 +139,22 @@ async def test_errors_control_on_workspace_run_routes(
         else:
             await app.open_indexed_run(PIPELINE).wait()
             await pilot.pause()
-            parent = app.screen
-            assert isinstance(parent, Inspection)
-            child_tab = tuple(parent.sections).index("Child runs")
+            source = app.screen
+            assert isinstance(source, Inspection)
+            child_tab = tuple(source.sections).index("Child runs")
             assert await pilot.click(f"#section-{child_tab}")
-            parent.query_one("#inspection-rows").focus()
+            source.query_one("#inspection-rows").focus()
             await pilot.press("enter")
-        await pilot.pause(0.3)
-        screen = app.screen
-        assert isinstance(screen, (Inspection, OperationView))
-        json_button = screen.query_one("#inspect-open-json", Button)
-        errors_button = screen.query_one("#inspect-errors", Button)
+        async with asyncio.timeout(5):
+            while app.screen is source or not app.screen.is_mounted:
+                await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, (Inspection, OperationView))
+            json_button = screen.query_one("#inspect-open-json", Button)
+            errors_button = screen.query_one("#inspect-errors", Button)
+            # Mounted buttons can report visibility before their first layout.
+            while not json_button.region or not errors_button.region:
+                await pilot.pause()
         assert json_button.visible and errors_button.visible
         assert json_button.region.y == errors_button.region.y
         assert json_button.region.right == errors_button.region.x
@@ -159,9 +165,14 @@ async def test_errors_control_on_workspace_run_routes(
                 Path(directory, f"{route.lower()}-summary.svg").write_text, app.export_screenshot()
             )
         assert await pilot.click(errors_button)
-        await pilot.pause(0.35)
-        inspector = app.screen
-        assert isinstance(inspector, Inspection) and inspector.section == "Errors"
+        async with asyncio.timeout(5):
+            while not isinstance(app.screen, Inspection) or not app.screen.is_mounted:
+                await pilot.pause()
+            inspector = app.screen
+            assert isinstance(inspector, Inspection) and inspector.section == "Errors"
+            summary = inspector.query_one("#errors-summary", Static)
+            while not summary.content or not summary.region:
+                await pilot.pause()
         assert identity in inspector.heading
         if identity == SUCCESS:
             assert str(inspector.query_one("#inspect-errors", Button).label) == "Errors (0)"

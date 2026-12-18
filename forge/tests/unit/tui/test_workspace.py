@@ -496,24 +496,35 @@ async def test_workflow_toolbar_dispatches_exact_selection(
     app.initial_area, app.initial_view = "Workflows", view
     try:
         async with app.run_test(size=(110, 33)) as pilot:
-            await pilot.pause(0.4)
             run = app.query_one(f"#workflow-{execute_verb}", Button)
+            async with asyncio.timeout(3):
+                while run.disabled or not run.region:
+                    await pilot.pause()
             assert run.display and not run.disabled
             assert "exact" in str(run.tooltip)
-            await pilot.click("#workflow-validate")
-            await pilot.pause()
+            assert await pilot.click("#workflow-validate")
+            async with asyncio.timeout(3):
+                while not isinstance(app.screen, Inspection) or not app.screen.is_mounted:
+                    await pilot.pause()
             assert isinstance(app.screen, Inspection)
             await pilot.press("escape")
-            await pilot.click(f"#workflow-{middle}")
             async with asyncio.timeout(3):
-                while not isinstance(app.screen, Form):
-                    await pilot.pause(0.05)
-            await pilot.click("#submit")
+                # The first operation status row moves the toolbar up by one cell.
+                while app.screen is not app.root_screen or not app.query_one("#operation").region:
+                    await pilot.pause()
+                assert await pilot.click(f"#workflow-{middle}")
+                while not isinstance(app.screen, Form) or not app.screen.is_mounted:
+                    await pilot.pause()
+                while not app.screen.query_one("#submit").region:
+                    await pilot.pause()
+            assert await pilot.click("#submit")
             if middle == "prepare":
                 async with asyncio.timeout(3):
-                    while not isinstance(app.screen, Confirm):
-                        await pilot.pause(0.05)
-                await pilot.click("#confirm")
+                    while not isinstance(app.screen, Confirm) or not app.screen.is_mounted:
+                        await pilot.pause()
+                    while not app.screen.query_one("#confirm").region:
+                        await pilot.pause()
+                assert await pilot.click("#confirm")
             async with asyncio.timeout(3):
                 while f"{family} {middle}" not in calls or app.screen is app.root_screen:
                     await pilot.pause(0.05)
