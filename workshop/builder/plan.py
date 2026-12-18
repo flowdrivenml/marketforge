@@ -2,6 +2,7 @@
 
 import subprocess
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, StrictBool, StrictInt, TypeAdapter, model_validator
@@ -855,6 +856,24 @@ async def resolve(
         # Capabilities are claims about a binding and excluded from its identity.
         if canonical(node.candidate.binding.capabilities) != canonical(binding.capabilities):
             raise ValueError(f"{role}: conflicting capabilities for the same binding")
+    plan = _assemble(spec, inputs, nodes)
+    if db is not None or catalog is not None:
+        # Discovery already brackets the native exports. Evidence reads can
+        # suspend after that check while the selected source graph changes.
+        if isinstance(spec, Trades):
+            latest = await run_owned(current)
+        else:
+            member = spec.members[0]
+            latest = await run_owned(current, member.features, analytics=member.analytics != "none")
+        if inputs != latest:
+            raise ValueError("Source or build inputs changed during evidence assessment")
+    if imported is not None and imported != plan.snapshot():
+        raise ValueError("Imported plan differs from fresh declarations, settings or evidence")
+    return plan
+
+
+def _assemble(spec: Trades | Depth | DepthPair, inputs: Inputs, nodes: dict[str, Node]) -> Plan:
+    """Derive wiring, dispatch and decisions from an exact selection."""
     if isinstance(spec, (Depth, DepthPair)):
         paired = isinstance(spec, DepthPair)
         members = spec.members
@@ -949,16 +968,24 @@ async def resolve(
             status="incompatible" if rejected else "experimental",
             rejected=rejected,
         )
-    if db is not None or catalog is not None:
-        # Discovery already brackets the native exports. Evidence reads can
-        # suspend after that check while the selected source graph changes.
-        if isinstance(spec, Trades):
-            latest = await run_owned(current)
-        else:
-            member = spec.members[0]
-            latest = await run_owned(current, member.features, analytics=member.analytics != "none")
-        if inputs != latest:
-            raise ValueError("Source or build inputs changed during evidence assessment")
-    if imported is not None and imported != plan.snapshot():
-        raise ValueError("Imported plan differs from fresh declarations, settings or evidence")
     return plan
+
+
+def inspect_snapshot(snapshot: str) -> tuple[Plan, Compatibility]:
+    """Check internal consistency only. Never discover providers or consult evidence stores."""
+    plan = Plan.model_validate_json(snapshot, strict=True)
+    if plan.snapshot() != snapshot:
+        raise ValueError("Expected the canonical Plan snapshot")
+    report = plan.compatibility
+    expected = _assemble(plan.specification, plan.inputs, plan.nodes)
+    if expected.snapshot() != snapshot:
+        raise ValueError("Stored resolution differs from the selected graph")
+    return plan, report
+
+
+def export_snapshot(plan: Plan, destination: Path) -> None:
+    """Save a resolved or refused plan at an explicit trusted, unused destination."""
+    snapshot = plan.snapshot()
+    inspect_snapshot(snapshot)
+    with destination.open("x", encoding="utf-8") as output:
+        output.write(snapshot)

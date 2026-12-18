@@ -230,6 +230,29 @@ timeout or limit permits reuse after fresh assessment. For direct trade
 inventory construction use `Inventory(trades=spec.export(owner))` once
 per connection. This projects only the settings accepted by C04.
 
+### Save a pre-build decision
+
+After resolving the example above, save its canonical snapshot in a
+trusted local directory. This step works for both `experimental` and
+`incompatible` plans. Choose a new filename for each export.
+
+```python
+from pathlib import Path
+from workshop.builder.plan import export_snapshot
+
+folder = Path("target/workshop/plans")
+folder.mkdir(parents=True, exist_ok=True)
+export_snapshot(plan, folder / "pair.json")
+```
+
+Open **Instances → Plans** in Forge, or run
+`mf workshop plans --id pair.json` from the project root. See the
+[inspection workflow](../../forge/orchestration/WORKSHOP.md#inspect-a-saved-plan).
+A refusal that occurs before resolution returns a Plan, such as an
+invalid typed specification or a failed native declaration export,
+raises at the caller and produces no snapshot. Keep that exception
+with the original request.
+
 ### Check a shared budget
 
 Pass `Limits` on the top-level `Trades`, `Depth` or `DepthPair` specification.

@@ -48,3 +48,37 @@ If the registry is unavailable, check the selected environment, database
 access and migration state. Refresh with **Ctrl+R**. When the registry
 identity changes, reopen the intended workspace before inspecting
 records. A database failure is distinct from an empty search.
+
+## Inspect a saved plan
+
+Save a [Builder decision](../../workshop/builder/README.md#save-a-pre-build-decision)
+under `target/workshop/plans` in the selected workspace. Use an ASCII
+alphanumeric first character, up to 95 more letters, digits, dots,
+underscores or hyphens, and a final `.json`. Keep the original canonical
+`Plan.snapshot()` bytes. Reformatting or adding a newline invalidates the
+file. This view accepts regular files through 256 KiB and scans up to
+4,096 directory entries. It reports incomplete scans.
+
+Open **Instances → Plans**, filter by filename and press **Enter**.
+Alternatively, use the local commands below. The listing needs only Forge.
+Opening a plan needs a compatible Workshop package on the Python import
+path. Neither step uses registry credentials or starts a build.
+
+```sh
+mf workshop plans --search pair
+mf --json workshop plans --id pair.json
+```
+
+Check the decision, resource use against the requested ceilings and
+the reasons for any rejection. The CLI exit status describes successful
+inspection. Read `inspection.decision` for the actual decision.
+An `experimental` plan may have declared or unresolved requirements.
+An `incompatible` plan reports which constraints prevented admission.
+The view displays at most 128 findings plus an omission notice and
+shortens long reasons. Consult the saved plan for the complete record.
+
+If the file changed after listing, press **Ctrl+R** and review the new
+snapshot digest. A malformed plan or a changed derived decision must be
+exported again from the owner. Successful inspection establishes internal
+consistency only. Use fresh Builder resolution before building or reusing
+an artifact.
