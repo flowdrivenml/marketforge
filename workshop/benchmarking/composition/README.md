@@ -71,6 +71,12 @@ exists the runner refuses to restart in that directory.
 
 Audit follows the declared build order for runs one and three and its
 reverse for run two. Rates stay in protocol order within each build.
+For each launch that retains timing rows, the audit derives the warmup
+epoch and subtracts cold, upgrade and subscription time plus the peer's
+2 ms scheduling delay. That upper bound on the process start must follow
+the preceding final commit. The preflight and measurement invocations
+have separate monotonic timelines.
+
 The archive repeats the audit before publication. A canonical digest
 of the ordered, validated timing rows identifies the experiment even if
 the directory, filenames or JSON formatting change. The original byte

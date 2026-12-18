@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from workshop.benchmarking import matched
+from workshop.benchmarking import matched, verify_cents
 from workshop.benchmarking.composition import build, run
 from workshop.benchmarking.verify_cents import revision
 from workshop.builder import compile, invocations, pgo
@@ -25,6 +25,7 @@ from workshop.conformance.evidence import Sha256, canonical
 from workshop.conformance.sources import LoadedSource, file_digest
 from workshop.registry.catalog import Record, digest
 
+CHECKOUT = Path(__file__).resolve().parents[3]
 CASE = "bybit-prefix"
 PROFILES: tuple[Literal["release", "thin-lto"], ...] = ("release", "thin-lto")
 ORDER = tuple((p, mode) for p in PROFILES for mode in ("delay", "error")) + tuple(
@@ -39,8 +40,38 @@ SOURCES = tuple(
         matched.__file__,
         compile.__file__,
         invocations.__file__,
+        verify_cents.__file__,
+        pgo.__file__,
+        processes.__file__,
     )
 )
+
+
+def _origin() -> None:
+    if Path.cwd() != CHECKOUT or any(
+        key in os.environ
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
+    ):
+        raise ValueError("Compiler study requires its own checkout")
+    for source in SOURCES:
+        if not Path(source.path).resolve().is_relative_to(CHECKOUT):
+            raise ValueError("Imported compiler source outside the checkout")
+        source.checked_digest()
+
+
+def _revision() -> str:
+    _origin()
+    value = revision()
+    _origin()
+    return value
+
+
+def _output(out: Path) -> Path:
+    _origin()
+    root = out.resolve()
+    if out.absolute().is_relative_to(CHECKOUT) or root.is_relative_to(CHECKOUT):
+        raise ValueError("Expected an output directory outside the checkout")
+    return root
 
 
 class Conditions(Record):
@@ -76,8 +107,7 @@ def check(raw: bytes, mode: str, previous: int = 0) -> tuple[int, int | None]:
         ):
             raise ValueError("Invalid compiler preflight")
         matched.validate_rows(control.rows, 50000)
-        if matched.warmup_start(control, 16, 50000) <= previous:
-            raise ValueError("Overlapping or reused process runs")
+        matched.check_launch(control, 16, 50000, previous)
         return control.rows[-1][-1], None
     if mode not in ("sample-1", "sample-2", "sample-3"):
         raise ValueError("Unknown compiler sample")
@@ -93,13 +123,7 @@ def check(raw: bytes, mode: str, previous: int = 0) -> tuple[int, int | None]:
     ):
         raise ValueError("Invalid compiler trial")
     rows = matched.validate_rows(sample.rows, 1000)
-    # Match the E08 warmup contract at 1,000 frames per second.
-    due, _, receipt, _, _ = sample.rows[0]
-    epoch = due - 256_000_000
-    if epoch <= 0 or not 240_000_000 <= sample.warmup_ns <= receipt - epoch:
-        raise ValueError("Invalid compiler warmup")
-    if epoch <= previous:
-        raise ValueError("Overlapping or reused process runs")
+    matched.check_launch(sample, 256, 1000, previous)
     return sample.rows[-1][-1], int(matched.distribution(rows["completion"])["p99"])
 
 
@@ -118,7 +142,7 @@ def context(host: str, checkout: str, conditions: Conditions) -> dict[str, objec
         or platform.system() != "Linux"
         or host != run.host_identity()
         or conditions.node != platform.node()
-        or checkout != revision()
+        or checkout != _revision()
     ):
         raise ValueError("Host or checkout differs from the study")
     spec = build.SPECS[CASE]
@@ -217,6 +241,8 @@ def audit(
     comparable(recipes, retained)
     _verify_builds(root, recipes, pins)
     matched.recheck(root, {**pins, "manifest.json": manifest_sha256})
+    if _revision() != checkout:
+        raise ValueError("Study checkout changed during audit")
     values = tuple(
         (pairs["release", f"sample-{r}"], pairs["thin-lto", f"sample-{r}"]) for r in (1, 2, 3)
     )
@@ -227,7 +253,7 @@ def measure(out: Path, *, host: str, checkout: str, conditions: Conditions) -> s
     """Requires separate study authorization, a reserved host and external hard limits."""
     if os.sched_getaffinity(0) != {10}:
         raise ValueError("Pin the peer to CPU 10 before entry")
-    out = out.absolute()
+    out = _output(out)
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     marker = out / "attempt.failed"
     marker.touch()
@@ -244,7 +270,7 @@ def measure(out: Path, *, host: str, checkout: str, conditions: Conditions) -> s
             or os.sched_getaffinity(0) != {10}
             or conditions.node != platform.node()
             or host != run.host_identity()
-            or checkout != revision()
+            or checkout != _revision()
             or sum(p.stat().st_size for p in out.rglob("*") if p.is_file()) > 8 * 1024**3
         ):
             raise ValueError("Compiler study conditions changed or budget exhausted")
@@ -294,6 +320,7 @@ def measure(out: Path, *, host: str, checkout: str, conditions: Conditions) -> s
         )
     )
     sha = file_digest(manifest)
+    guard()
     marker.unlink()
     return sha
 
@@ -348,7 +375,7 @@ def _pgo_context(
         or cpu < 0
         or not host
         or host != platform.node()
-        or checkout != revision()
+        or checkout != _revision()
     ):
         raise ValueError("PGO host or checkout changed")
     return {
@@ -378,6 +405,7 @@ def measure_pgo(
     objective: str,
 ) -> str:
     """Optional C04 processing counters only. A representative campaign requires approval."""
+    out = _output(out)
     context = _pgo_context(checkout, host, cpu, control_sha256, objective)
     if os.sched_getaffinity(0) != {cpu} or out.exists():
         raise ValueError("Expected a fresh study on the designated host")
@@ -426,6 +454,7 @@ def measure_pgo(
     report = out / "manifest.json"
     report.write_text(canonical({**context, "files": files}))
     sha = file_digest(report)
+    guard()
     marker.unlink()
     return sha
 
@@ -470,4 +499,6 @@ def audit_pgo(
     ):
         raise ValueError("PGO study inputs changed")
     matched.recheck(root, {**files, "manifest.json": manifest_sha256})
+    if _revision() != checkout:
+        raise ValueError("Study checkout changed during audit")
     return tuple((pairs[i, "release"], pairs[i, "pgo"]) for i in (1, 2, 3))
