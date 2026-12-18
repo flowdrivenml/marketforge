@@ -1,6 +1,8 @@
 # Linux Network Optimization
 
-Status: Planned investigation.
+The [offline host rehearsal](../../../../forge/deployment/HOST.md) supports
+fixed receive moderation on a simulated dedicated interface. Driver and
+kernel activation, busy polling and comparative experiments remain open.
 
 ## 1. Objective
 

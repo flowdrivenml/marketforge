@@ -1,6 +1,9 @@
 # Linux Host Optimization
 
-Status: Planned architecture.
+The [offline rehearsal](../../../../forge/deployment/HOST.md) implements
+capability screening, exclusive ownership, effective readback and verified
+restoration in an isolated file-backed target. Real host controls,
+provisioning and comparative measurement remain unverified.
 
 ## 1. Objective
 

@@ -1,6 +1,9 @@
 # CPU and Scheduling Optimization
 
-Status: Planned architecture.
+The [host rehearsal](../../../../forge/deployment/HOST.md) checks supplied
+processor groups, effective allocation, reservations and reversible nice
+values. It models one selected thread per reserved core. Live configuration
+and performance evaluation remain planned.
 
 ## 1. Objective
 
