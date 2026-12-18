@@ -1,6 +1,7 @@
 """Individual Bitget trio comparisons with the handwritten C04 oracle."""
 
 from workshop.conformance import trade_cases
+from workshop.conformance.sources import LoadedSource
 from workshop.conformance.trade_cases import WRITERS as WRITERS
 from workshop.conformance.trade_cases import Case as Case
 from workshop.conformance.trade_cases import Result as Result
@@ -18,7 +19,7 @@ EXPECTED = {
     "BadTail": "subscription 2 decode refusal",
 }
 TEST = "generated::trio_case"
-SUITE = trade_cases.Suite("trio", TEST, EXPECTED, __file__)
+SUITE = trade_cases.Suite("trio", TEST, EXPECTED, LoadedSource(__file__))
 fixture = SUITE.fixture
 scopes = SUITE.scopes
 

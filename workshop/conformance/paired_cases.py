@@ -10,11 +10,13 @@ from threading import Event
 
 from workshop.builder import artifact, depth_peers
 from workshop.builder.artifact import Artifact
-from workshop.builder.inputs import file_digest
 from workshop.conformance import observations, paired_depth
 from workshop.conformance.evidence import Outcome
 from workshop.conformance.observations import Ledger, Observation, Subject
+from workshop.conformance.sources import LoadedSource
 from workshop.registry.catalog import digest
+
+SOURCE = LoadedSource(__file__)
 
 SUCCESS = ("ordinary-first", "rpi-first")
 CASES = SUCCESS + ("wrong-ack", "gap", "checksum")
@@ -41,7 +43,7 @@ def _cases(
     controls: tuple[Artifact, ...],
     profile: str,
     names: tuple[str, ...],
-    driver: str,
+    driver: str | LoadedSource,
 ) -> tuple[Case, ...]:
     if not names or len(set(names)) != len(names) or not set(names) <= set(CASES):
         raise ValueError("Expected distinct paired cases")
@@ -49,9 +51,9 @@ def _cases(
     singles = tuple(observations.subject(c) for c in controls)
     if any(n in SUCCESS for n in names) and len(singles) != 2:
         raise ValueError("Both single controls required")
-    orchestration = observations.harness_digest(driver, __file__, artifact.__file__)
-    oracle = file_digest(paired_depth.__file__)
-    framing = file_digest(depth_peers.__file__)
+    orchestration = observations.harness_digest(driver, SOURCE, artifact.SOURCE)
+    oracle = paired_depth.SOURCE.checked_digest()
+    framing = depth_peers.SOURCE.checked_digest()
     environment = digest((platform.uname(), sys.version, paired_depth.WAIT, paired_depth.ACK_MS))
     return tuple(
         Case(
@@ -96,7 +98,7 @@ class Session(Ledger[Case]):
         controls: tuple[Artifact, ...],
         profile: str,
         names: tuple[str, ...],
-        driver: str,
+        driver: str | LoadedSource,
         *,
         reuse: bool,
         fill: bool = False,

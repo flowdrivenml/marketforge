@@ -16,7 +16,10 @@ from workshop.builder.plan import Plan
 from workshop.conformance import bybit_reset, observations, recovery_peer
 from workshop.conformance.evidence import Outcome
 from workshop.conformance.observations import Ledger, Observation, Subject
+from workshop.conformance.sources import LoadedSource
 from workshop.registry.catalog import digest
+
+SOURCE = LoadedSource(__file__)
 
 
 def fixture(mode: Literal["direct", "prefix"], weight: int = 10) -> Depth:
@@ -124,7 +127,7 @@ class Session(Ledger[Case]):
         direct: Artifact,
         prefix: Artifact,
         names: tuple[str, ...],
-        adapter: str,
+        adapter: str | LoadedSource,
         *,
         reuse: bool,
         queued: bool = False,
@@ -139,11 +142,11 @@ class Session(Ledger[Case]):
             subjects = observations.subject(direct), observations.subject(prefix)
             harness = observations.harness_digest(
                 adapter,
-                __file__,
-                artifact.__file__,
-                recovery_peer.__file__,
-                bybit_reset.__file__,
-                depth_peers.__file__,
+                SOURCE,
+                artifact.SOURCE,
+                recovery_peer.SOURCE,
+                bybit_reset.SOURCE,
+                depth_peers.SOURCE,
             )
             environment = digest(
                 (

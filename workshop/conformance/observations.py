@@ -14,15 +14,22 @@ if TYPE_CHECKING:
     from workshop.registry.store import Connection
 
 from workshop.builder.artifact import Artifact
-from workshop.builder.inputs import file_digest
-from workshop.conformance import workers
+from workshop.conformance import sources, workers
 from workshop.conformance.evidence import Outcome
+from workshop.conformance.sources import LoadedSource, file_digest
 from workshop.registry.catalog import digest
 
+SOURCE = LoadedSource(__file__)
 
-def harness_digest(*sources: str | Path) -> str:
+
+def harness_digest(*inputs: str | Path | LoadedSource) -> str:
     """Bind the suite's invocation and oracle to the shared observation and worker code."""
-    return digest(tuple(file_digest(path) for path in (*sources, __file__, workers.__file__)))
+    return digest(
+        tuple(
+            item.checked_digest() if isinstance(item, LoadedSource) else file_digest(item)
+            for item in (*inputs, SOURCE, workers.SOURCE, sources.SOURCE)
+        )
+    )
 
 
 @dataclass(frozen=True)

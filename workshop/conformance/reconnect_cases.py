@@ -18,7 +18,10 @@ from workshop.conformance import observations
 from workshop.conformance import paired_depth as peer
 from workshop.conformance.evidence import Outcome
 from workshop.conformance.observations import Ledger, Observation, Subject
+from workshop.conformance.sources import LoadedSource
 from workshop.registry.catalog import digest
+
+SOURCE = LoadedSource(__file__)
 
 NAMES = ("continuity", "exhausted", "terminal")
 EXPECTED = ("independent generation transition", "Transport(Closed)", "Protocol(Correlation)")
@@ -126,7 +129,7 @@ class Session(Ledger[Case]):
         self,
         item: Artifact,
         names: tuple[str, ...],
-        driver: str,
+        driver: str | LoadedSource,
         *,
         reuse: bool,
         fill: bool,
@@ -139,7 +142,7 @@ class Session(Ledger[Case]):
             select_cases(item.plan, names)
             subject = observations.subject(item)
             harness = observations.harness_digest(
-                driver, __file__, artifact.__file__, peer.__file__, depth_peers.__file__
+                driver, SOURCE, artifact.SOURCE, peer.SOURCE, depth_peers.SOURCE
             )
             return tuple(
                 Case(

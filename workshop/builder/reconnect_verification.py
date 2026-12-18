@@ -7,7 +7,10 @@ from workshop.builder.plan import Plan
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.observations import Coverage, Observation
 from workshop.conformance.reconnect_cases import Case, Session, select_cases
+from workshop.conformance.sources import LoadedSource
 from workshop.registry.store import Connection
+
+SOURCE = LoadedSource(__file__)
 
 
 async def verify(
@@ -69,6 +72,4 @@ async def _check(
         ):
             raise ValueError("Recovery verification inputs changed")
 
-    return await session.evaluate(
-        original, names, __file__, reuse=reuse, fill=fill, recheck=recheck
-    )
+    return await session.evaluate(original, names, SOURCE, reuse=reuse, fill=fill, recheck=recheck)

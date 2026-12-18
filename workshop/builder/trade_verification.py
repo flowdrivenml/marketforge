@@ -8,17 +8,20 @@ from workshop.builder.compile import Profile
 from workshop.builder.plan import Plan, Trades
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.observations import Coverage, validate_mode
+from workshop.conformance.sources import LoadedSource
 from workshop.conformance.trade_cases import Case, Result, Session, Suite
 from workshop.conformance.trade_driver import driver_path
 from workshop.conformance.workers import run_owned
 from workshop.registry.store import Connection
+
+SOURCE = LoadedSource(__file__)
 
 
 async def check(
     plan: Plan,
     session: Session,
     suite: Suite,
-    adapter: str,
+    adapter: str | LoadedSource,
     *,
     reuse: bool,
     fill: bool = False,
@@ -54,7 +57,7 @@ async def check(
             raise ValueError("Trade verification inputs changed")
 
     return await session.evaluate(
-        a, profile, names, driver, adapter, __file__, reuse=reuse, fill=fill, recheck=recheck
+        a, profile, names, driver, adapter, SOURCE, reuse=reuse, fill=fill, recheck=recheck
     )
 
 
@@ -63,7 +66,7 @@ class Verifier[S: Session]:
     """Bind the concrete session type, supported obligations and adapter source together."""
 
     suite: Suite
-    adapter: str
+    adapter: LoadedSource
 
     async def verify(
         self,

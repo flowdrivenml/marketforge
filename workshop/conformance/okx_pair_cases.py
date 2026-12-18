@@ -2,6 +2,7 @@
 
 from workshop.builder.plan import Subscription, Trades
 from workshop.conformance import trade_cases
+from workshop.conformance.sources import LoadedSource
 from workshop.conformance.trade_cases import Case as Case
 from workshop.conformance.trade_cases import Result as Result
 
@@ -68,7 +69,7 @@ class PairSuite(trade_cases.Suite):
         return 2 if spec.allocation == "one_connection" and name == "Accepted" else 1
 
 
-SUITE = PairSuite("okx_pair", TEST, EXPECTED, __file__)
+SUITE = PairSuite("okx_pair", TEST, EXPECTED, LoadedSource(__file__))
 
 
 class Session(trade_cases.Session):

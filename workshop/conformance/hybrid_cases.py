@@ -1,6 +1,7 @@
 """Individual Bitget hybrid comparisons with the handwritten C04 oracle."""
 
 from workshop.conformance import trade_cases
+from workshop.conformance.sources import LoadedSource
 from workshop.conformance.trade_cases import WRITERS as WRITERS
 from workshop.conformance.trade_cases import Case as Case
 from workshop.conformance.trade_cases import Result as Result
@@ -20,7 +21,7 @@ EXPECTED = {
     "BadTail": "shared decode refusal",
 }
 TEST = "generated::hybrid_case"
-SUITE = trade_cases.Suite("hybrid", TEST, EXPECTED, __file__)
+SUITE = trade_cases.Suite("hybrid", TEST, EXPECTED, LoadedSource(__file__))
 fixture = SUITE.fixture
 scopes = SUITE.scopes
 

@@ -10,6 +10,10 @@ import subprocess
 from pathlib import Path
 from typing import BinaryIO
 
+from workshop.conformance.sources import LoadedSource
+
+SOURCE = LoadedSource(__file__)
+
 
 def _frame(payload: str | bytes, opcode: int = 2) -> bytes:
     if isinstance(payload, str):
