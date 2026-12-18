@@ -42,7 +42,14 @@ def _inputs() -> tuple[Provenance, str, str, str, str]:
         "--format",
         "{p} {f}",
     )
-    paths = {Path("Cargo.toml")}
+    # The registry example embeds the static trade adapter, and the paper
+    # workload shares a decoder outside the execution package directory.
+    paths = {
+        Path("Cargo.toml"),
+        Path("engine/src/live/live_trades.rs"),
+        Path("engine/src/live/session.rs"),
+        Path("workshop/components/parsing/workload.rs"),
+    }
     for directory in re.findall(r"\((/[^)]+)\)", graph):
         root = Path(directory).relative_to(_ROOT)
         paths.add(root / "Cargo.toml")

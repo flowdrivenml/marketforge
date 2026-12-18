@@ -154,7 +154,9 @@ for scope, outcome in observations:
 
 This runs six Rust cases with the test profile and no database access.
 Keep the returned provenance with its inventory. The source identity
-covers the local Cargo graph's Rust files and manifests. The result
+covers the local Cargo graph's Rust files and manifests, including the
+shared workload decoder and the Live trade and session modules embedded
+in the declaration example. The result
 includes the build settings, dependency lock, component library and
 test executable identities. Run only on a trusted local toolchain.
 A missing or ignored case, ambiguous output or a change to the checked

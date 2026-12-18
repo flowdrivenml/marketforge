@@ -1,5 +1,6 @@
 """Financial development candidates and scoped, offline evidence."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -76,6 +77,27 @@ def test_complete_results_only() -> None:
     for lines in ([], ["test x ... ignored"], ["test x ... ok", "test x ... ok"]):
         with pytest.raises(ValueError, match="verification"):
             financial.case_outcome(lines, "x")
+
+
+@pytest.mark.parametrize(
+    "included",
+    [
+        "engine/src/live/live_trades.rs",
+        "engine/src/live/session.rs",
+        "workshop/components/parsing/workload.rs",
+    ],
+)
+def test_shared_rust_input_is_pinned(subjects: Verification, included: str) -> None:
+    _, original, _ = subjects
+    checked = financial.file_digest
+
+    def change(path: str | Path) -> str:
+        return "0" * 64 if Path(path) == Path(included) else checked(path)
+
+    with patch.object(financial, "file_digest", side_effect=change):
+        _, changed, _ = financial.verify()
+    assert changed.source != original.source
+    assert changed.dependencies == original.dependencies
 
 
 def test_changed_verification_inputs() -> None:
