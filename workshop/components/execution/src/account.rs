@@ -60,6 +60,9 @@ pub(super) fn check_decision(
         BybitDemo | BybitTestnet => envelope.is_none_or(|code| {
             code == "0" || (!acknowledged && item.is_none_or(|native| native == code))
         }),
+        // G03 classifies 51412 only with an explicit cancellation
+        // refusal under a failed or mixed batch envelope.
+        OkxDemo if item == Some("51412") => matches!(envelope, Some("1" | "2")),
         OkxDemo => envelope
             .is_none_or(|code| code != "51412" && (code == "2" || (code == "0") == acknowledged)),
     };

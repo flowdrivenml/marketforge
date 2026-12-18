@@ -1110,3 +1110,17 @@ fn definitive_codes_cannot_disguise_service_interruptions() {
         Err(Error::Status)
     );
 }
+
+#[test]
+fn okx_triggered_cancellation_refusal_requires_a_compatible_envelope() {
+    let refusal = ItemResult::Rejected {
+        code: "51412",
+        reason: "The order has been triggered and can't be canceled.",
+    };
+    assert_eq!(check_items(OkxDemo, "1", &[refusal]), Ok(()));
+    assert_eq!(check_items(OkxDemo, "2", &[refusal, ACK]), Ok(()));
+    assert_eq!(
+        check_items(OkxDemo, "51008", &[refusal]),
+        Err(Error::Status)
+    );
+}
