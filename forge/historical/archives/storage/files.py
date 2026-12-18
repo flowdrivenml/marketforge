@@ -19,13 +19,24 @@ class ArchiveFileError(MarketForgeError):
     """Acquired bytes are missing, corrupt, or not an archive."""
 
 
+async def join_after_cancel[T](task: asyncio.Task[T]) -> T:
+    """Finish an owned operation once cancellation has already been observed."""
+    while not task.done():
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # Only stop waiting if the owned task itself finished or was cancelled.
+            continue
+    return task.result()
+
+
 async def disk[**P, T](function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     """Join an in-progress filesystem call before propagating cancellation."""
     task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        await task
+        await join_after_cancel(task)
         raise
 
 

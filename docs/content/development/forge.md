@@ -660,7 +660,20 @@ Build metadata records useful revision information, but it is not a complete sou
 
 It owns the child process group, drains output streams into bounded logs, and terminates and reaps the process when cancellation requires it.
 
-`joined_io()` ensures that blocking filesystem work has finished before the caller releases ownership.
+When cancellation overlaps launch, the supervisor waits for the launch result
+so it can retire the child. Repeated cancellation joins the same cleanup
+task and preserves the deadlines for SIGTERM and SIGKILL. If the supervisor
+cannot confirm exit and stream cleanup after escalation, it raises
+`EngineOutcomeUnknown`. Keep the work claim for reconciliation.
+
+The `controlled_thread()` adapter also protects its cleanup task against
+repeated cancellation. Emergency shutdown bounds its final wait. Check for
+surviving tracked children before reporting that shutdown succeeded.
+
+`joined_io()` uses the same cancellation join for blocking filesystem
+work. It waits for the thread before releasing ownership, even if a
+deadline and a user cancellation overlap. A failed write still raises
+its original error.
 
 Execution paths are not completely uniform: standalone interactive processing and conversion also use the existing synchronous process runner. Inspect the caller before changing cancellation or terminal behavior.
 

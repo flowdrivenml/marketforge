@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from forge.historical.archives.storage.files import disk as joined_io
+from forge.historical.archives.storage.files import join_after_cancel
 from forge.shared.errors import MarketForgeError
 
 Lifecycle = Callable[[str], None]
@@ -107,7 +108,7 @@ async def supervise(
     try:
         process = await asyncio.shield(launch)
     except asyncio.CancelledError:
-        process = await launch
+        process = await join_after_cancel(launch)
         interrupted = True
 
     async def capture(stream: asyncio.StreamReader, name: str) -> None:
@@ -163,7 +164,8 @@ async def supervise(
             await asyncio.shield(readers)
     except asyncio.CancelledError:
         interrupted = True
-    if interrupted:
+
+    async def stop() -> None:
         signal_group(signal.SIGTERM)
         try:
             async with asyncio.timeout(cancellation_grace(grace)):
@@ -184,6 +186,9 @@ async def supervise(
                 raise EngineOutcomeUnknown(
                     f"Engine shutdown could not be verified. Inspect retained logs in {directory}."
                 ) from None
+
+    if interrupted:
+        await join_after_cancel(asyncio.create_task(stop()))
     for error in readers.result():
         if isinstance(error, OSError):
             raise error
@@ -266,9 +271,8 @@ async def controlled_thread[T](operation: Callable[[ProcessControl], T]) -> T:
     require_dispatch()
     control = ProcessControl()
     worker = asyncio.create_task(asyncio.to_thread(operation, control))
-    try:
-        return await asyncio.shield(worker)
-    except asyncio.CancelledError:
+
+    async def stop() -> None:
         control.signal(signal.SIGTERM)
         try:
             async with asyncio.timeout(cancellation_grace(5)):
@@ -282,4 +286,9 @@ async def controlled_thread[T](operation: Callable[[ProcessControl], T]) -> T:
                     await worker
         except Exception:
             pass
+
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        await join_after_cancel(asyncio.create_task(stop()))
         raise
