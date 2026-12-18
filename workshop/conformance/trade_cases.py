@@ -12,7 +12,7 @@ from typing import Literal
 from workshop.builder.artifact import Artifact
 from workshop.builder.inputs import ROOT, file_digest
 from workshop.builder.plan import Hybrid, Trades
-from workshop.conformance import observations, trade_driver
+from workshop.conformance import observations, processes, trade_driver
 from workshop.conformance.evidence import Outcome
 from workshop.conformance.observations import Ledger, Observation, Subject
 from workshop.registry.catalog import digest
@@ -104,6 +104,7 @@ class Suite:
             self.source,
             __file__,
             trade_driver.__file__,
+            processes.__file__,
             root / "live_trades.rs",
             root / "support/bitget.rs",
             root / "combined/generated.rs",
@@ -136,7 +137,7 @@ def observe(case: Case, driver: Path, exe: Path) -> Result:
     if file_digest(driver) != case.driver or file_digest(exe) != case.subject.executable:
         raise ValueError("Trade driver or executable changed")
     try:
-        result = subprocess.run(
+        result = processes.run(
             [driver, "--exact", case.test, "--ignored", "--show-output"],
             env={
                 "MARKETFORGE_GENERATED_TRADES": str(exe),
@@ -149,8 +150,6 @@ def observe(case: Case, driver: Path, exe: Path) -> Result:
                 ),
                 "C06_SCENARIO": case.name,
             },
-            capture_output=True,
-            text=True,
             timeout=90,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:

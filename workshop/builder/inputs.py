@@ -3,8 +3,9 @@
 import re
 from pathlib import Path
 
-from workshop.benchmarking.verify_cents import build_identity, output
+from workshop.benchmarking.verify_cents import build_identity
 from workshop.benchmarking.verify_cents import digest as file_digest
+from workshop.conformance.processes import output
 from workshop.registry.catalog import Provenance, Record, digest
 
 ROOT = Path(__file__).resolve().parents[2]
