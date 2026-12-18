@@ -7,6 +7,7 @@ import re
 import socket
 import struct
 import subprocess
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,7 +20,7 @@ from workshop.builder.profile_comparison import CASES
 from workshop.conformance import observations, processes, trade_cases, trade_driver
 from workshop.conformance.evidence import Outcome, canonical
 from workshop.conformance.shared_trio_cases import SUITE
-from workshop.conformance.sources import LoadedSource, file_digest
+from workshop.conformance.sources import LoadedSource, file_digest, regular_file
 from workshop.conformance.workers import run_cancellable
 from workshop.registry.catalog import digest
 
@@ -191,6 +192,10 @@ def _inventory(folder: Path, count: int) -> dict[str, str]:
     return {name: file_digest(folder / name) for name in sorted(files)}
 
 
+def _profile(store: Path, inputs: object, inventory: object) -> Path:
+    return store / f"{digest(inputs)}-{digest((inputs, inventory))}" / "merged.profdata"
+
+
 def _build(
     source: Path, recipe: compile.Recipe, parent: Path, identity: str, mode: compile.Pgo
 ) -> tuple[Path, invocations.Commands]:
@@ -213,6 +218,40 @@ def _build(
     if path.name != f"{identity}-{pin}" or file_digest(path / "commands.json") != pin:
         raise ValueError("Cached compiler receipt changed")
     return path, commands
+
+
+def _outputs(
+    baseline: Path,
+    candidate: Path,
+    controlled: observations.Subject,
+    compiled: str,
+    driver: Path,
+    scopes: tuple[trade_cases.Case, ...],
+    holdout: tuple[Replay, ...],
+    gate: Callable[[], None],
+) -> tuple[str, ...]:
+    """Check both builds against C04 and each other without collecting profiles."""
+    sections = processes.run(["/usr/bin/readelf", "-SW", candidate], env={}, timeout=10, check=True)
+    if "__llvm_prf_" in sections.stdout or controlled.executable == compiled:
+        raise ValueError("Recording instrumentation in profile-use binary")
+    results: list[str] = []
+    for control in scopes:
+        for launch, binary in (
+            (control, baseline),
+            (replace(control, profile="pgo", subject=controlled), candidate),
+        ):
+            gate()
+            checked = trade_cases.observe(launch, driver, binary)
+            if checked.outcome != Outcome.PASSED:
+                raise ValueError(f"PGO comparison failed: {checked.detail}")
+    for trace in holdout:
+        gate()
+        expected, _ = replay(baseline, trace)
+        gate()
+        if replay(candidate, trace)[0] != expected:
+            raise ValueError("Holdout differs from release")
+        results.append(expected)
+    return tuple(results)
 
 
 def _compare(
@@ -267,7 +306,7 @@ def _compare(
     if paths:
         folder = paths[0]
         inventory = _inventory(folder, len(training))
-        if folder.name != f"{key}-{digest((config, inventory))}":
+        if folder != _profile(store, config, inventory).parent:
             raise ValueError("Corrupt or incompatible cached profiles")
     else:
         with TemporaryDirectory(dir=store) as tmp:
@@ -292,7 +331,7 @@ def _compare(
             ):
                 raise ValueError("Profile inputs changed")
             gate()
-            folder = store / f"{key}-{digest((config, inventory))}"
+            folder = _profile(store, config, inventory).parent
             artifact.publish_new(stage, folder)
     gate()
     profile = folder / "merged.profdata"
@@ -305,26 +344,9 @@ def _compare(
     controlled = observations.Subject(
         item.plan.identity, digest((config, identity, candidate_sha)), identity, candidate_sha
     )
-    sections = processes.run(["/usr/bin/readelf", "-SW", candidate], env={}, timeout=10, check=True)
-    if "__llvm_prf_" in sections.stdout or candidate_sha == compiled:
-        raise ValueError("Recording instrumentation in profile-use binary")
-    results: list[str] = []
-    for control in scopes:
-        for launch, binary in (
-            (control, item.executable),
-            (replace(control, profile="pgo", subject=controlled), candidate),
-        ):
-            gate()
-            checked = trade_cases.observe(launch, driver, binary)
-            if checked.outcome != Outcome.PASSED:
-                raise ValueError(f"PGO comparison failed: {checked.detail}")
-    for trace in holdout:
-        gate()
-        expected, _ = replay(item.executable, trace)
-        gate()
-        if replay(candidate, trace)[0] != expected:
-            raise ValueError("Holdout differs from release")
-        results.append(expected)
+    results = _outputs(
+        item.executable, candidate, controlled, compiled, driver, scopes, holdout, gate
+    )
     if (
         config
         != {
@@ -349,6 +371,7 @@ def _compare(
         "use": consumption,
         "use_commands": use_commands,
         "candidate": asdict(controlled),
+        "driver": str(driver),
         "controls": [asdict(case) for case in scopes],
         "holdout": [r.metadata() for r in holdout],
         "outputs": results,
@@ -393,6 +416,21 @@ async def compare(
         )
 
 
+def _read(report: Path, pin: str) -> bytes:
+    if (
+        not re.fullmatch("[a-f0-9]{64}", pin)
+        or report.name != f"comparison-{pin}.json"
+        or report.resolve() != report
+        or not report.is_file()
+    ):
+        raise ValueError("Invalid PGO control pin")
+    with regular_file(report) as f:
+        raw = f.read()
+    if hashlib.sha256(raw).hexdigest() != pin:
+        raise ValueError("Invalid PGO control pin")
+    return raw
+
+
 def review(
     control: Comparison,
     pin: str,
@@ -401,13 +439,7 @@ def review(
 ) -> tuple[str, ...]:
     """Inspect an independently pinned local control without compiling or replaying."""
     split(training, holdout)
-    if (
-        control.report.name != f"comparison-{pin}.json"
-        or control.report.resolve() != control.report
-        or file_digest(control.report) != pin
-    ):
-        raise ValueError("Invalid PGO control pin")
-    report = json.loads(control.report.read_bytes())
+    report = json.loads(_read(control.report, pin))
     use = report["use"]
     inputs = use["inputs"]
     subject = inputs["subject"]
@@ -417,7 +449,6 @@ def review(
     cache = store / "checked-builds" / invocations.SOURCE.checked_digest()
     generate = cache / "generate" / f"{recipe.identity}-{inputs['generate_commands']}"
     target = cache / "use" / f"{digest(use)}-{report['use_commands']}"
-    retained = _inventory(profile.parent, len(training))
     outputs = tuple(report["outputs"])
     if (
         digest(report) != pin
@@ -433,8 +464,8 @@ def review(
         or control.baseline.name != recipe.binary
         or file_digest(control.baseline.parent.parent / f"assessment-{subject['assessment']}.json")
         != subject["assessment"]
-        or profile != store / f"{digest(inputs)}-{digest((inputs, retained))}" / "merged.profdata"
-        or retained != use["profile"]
+        or profile != _profile(store, inputs, use["profile"])
+        or _inventory(profile.parent, len(training)) != use["profile"]
         or control.candidate != target / recipe.binary
         or file_digest(generate / "commands.json") != inputs["generate_commands"]
         or file_digest(target / "commands.json") != report["use_commands"]
@@ -449,3 +480,72 @@ def review(
         raise ValueError("Unexpected or changed PGO control")
     compile.verify_inputs(control.baseline.parent / "source", recipe)
     return outputs
+
+
+def recheck(
+    plan: Plan,
+    *,
+    pin: str,
+    training: tuple[Replay, ...],
+    holdout: tuple[Replay, ...],
+    profdata: Path,
+) -> tuple[Comparison, tuple[str, ...]]:
+    """Admit a retained comparison for a study. Never build, train or merge here."""
+    if not __debug__:
+        raise RuntimeError("The loopback oracle requires assertions")
+    store = ROOT / "target/workshop/pgo"
+    path = store / f"comparison-{pin}.json"
+    report = json.loads(_read(path, pin))
+    use = report["use"]
+    inputs = use["inputs"]
+    subject = observations.Subject(**inputs["subject"])
+    if (
+        plan.identity != subject.selection
+        or not profdata.is_absolute()
+        or file_digest(profdata) != inputs["tool"]["sha256"]
+    ):
+        raise ValueError("Changed PGO plan or merge tool")
+    recipe = compile.Recipe.model_validate(report["baseline"])
+    release = ROOT / "target/workshop/trades"
+    baseline = release / f"{subject.build}-{subject.executable}" / recipe.binary
+    cache = store / "checked-builds" / invocations.SOURCE.checked_digest()
+    target = cache / "use" / f"{digest(use)}-{report['use_commands']}"
+    control = Comparison(
+        _profile(store, inputs, use["profile"]), True, path, baseline, target / recipe.binary
+    )
+    item = artifact.Artifact(
+        plan,
+        subject.build,
+        baseline,
+        subject.executable,
+        release / f"assessment-{subject.assessment}.json",
+        True,
+    )
+    driver = Path(report.get("driver", ""))
+    if not driver.is_absolute():
+        raise ValueError("Missing retained PGO control driver")
+    scopes = SUITE.scopes(item, "release", CASES, driver, SOURCE)
+    if canonical([asdict(scope) for scope in scopes]) != canonical(report["controls"]):
+        raise ValueError("Changed PGO control scopes")
+    expected = review(control, pin, training, holdout)
+    if current() != plan.inputs or tool_identity(profdata, recipe) != inputs["tool"]:
+        raise ValueError("Changed PGO control inputs")
+    results = _outputs(
+        baseline,
+        control.candidate,
+        observations.Subject(**report["candidate"]),
+        inputs["instrumented"],
+        driver,
+        scopes,
+        holdout,
+        lambda: None,
+    )
+    if (
+        results != expected
+        or review(control, pin, training, holdout) != expected
+        or file_digest(profdata) != inputs["tool"]["sha256"]
+        or SUITE.scopes(item, "release", CASES, driver, SOURCE) != scopes
+        or current() != plan.inputs
+    ):
+        raise ValueError("PGO control changed during replay")
+    return control, expected

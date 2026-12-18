@@ -1194,9 +1194,14 @@ and stop on interference. An
   `measure_pgo(plan, training, holdout, out, checkout=checkout, host=node,
   cpu=cpu, profdata=tool, control_sha256=control_pin,
   objective="c04-session-processing-ns")`. It requires the
-  named workstation and singleton process affinity, repeats the
-  correctness comparison and records three alternating pairs of aggregate
-  C04 processing counters on each held-out session. Keep its returned
+  named workstation, singleton process affinity and the retained comparison
+  in `target/workshop/pgo`. Admission checks the full plan assessment,
+  training and holdout provenance and bytes, merge tool, C04 driver and
+  checked build and profile inventories. Retain the driver at the local
+  path recorded in the comparison. A missing or changed input stops the
+  study. It never builds, trains or merges profiles. It repeats C04 and
+  the holdout comparison before recording three alternating pairs of
+  aggregate C04 processing counters on each held-out session. Keep its returned
   manifest SHA-256. Recheck both pins with
   `audit_pgo(out, control, training, holdout, checkout=checkout, host=node,
   cpu=cpu, control_sha256=control_pin, manifest_sha256=pin,

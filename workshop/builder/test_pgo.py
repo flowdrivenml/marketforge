@@ -9,9 +9,10 @@ from unittest.mock import patch
 
 import pytest
 
-from workshop.builder import compile, invocations, pgo
-from workshop.builder.plan import resolve
+from workshop.builder import artifact, compile, invocations, pgo
+from workshop.builder.plan import Plan, resolve
 from workshop.builder.test_shared_trio import trio
+from workshop.conformance import trade_cases, trade_driver
 from workshop.conformance.sources import file_digest
 from workshop.registry.catalog import digest
 
@@ -80,6 +81,66 @@ async def test_profile_use() -> None:
         pgo.review(first, "a" * 64, training, (replay(17, 17000),))
     with pytest.raises(ValueError, match="changed PGO"):
         pgo.review(first, independent, training, (replay(18, 17000),))
+
+    def recheck(
+        train: tuple[pgo.Replay, ...] = training,
+        held: tuple[pgo.Replay, ...] = (replay(17, 17000),),
+        profdata: Path = Path(tool),
+        selected: Plan = plan,
+    ) -> tuple[pgo.Comparison, tuple[str, ...]]:
+        return pgo.recheck(
+            selected, pin=independent, training=train, holdout=held, profdata=profdata
+        )
+
+    # Admission must reuse even the C04 driver and rerun only controls and holdout.
+    with (
+        patch.object(artifact, "build", side_effect=AssertionError("unexpected build")),
+        patch.object(trade_driver, "driver_path", side_effect=AssertionError("unexpected Cargo")),
+        patch.object(invocations, "build", side_effect=AssertionError("unexpected compilation")),
+        patch.object(pgo, "merge_profiles", side_effect=AssertionError("unexpected merge")),
+        patch.object(trade_cases, "observe", wraps=trade_cases.observe) as observe,
+        patch.object(pgo, "replay", wraps=pgo.replay) as launch,
+    ):
+        assert recheck() == (replace(first, reused=True), tuple(data["outputs"]))
+        assert [c.args[0].name for c in observe.call_args_list] == [
+            "Accepted",
+            "Accepted",
+            "Exhausted",
+            "Exhausted",
+        ]
+        assert [c.args for c in launch.call_args_list] == [
+            (first.baseline, replay(17, 17000)),
+            (first.candidate, replay(17, 17000)),
+        ]
+        launch.side_effect = observe.side_effect = AssertionError("unexpected execution")
+        with pytest.raises(ValueError, match="changed PGO"):
+            recheck(train=(replay(1, 1000), training[1]))
+        with pytest.raises(ValueError, match="changed PGO"):
+            recheck(train=(replace(training[0], acquisition="1" * 64), training[1]))
+        with pytest.raises(ValueError, match="changed PGO"):
+            recheck(held=(replay(19, 17000),))
+        with pytest.raises(ValueError, match="merge tool"):
+            recheck(profdata=Path("/usr/bin/true"))
+        changed_plan = Plan.model_validate({**plan.model_dump(), "status": "incompatible"})
+        assert changed_plan.identity == plan.identity
+        with pytest.raises(ValueError, match="assessment changed"):
+            recheck(selected=changed_plan)
+        # Simulate eviction without disturbing other readers of the immutable entries.
+        inventory = compile.workspace_files
+        for missing, reason in (
+            (first.profile.parent, "profile inventory"),
+            (first.candidate.parent, "experimental build files"),
+        ):
+
+            def removed(path: Path, missing: Path = missing) -> set[str]:
+                return set() if path == missing else inventory(path)
+
+            with (
+                patch.object(compile, "workspace_files", side_effect=removed),
+                pytest.raises(ValueError, match=reason),
+            ):
+                recheck()
+
     # A consuming target must use the exact pinned profile and host units must stay ordinary.
     recipe = compile.Recipe.model_validate(data["baseline"])
     log = first.candidate.with_name("commands.json")
