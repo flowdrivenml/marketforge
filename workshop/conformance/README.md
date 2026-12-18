@@ -191,3 +191,15 @@ Each inspector derives its obligations twice through the ordinary
 verification adapter with a fresh session. Historical matches retain
 individual outcomes and times. Only observations checked in the live
 session can satisfy that session's missing-only completion.
+
+
+### Queued Bybit recovery comparison
+
+Pass `queued=True` to recovery `verify`, `complete` or `inspect_recovery` for the
+spot full-book direct inline control and queued prefix subject, in that order.
+Both use publication cap two, HTTP weight two and generation one. The two
+obligations are `reset` and `replacement_close`. The latter retires an
+outstanding replacement GET when the WebSocket closes. Each obligation binds
+the checked artifacts for both placements and the current recovery harness.
+The default entry retains its inline-only scope. Supplied receipts are
+read-only history. Only observations in the active session can suppress a run.

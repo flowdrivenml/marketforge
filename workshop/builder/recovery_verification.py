@@ -17,12 +17,21 @@ async def verify(
     *,
     reuse: bool,
     cases: tuple[str, ...] | None = None,
+    queued: bool = False,
     store: Path | None = None,
     db: Connection | None = None,
     catalog: CatalogVerification | None = None,
 ) -> tuple[Result, ...]:
     return await _check(
-        direct, prefix, session, reuse=reuse, cases=cases, store=store, db=db, catalog=catalog
+        direct,
+        prefix,
+        session,
+        reuse=reuse,
+        cases=cases,
+        queued=queued,
+        store=store,
+        db=db,
+        catalog=catalog,
     )
 
 
@@ -31,13 +40,22 @@ async def complete(
     prefix: Plan,
     session: Session,
     *,
+    queued: bool = False,
     store: Path | None = None,
     db: Connection | None = None,
     catalog: CatalogVerification | None = None,
 ) -> Coverage[Case]:
     return Coverage(
         await _check(
-            direct, prefix, session, reuse=False, fill=True, store=store, db=db, catalog=catalog
+            direct,
+            prefix,
+            session,
+            reuse=False,
+            fill=True,
+            queued=queued,
+            store=store,
+            db=db,
+            catalog=catalog,
         )
     )
 
@@ -50,6 +68,7 @@ async def _check(
     reuse: bool,
     fill: bool = False,
     cases: tuple[str, ...] | None = None,
+    queued: bool = False,
     store: Path | None = None,
     db: Connection | None = None,
     catalog: CatalogVerification | None = None,
@@ -58,7 +77,7 @@ async def _check(
         raise RuntimeError("Recovery verification requires assertions")
     if type(reuse) is not bool:
         raise ValueError("Expected an explicit reuse choice")
-    names = select(direct, prefix, cases)
+    names = select(direct, prefix, cases, queued=queued)
 
     async def release(plan: Plan) -> Artifact:
         return await build(plan, profile="release", store=store, db=db, catalog=catalog)
@@ -75,4 +94,6 @@ async def _check(
             ):
                 raise ValueError("Recovery verification inputs changed")
 
-    return await session.evaluate(a, b, names, __file__, reuse=reuse, fill=fill, recheck=recheck)
+    return await session.evaluate(
+        a, b, names, __file__, reuse=reuse, fill=fill, queued=queued, recheck=recheck
+    )

@@ -62,22 +62,32 @@ def handoff_fixture(mode: Literal["direct", "prefix"]) -> Depth:
     return fixture(mode, 2).model_copy(update={"frame_limit": 3})
 
 
-def supported(direct: Plan, prefix: Plan, weight: int) -> tuple[str, ...]:
+def supported(direct: Plan, prefix: Plan, weight: int, *, queued: bool = False) -> tuple[str, ...]:
     if weight not in (1, 2):
         raise ValueError("Expected Bybit recovery weight 1 or 2")
     handoff = isinstance(direct.specification, Depth) and direct.specification.frame_limit == 3
+    if queued and (weight != 2 or handoff):
+        raise ValueError("Queued comparison requires weight two and cap two")
+    expected_prefix = handoff_fixture("prefix") if handoff else fixture("prefix", weight)
+    if queued:
+        expected_prefix = expected_prefix.model_copy(update={"placement": "writer"})
     for plan, expected in (
         (direct, handoff_fixture("direct") if handoff else fixture("direct", weight)),
-        (prefix, handoff_fixture("prefix") if handoff else fixture("prefix", weight)),
+        (prefix, expected_prefix),
     ):
         actual = plan.specification
         if not isinstance(actual, Depth) or actual != expected.model_copy(
-            update={"limits": actual.limits, "require_verified": actual.require_verified}
+            update={
+                "limits": actual.limits,
+                "require_verified": actual.require_verified,
+            }
         ):
             raise ValueError("Expected matching direct and prefix Bybit fixtures")
         config = plan.nodes["session"].candidate.binding.configuration
         if config.get("policy") != "BybitFull" or config.get("request_weight") != 1:
             raise ValueError("Expected BybitFull recovery at one unit per image")
+    if queued:
+        return ("reset", "replacement_close")
     if handoff:
         return tuple(HANDOFF)
     return tuple(n for n, s in SCRIPTS.items() if (s.image is None) == (weight == 1))

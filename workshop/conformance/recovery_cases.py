@@ -51,10 +51,16 @@ def initial_fixture(mode: Literal["direct", "prefix"]) -> Depth:
     return fixture(mode, 5).model_copy(update={"frame_limit": 1})
 
 
-def select(direct: Plan, prefix: Plan, cases: tuple[str, ...] | None) -> tuple[str, ...]:
+def select(
+    direct: Plan, prefix: Plan, cases: tuple[str, ...] | None, *, queued: bool = False
+) -> tuple[str, ...]:
     spec = direct.specification
+    if type(queued) is not bool:
+        raise ValueError("Expected an explicit queued comparison choice")
     if isinstance(spec, Depth) and spec.venue == "bybit":
-        supported = bybit_reset.supported(direct, prefix, spec.weight)
+        supported = bybit_reset.supported(direct, prefix, spec.weight, queued=queued)
+    elif queued:
+        raise ValueError("Queued comparison requires Bybit full recovery")
     else:
         supported = _binance(direct, prefix)
     names = supported if cases is None else cases
@@ -122,6 +128,7 @@ class Session(Ledger[Case]):
         adapter: str,
         *,
         reuse: bool,
+        queued: bool = False,
         fill: bool = False,
         recheck: Callable[[], Awaitable[None]],
     ) -> tuple[Result, ...]:
@@ -129,7 +136,7 @@ class Session(Ledger[Case]):
             raise RuntimeError("Recovery verification requires assertions")
 
         def scopes() -> tuple[Case, ...]:
-            select(direct.plan, prefix.plan, names)
+            select(direct.plan, prefix.plan, names, queued=queued)
             subjects = observations.subject(direct), observations.subject(prefix)
             harness = digest(
                 tuple(
