@@ -13,6 +13,7 @@ from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import cast
 
+from forge.datasets.metadata import timestamp_ns
 from forge.historical.imports.models import ImportConfig, ImportError, freeze_inputs
 from forge.shared.config.toml import dumps
 
@@ -443,6 +444,66 @@ def draft(
     return diagnostics
 
 
+_NS_PER_UNIT = {
+    "unix_seconds": 1_000_000_000,
+    "unix_milliseconds": 1_000_000,
+    "unix_microseconds": 1_000,
+    "unix_nanoseconds": 1,
+}
+
+
+def _valid_timestamp(stamp: object, encoding: object, *, depth: bool) -> bool:
+    """Match the Engine trade and depth readers without fractional rounding."""
+    if encoding == "iso8601_nanoseconds":
+        if not isinstance(stamp, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+            r"(?:\.[0-9]{1,9})?(?:[Zz]|[+-][0-9]{2}:[0-5][0-9])",
+            stamp,
+        ):
+            return False
+        try:
+            timestamp_ns(stamp.upper())
+        except (ValueError, OverflowError):
+            return False
+        return True
+
+    if not isinstance(encoding, str) or encoding not in _NS_PER_UNIT:
+        return False
+    if not isinstance(stamp, (str, int, Decimal)) or isinstance(stamp, bool):
+        return False
+    text = str(stamp)
+    multiplier = _NS_PER_UNIT[encoding]
+    if not depth and encoding != "unix_seconds":
+        if not re.fullmatch(r"[+-]?[0-9]+", text):
+            return False
+        digits = text.lstrip("+-").lstrip("0") or "0"
+        if len(digits) > 19:
+            return False
+        ns = (-1 if text.startswith("-") else 1) * int(digits) * multiplier
+    else:
+        # rust_decimal first checks the mantissa independently, then applies
+        # the exponent. Bound both before conversion, even for hostile exponents.
+        if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
+            return False
+        base, _, exponent = text.lower().partition("e")
+        digits = base.lstrip("+-").replace(".", "").lstrip("0") or "0"
+        scale = len(base.partition(".")[2])
+        power = exponent.lstrip("+-").lstrip("0") or "0"
+        if len(power) > 2 or len(digits) > 29 or scale > 28:
+            return False
+        shift = int(power) * (-1 if exponent.startswith("-") else 1)
+        mantissa = int(digits)
+        if shift > 28 or scale - shift > 28 or mantissa >= 2**96:
+            return False
+        if text.startswith("-"):
+            mantissa = -mantissa
+        numerator = mantissa * multiplier * 10 ** max(shift - scale, 0)
+        ns, remainder = divmod(numerator, 10 ** max(scale - shift, 0))
+        if remainder:
+            return False
+    return -(2**63) <= ns < 2**63
+
+
 def check_profile_sample(
     path: Path,
     definition: dict[str, object],
@@ -535,13 +596,10 @@ def check_profile_sample(
 
         stamp = value(str(timestamp))
         encoding = obj(fields[str(timestamp)]).get("encoding")
-        if encoding == "iso8601_nanoseconds":
-            valid_stamp = isinstance(stamp, str) and re.fullmatch(
-                r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})", stamp
-            )
-        else:
-            valid_stamp = stamp is not None and re.fullmatch(r"[0-9]+", str(stamp))
-        if not valid_stamp:
+        depth = (
+            normalization.get("target") in ("l2_snapshot", "l2_update") or "rules" in normalization
+        )
+        if not _valid_timestamp(stamp, encoding, depth=depth):
             raise ImportError(
                 f"{path.name}: sampled timestamp conflicts with the profile's declared encoding."
             )

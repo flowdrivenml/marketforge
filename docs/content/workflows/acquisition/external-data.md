@@ -67,6 +67,12 @@ requires one unambiguous regular file within the
 [profile inspector limits](../normalization/author-profile.md#1-inspect-a-small-source-sample).
 Selecting a member for inspection does not change a registration recipe.
 
+Registration checks that the sampled event time fits signed 64-bit Unix
+nanoseconds exactly. Trade timestamps permit fractional or scientific Unix
+seconds and require integers for finer Unix units. Depth timestamps permit
+exact fractions in any declared Unix unit. ISO timestamps require a valid
+calendar date, an explicit offset and at most nine fractional digits.
+
 Duplicate JSON object keys and nonfinite numbers invalidate a sampled
 record. Raw import previews preserve fractional JSON numbers as text.
 For the original numeric tokens, use `mf --json normalize profiles sample --file PATH`.

@@ -289,3 +289,74 @@ def test_numeric_json_identity_cannot_become_text_in_registration(tmp_path: Path
     path.write_text('{"symbol":3.50,"time":7,"price":1}')
     with pytest.raises(formats.ImportError):
         formats.check_profile_sample(path, declaration("plain"), "3.50")
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        "1700000000.1234",
+        "1.7000000001234e9",
+        "-0.000000001",
+        "9223372036.854775807",
+        "-9223372036.854775808",
+    ],
+)
+def test_bybit_fractional_seconds_in_gzip(tmp_path: Path, stamp: str) -> None:
+    import tomllib
+
+    profile = (
+        ROOT / "data/.config/engine/normalize/profiles/trades/bybit.perpetual.linear.trades.toml"
+    )
+    with profile.open("rb") as source:
+        definition = tomllib.load(source)
+    entry = tmp_path / "trades.csv.gz"
+    entry.write_bytes(
+        gzip.compress(
+            (
+                "timestamp,symbol,side,size,price,tickDirection,trdMatchID,grossValue,homeNotional,foreignNotional,RPI\n"
+                f"{stamp},BTCUSDT,Buy,1,100,PlusTick,1,1,1,100,0\n"
+            ).encode()
+        )
+    )
+    formats.check_profile_sample(entry, definition, "BTCUSDT")
+
+
+@pytest.mark.parametrize(
+    ("encoding", "stamp", "depth", "valid"),
+    [
+        ("unix_seconds", "1e-10", False, False),
+        ("unix_seconds", "9223372036.854775808", False, False),
+        ("unix_seconds", "-9223372036.854775809", False, False),
+        ("unix_seconds", "1e999999999", False, False),
+        ("unix_seconds", "0.10000000000000000000000000001", False, False),
+        ("unix_milliseconds", "1.123456", False, False),
+        ("unix_milliseconds", "1.123456", True, True),
+        ("unix_milliseconds", "1.1234567", True, False),
+        ("unix_microseconds", "-9223372036854776", False, False),
+        ("unix_nanoseconds", "-9223372036854775808", False, True),
+        ("unix_nanoseconds", "9223372036854775808", True, False),
+        ("iso8601_nanoseconds", "2024-02-29T14:30:00.510827641+01:00", False, True),
+        ("iso8601_nanoseconds", "2262-04-11T23:47:16.854775807Z", True, True),
+        ("iso8601_nanoseconds", "2262-04-11T23:47:16.854775808Z", True, False),
+        ("iso8601_nanoseconds", "2024-02-30T14:30:00Z", False, False),
+        ("iso8601_nanoseconds", "2024-02-29T14:30:60Z", True, False),
+        ("iso8601_nanoseconds", "2024-02-29T14:30:00+01:60", True, False),
+        ("iso8601_nanoseconds", "2024-02-29T14:30:00.1234567890Z", False, False),
+    ],
+)
+def test_registration_timestamp_contract(
+    tmp_path: Path, encoding: str, stamp: str, depth: bool, valid: bool
+) -> None:
+    path = tmp_path / "records.jsonl"
+    path.write_text(json.dumps({"symbol": "B", "time": stamp, "price": 1}))
+    definition = declaration("plain")
+    definition["normalization"] = {
+        "target": "l2_snapshot" if depth else "trade",
+        "event_timestamp": {"field": "time"},
+    }
+    definition["fields"] = {"time": {"encoding": encoding}}
+    if valid:
+        formats.check_profile_sample(path, definition, "B")
+    else:
+        with pytest.raises(formats.ImportError, match="timestamp"):
+            formats.check_profile_sample(path, definition, "B")
