@@ -198,8 +198,12 @@ The following prerequisites apply to a future trial on this subject.
 | Resource authorization | Synthetic correctness exercises the real LLVM pipeline. Representative training, capture and timing remain deferred. Ordinary construction remains independent of this work. |
 
 The [processing-counter evaluator](../../../../workshop/benchmarking/composition/compiler_study.py)
-pins the release and consuming binaries, merged profile, controls and
-holdout identities before launch. The independent audit checks the
+requires a separately pinned comparison before launch. It verifies the
+plan assessment, training and holdout identities, existing release and
+checked builds, profile set, merge tool and driver. Admission repeats
+the correctness controls and holdout using those retained files.
+Missing inputs stop the trial without compilation or training.
+The independent audit checks the
 control and trial digests, behavior, absolute session order and aggregate
 C04 processing counters. These counters cover a session and cannot
 establish per-event tails or the other metrics in §7. Campaign execution

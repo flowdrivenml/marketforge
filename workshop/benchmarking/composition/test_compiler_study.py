@@ -453,7 +453,26 @@ def test_synthetic_pgo_order(tmp_path: Path) -> None:
         )
 
     with (
-        patch.object(pgo, "compare", return_value=control),
+        patch.object(pgo, "ROOT", tmp_path),
+        patch.object(pgo, "compare", side_effect=AssertionError("unexpected training")),
+        patch.object(pgo, "replay", side_effect=AssertionError("unexpected replay")),
+        patch.object(study.platform, "node", return_value="test"),
+        patch.object(study.os, "sched_getaffinity", return_value={1}),
+        patch.object(study, "revision", return_value="fixture"),
+    ):
+        with pytest.raises(ValueError, match="Invalid PGO control pin"):
+            measure(tmp_path / "unknown")
+        retained = tmp_path / "target/workshop/pgo"
+        retained.mkdir(parents=True)
+        (retained / f"comparison-{control_sha}.json").write_text("different")
+        with pytest.raises(ValueError, match="Invalid PGO control pin"):
+            measure(tmp_path / "changed")
+        for directory in ("unknown", "changed"):
+            assert [f.name for f in (tmp_path / directory).iterdir()] == ["attempt.failed"]
+
+    with (
+        patch.object(pgo, "compare", side_effect=AssertionError("unexpected training")),
+        patch.object(pgo, "recheck", return_value=(control, (expected,))),
         patch.object(pgo, "review", return_value=(expected,)),
         patch.object(pgo, "replay", return_value=(expected, "15")) as launch,
         patch.object(study.platform, "node", return_value="test"),

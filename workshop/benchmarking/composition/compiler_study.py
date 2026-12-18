@@ -412,8 +412,9 @@ def measure_pgo(
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     marker = out / "attempt.failed"
     marker.touch()
-    control = asyncio.run(pgo.compare(plan, training=training, holdout=holdout, profdata=profdata))
-    expected = pgo.review(control, control_sha256, training, holdout)
+    control, expected = pgo.recheck(
+        plan, pin=control_sha256, training=training, holdout=holdout, profdata=profdata
+    )
     binaries = {"release": control.baseline, "pgo": control.candidate}
     pins = {name: file_digest(binary) for name, binary in binaries.items()}
     profile = file_digest(control.profile)
