@@ -11,7 +11,7 @@ import zipfile
 import zlib
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
-from typing import cast
+from typing import Self, cast
 
 from forge.datasets.metadata import timestamp_ns
 from forge.historical.imports.models import ImportConfig, ImportError, freeze_inputs
@@ -20,6 +20,7 @@ from forge.shared.config.toml import dumps
 SAMPLE_BYTES = 65536
 
 
+ZIP_TAIL_BYTES = 20 + 22 + 65535  # ZIP64 locator, end record and maximum comment.
 ZIP_DIRECTORY_BYTES = 8 * 1024 * 1024
 COMPRESSED_SAMPLE_BYTES = 2 * 1024 * 1024
 TAR_SAMPLE_BYTES = 8 * 1024 * 1024
@@ -106,8 +107,8 @@ def read_sample(path: Path, member: str | None) -> tuple[dict[str, object], byte
             # Bound central-directory allocation before constructing ZipFile.
             with path.open("rb") as source:
                 size = source.seek(0, 2)
-                source.seek(max(0, size - 65557))
-                tail = source.read(65557)
+                source.seek(max(0, size - ZIP_TAIL_BYTES))
+                tail = source.read(ZIP_TAIL_BYTES)
             offset = tail.rfind(b"PK\x05\x06")
             import struct
 
@@ -120,7 +121,7 @@ def read_sample(path: Path, member: str | None) -> tuple[dict[str, object], byte
                 return {
                     "container": container,
                     "layout": "unsupported",
-                    "reason": "ZIP directory is absent or exceeds 8 MiB sample limit.",
+                    "reason": "ZIP directory is absent, uses ZIP64 or exceeds the 8 MiB sample limit.",
                 }, b""
             with (
                 BoundedArchiveReader(path, ZIP_DIRECTORY_BYTES + COMPRESSED_SAMPLE_BYTES) as raw,
@@ -155,6 +156,7 @@ def read_sample(path: Path, member: str | None) -> tuple[dict[str, object], byte
                         "layout": "unsupported",
                         "reason": "The bounded sampler supports only stored or deflated ZIP members.",
                     }, b""
+                raw.remaining = min(raw.remaining, COMPRESSED_SAMPLE_BYTES)
                 with archive.open(matches[0]) as source:
                     content = source.read(SAMPLE_BYTES)
         elif magic.startswith(b"\x1f\x8b"):
@@ -206,11 +208,22 @@ def reject_constant(token: str) -> None:
     raise ValueError(f"Invalid JSON constant: {token}")
 
 
+class _JsonDecimal(Decimal):
+    """Keep the original token for lexical checks without treating numbers as strings."""
+
+    token: str
+
+    def __new__(cls, token: str) -> Self:
+        value = super().__new__(cls, token)
+        value.token = token
+        return value
+
+
 def json_object(line: str, *, decimal_text: bool = False) -> dict[str, object]:
     # Dictionary previews must remain JSON-serializable without binary float conversion.
     value: object = json.loads(
         line,
-        parse_float=str if decimal_text else Decimal,
+        parse_float=str if decimal_text else _JsonDecimal,
         parse_constant=reject_constant,
         object_pairs_hook=unique_keys,
     )
@@ -471,7 +484,7 @@ def _valid_timestamp(stamp: object, encoding: object, *, depth: bool) -> bool:
         return False
     if not isinstance(stamp, (str, int, Decimal)) or isinstance(stamp, bool):
         return False
-    text = str(stamp)
+    text = stamp.token if isinstance(stamp, _JsonDecimal) else str(stamp)
     multiplier = _NS_PER_UNIT[encoding]
     if not depth and encoding != "unix_seconds":
         if not re.fullmatch(r"[+-]?[0-9]+", text):
@@ -522,29 +535,19 @@ def check_profile_sample(
     if magic.startswith(b"\x28\xb5\x2f\xfd"):
         raise ImportError(f"{path.name}: Zstandard/DBN is unsupported by the selected profile.")
     try:
-        if expected == "zip" and physical == "xlsx" and magic.startswith(b"PK\x03\x04"):
-            # Refuse ZIP64 or excessive directory metadata before opening ZIP.
-            with path.open("rb") as stream:
-                size = stream.seek(0, 2)
-                stream.seek(max(0, size - 65557))
-                footer = stream.read(65557)
-            end = footer.rfind(b"PK\x05\x06")
+        if expected == "zip" and physical == "xlsx":
+            metadata, content = read_sample(path, None)
+            member = metadata.get("member")
             if (
-                end >= 0
-                and len(footer) - end >= 22
-                and int.from_bytes(footer[end + 12 : end + 16], "little") <= 8 * 1024 * 1024
+                metadata.get("container") != "zip"
+                or not isinstance(member, str)
+                or not member.lower().endswith(".xlsx")
+                or not content.startswith(b"PK\x03\x04")
             ):
-                with zipfile.ZipFile(path) as archive:
-                    names = [item for item in archive.infolist() if not item.is_dir()]
-                    if len(names) == 1 and names[0].filename.lower().endswith(".xlsx"):
-                        with archive.open(names[0]) as stream:
-                            if stream.read(4) == b"PK\x03\x04":
-                                if native_fields:
-                                    raise ImportError(
-                                        f"{path.name}: native identity sampling requires CSV or JSONL."
-                                    )
-                                return
-            raise ImportError(f"{path.name}: expected one XLSX workbook in the ZIP source.")
+                raise ImportError(f"{path.name}: expected one XLSX workbook in the ZIP source.")
+            if native_fields:
+                raise ImportError(f"{path.name}: native identity sampling requires CSV or JSONL.")
+            return
         evidence, _ = _sample(path, None, source.get("header") is True)
         if evidence.get("layout") == "requires_member":
             raise ImportError(f"{path.name}: registration requires one unambiguous archive member.")

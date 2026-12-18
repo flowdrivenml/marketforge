@@ -329,6 +329,11 @@ def test_bybit_fractional_seconds_in_gzip(tmp_path: Path, stamp: str) -> None:
         ("unix_seconds", "-9223372036.854775809", False, False),
         ("unix_seconds", "1e999999999", False, False),
         ("unix_seconds", "0.10000000000000000000000000001", False, False),
+        ("unix_milliseconds", "1e0", False, False),
+        ("unix_milliseconds", "1.5e1", False, False),
+        ("unix_milliseconds", "1e0", True, True),
+        ("unix_milliseconds", "0.00000000000000000000000000001e29", True, False),
+        ("unix_milliseconds", "0.0000000000000000000000000001e28", True, True),
         ("unix_milliseconds", "1.123456", False, False),
         ("unix_milliseconds", "1.123456", True, True),
         ("unix_milliseconds", "1.1234567", True, False),
@@ -348,15 +353,68 @@ def test_registration_timestamp_contract(
     tmp_path: Path, encoding: str, stamp: str, depth: bool, valid: bool
 ) -> None:
     path = tmp_path / "records.jsonl"
-    path.write_text(json.dumps({"symbol": "B", "time": stamp, "price": 1}))
     definition = declaration("plain")
     definition["normalization"] = {
         "target": "l2_snapshot" if depth else "trade",
-        "event_timestamp": {"field": "time"},
+        "event_timestamp": {"field": "hd.time"},
     }
-    definition["fields"] = {"time": {"encoding": encoding}}
-    if valid:
-        formats.check_profile_sample(path, definition, "B")
-    else:
-        with pytest.raises(formats.ImportError, match="timestamp"):
+    definition["fields"] = {"hd.time": {"encoding": encoding}}
+    # Both quoted and numeric JSON fields reach the same Engine timestamp parser.
+    tokens = [json.dumps(stamp)]
+    if encoding != "iso8601_nanoseconds":
+        tokens.append(stamp)
+    for token in tokens:
+        path.write_text('{"symbol":"B","hd":{"time":' + token + '},"price":1}')
+        if valid:
             formats.check_profile_sample(path, definition, "B")
+        else:
+            with pytest.raises(formats.ImportError, match="timestamp"):
+                formats.check_profile_sample(path, definition, "B")
+
+
+@pytest.mark.parametrize(("token", "valid"), [("7", True), ('"7"', True), ("7e0", False)])
+def test_registration_does_not_coerce_native_identity(
+    tmp_path: Path, token: str, valid: bool
+) -> None:
+    path = tmp_path / "records.jsonl"
+    path.write_text('{"symbol":"B","time":7,"price":1,"id":' + token + "}")
+    if valid:
+        formats.check_profile_sample(path, declaration("plain"), "B", {"id": 7})
+    else:
+        with pytest.raises(formats.ImportError, match="native identity"):
+            formats.check_profile_sample(path, declaration("plain"), "B", {"id": 7})
+
+
+def test_workbook_registration_uses_bounded_zip_sampling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "records.zip"
+    definition = declaration("zip")
+    definition["source"] = {"format": "xlsx", "container": "zip"}
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("nested/data.xlsx", b"PK\x03\x04workbook")
+    formats.check_profile_sample(path, definition, "B")
+    with pytest.raises(formats.ImportError, match="native identity"):
+        formats.check_profile_sample(path, definition, "B", {"id": 7})
+    monkeypatch.setattr(formats, "COMPRESSED_SAMPLE_BYTES", 8)
+    assert "bounded sample read limit" in str(inspect_source(path).reason)
+    with pytest.raises(formats.ImportError):
+        formats.check_profile_sample(path, definition, "B")
+
+
+@pytest.mark.parametrize("comment_length", [0, 65535])
+def test_registration_refuses_zip64_directory_even_with_maximum_comment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, comment_length: int
+) -> None:
+    path = tmp_path / "records.zip"
+    definition = declaration("zip")
+    definition["source"] = {"format": "xlsx", "container": "zip"}
+    with monkeypatch.context() as patch:
+        patch.setattr(zipfile, "ZIP64_LIMIT", 1)
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("data.xlsx", b"PK\x03\x04workbook")
+            archive.comment = b"!" * comment_length
+    assert b"PK\x06\x07" in path.read_bytes()
+    with pytest.raises(formats.ImportError):
+        formats.check_profile_sample(path, definition, "B")
+    assert "ZIP64" in str(inspect_source(path).reason)
