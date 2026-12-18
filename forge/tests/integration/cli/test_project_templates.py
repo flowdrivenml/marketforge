@@ -95,3 +95,51 @@ def test_refuse_project_files(workspace: Path) -> None:
     with pytest.raises(OSError):
         bundles.create(paths, "unsafe", workspace, ["README.md"])
     assert not (workspace / "workspace/templates").exists()
+
+
+@pytest.mark.parametrize("stem", ["-bad", "n" * 97, "expanded"])
+def test_unreadable_bundle(workspace: Path, stem: str) -> None:
+    pytest.importorskip("nbformat")
+    paths = ProjectPaths(workspace, workspace / "data")
+    project = projects.initialize(paths, "author")
+    notebook = projects.notebook(paths, "author", "example")
+    doc = json.loads(notebook.read_bytes())
+    if stem == "expanded":
+        doc["cells"][0]["source"] = "δ" * 1_410_000
+    raw = json.dumps(doc, ensure_ascii=False).encode()
+    name = f"templates/{stem}.ipynb"
+    source = project.directory / name
+    source.parent.mkdir(exist_ok=True)
+    source.write_bytes(raw)
+    (project.directory / "README.md").write_text("preserve")
+    bundles.create(paths, "baseline", project.directory, ["README.md"])
+    before = bundles.inventory(paths)
+    with pytest.raises(MarketForgeError):
+        bundles.create(paths, "invalid", project.directory, [name])
+    assert source.read_bytes() == raw and bundles.inventory(paths) == before
+    assert not (workspace / "workspace/templates/research/projects/invalid").exists()
+    malformed = before[0].model_copy(update={"sources": {name: raw}})
+    with pytest.raises(MarketForgeError):
+        bundles.validate(malformed)
+    with (
+        patch.object(bundles, "inventory", return_value=[malformed]),
+        pytest.raises(MarketForgeError),
+    ):
+        bundles.generate(paths, "copy", "baseline", {})
+    assert not (workspace / "workspace/research/copy").exists()
+
+
+def test_bundle_logical_conflict_and_capacity(workspace: Path) -> None:
+    paths = ProjectPaths(workspace, workspace / "data")
+    (workspace / "README.md").write_text("Notes")
+    original = bundles.create(paths, "flow", workspace, ["README.md"])
+    original.rename(original.with_name("flow-v1"))
+    before = bundles.inventory(paths)
+    with pytest.raises(MarketForgeError, match="already exists"):
+        bundles.create(paths, "flow", workspace, ["README.md"])
+    assert not original.exists() and bundles.inventory(paths) == before
+    for i in range(63):
+        (original.parent / f".reserved-{i}").mkdir()
+    with pytest.raises(MarketForgeError, match="Too many"):
+        bundles.create(paths, "next", workspace, ["README.md"])
+    assert bundles.inventory(paths) == before

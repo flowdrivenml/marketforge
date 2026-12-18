@@ -27,7 +27,14 @@ the resolved parameters and source fingerprint in `generation.json`.
 A bundle accepts `README.md`, Python helpers directly in `src/`, example
 TOML files ending in `.example.toml` directly in `config/` and notebooks
 directly in `notebooks/` or `templates/`. Import strips notebook execution
-state and outputs. Remove project-specific Forge Data setup cells before
+state and outputs. Both source and cleaned files must fit the 8 MiB
+per-file limit. Names of notebooks in `templates/` must start with an
+ASCII letter or digit and use at most 96 letters, digits, underscores
+or hyphens before the extension. Renaming a bundle directory does not
+change its declared name or version. Duplicate identities and imports
+that exceed the inventory limits are rejected.
+
+Remove project-specific Forge Data setup cells before
 import. Review the copied code before running it.
 
 In the TUI, open **Lab → Projects** or **Lab → Notebooks** and create
@@ -173,7 +180,8 @@ mf --json research compare RESULT_UUID OTHER_UUID --testing
 When you start in Lab, the first successful Results page pins the verified
 registry identity for this session. A later page from another registry
 fails. Check the environment before opening a fresh session. The monitor
-shows the most recent connection state. Local study and snapshot browsing
+shows the most recent connection state. A pending status check from an
+earlier environment cannot replace the verified Lab connection. Local study and snapshot browsing
 requires no connection.
 
 Inspection verifies the stored registration, snapshot digest and typed

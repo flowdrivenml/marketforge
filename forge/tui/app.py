@@ -399,16 +399,24 @@ class ForgeApp(App[str]):
             > 1
         ):
             return
+        context, expected, checked = self.context, self.database_id, self.registry_checked
         try:
-            with (
-                database_environment(testing=self.context.testing),
-                pinned_registry(self.database_id),
-            ):
-                self.database_id = await selected_registry_id(self.context.paths.root)
-                self.controller.registry_identity = self.database_id
+            with database_environment(testing=context.testing), pinned_registry(expected):
+                identity = await selected_registry_id(context.paths.root)
         except Exception:
+            identity = None
+        # A newer Results query may already have verified this session.
+        if (
+            self.context is not context
+            or self.database_id != expected
+            or self.registry_checked != checked
+            or self.area in {"Instances", "Lab"}
+        ):
+            return
+        if identity is None:
             self.database_indicator = "disconnected"
         else:
+            self.database_id = self.controller.registry_identity = identity
             self.database_indicator = "connected"
         self.registry_checked = datetime.now(UTC)
         self.refresh_monitor()

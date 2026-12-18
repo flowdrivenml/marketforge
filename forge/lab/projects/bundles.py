@@ -15,7 +15,7 @@ from uuid import uuid4
 from pydantic import Field
 
 from forge.lab import projects
-from forge.lab.projects.templates import clean_notebook, read_source
+from forge.lab.projects.templates import check_size, clean_notebook, plain_descriptor, read_source
 from forge.lab.tracking import files
 from forge.shared import templates
 from forge.shared.errors import MarketForgeError
@@ -76,8 +76,11 @@ def _validate(sources: dict[str, bytes]) -> dict[str, bytes]:
     for name, data in sources.items():
         try:
             if name.endswith(".ipynb"):
+                if name.startswith("templates/"):
+                    plain_descriptor(Path(name).stem)
                 doc = clean_notebook(data)
                 data = json.dumps(doc, sort_keys=True, allow_nan=False).encode()
+                check_size(data)
             elif name.endswith(".toml"):
                 tomllib.loads(data.decode())
             else:
@@ -122,6 +125,10 @@ def create(paths: ProjectPaths, name: str, source: Path, include: list[str]) -> 
         raise MarketForgeError("Template name too long.")
     selected = _contents(source.absolute(), include)
     raw = f'schema_version = 1\n[template]\nname = "{name}"\ncategory = "{_CATEGORY}"\nversion = "1.0.0"\n'
+    incoming = len(raw) + sum(map(len, selected.values()))
+    for item in inventory(paths, incoming_bytes=incoming):
+        if item.descriptor.template.name == name and item.descriptor.template.version == "1.0.0":
+            raise MarketForgeError("Project template already exists.")
     _publish(
         _root(paths),
         name,
@@ -138,15 +145,18 @@ def _entries(folder: int) -> list[str]:
     return names
 
 
-def inventory(paths: ProjectPaths) -> list[Bundle]:
+def inventory(paths: ProjectPaths, *, incoming_bytes: int = 0) -> list[Bundle]:
     result: list[Bundle] = []
-    budget = 32 * 1024 * 1024
+    budget = 32 * 1024 * 1024 - max(0, incoming_bytes)
     with ExitStack() as stack:
         try:
             parent = projects.open_directory(stack, _root(paths))
         except FileNotFoundError:
             return []
-        for name in _entries(parent):
+        entries = _entries(parent)
+        if incoming_bytes and len(entries) >= 64:
+            raise MarketForgeError("Too many project template entries.")
+        for name in entries:
             if name.startswith("."):
                 continue
             path = _root(paths) / name

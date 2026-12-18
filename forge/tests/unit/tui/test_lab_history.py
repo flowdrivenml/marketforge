@@ -197,3 +197,61 @@ async def test_template_creation(tmp_path: Path) -> None:
         project = projects.resolve(app.context.paths, "project")
         assert (project.directory / "README.md").read_text() == "Edited"
         assert "Exploration" in (project.directory / "notebooks/demo.ipynb").read_text()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [True, False])
+@pytest.mark.parametrize("change", ["lab", "environment"])
+async def test_late_heartbeat(tmp_path: Path, fails: bool, change: str) -> None:
+    import asyncio
+    from dataclasses import replace
+
+    app = workspace(tmp_path)
+    app.initial_area = "Lab"
+    (tmp_path / "engine").mkdir()
+    (tmp_path / "forge").mkdir()
+    (tmp_path / "forge/pyproject.toml").touch()
+    project = projects.initialize(app.context.paths, "handoff")
+    started, release = asyncio.Event(), asyncio.Event()
+    identity = str(uuid4())
+
+    async def probe(root: Path) -> str:
+        started.set()
+        await release.wait()
+        if fails:
+            raise MarketForgeError("offline")
+        return str(uuid4())
+
+    with (
+        patch("forge.tui.app.selected_registry_id", side_effect=probe),
+        patch.object(lab, "database_dsn", return_value="fixture"),
+        patch.object(lab, "database_connection"),
+        patch.object(lab, "registry_id", return_value=identity),
+        patch.object(lab.registry, "results", return_value=[]),
+    ):
+        async with app.run_test():
+            await settled(app)
+            await app.switch("Runs", "Owned")
+            await asyncio.wait_for(started.wait(), 3)
+            (heartbeat,) = (w for w in app.workers if w.group == "workspace-registry")
+            if change == "lab":
+                app.select_lab(project.id)
+                await app.switch("Lab", "Results")
+                await settled(app)
+                assert app.database_id == app.controller.registry_identity == identity
+            else:
+                app.context = replace(app.context, testing=False)
+            expected = (
+                app.database_id,
+                app.controller.registry_identity,
+                app.database_indicator,
+                app.registry_checked,
+            )
+            release.set()
+            await heartbeat.wait()
+            assert (
+                app.database_id,
+                app.controller.registry_identity,
+                app.database_indicator,
+                app.registry_checked,
+            ) == expected
