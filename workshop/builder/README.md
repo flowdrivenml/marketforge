@@ -1123,6 +1123,17 @@ the training inventory and repeats behavioral controls and holdout.
 A changed training set gets a separate key. Never deploy from this cache.
 The comparison retains experimental files and makes no speed claim.
 
+Each new recording and consuming build uses a fresh Cargo target. Its
+[command record](invocations.py) in `checked-builds` retains the executable
+digest and the Cargo and rustc arguments for every crate. The check covers
+the final binary, target dependencies, host tools and the exact merged
+profile used by rustc. An older private cache without these records stays
+separate. Reuse rechecks the generated source, lock, graph, compiler,
+command records and executable. Retain the report SHA-256 independently.
+Use `pgo.review(control, pin, training, holdout)` to check the local
+comparison and recover the expected output digests without another
+compilation or replay. It requires the retained files and toolchain.
+
 ### Review a compiler experiment
 
 [Compiler study](../benchmarking/composition/compiler_study.py) keeps
@@ -1133,20 +1144,38 @@ must enforce hard time and disk limits and stop on interference. An
 `attempt.failed` marker excludes incomplete evidence.
 
 * For the [proposed P3 protocol](../../.agents/tasks/34-builder-milestone-closure/APPROVALS.md),
-  reserve CPUs 10 and 11 and pin the peer to CPU 10. Supply the agreed
-  E08 host identity and checkout revision to `measure(out, host=host,
-  checkout=checkout)`. Keep its manifest SHA-256 independently. Use
-  `audit(out, host=host, checkout=checkout, manifest_sha256=pin)` to
-  reconstruct recipes and check raw trials before reading the three
-  release and Thin LTO scheduled-completion p99 pairs in nanoseconds.
-  The result describes the generated instrumented Bybit prefix sink.
-* For a separately approved PGO trial, `measure_pgo(plan, training,
-  holdout, out, checkout=checkout, host=node, cpu=cpu, profdata=tool)`
-  requires the named workstation and singleton process affinity. It
-  runs a fresh correctness comparison and records three alternating pairs
-  of aggregate C04 processing counters on each held-out session. The
-  counters exclude network I/O and include diagnostic processing. They
-  do not measure throughput, scheduled latency or individual tail events.
+  reserve CPUs 10 and 11 and pin the peer to CPU 10. Agree on the Linux
+  node, E08 host identity, checkout and release compiler digest in advance.
+  The compiler digest is `digest(compiler.model_dump())` from the generated
+  release recipe using `workshop.registry.catalog.digest`. Supply
+  `Conditions(node=node, compiler=compiler_sha256, isolation=reservation,
+  noise=observations, objective="scheduled-completion-p99-ns")` to `measure(out, host=host, checkout=checkout,
+  conditions=conditions)`. Preflight retains the declaration before any
+  cold build. The operator owns isolation and interference monitoring.
+  Keep the resulting manifest SHA-256 independently. Use
+  `audit(out, host=host, checkout=checkout, conditions=conditions,
+  manifest_sha256=pin)` on the designated node. It reconstructs recipes,
+  verifies retained sources and commands, and checks every control and
+  sample in strict chronological order. The three release and Thin LTO
+  scheduled-completion p99 pairs in nanoseconds describe the generated
+  instrumented Bybit prefix sink.
+* For a separately approved PGO trial, independently pin an existing
+  successful comparison and its report SHA-256. Use
+  `measure_pgo(plan, training, holdout, out, checkout=checkout, host=node,
+  cpu=cpu, profdata=tool, control_sha256=control_pin,
+  objective="c04-session-processing-ns")`. It requires the
+  named workstation and singleton process affinity, repeats the
+  correctness comparison and records three alternating pairs of aggregate
+  C04 processing counters on each held-out session. Keep its returned
+  manifest SHA-256. Recheck both pins with
+  `audit_pgo(out, control, training, holdout, checkout=checkout, host=node,
+  cpu=cpu, control_sha256=control_pin, manifest_sha256=pin,
+  objective="c04-session-processing-ns")`.
+  This returns the per-session nanoseconds grouped by pair, release first.
+  It rejects changed binaries and outputs, invalid counters and overlapping
+  sessions. The counters exclude network I/O and include diagnostic
+  processing. They do not measure throughput, scheduled latency or
+  individual tail events.
 
 Neither protocol promotes an artifact or changes a default. Wider hardware
 counters, host isolation and deployment evidence require separate controls.

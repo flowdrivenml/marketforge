@@ -6,6 +6,7 @@ import logging
 import os
 import stat
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -343,12 +344,9 @@ def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
     return compile_target(root, recipe, cache, None)
 
 
-def compile_target(
-    root: Path, recipe: Recipe, cache: Path, pgo: Literal["generate"] | Path | None
-) -> Path:
-    """Keep target-only LLVM flags out of host build scripts and ordinary builds."""
+def verify_inputs(root: Path, recipe: Recipe) -> None:
+    """Check all build inputs before compilation or experimental cache reuse."""
     root = Path(os.path.abspath(root))
-    cache = cache.absolute()
     manifest = root / "Cargo.toml"
     settings = _settings(recipe.compiler.profile)
     if workspace_files(root) != recipe.files.keys():
@@ -365,6 +363,13 @@ def compile_target(
         raise ValueError("CPU or compiler contract changed before compilation")
     if recipe.graph != _graph(root, recipe.binary, target):
         raise ValueError("Resolved dependency graph differs from recipe")
+
+
+Pgo = Literal["generate"] | Path | None
+
+
+def build_args(recipe: Recipe, cache: Path, pgo: Pgo, *, verbose: bool) -> tuple[str, ...]:
+    target = recipe.compiler.target
     flags: tuple[str, ...] = ()
     if recipe.compiler.profile == "x86-64-v2":
         if recipe.compiler.cpu is None:
@@ -381,12 +386,10 @@ def compile_target(
             else f"-Cprofile-use={pgo.resolve(strict=True)}"
         )
         flags = ("--config", f"target.{target}.rustflags={json.dumps([flag])}")
-    _output(
-        root,
-        "cargo",
+    return (
         "build",
         *flags,
-        *(("--verbose",) if logging.getLogger(__name__).isEnabledFor(logging.DEBUG) else ()),
+        *(("--verbose",) if verbose else ()),
         "--offline",
         "--locked",
         "--release",
@@ -399,4 +402,27 @@ def compile_target(
         "--jobs",
         "1",
     )
-    return cache / target / "release" / recipe.binary
+
+
+def compile_target(
+    root: Path,
+    recipe: Recipe,
+    cache: Path,
+    pgo: Pgo,
+    *,
+    capture: Callable[[tuple[str, ...], str], None] | None = None,
+) -> Path:
+    """Keep target-only LLVM flags out of host build scripts and ordinary builds."""
+    root = Path(os.path.abspath(root))
+    cache = cache.absolute()
+    verify_inputs(root, recipe)
+    verbose = capture is not None or logging.getLogger(__name__).isEnabledFor(logging.DEBUG)
+    args = build_args(recipe, cache, pgo, verbose=verbose)
+    if capture is None:
+        _output(root, "cargo", *args)
+    else:
+        env = _environment(root)
+        command = (env["CARGO"], *args)
+        result = processes.run(command, env=env, cwd=root, timeout=_TOOL_TIMEOUT, check=True)
+        capture(command, result.stderr)
+    return cache / recipe.compiler.target / "release" / recipe.binary

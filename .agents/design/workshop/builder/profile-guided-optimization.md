@@ -197,6 +197,14 @@ The following prerequisites apply to a future trial on this subject.
 | Correctness and metric | Apply the same behavioral controls to baseline and candidate and compare financial outputs on holdout. Select an objective, host, acceptance threshold and run budget with user approval. |
 | Resource authorization | Synthetic correctness exercises the real LLVM pipeline. Representative training, capture and timing remain deferred. Ordinary construction remains independent of this work. |
 
+The [processing-counter evaluator](../../../../workshop/benchmarking/composition/compiler_study.py)
+pins the release and consuming binaries, merged profile, controls and
+holdout identities before launch. The independent audit checks the
+control and trial digests, behavior, absolute session order and aggregate
+C04 processing counters. These counters cover a session and cannot
+establish per-event tails or the other metrics in §7. Campaign execution
+and any promotion decision remain deferred.
+
 E08's instrumented financial sink measures another workload. Neither
 its synthetic comparisons nor the loopback C04 scripts establish
 representative PGO training or held-out gains.

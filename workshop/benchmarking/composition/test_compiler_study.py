@@ -8,10 +8,21 @@ import pytest
 
 from workshop.benchmarking import matched
 from workshop.benchmarking.composition import compiler_study as study
+from workshop.builder import compile, invocations
 from workshop.conformance.evidence import canonical
+from workshop.conformance.sources import file_digest
+from workshop.registry.catalog import digest
+
+CONDITIONS = study.Conditions(
+    node="lab",
+    compiler="1" * 64,
+    objective="scheduled-completion-p99-ns",
+    isolation="exclusive",
+    noise="quiet",
+)
 
 
-def sample(mode: str, delay: int) -> bytes:
+def sample(mode: str, delay: int, start: int = 1_000_000_000) -> bytes:
     control = mode in ("delay", "error")
     count = 32 if control else 4096
     interval = 320000 if control else 16000000
@@ -22,7 +33,7 @@ def sample(mode: str, delay: int) -> bytes:
     rows: list[list[int]] = []
     last = 0
     for i in range(count):
-        due = 1_000_000_000 + i // 16 * interval
+        due = start + i // 16 * interval
         received = max(last, due)
         last = received + (10_000_000 if i == 0 and mode == "delay" else delay)
         rows.append([due, due, received, received, last])
@@ -55,10 +66,17 @@ def sample(mode: str, delay: int) -> bytes:
 
 
 def test_reference_rows() -> None:
-    assert study.check(sample("delay", 1), "delay") is None
-    assert study.check(sample("error", 1), "error") is None
+    assert study.check(sample("delay", 1), "delay")[1] is None
+    assert study.check(sample("error", 1), "error")[1] is None
     raw = sample("sample", 100)
-    assert study.check(raw, "sample-1") == 1600
+    assert study.check(raw, "sample-1")[1] == 1600
+    for mode, value, epoch in (
+        ("delay", sample("delay", 1), 999_680_000),
+        ("sample-1", raw, 744_000_000),
+    ):
+        study.check(value, mode, previous=epoch - 1)
+        with pytest.raises(ValueError, match="Overlapping"):
+            study.check(value, mode, previous=epoch)
     for key, value in (
         ("warmup_ns", 1),
         ("committed", 4095),
@@ -87,46 +105,124 @@ def test_aborted_before_build(tmp_path: Path) -> None:
         patch.object(study, "context", side_effect=ValueError("drift")),
         pytest.raises(ValueError, match="drift"),
     ):
-        study.measure(tmp_path / "study", host="synthetic", checkout="x")
+        study.measure(tmp_path / "study", host="synthetic", checkout="x", conditions=CONDITIONS)
     with pytest.raises(ValueError, match="interrupted"):
         study.audit(tmp_path / "study", host="synthetic", checkout="x", manifest_sha256="0" * 64)
 
 
-def test_synthetic_pairs(tmp_path: Path) -> None:
-    from workshop.builder.compile import Compiler, Profile, Recipe
-
-    out = tmp_path / "study"
-
-    def recipe(_folder: Path, profile: Profile) -> Recipe:
-        return Recipe(
-            compiler=Compiler(
-                rustc="rust",
-                cargo="cargo",
-                target="target",
-                environment="env",
-                tools={},
-                profile=profile,
-            ),
-            files={},
-            graph=(),
+def test_preflight() -> None:
+    with pytest.raises(ValueError, match="objective"):
+        study.context("fixture", "x", CONDITIONS.model_copy(update={"objective": "ordinary"}))
+    with pytest.raises(ValueError):
+        study.Conditions(
+            node="lab",
+            compiler="1" * 64,
+            objective="scheduled-completion-p99-ns",
+            isolation="",
+            noise="quiet",
         )
+    with pytest.raises(ValueError):
+        study.Conditions(
+            node="lab",
+            compiler="1" * 64,
+            objective="scheduled-completion-p99-ns",
+            isolation="private",
+            noise="  ",
+        )
+    with (
+        patch.object(study.platform, "node", return_value="other"),
+        patch.object(study.run, "host_identity", return_value="fixture"),
+        pytest.raises(ValueError, match="Host or checkout"),
+    ):
+        study.context("fixture", "x", CONDITIONS)
+
+
+def recipe(folder: Path, profile: compile.Profile) -> compile.Recipe:
+    folder.mkdir(exist_ok=True)
+    (folder / "Cargo.toml").write_text(profile)
+    (folder / "src").mkdir()
+    (folder / "src/sink.rs").write_text("sink")
+    return compile.Recipe(
+        compiler=compile.Compiler(
+            rustc="rust",
+            cargo="cargo",
+            target="target",
+            environment="env",
+            tools={"rustc": file_digest("/usr/bin/true"), "cargo": file_digest("/usr/bin/true")},
+            profile=profile,
+        ),
+        files={name: file_digest(folder / name) for name in compile.workspace_files(folder)},
+        graph=(),
+    )
+
+
+def fake_build(
+    source: Path, recipe: compile.Recipe, directory: Path, pgo: compile.Pgo
+) -> invocations.Commands:
+    assert pgo is None and source.is_dir()
+    directory.mkdir()
+    binary = directory / recipe.binary
+    binary.write_text(recipe.compiler.profile)
+    tool = "/usr/bin/true"
+    args = ("--crate-type", "bin", "--target", "target", "-C", "opt-level=3")
+    flags = ("-C", "lto=thin") if recipe.compiler.profile == "thin-lto" else ()
+    commands = invocations.Commands(
+        recipe=recipe.identity,
+        executable=file_digest(binary),
+        cargo=(tool, *compile.build_args(recipe, directory, pgo, verbose=True)),
+        rustc=(
+            (tool, "--crate-name", "build_script_build"),
+            (tool, "--crate-name", "dep", *args),
+            (tool, "--crate-name", "generated_trades", *args, *flags),
+        ),
+    )
+    (directory / "commands.json").write_text(canonical(commands.model_dump()))
+    return commands
+
+
+def test_comparable(tmp_path: Path) -> None:
+    base, thin = (recipe(tmp_path / p, p) for p in study.PROFILES)
+    arms = {"release": base, "thin-lto": thin}
+    expected = CONDITIONS.model_copy(update={"compiler": digest(base.compiler.model_dump())})
+    study.comparable(arms, expected)
+    with pytest.raises(ValueError, match="Mismatched"):
+        study.comparable(arms, CONDITIONS)
+    for changed in (
+        thin.model_copy(update={"graph": ("unexpected",)}),
+        thin.model_copy(update={"files": {**thin.files, "Cargo.lock": "f" * 64}}),
+        thin.model_copy(update={"compiler": base.compiler}),
+    ):
+        with pytest.raises(ValueError, match="Mismatched"):
+            study.comparable({**arms, "thin-lto": changed}, expected)
+
+
+def test_synthetic_pairs(tmp_path: Path) -> None:
+    out = tmp_path / "study"
+    compiler = recipe(tmp_path / "subject", "release").compiler
+    conditions = CONDITIONS.model_copy(update={"compiler": digest(compiler.model_dump())})
+    offsets = iter(range(10))
 
     def fake(binary: Path, case: str, rate: int, mode: str) -> object:
         assert rate == (1000 if mode == "sample" else 50000) and case == "bybit-prefix"
-        return json.loads(sample(mode, 100 if binary.name == "release" else 90))
+        due = 1_000_000_000 + next(offsets) * 5_000_000_000
+        return json.loads(sample(mode, 100 if binary.name == "release" else 90, due))
 
-    fixture = tmp_path / "fixture"
-    fixture.write_text("test-only")
     with (
         patch.object(study.os, "sched_getaffinity", return_value={10}),
+        patch.object(study.platform, "node", return_value="lab"),
+        patch.object(study.processes, "run"),
         patch.object(study, "revision", return_value="x"),
         patch.object(study.run, "host_identity", return_value="fixture"),
-        patch.object(study, "context", return_value={"order": study.ORDER}),
+        patch.object(
+            study,
+            "context",
+            return_value={"order": study.ORDER, "conditions": conditions.model_dump()},
+        ),
         patch.object(study, "projection", side_effect=recipe),
-        patch.object(study.compile, "compile_release", return_value=fixture),
+        patch.object(study.invocations, "build", side_effect=fake_build),
         patch.object(study.run, "trial", side_effect=fake) as trials,
     ):
-        pin = study.measure(out, host="fixture", checkout="x")
+        pin = study.measure(out, host="fixture", checkout="x", conditions=conditions)
         assert trials.call_count == 10
         assert [c.args[0].name for c in trials.call_args_list[4:]] == [
             "release",
@@ -140,9 +236,40 @@ def test_synthetic_pairs(tmp_path: Path) -> None:
             ((1600, 1440),) * 3,
             "inconclusive",
         )
+        with pytest.raises(ValueError, match="conditions"):
+            study.audit(
+                out,
+                host="fixture",
+                checkout="x",
+                manifest_sha256=pin,
+                conditions=conditions.model_copy(update={"noise": "noisy"}),
+            )
+        sink = out / "release.src/src/sink.rs"
+        sink.write_text("changed")
+        with pytest.raises(ValueError, match="sources changed"):
+            study.audit(out, host="fixture", checkout="x", manifest_sha256=pin)
+        sink.write_text("sink")
         (out / "release-sample-1.json").write_bytes((out / "thin-lto-sample-1.json").read_bytes())
         with pytest.raises(ValueError, match="identity"):
             study.audit(out, host="fixture", checkout="x", manifest_sha256=pin)
+        # Preserve arm labels and repin a duplicated observation from a later pair.
+        file = out / "release-sample-1.json"
+        entry = json.loads((out / "release-sample-3.json").read_bytes())
+        entry["mode"] = "sample-1"
+        file.write_text(canonical(entry))
+        manifest = out / "manifest.json"
+        data = json.loads(manifest.read_bytes())
+        data["pins"][file.name] = file_digest(file)
+        manifest.write_text(canonical(data))
+        with pytest.raises(ValueError, match="Overlapping"):
+            study.audit(out, host="fixture", checkout="x", manifest_sha256=file_digest(manifest))
+        offsets = iter([0, 0])
+        failed = tmp_path / "failed"
+        with pytest.raises(ValueError, match="Overlapping"):
+            study.measure(failed, host="fixture", checkout="x", conditions=conditions)
+        assert (failed / "attempt.failed").is_file()
+        assert (failed / "release-error.json").is_file()
+        assert not (failed / "manifest.json").exists()
 
 
 def test_synthetic_pgo_order(tmp_path: Path) -> None:
@@ -151,46 +278,64 @@ def test_synthetic_pgo_order(tmp_path: Path) -> None:
     from workshop.builder import pgo
     from workshop.builder.plan import Plan
     from workshop.builder.test_pgo import replay
-    from workshop.conformance.sources import file_digest
-    from workshop.registry.catalog import digest
 
     trace = replay(31, 31000)
     paths = [tmp_path / p for p in ("release", "candidate", "profile")]
     for path in paths:
         path.write_text(path.name)
     release, candidate, profile = paths
-    manifest = {
-        "schema": "pgo-control-v1",
-        "holdout": [trace.metadata()],
-        "outputs": ["expected"],
-        "candidate": {"executable": file_digest(candidate)},
-        "use": {
-            "inputs": {"subject": {"executable": file_digest(release)}},
-            "profile": {"merged.profdata": file_digest(profile)},
-        },
-    }
-    report = tmp_path / f"comparison-{digest(manifest)}.json"
-    report.write_text(canonical(manifest))
+    report = tmp_path / "comparison.json"
+    report.write_text("test-only")
+    control_sha = file_digest(report)
     control = pgo.Comparison(profile, False, report, release, candidate)
-    with (
-        patch.object(pgo, "compare", return_value=control),
-        patch.object(pgo, "replay", return_value=("expected", "15")) as launch,
-        patch.object(study.platform, "node", return_value="test"),
-        patch.object(study.os, "sched_getaffinity", return_value={1}),
-        patch.object(study, "revision", return_value="fixture"),
-    ):
-        out = tmp_path / "results"
-        pin = study.measure_pgo(
+    expected = digest(("synthetic", "expected"))
+    training = (replay(1, 1000),)
+    out = tmp_path / "results"
+
+    def measure(folder: Path, objective: str = "c04-session-processing-ns") -> str:
+        return study.measure_pgo(
             Mock(spec=Plan),
-            (replay(1, 1000),),
+            training,
             (trace,),
-            out,
+            folder,
             host="test",
             cpu=1,
             checkout="fixture",
             profdata=profile,
+            control_sha256=control_sha,
+            objective=objective,
         )
-        assert pin == file_digest(out / "manifest.json")
+
+    def audit(pin: str, host: str = "test", control_pin: str = control_sha) -> object:
+        return study.audit_pgo(
+            out,
+            control,
+            training,
+            (trace,),
+            checkout="fixture",
+            host=host,
+            cpu=1,
+            control_sha256=control_pin,
+            objective="c04-session-processing-ns",
+            manifest_sha256=pin,
+        )
+
+    with (
+        patch.object(pgo, "compare", return_value=control),
+        patch.object(pgo, "review", return_value=(expected,)),
+        patch.object(pgo, "replay", return_value=(expected, "15")) as launch,
+        patch.object(study.platform, "node", return_value="test"),
+        patch.object(study.os, "sched_getaffinity", return_value={1}),
+        patch.object(study, "revision", return_value="fixture"),
+        patch.object(study, "time") as clock,
+    ):
+        clock.monotonic_ns.side_effect = range(1000, 10000, 50)
+        with pytest.raises(ValueError, match="Unsupported PGO objective"):
+            measure(out, "event-p99-ns")
+        assert not out.exists() and not launch.called
+        pin = measure(out)
+        manifest = out / "manifest.json"
+        assert pin == file_digest(manifest)
         assert [c.args[0] for c in launch.call_args_list] == [
             release,
             candidate,
@@ -199,16 +344,36 @@ def test_synthetic_pgo_order(tmp_path: Path) -> None:
             release,
             candidate,
         ]
-        launch.return_value = ("wrong", "15")
+        assert audit(pin) == (((15,), (15,)),) * 3
+        with pytest.raises(ValueError, match="host"):
+            audit(pin, host="another")
+        with pytest.raises(ValueError, match="inputs changed"):
+            audit(pin, control_pin="1" * 64)
+        with pytest.raises(ValueError, match="Invalid artifact"):
+            audit("2" * 64)
+        file = out / "pgo-2.json"
+        original = json.loads(file.read_bytes())
+        for field, value, reason in (
+            ("arm", "release", "identity"),
+            ("executable", file_digest(release), "identity"),
+            ("run", 3, "identity"),
+            ("started_ns", 1, "Overlapping"),
+            ("processing_ns", 51, "impossible"),
+            ("output", digest("different"), "behavior"),
+        ):
+            changed = dict(original)
+            if field in original:
+                changed[field] = value
+            else:
+                changed["sessions"] = [{**original["sessions"][0], field: value}]
+            file.write_text(canonical(changed))
+            data = json.loads(manifest.read_bytes())
+            data["files"][file.name] = file_digest(file)
+            manifest.write_text(canonical(data))
+            with pytest.raises(ValueError, match=reason):
+                audit(file_digest(manifest))
+        launch.return_value = (digest("wrong"), "15")
         with pytest.raises(ValueError, match="Holdout behavior"):
-            study.measure_pgo(
-                Mock(spec=Plan),
-                (replay(1, 1000),),
-                (trace,),
-                tmp_path / "failed",
-                host="test",
-                cpu=1,
-                checkout="fixture",
-                profdata=profile,
-            )
+            measure(tmp_path / "failed")
         assert (tmp_path / "failed/attempt.failed").is_file()
+        assert (tmp_path / "failed/release-1.json").is_file()
