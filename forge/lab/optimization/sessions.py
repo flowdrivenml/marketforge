@@ -154,8 +154,10 @@ def _reader(
             raise ValueError("Unable to inspect Optuna history.") from exc
 
 
-def observe(project: Research, selection: Selection) -> dict[str, Any]:
-    """Check selected values and count completed trials in one inactive study."""
+def observe(
+    project: Research, selection: Selection, *, count_completed: bool = True
+) -> dict[str, Any]:
+    """Check selected values. Only registration needs the current completed count."""
     definition = selection.definition
     digest = selection.baseline_digest or definition.digest
     with _reader(project, definition.study_id, digest) as (storage, key, ceiling, original):
@@ -166,19 +168,28 @@ def observe(project: Research, selection: Selection) -> dict[str, Any]:
             raise ValueError("Incompatible selected study.")
         trial_id = storage.get_trial_id_from_study_id_trial_number(key, selection.trial_number)
         trial = storage.get_trial(trial_id)
-        history = storage.get_all_trials(key)
-        if len(history) > ceiling:
-            raise ValueError("Native trials exceed the study budget.")
-        completed = sum(t.state == TrialState.COMPLETE for t in history)
         if (
             trial.state != TrialState.COMPLETE
             or json.dumps(trial.params, sort_keys=True)
             != json.dumps(selection.parameters, sort_keys=True)
             or trial.values != list(selection.objectives)
-            or not selection.completed <= completed <= ceiling
             or ceiling < definition.trial_ceiling
         ):
             raise ValueError("Selected trial differs from storage.")
+        # Trial numbers are contiguous and zero-based. Probe the first forbidden
+        # slot without loading unrelated trial parameters or intermediate values.
+        if ceiling < 2**63:
+            try:
+                storage.get_trial_id_from_study_id_trial_number(key, ceiling)
+            except KeyError:
+                pass
+            else:
+                raise ValueError("Native trials exceed the study budget.")
+        if not count_completed:
+            return dict(status="observed", baseline_digest=digest, count_status="not inspected")
+        completed = storage.get_n_trials(key, state=TrialState.COMPLETE)
+        if not selection.completed <= completed <= ceiling:
+            raise ValueError("Selected trial count differs from storage.")
         return dict(status="observed", baseline_digest=digest, completed=completed)
 
 
