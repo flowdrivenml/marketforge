@@ -42,12 +42,15 @@ class Session:
     def optimize(
         self, objective: Callable[[optuna.Trial], float | Sequence[float]], *, n_trials: int
     ) -> None:
-        if self.interrupted:
+        trials = self.study.trials
+        if any(t.state == TrialState.RUNNING for t in trials):
             raise ValueError("Reconcile interrupted trials before continuing.")
+        # Optuna consumes queued slots first. Surplus reservations still count.
+        waiting = sum(t.state == TrialState.WAITING for t in trials)
         if (
             type(n_trials) is not int
             or n_trials < 1
-            or len(self.study.trials) + n_trials > self.definition.trial_ceiling
+            or len(trials) + max(0, n_trials - waiting) > self.definition.trial_ceiling
         ):
             raise ValueError("Requested trials outside the remaining budget.")
         self.study.optimize(objective, n_trials=n_trials, n_jobs=1)
@@ -55,7 +58,10 @@ class Session:
     def selection(
         self, number: int, *, method: str, constraints: dict[str, bool] | None = None
     ) -> Selection:
-        trials = self.study.get_trials(states=(TrialState.COMPLETE,))
+        history = self.study.trials
+        if len(history) > self.definition.trial_ceiling:
+            raise ValueError("Native trials exceed the study budget.")
+        trials = [t for t in history if t.state == TrialState.COMPLETE]
         for trial in trials:
             if type(number) is int and trial.number == number and trial.values is not None:
                 return Selection(
@@ -160,7 +166,10 @@ def observe(project: Research, selection: Selection) -> dict[str, Any]:
             raise ValueError("Incompatible selected study.")
         trial_id = storage.get_trial_id_from_study_id_trial_number(key, selection.trial_number)
         trial = storage.get_trial(trial_id)
-        completed = storage.get_n_trials(key, state=TrialState.COMPLETE)
+        history = storage.get_all_trials(key)
+        if len(history) > ceiling:
+            raise ValueError("Native trials exceed the study budget.")
+        completed = sum(t.state == TrialState.COMPLETE for t in history)
         if (
             trial.state != TrialState.COMPLETE
             or json.dumps(trial.params, sort_keys=True)

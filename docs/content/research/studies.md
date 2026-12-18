@@ -94,6 +94,11 @@ and the declaration.
 Persistent `sequential@1` studies use local SQLite and one writer.
 A higher total trial ceiling is the only supported extension. Keep using
 the original digest. Failed and pruned trials count toward the ceiling.
+A trial queued with `session.study.enqueue_trial` reserves a slot. The
+next call to `session.optimize` consumes queued slots first, including on
+resume. For example, with one trial left, queue one candidate and request
+`n_trials=1`. Native Optuna operations can exceed the ceiling. Keep them
+within budget to preserve managed resume and selection.
 The seeded sampler restarts with the seed plus the stored trial count
 modulo 2³². A resumed sequence may differ from uninterrupted execution.
 
