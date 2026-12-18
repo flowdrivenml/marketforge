@@ -178,16 +178,23 @@ fn local_and_native_limits_and_incompatible_selections() {
         ),
         Err(Error::Ambiguous)
     ));
+    let selections = [
+        Selection::new("trades", "BTC-USDT"),
+        Selection::new("trades-all", "ETH-USDT"),
+    ];
+    for (selection, endpoint) in selections.into_iter().zip([
+        "wss://ws.okx.com/ws/v5/public",
+        "wss://ws.okx.com/ws/v5/business",
+    ]) {
+        let mut single = Plan::<Okx, 1>::new(&c, Spot, [selection], settings).unwrap();
+        assert_eq!(single.endpoint(), endpoint);
+        assert_eq!(
+            launch(&mut single),
+            json!({"id":"1","op":"subscribe","args":[{"channel":selection.name,"instId":selection.symbol}]})
+        );
+    }
     assert!(matches!(
-        Plan::<Okx, 2>::new(
-            &c,
-            Spot,
-            [
-                Selection::new("trades", "BTC-USDT"),
-                Selection::new("trades-all", "BTC-USDT")
-            ],
-            settings
-        ),
+        Plan::<Okx, 2>::new(&c, Spot, selections, settings),
         Err(Error::Profile)
     ));
     let binary = Selection {
