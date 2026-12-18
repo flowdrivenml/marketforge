@@ -22,7 +22,7 @@ type Count = Annotated[int, Field(ge=0)]
 type Flags = tuple[Annotated[str, Field(pattern=r"^[a-z0-9_]+$")], ...]
 
 
-class _Record(BaseModel):
+class Record(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
         strict=True,
@@ -32,7 +32,7 @@ class _Record(BaseModel):
     )
 
 
-class _Requirements(_Record):
+class _Requirements(Record):
     os_name: Token
     architecture: Token
     target: Token
@@ -72,12 +72,12 @@ class ArtifactRequirements(_Requirements):
     instance: Token
 
 
-type _Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+type Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 type _Text = Annotated[str, Field(min_length=1, max_length=8192)]
 type _Feature = Annotated[str, Field(pattern=r"^[a-z0-9_.-]{1,128}$")]
 
 
-class _Cpu(_Record):
+class _Cpu(Record):
     flag: Literal["-Ctarget-cpu=x86-64-v2"]
     rust_features: list[_Feature] = Field(min_length=1, max_length=256)
     linux_flags: list[_Feature] = Field(min_length=1, max_length=256)
@@ -90,29 +90,29 @@ class _Cpu(_Record):
         return names
 
 
-class _Compiler(_Record):
+class _Compiler(Record):
     rustc: _Text
     cargo: _Text
     target: Literal["x86_64-unknown-linux-gnu"]
-    tools: dict[_Text, _Digest] = Field(min_length=1, max_length=128)
-    environment: _Digest
+    tools: dict[_Text, Digest] = Field(min_length=1, max_length=128)
+    environment: Digest
     profile: Literal["release", "thin-lto", "x86-64-v2"]
     cpu: _Cpu | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
-class _Recipe(_Record):
+class _Recipe(Record):
     compiler: _Compiler
-    files: dict[_Text, _Digest] = Field(min_length=1, max_length=4096)
+    files: dict[_Text, Digest] = Field(min_length=1, max_length=4096)
     graph: list[_Text] = Field(min_length=1, max_length=4096)
 
 
-class _Manifest(_Record):
+class _Manifest(Record):
     recipe: _Recipe
-    build: _Digest
-    executable: _Digest
+    build: Digest
+    executable: Digest
 
 
-def _canonical(record: _Record) -> bytes:
+def canonical_json(record: Record) -> bytes:
     return json.dumps(record.model_dump(), sort_keys=True, separators=(",", ":")).encode()
 
 
@@ -137,8 +137,8 @@ def from_manifest(
             or type(executable) is not str
             or manifest.build != build
             or manifest.executable != executable
-            or _canonical(manifest) != raw
-            or hashlib.sha256(_canonical(manifest.recipe)).hexdigest() != build
+            or canonical_json(manifest) != raw
+            or hashlib.sha256(canonical_json(manifest.recipe)).hexdigest() != build
         ):
             raise ValueError
         compiler = manifest.recipe.compiler
@@ -167,7 +167,7 @@ def from_manifest(
         raise ValueError("Invalid pinned build or deployment requirements.") from None
 
 
-class Facts(_Record):
+class Facts(Record):
     """Synthetic observations. None means unknown, including for individual CPU flag sets."""
 
     os_name: Token | None = None

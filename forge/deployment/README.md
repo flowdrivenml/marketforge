@@ -101,3 +101,62 @@ Inspect `result.mismatches` to see which flags each CPU lacks. Supply
 ABI and space requirements independently for every build. Invalid
 receipts raise `ValueError`. This check never reads the executable or
 confirms its availability.
+
+## Rehearse a release on Linux
+
+The CLI requires an explicit local fixture. No command in this procedure
+contacts the SSH alias, changes systemd or runs a Builder executable.
+Use a private empty directory owned by the operator. Keep the demo profile
+above and initialize two independent instances from the workspace root.
+
+~~~python
+from pathlib import Path
+from forge.deployment.local import create_fixture
+from forge.shared.paths import ProjectPaths
+
+paths = ProjectPaths.resolve()
+host = Path("demo-host")
+print(create_fixture(paths, "demo", "book", host))
+print(create_fixture(paths, "demo", "collector", host))
+~~~
+
+Save the first printed SHA-256 as the initial release ID. Run the following
+commands from the same directory.
+
+~~~sh
+mf --json deploy demo book --fixture demo-host --plan
+mf --json deploy demo collector --fixture demo-host
+mf --json deploy demo book --fixture demo-host
+mf --json deploy demo book --fixture demo-host --status
+~~~
+
+The plan reads synthetic observations and previews the release without
+writing files. To supply different observations, pass a validated
+`Facts` object as `facts=` when preparing the fixture. The CLI refuses
+incomplete or incompatible observations. Configured layout paths remain
+inert. All rehearsal files live under the fixture.
+
+Activation checks the known fixture program, configuration, file modes
+and manifest in staging, publishes by rename and persists the previous
+healthy selection before switching. A child runs the fixed program and
+must send the selected release ID and readiness on a private Unix socket.
+The rehearsal reaps the child and models continued service operation
+in `supervisor.json`. Its status describes this simulation only.
+
+Reapplying the same healthy release leaves the simulated service alone.
+Prepare a failed startup with
+`create_fixture(paths, "demo", "book", host, revision="v2", ready=False)`.
+Rerun the activation command. Expect a nonzero exit, `activation-failed`,
+`rollback` equal to `restored` and the initial release still active.
+Prepare a healthy v2 by omitting `ready=False`, activate it, then use
+`mf --json deploy demo book --fixture demo-host --rollback RELEASE`
+with the initial release ID. The collector retains its own selection.
+
+A competing operation may encounter a busy instance. Retry after the
+current attempt finishes. After interruption, inspect `pending` with
+`--status`. Retry activation to restore the previous healthy release
+first, or clear the selection for an interrupted first install.
+If restoration fails, inspect the reported selection, active release
+and readiness. Recover missing capabilities or damaged release files
+before retrying. Keep recordings and mutable application state outside
+the immutable release directories.
