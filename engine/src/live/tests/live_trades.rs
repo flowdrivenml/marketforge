@@ -1392,3 +1392,102 @@ async fn blocked_close_can_be_cancelled_or_retired() {
         .unwrap();
     }
 }
+
+#[cfg(feature = "observability")]
+#[tokio::test]
+async fn operational_reports_are_independent_of_trade_delivery() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("mf-ops-{}", std::process::id()));
+    let (peer, config) = listener(Encoding::Json).await;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_marketforge-live"))
+        .args(["trades", "--reports"])
+        .arg(&root)
+        .args([
+            &config.peer.unwrap().to_string(),
+            "bitget",
+            "spot",
+            "json",
+            "2",
+            "BTCUSDT@7",
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let status = || -> Option<Value> {
+        fs::read(root.join("health.json"))
+            .ok()
+            .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+    };
+    let server = async {
+        let mut ws = accept(peer, &[A]).await;
+        ws.send(trade(A, Encoding::Json)).await.unwrap();
+        ws.send(confirm(A)).await.unwrap();
+        ws.send(trade(A, Encoding::Json)).await.unwrap();
+        loop {
+            if let Some(state) = status()
+                && state["ready"] == true
+            {
+                assert_eq!(state["valid"], true);
+                assert_eq!(state["connected"], true);
+                assert_eq!(state["frames"], 1);
+                assert_eq!(state["rows"], 2);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        ws.send(trade(A, Encoding::Json)).await.unwrap();
+        // An idle client may have sent a protocol ping.
+        while let Some(frame) = ws.next().await {
+            if frame.unwrap().is_close() {
+                break;
+            }
+        }
+        ws.flush().await.unwrap();
+    };
+    if timeout(LIMIT, server).await.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("reporting session stalled");
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("frames=2 rows=4 early_rows=2")
+    );
+    let health = status().unwrap();
+    assert_eq!(health["running"], false);
+    assert_eq!(health["connected"], false);
+    assert_eq!(health["valid"], false);
+    let summary: Value =
+        serde_json::from_slice(&fs::read(root.join("shutdown.json")).unwrap()).unwrap();
+    assert_eq!(summary["rows"], 4);
+    assert_eq!(summary["reporting_error"], false);
+    let read = |file: &str| {
+        fs::read_to_string(root.join(file))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let metrics = read("metrics.jsonl");
+    assert_eq!(metrics.last(), Some(&health));
+    assert!(metrics.iter().any(|m| m["ready"] == true));
+    let events = read("events.jsonl");
+    assert_eq!(events[0]["event"], "Connected");
+    assert_eq!(events.last().unwrap()["event"], "Disconnected");
+    assert!(events.iter().all(|e| e["severity"] == "info"));
+    assert!(
+        !Command::new(env!("CARGO_BIN_EXE_marketforge-live"))
+            .args(["trades", "--reports"])
+            .arg(&root)
+            .args(["127.0.0.1:1", "bitget", "spot", "json", "2", "BTCUSDT@7"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(status().as_ref(), Some(&health));
+    fs::remove_dir_all(root).unwrap();
+}

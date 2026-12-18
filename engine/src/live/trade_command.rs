@@ -5,7 +5,7 @@ use marketforge_numerical::{DecimalDecoder, Domain};
 use marketforge_subscription::{Binance, Bitget, Bybit, GateIo, Okx};
 use marketforge_trades::{
     Feed, Route,
-    normalize::{Denomination::*, Instrument, Native, Settings},
+    normalize::{Denomination::*, Details, Instrument, Native, Output, Settings},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -15,7 +15,13 @@ pub fn execute() -> Result<()> {
         .skip(2)
         .map(|s| s.into_string().map_err(|_| "non-UTF8 argument"))
         .collect::<std::result::Result<_, _>>()?;
-    let [peer, feed, market, encoding, limit, symbols @ ..] = args.as_slice() else {
+    let (destination, args) = match args.as_slice() {
+        [flag, path, rest @ ..] if cfg!(feature = "observability") && flag == "--reports" => {
+            (Some(std::path::Path::new(path)), rest)
+        }
+        other => (None, other),
+    };
+    let [peer, feed, market, encoding, limit, symbols @ ..] = args else {
         return Err("expected trades PEER FEED MARKET ENCODING FRAME_LIMIT SYMBOL@REVISION [SYMBOL@REVISION]".into());
     };
     let peer = if peer == "catalog" {
@@ -50,8 +56,8 @@ pub fn execute() -> Result<()> {
     macro_rules! launch {
         ($venue:ty,$feed:expr) => {
             match symbols {
-                [one] => start::<$venue, 1>(config, market, $feed, [one]),
-                [one, two] => start::<$venue, 2>(config, market, $feed, [one, two]),
+                [one] => start::<$venue, 1>(config, market, $feed, [one], destination),
+                [one, two] => start::<$venue, 2>(config, market, $feed, [one, two], destination),
                 _ => Err("expected one or two symbols".into()),
             }
         };
@@ -74,6 +80,7 @@ fn start<V: Profile, const N: usize>(
     market: Market,
     feed: Feed,
     symbols: [&str; N],
+    destination: Option<&std::path::Path>,
 ) -> Result<()> {
     let native = match (V::EXCHANGE, market) {
         (_, Market::Spot) => Base,
@@ -114,14 +121,32 @@ fn start<V: Profile, const N: usize>(
     // events. Printing and peer delays stay out of the measured path.
     let mut first = [None; N];
     let mut counts = [0usize; N];
-    let report = runtime.block_on(run::<V, _, _, N>(config, settings, |_, index, batch| {
+    type Trades<'a> = Output<'a, DecimalDecoder, Native<DecimalDecoder>, Details<'a>>;
+    let capture = |_: u64, index: usize, batch: &Trades<'_>| {
         let rows = &batch.frame().trades;
         if let Some(row) = rows.first() {
             first[index].get_or_insert((row.price, row.quantity, row.side, row.event_ns));
         }
         counts[index] = counts[index].saturating_add(rows.len());
         true
-    }))?;
+    };
+    let report = match destination {
+        #[cfg(feature = "observability")]
+        Some(root) => {
+            use crate::operational::{Outputs, Session};
+            let mut observer = Session::start(root, Outputs::trades())?;
+            let result = runtime.block_on(crate::live_trades::run_with::<V, _, _, N>(
+                config,
+                settings,
+                &mut observer,
+                capture,
+            ));
+            let written = observer.finish();
+            result?;
+            written?
+        }
+        _ => runtime.block_on(run::<V, _, _, N>(config, settings, capture))?,
+    };
     for (i, symbol) in symbols.iter().enumerate() {
         print!("{symbol} {native:?} rows={} first=", counts[i]);
         match first[i] {

@@ -5,6 +5,8 @@ mod depth_command;
 pub mod live_depth;
 #[cfg(feature = "live-trades")]
 mod live_trades;
+#[cfg(feature = "observability")]
+pub mod operational;
 #[cfg(feature = "live-trades")]
 mod trade_command;
 #[cfg(feature = "trade-recovery")]

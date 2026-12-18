@@ -107,6 +107,34 @@ Pass an instance of `Metrics` in place of the unit policy to choose
 individual points. Protocol deadlines, generation checks, receipt wall
 times and the delivery limit apply with every selection.
 
+With `observability`, use `trades --reports NEW_DIRECTORY` followed by
+the usual arguments for one local session. The destination must be
+new and its parent must exist. For a self-contained loopback example
+with no venue connection, run the focused integration test.
+
+```bash
+cargo test --frozen -p marketforge-live --features observability --test live_trades operational_reports_are_independent_of_trade_delivery
+```
+
+[Operational reporting](operational.rs) publishes a one-second snapshot
+and a final observation to `metrics.jsonl`, lifecycle events to
+`events.jsonl`, and replaces `health.json` atomically. Check PID and
+sample freshness before interpreting a health record. A connected
+process becomes ready here only after a committed trade frame.
+Readiness is local to this trade observer. It confers no authority to
+trade, activate a service or infer depth validity. `shutdown.json`
+summarizes the retired session, including failures of other outputs.
+
+Each owner chooses component, interval (1 ms to one day), destination,
+terminal, metrics, health, shutdown and severity filters for connectivity
+and integrity at creation. The writer copies the latest state before
+performing I/O. It can drop diagnostics when the 64-event channel is
+full and reports that count. Each JSONL file stops at 16 MiB. A failed
+sink is retired independently and drain errors surface after the
+financial session. Shutdown waits up to two seconds for reporting.
+Use a fresh directory after any failure. Missing final output leaves
+shutdown unconfirmed. Plain `trades` starts no reporter.
+
 To observe subscription acceptance even when no trades arrive, call
 `run_observed(config, settings, metrics, confirmed, consume)` with the
 same explicit types. The synchronous `confirmed` callback receives each

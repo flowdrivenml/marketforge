@@ -119,6 +119,13 @@ Avoid synchronous filesystem operations, string formatting and reporting work wi
 
 System resource measurements should execute outside the financial hot path wherever possible.
 
+The [offline C04 implementation](../../../../engine/src/live/operational.rs)
+reports per-session frame and row counts with independently selectable
+lifecycle diagnostics and status files. The [Live guide](../../../../engine/src/live/README.md#selecting-diagnostics)
+defines its loss, shutdown and freshness semantics. This is a bounded
+operational selection. Broader metric families still depend on their
+owning components. Reporting tests establish behavior only.
+
 ## 7. Operational Health
 
 Expose applicable instance health information:
