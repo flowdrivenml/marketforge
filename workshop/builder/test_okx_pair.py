@@ -8,30 +8,10 @@ import pytest
 from forge.tui.build_inventory import Key, detail
 from workshop.builder.artifact import Artifact
 from workshop.builder.inputs import ROOT, file_digest
-from workshop.builder.plan import Layout, Limits, Subscription, Trades
+from workshop.builder.plan import Layout, Limits, Trades
 from workshop.builder.trade_choice import TradeRequest, choose, construct
 from workshop.conformance import trade_driver
-
-
-def pair() -> Trades:
-    return Trades(
-        feed="okx",
-        market="spot",
-        encoding="json",
-        frame_limit=2,
-        subscriptions=tuple(
-            Subscription(
-                symbol=symbol,
-                revision=7,
-                native="base",
-                price_scale=scale,
-                quantity_scale=scale,
-                signed_size=False,
-            )
-            for scale, symbol in enumerate(("BTC-USDT", "ETH-USDT"), start=1)
-        ),
-    )
-
+from workshop.conformance.okx_pair_cases import pair as pair
 
 OPTIONS: tuple[Layout, ...] = ("one_connection", "dedicated")
 

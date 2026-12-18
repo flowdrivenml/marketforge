@@ -76,6 +76,15 @@ A blanket acyclicity check on runtime wiring would reject working plans.
 Use typed relationships to validate structure. Human-readable wire values
 are presentation, not a grammar.
 
+The C04 trade path and D13 depth path both instantiate the native
+WebSocket defaults. Reconcile each socket's declared configuration with
+these defaults and require its advertised payload ceiling to equal the
+smaller of its positive frame and message capacities. A trade request
+can require that exact ceiling. Compare the heartbeat probe claim with
+the selected native timing configuration before interpreting disabled
+probes. Revalidate each selected binding against its original typed
+inventory export before relying on its guarantees.
+
 Retain the cause of each refusal at its source occurrence or aggregate
 constraint. Keep incompatible evidence, missing mandatory proof and
 unresolved optional proof distinguishable. A passing count contributes
@@ -190,6 +199,17 @@ Apply §2.2 freshness and tie rules to the complete authorized set.
 Only the concrete winner enters ordinary construction. A changed
 preference requires fresh selection even when the same assessment can
 subsequently support an exact verification lookup.
+
+### 3.1 Explicit OKX channels on distinct owners
+
+An optional `second_feed` selects the other OKX channel for the second
+logical instrument in a dedicated spot JSON pair. Both subscriptions
+require native base quantities and distinct symbols. Accept either order
+of grouped `trades` and individual `trades-all`. Bind each owner with its
+actual channel, native request, endpoint, instrument and original index.
+The selected endpoints must differ. Shared preparation cannot satisfy
+both channels. Keep the existing homogeneous plan and its serialized
+shape when the second channel is omitted.
 
 ## 4. Joint book and output selection
 

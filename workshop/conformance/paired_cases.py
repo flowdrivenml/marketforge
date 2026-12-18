@@ -49,12 +49,7 @@ def _cases(
     singles = tuple(observations.subject(c) for c in controls)
     if any(n in SUCCESS for n in names) and len(singles) != 2:
         raise ValueError("Both single controls required")
-    orchestration = digest(
-        tuple(
-            file_digest(path)
-            for path in (driver, __file__, observations.__file__, artifact.__file__)
-        )
-    )
+    orchestration = observations.harness_digest(driver, __file__, artifact.__file__)
     oracle = file_digest(paired_depth.__file__)
     framing = file_digest(depth_peers.__file__)
     environment = digest((platform.uname(), sys.version, paired_depth.WAIT, paired_depth.ACK_MS))

@@ -32,6 +32,7 @@ from workshop.conformance import (
 )
 from workshop.conformance.evidence import Outcome
 from workshop.conformance.recovery_cases import bybit_fixture, fixture
+from workshop.conformance.test_retirement import Gate
 from workshop.conformance.trade_driver import selection
 
 
@@ -245,3 +246,39 @@ async def test_cancel_after_staging() -> None:
         results = await recovery_verification.verify(direct, prefix, session, reuse=True)
         assert results[0].reused and all(r.outcome == Outcome.NOT_VERIFIED for r in results[1:])
         assert run.call_count == 8
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocked_call", [1, 2])
+async def test_retire_trade_driver_build(blocked_call: int) -> None:
+    plan = Mock(specification=selection("json", True, 3, isolated=1))
+    session = hybrid_cases.Session(recording=True)
+    artifact = Mock(reused=True, plan=plan)
+    gate = Gate()
+    calls = 0
+
+    def driver() -> Path:
+        nonlocal calls
+        calls += 1
+        if calls == blocked_call:
+            gate.hold()
+        return Path(__file__)
+
+    def observe(case: trade_cases.Case, *_: object) -> trade_cases.Result:
+        return trade_cases.Result(case, Outcome.PASSED, "ok", 1)
+
+    with (
+        patch.object(trade_verification, "build", return_value=artifact),
+        patch.object(trade_verification, "driver_path", side_effect=driver),
+        patch.object(observations, "subject", return_value="same"),
+        patch.object(trade_cases, "observe", side_effect=observe) as run,
+    ):
+        await gate.cancel(
+            asyncio.create_task(
+                hybrid_verification.verify(plan, session, cases=("Burst",), reuse=False)
+            )
+        )
+        assert calls == blocked_call and run.call_count == blocked_call - 1
+        (miss,) = await hybrid_verification.verify(plan, session, cases=("Burst",), reuse=True)
+        assert miss.outcome == Outcome.NOT_VERIFIED
+        assert not await session.archive_next(Mock())

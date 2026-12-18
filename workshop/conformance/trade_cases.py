@@ -1,4 +1,4 @@
-"""Checked individual Bitget trade comparisons with the handwritten C04 oracle."""
+"""Checked individual trade comparisons with the handwritten C04 oracle."""
 
 import platform
 import subprocess
@@ -42,7 +42,7 @@ Result = Observation[Case]
 
 @dataclass(frozen=True)
 class Suite:
-    layout: Literal["hybrid", "trio", "shared_trio"]
+    layout: Literal["hybrid", "trio", "shared_trio", "okx_pair"]
     test: str
     expected: dict[str, str]
     source: str
@@ -76,6 +76,11 @@ class Suite:
             names += tuple(WRITERS)
         return ("fixed3" if fixed else "decimal3", names)
 
+    def frame_limit(self, spec: Trades, name: str) -> int | None:
+        if name in WRITERS:
+            return None
+        return 1 if name == "PendingCap" else spec.frame_limit
+
     def scopes(
         self,
         a: Artifact,
@@ -93,27 +98,17 @@ class Suite:
         if not names or len(set(names)) != len(names) or not set(names) <= set(supported):
             raise ValueError(f"Expected distinct supported {self.layout} scenarios")
         root = ROOT / "engine/src/live/tests"
-        harness = digest(
-            tuple(
-                file_digest(p)
-                for p in (
-                    adapter,
-                    helper,
-                    self.source,
-                    __file__,
-                    observations.__file__,
-                    trade_driver.__file__,
-                    root / "live_trades.rs",
-                    root / "support/bitget.rs",
-                    root / "combined/generated.rs",
-                    root / "combined/dedicated.rs",
-                    *(
-                        (root / f"combined/{self.layout}.rs",)
-                        if self.layout != "shared_trio"
-                        else ()
-                    ),
-                )
-            )
+        harness = observations.harness_digest(
+            adapter,
+            helper,
+            self.source,
+            __file__,
+            trade_driver.__file__,
+            root / "live_trades.rs",
+            root / "support/bitget.rs",
+            root / "combined/generated.rs",
+            root / "combined/dedicated.rs",
+            *((root / f"combined/{self.layout}.rs",) if self.layout != "shared_trio" else ()),
         )
         environment = digest((platform.uname(), sys.version, self.test))
         binary = file_digest(driver)
@@ -128,7 +123,7 @@ class Suite:
                 spec.encoding,
                 binding,
                 500 if name.startswith("Expire") else 10000,
-                None if name in WRITERS else 1 if name == "PendingCap" else spec.frame_limit,
+                self.frame_limit(spec, name),
                 binary,
                 harness,
                 environment,
@@ -147,7 +142,11 @@ def observe(case: Case, driver: Path, exe: Path) -> Result:
                 "MARKETFORGE_GENERATED_TRADES": str(exe),
                 "C06_BINDING": case.binding,
                 "C06_ENCODING": case.encoding,
-                **({"C06_ISOLATED": str(case.groups[1][0])} if len(case.groups) == 2 else {}),
+                **(
+                    {"C06_ISOLATED": str(case.groups[1][0])}
+                    if len(case.groups) == 2 and len(case.groups[0]) == 2
+                    else {}
+                ),
                 "C06_SCENARIO": case.name,
             },
             capture_output=True,

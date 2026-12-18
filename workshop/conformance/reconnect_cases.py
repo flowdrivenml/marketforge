@@ -13,7 +13,7 @@ from threading import Event, Timer
 
 from workshop.builder import artifact, depth_peers
 from workshop.builder.artifact import Artifact
-from workshop.builder.inputs import file_digest
+from workshop.builder.plan import Plan
 from workshop.conformance import observations
 from workshop.conformance import paired_depth as peer
 from workshop.conformance.evidence import Outcome
@@ -37,6 +37,16 @@ class Case:
     profile: str
     harness: str
     environment: str
+
+
+def select_cases(plan: Plan, cases: tuple[str, ...] | None) -> tuple[str, ...]:
+    reference = peer.paired("prefix").model_copy(update={"reconnect": "native-v2"})
+    if plan.specification != reference:
+        raise ValueError("Expected the exact native-v2 OKX pair")
+    names = NAMES if cases is None else cases
+    if not names or len(set(names)) != len(names) or not set(names) <= set(NAMES):
+        raise ValueError("Expected distinct reconnect cases")
+    return names
 
 
 def run(item: Artifact, case: Case) -> None:
@@ -124,23 +134,12 @@ class Session(Ledger[Case]):
     ) -> tuple[Observation[Case], ...]:
         if not __debug__:
             raise RuntimeError("Reconnect verification requires assertions")
-        if not names or len(set(names)) != len(names) or not set(names) <= set(NAMES):
-            raise ValueError("Expected distinct reconnect cases")
 
         def scopes() -> tuple[Case, ...]:
+            select_cases(item.plan, names)
             subject = observations.subject(item)
-            harness = digest(
-                tuple(
-                    file_digest(p)
-                    for p in (
-                        driver,
-                        __file__,
-                        artifact.__file__,
-                        peer.__file__,
-                        depth_peers.__file__,
-                        observations.__file__,
-                    )
-                )
+            harness = observations.harness_digest(
+                driver, __file__, artifact.__file__, peer.__file__, depth_peers.__file__
             )
             return tuple(
                 Case(
