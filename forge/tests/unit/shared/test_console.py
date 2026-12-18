@@ -4,6 +4,7 @@ from io import StringIO
 from typing import Literal
 
 import pytest
+from rich.text import Text
 
 from forge.shared.config.models import PresentationSettings
 from forge.shared.terminal.console import create_console
@@ -122,3 +123,22 @@ def test_disabled_and_silent_terminal_spacing(monkeypatch: pytest.MonkeyPatch) -
     with terminal_spacing(enabled=False):
         print("{}")
     assert output.getvalue() == "{}\n"
+
+
+def test_console_color_depth_isolated_between_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Terminal(StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLORTERM", "")
+    for setting in (
+        PresentationSettings(),
+        PresentationSettings(color="always"),
+        PresentationSettings(),
+    ):
+        output = Terminal()
+        create_console(setting, stream=output).print(Text("Check", style="mf.warning"))
+        expected = "38;2;224;175;104" if setting.color == "always" else "38;5;"
+        assert expected in output.getvalue()

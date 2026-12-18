@@ -6,6 +6,7 @@ import sys
 from typing import Literal, TextIO
 
 from rich.console import Console
+from rich.style import Style
 
 from forge.shared.config.models import PresentationSettings
 from forge.shared.terminal.theme import build_theme
@@ -37,10 +38,9 @@ def create_console(
         color_system = None
         no_color = True
 
-    return Console(
+    console = Console(
         file=output,
         theme=build_theme(),
-        style="mf.body",
         color_system=color_system,
         force_terminal=force_terminal,
         force_jupyter=False,
@@ -49,3 +49,7 @@ def create_console(
         highlight=False,
         emoji=False,
     )
+    # Rich caches ANSI codes on shared style objects. Include the resolved
+    # palette in the base style identity when consoles share one interpreter.
+    console.style = console.get_style("mf.body") + Style(meta={"palette": console.color_system})
+    return console
