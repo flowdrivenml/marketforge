@@ -122,6 +122,15 @@ def read(path: Path, mode: int | None = None) -> bytes:
         return data
 
 
+def read_record[T: Record](path: Path, model: type[T]) -> T:
+    """Reject duplicate keys and noncanonical values in private persisted state."""
+    raw = read(path)
+    value = model.model_validate_json(raw)
+    if canonical_json(value) != raw:
+        raise ValueError("Malformed deployment record.")
+    return value
+
+
 def sync(path: Path) -> None:
     fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
@@ -143,7 +152,7 @@ def write(path: Path, data: bytes, mode: int = 0o600) -> None:
 
 def inspect(path: Path, instance: str, release: str) -> Package:
     directory(path)
-    config = Config.model_validate_json(read(path / "instance.json"))
+    config = read_record(path / "instance.json", Config)
     candidate = package(config)
     candidate.verify(instance, release)
     files = candidate.files()

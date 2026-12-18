@@ -1,6 +1,5 @@
 """Offline release lifecycle across CLI, notify child and durable activation records."""
 
-import argparse
 import fcntl
 import json
 import os
@@ -9,12 +8,9 @@ from unittest.mock import patch
 
 import pytest
 
-from forge.cli.commands import deploy
 from forge.deployment import Facts
 from forge.deployment.local import FixtureService, create_fixture, run
-from forge.shared.errors import MarketForgeError
 from forge.shared.paths import ProjectPaths
-from forge.startup.context import build_context
 from forge.tests.unit.test_deployment import paths as paths
 
 type Subject = tuple[ProjectPaths, str, str, Path]
@@ -150,23 +146,33 @@ def test_preconditions(subject: Subject) -> None:
 
 def test_cli(subject: Subject, capsys: pytest.CaptureFixture[str]) -> None:
     create_fixture(*subject)
-    parser = argparse.ArgumentParser()
-    parser.set_defaults(as_json=True)
-    deploy.configure(parser)
-    context = build_context(project_root=subject[0].root)
-    args = ["demo", "live", "--fixture", str(subject[-1])]
+    from forge.cli.main import main
+
+    args = [
+        "--project-root",
+        str(subject[0].root),
+        "--json",
+        "deploy",
+        "demo",
+        "live",
+        "--fixture",
+        str(subject[-1]),
+    ]
     with pytest.raises(SystemExit):
-        parser.parse_args([*args, "--plan", "--rollback", "release"])
-    with pytest.raises(MarketForgeError, match="Remote deployment"):
-        deploy.execute(parser.parse_args(args[:2]), context)
-    for mode in ("--plan", "", "--status"):
-        ns = parser.parse_args(args + ([mode] if mode else []))
-        assert deploy.execute(ns, context) == 0
-        data = json.loads(capsys.readouterr().out)
-        assert data["mode"] == "fixture" and data["ready"] == (mode != "--plan")
-    create_fixture(*subject, ready=False)
-    assert deploy.execute(parser.parse_args(args), context) == 1
-    assert json.loads(capsys.readouterr().out)["rollback"] == "restored"
+        main([*args, "--plan", "--rollback", "release"])
+    _ = capsys.readouterr()
+    assert main(args) == 0
+    original = json.loads(capsys.readouterr().out)["active"]
+    second = create_fixture(*subject, revision="v2")
+    assert main(args) == 0
+    assert json.loads(capsys.readouterr().out)["active"] == second
+    assert main([*args, "--rollback", original]) == 0
+    restored = json.loads(capsys.readouterr().out)
+    assert restored["mode"] == "fixture" and restored["active"] == original
+    assert "stage" not in restored["actions"]
+    assert main([*args, "--status"]) == 0
+    status = json.loads(capsys.readouterr().out)
+    assert status["ready"] and status["active"] == original
 
 
 def test_workspace_history(paths: ProjectPaths) -> None:
@@ -210,3 +216,19 @@ def test_lost_readiness(subject: Subject) -> None:
     with patch.object(FixtureService, "running", side_effect=[None, release, None]):
         result = run(*subject)
         assert not result.ready and not result.ok and result.outcome == "readiness-lost"
+
+
+def test_corrupt_state_and_partial_inventory(paths: ProjectPaths) -> None:
+    from forge.deployment.local import inventory
+
+    create_fixture(paths, "demo", "book")
+    fixture = paths.root / "workspace/deployments/demo"
+    (fixture.parent / "missing").mkdir()
+    entries, issues = inventory(paths)
+    assert entries == (("demo", "book", fixture),) and issues
+    assert "limit" in inventory(paths, limit=1)[1][0]
+    state = fixture / "instances/book/deployment.json"
+    state.write_bytes(b'{"healthy":null,"pending":null,"pending":null}')
+    with pytest.raises(ValueError, match="Malformed"):
+        run(paths, "demo", "book", fixture)
+    assert not (state.parent / "current").exists()

@@ -237,3 +237,14 @@ Inspect an owned operation in Runs or use Ctrl+O. Deployment may fail
 even when the previous service was restored successfully. Inspect
 the recovery result and refresh status before retrying. Persistent
 attempt history remains available from Releases across sessions.
+
+The workspace scans at most 4,096 target and instance entries per
+refresh. A partial inventory warning marks omitted or invalid records.
+Inspect the affected profile and private fixture files before retrying.
+Keep generated JSON in its original canonical form. Duplicate keys
+and noncanonical encodings invalidate private records.
+
+From **Runs → Owned**, open the completed deployment and press F2.
+**Inspect release attempt** compares the retained record against the
+owned result. **Refresh fixture status** separately checks current
+selection and readiness. Neither action reactivates a release.

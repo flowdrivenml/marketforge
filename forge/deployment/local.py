@@ -15,7 +15,7 @@ from forge.shared.paths import ProjectPaths
 
 from . import Digest, Facts, Token, canonical_json, load_profile
 from .activation import REPORT, Activation, Report, enroll
-from .release import PROGRAM, Config, directory, package, read, write
+from .release import PROGRAM, Config, directory, package, read, read_record, write
 
 
 class FixtureService:
@@ -133,14 +133,14 @@ def run(
     candidate = (
         None
         if status or rollback is not None
-        else package(Config.model_validate_json(read(root / "candidate.json")))
+        else package(read_record(root / "candidate.json", Config))
     )
     transaction = Activation(
         root,
         target,
         instance,
         profile,
-        lambda: Facts.model_validate_json(read(fixture / "facts.json")),
+        lambda: read_record(fixture / "facts.json", Facts),
         FixtureService(root),
     )
     return transaction.run(
@@ -148,28 +148,57 @@ def run(
     )
 
 
-def discover(paths: ProjectPaths) -> tuple[tuple[str, str, Path], ...]:
+def inventory(
+    paths: ProjectPaths, *, limit: int = 4096
+) -> tuple[tuple[tuple[str, str, Path], ...], tuple[str, ...]]:
     """List enrolled local instances without contacting a target or starting a child."""
     base = paths.root / "workspace" / "deployments"
     if not base.exists():
-        return ()
+        return (), ()
+
+    def partial() -> tuple[tuple[tuple[str, str, Path], ...], tuple[str, ...]]:
+        return tuple(sorted(entries)), ("Partial release inventory · scan limit reached.",)
+
+    invalid = 0
     entries: list[tuple[str, str, Path]] = []
-    for host in directory(base).iterdir():
-        try:
-            load_profile(paths, host.name)
-            if read(directory(host) / "fixture") != host.name.encode():
-                continue
-            for instance in directory(host / "instances").iterdir():
-                if instance.is_symlink() or not instance.is_dir():
+    with os.scandir(directory(base)) as hosts:
+        for entry in hosts:
+            if limit <= 0:
+                return partial()
+            limit -= 1
+            host = Path(entry.path)
+            try:
+                load_profile(paths, host.name)
+                if read(directory(host) / "fixture") != host.name.encode():
+                    invalid += 1
                     continue
-                try:
-                    TypeAdapter(Token).validate_python(instance.name)
-                except ValueError:
-                    continue
-                entries.append((host.name, instance.name, host))
-        except (ValueError, OSError):
-            continue
-    return tuple(sorted(entries))
+                with os.scandir(directory(host / "instances")) as instances:
+                    for item in instances:
+                        if limit <= 0:
+                            return partial()
+                        limit -= 1
+                        instance = Path(item.path)
+                        if instance.is_symlink() or not instance.is_dir():
+                            invalid += 1
+                            continue
+                        try:
+                            TypeAdapter(Token).validate_python(instance.name)
+                        except ValueError:
+                            invalid += 1
+                            continue
+                        entries.append((host.name, instance.name, host))
+            except (ValueError, OSError):
+                invalid += 1
+    issues = (
+        (f"Partial release inventory · {invalid} invalid or unavailable entries.",)
+        if invalid
+        else ()
+    )
+    return tuple(sorted(entries)), issues
+
+
+def discover(paths: ProjectPaths) -> tuple[tuple[str, str, Path], ...]:
+    return inventory(paths)[0]
 
 
 _ATTEMPT = re.compile(r"[0-9]{20}-[0-9a-f]{32}")
@@ -207,17 +236,32 @@ def history(
                 and (before is None or entry.name[:-5] < before)
             ),
         )
-    rows: list[Report] = []
-    for attempt in names:
-        data = read(log / f"{attempt}.json", 0o400)
-        report = REPORT.validate_json(data, strict=True)
-        if (
-            report.attempt != attempt
-            or report.recorded_ns != int(attempt[:20])
-            or report.target != target
-            or report.instance != instance
-            or REPORT.dump_json(report) != data
-        ):
-            raise ValueError("Inconsistent deployment report.")
-        rows.append(report)
-    return tuple(rows)
+    return tuple(_report(log, target, instance, attempt) for attempt in names)
+
+
+def _report(log: Path, target: str, instance: str, attempt: str) -> Report:
+    data = read(log / f"{attempt}.json", 0o400)
+    report = REPORT.validate_json(data, strict=True)
+    if (
+        report.attempt != attempt
+        or report.recorded_ns != int(attempt[:20])
+        or report.target != target
+        or report.instance != instance
+        or REPORT.dump_json(report) != data
+    ):
+        raise ValueError("Inconsistent deployment report.")
+    return report
+
+
+def recorded(paths: ProjectPaths, target: str, instance: str, attempt: str) -> Report:
+    """Open one immutable local attempt by identity without scanning the history."""
+    TypeAdapter(Token).validate_python(target, strict=True)
+    TypeAdapter(Token).validate_python(instance, strict=True)
+    if not _ATTEMPT.fullmatch(attempt):
+        raise ValueError("Invalid attempt identity.")
+    fixture = directory(paths.root / "workspace" / "deployments" / target)
+    if read(fixture / "fixture") != target.encode():
+        raise ValueError("Fixture target mismatch.")
+    return _report(
+        directory(fixture / "instances" / instance / "attempts"), target, instance, attempt
+    )
