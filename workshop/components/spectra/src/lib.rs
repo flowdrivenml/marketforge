@@ -43,7 +43,7 @@ pub struct Tick {
 }
 
 fn side<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Side, D::Error> {
-    match <&str>::deserialize(input)? {
+    match String::deserialize(input)?.as_str() {
         "buy" => Ok(Side::Buy),
         "sell" => Ok(Side::Sell),
         _ => Err(serde::de::Error::custom("expected buy or sell")),

@@ -27,7 +27,8 @@ object to stdin and close the input stream. Use `--help` for the invocation.
 ```
 
 The request is limited to 8 MiB including whitespace. All fields are
-required. Unknown fields fail the request. Bind one nonempty stream
+required. The request and each trade must be named objects. Duplicate
+keys, unknown fields and positional arrays fail the request. Bind one nonempty stream
 identity of up to 256 UTF-8 bytes with no controls or outer whitespace.
 Keep the source revision, continuity evidence and fixed field settings
 with that identity. The caller must establish these facts before replay.

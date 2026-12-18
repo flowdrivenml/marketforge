@@ -90,3 +90,22 @@ fn help_is_independent_of_stdin() {
             .contains("marketforge-spectra")
     );
 }
+
+#[test]
+fn named_objects_preserve_duplicate_detection_and_escaped_strings() {
+    let valid = r#"{"version":1,"stream":"test","price_scale":0,"quantity_scale":0,"sampling":"ticks","threshold":1,"trades":[{"time_ns":1,"price":5,"quantity":3,"side":"b\u0075y"}]}"#;
+    assert_eq!(invoke(valid.as_bytes(), true)["bars"][0]["buy_volume"], 3);
+    for invalid in [
+        valid.replace(r#""ticks""#, r#"{"ticks":null}"#),
+        r#"[1,"test",0,0,"ticks",1,[]]"#.to_string(),
+        valid.replace(
+            r#"{"time_ns":1,"price":5,"quantity":3,"side":"b\u0075y"}"#,
+            r#"[1,5,3,"buy"]"#,
+        ),
+        valid.replace(r#""version":1"#, r#""version":1,"version":1"#),
+        valid.replace(r#""price":5"#, r#""price":2,"pr\u0069ce":5"#),
+        valid.replace(r#""b\u0075y""#, r#"{"buy":null}"#),
+    ] {
+        assert!(invoke(invalid.as_bytes(), false)["error"].is_string());
+    }
+}
