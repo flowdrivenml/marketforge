@@ -1,7 +1,7 @@
 """Version 1 Rust report contracts for untrusted process output."""
 
 from collections.abc import Iterator
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -33,6 +33,32 @@ class Event(_Record):
         return self
 
 
+class _Quote(_Record):
+    time_ms: U64
+    available_ms: U64
+    signal: Literal["quote", "gap", "resume", "lose_placement", "stop"] = "quote"
+    ask: Annotated[U32, Field(gt=0)]
+    size: U32
+
+
+class _Plan(_Record):
+    version: Literal[1]
+    mode: Literal["replay", "paper"]
+    policy: Literal["direct", "reprice"]
+    goal: Annotated[U32, Field(gt=0)]
+    max_position: Annotated[U32, Field(gt=0)]
+    max_price: Annotated[U32, Field(gt=0)]
+    latency_ms: U64
+    fee_bps: Annotated[U32, Field(le=10000)]
+    events: list[_Quote] = Field(min_length=1, max_length=4096)
+
+    def deadline(self, available: int) -> int:
+        result = available + self.latency_ms
+        if result >= 2**64:
+            raise ValueError("Order deadline out of range.")
+        return result
+
+
 class Paper(_Record):
     version: Literal[1]
     mode: Literal["replay", "paper"]
@@ -49,8 +75,10 @@ class Paper(_Record):
         filled = spent = reserved = limit = eligible = 0
         order = cancel_due = None
         status = "waiting"
-        latency = request["latency_ms"]
-        goal = request["goal"]
+        plan = _Plan.model_validate(request)
+        goal = plan.goal
+        previous = receipt = -1
+        children = fills = 0
 
         def consume(action: str, quantity: int = 0, price: int = 0) -> None:
             row = next(rows, None)
@@ -66,11 +94,14 @@ class Paper(_Record):
             ):
                 raise ValueError("Invalid execution transition.")
 
-        for number, quote in enumerate(request["events"], 1):
-            now, available = quote["time_ms"], quote["available_ms"]
-            signal, ask = quote.get("signal", "quote"), quote["ask"]
+        for number, quote in enumerate(plan.events, 1):
+            now, available = quote.time_ms, quote.available_ms
+            if now <= previous or available < max(now, receipt):
+                raise ValueError("Invalid execution clock.")
+            previous, receipt = now, available
+            signal, ask = quote.signal, quote.ask
             if status in {"stopped", "uncertain", "filled"}:
-                break
+                continue
             if signal in {"gap", "stop"}:
                 status = "paused" if signal == "gap" else "stopped"
                 consume("pause" if signal == "gap" else "stop")
@@ -92,31 +123,38 @@ class Paper(_Record):
                 if signal != "quote":
                     raise ValueError("Unexpected signal while working.")
                 if now >= eligible and ask <= limit and (cancel_due is None or now <= cancel_due):
-                    qty = min(quote["size"], reserved)
+                    qty = min(quote.size, reserved)
                     if qty:
+                        fills += 1
+                        if fills > 128:
+                            raise ValueError("Child fill capacity exceeded.")
                         reserved -= qty
                         filled += qty
                         spent += qty * ask
                         consume("fill", qty, ask)
                     if not reserved:
                         status = "filled"
-                        break
+                        continue
                 if cancel_due is not None and now >= cancel_due:
                     rest, reserved = reserved, 0
                     consume("cancelled", rest)
                     order = cancel_due = None
-                elif cancel_due is None and request["policy"] == "reprice" and ask != limit:
+                elif cancel_due is None and plan.policy == "reprice" and ask != limit:
                     consume("cancel", reserved, limit)
-                    cancel_due = available + latency
+                    cancel_due = plan.deadline(available)
             if not reserved:
-                if ask > request["max_price"] or goal > request["max_position"]:
+                if ask > plan.max_price or goal > plan.max_position:
                     if signal == "lose_placement":
                         raise ValueError("Uncertain order was never admitted.")
                     status = "refused"
                     consume("refused", goal - filled, ask)
                     continue
+                children += 1
+                fills = 0
+                if children > 128:
+                    raise ValueError("Child order capacity exceeded.")
                 reserved, limit, order = goal - filled, ask, number
-                eligible = available + latency
+                eligible = plan.deadline(available)
                 consume("place", reserved, limit)
                 status = "working"
                 if signal == "lose_placement":
@@ -129,7 +167,7 @@ class Paper(_Record):
             or self.reserved != reserved
             or self.filled != filled
             or self.spent != spent
-            or self.fee_1e4 != spent * request["fee_bps"]
+            or self.fee_1e4 != spent * plan.fee_bps
             or self.status != status
         ):
             raise ValueError("Inconsistent execution totals.")
@@ -201,10 +239,15 @@ class Spectra(_Record):
         for index, tick in enumerate(ticks):
             now = tick["time_ns"]
             if (
-                now < previous
-                or tick["price"] <= 0
+                set(tick) != {"time_ns", "price", "quantity", "side"}
+                or type(now) is not int
+                or not 0 <= now < 2**64
+                or now < previous
+                or any(
+                    type(tick[k]) is not int or not 0 < tick[k] < 2**63
+                    for k in ("price", "quantity")
+                )
                 or tick["side"] not in ("buy", "sell")
-                or tick["quantity"] <= 0
             ):
                 raise ValueError("Invalid trade.")
             if sampling == "time_ns":
@@ -227,7 +270,24 @@ class Spectra(_Record):
 
     def verify(self, request: dict[str, Any]) -> None:
         """Reconcile whole trades in order, including any incomplete tail."""
-        ticks = request["trades"]
+        if (
+            set(request)
+            != {
+                "version",
+                "stream",
+                "price_scale",
+                "quantity_scale",
+                "sampling",
+                "threshold",
+                "trades",
+            }
+            or not isinstance(request["trades"], list)
+            or not 1 <= len(self.stream.encode()) <= 256
+            or self.stream.strip() != self.stream
+            or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in self.stream)
+        ):
+            raise ValueError("Invalid stream request.")
+        ticks = cast(list[dict[str, Any]], request["trades"])
         offset = 0
         bars = [*self.bars, *([self.partial] if self.partial else [])]
         for bar, (end, available) in zip(bars, self._closures(ticks), strict=True):

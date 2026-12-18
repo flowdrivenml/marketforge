@@ -50,8 +50,9 @@ right-closed interval and becomes available on the first observation in
 a later interval. Every trade must appear once in order, including any
 partial tail. Paper receipts must reconcile each child order, fill,
 withdrawal, reservation, fee and final state with the input events.
-An unresolved placement retains its reservation and cannot receive fills. An unexpected child exit or signal
-is a failed workload.
+An unresolved placement retains its reservation and cannot receive fills. A successful exit cannot override invalid source units, event clocks or
+overflowing deadlines. An unexpected child exit or signal is a failed
+workload.
 
 For a [selected historical stream](notebooks.md), use a normalized or
 merged selection on the event clock. Verify from the source contract

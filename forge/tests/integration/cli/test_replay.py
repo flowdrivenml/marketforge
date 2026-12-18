@@ -376,3 +376,47 @@ async def test_paper_cancellation_and_terminal_evidence(workspace: Path) -> None
         install(paths, "paper", program=f"echo '{json.dumps(report)}'")
         with pytest.raises(MarketForgeError, match="v1 contract"):
             await workloads.run(paths, "paper", request)
+
+
+@pytest.mark.asyncio
+@pytest.mark.engine
+async def test_successful_process_does_not_override_native_admission(workspace: Path) -> None:
+    paths = ProjectPaths.resolve(root=workspace)
+    offer = workloads.read("paper", ROOT / "workshop/components/execution/examples/paper.json")
+    first = offer["events"][1]
+    offer["events"] = [first]
+    install(paths, "paper")
+    order = (await workloads.run(paths, "paper", offer))["report"]
+    install(paths, "paper", program=f"echo '{json.dumps(order)}'")
+    for changes in (
+        {"latency_ms": 2**64 - 1},
+        {"events": [first, first]},
+        {"policy": "unknown"},
+        {"events": [{**first, "signal": "unknown"}]},
+    ):
+        with pytest.raises(workloads.ReplayError, match="v1 contract"):
+            await workloads.run(paths, "paper", {**offer, **changes})
+    volume = 2**63
+    tick = {"time_ns": 1, "price": 1, "quantity": volume, "side": "buy"}
+    bar = dict(
+        first_ns=1,
+        last_ns=1,
+        available_ns=1,
+        open=1,
+        high=1,
+        low=1,
+        close=1,
+        ticks=1,
+        volume=volume,
+        buy_volume=volume,
+        sell_volume=0,
+        delta=volume,
+        notional=volume,
+    )
+    config = dict(
+        version=1, stream="test", price_scale=1, quantity_scale=1, sampling="ticks", threshold=1
+    )
+    report = json.dumps(dict(config, bars=[bar], partial=None))
+    install(paths, "spectra", program=f"echo '{report}'")
+    with pytest.raises(workloads.ReplayError, match="v1 contract"):
+        await workloads.run(paths, "spectra", dict(config, trades=[tick]))
