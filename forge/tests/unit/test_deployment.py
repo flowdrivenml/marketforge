@@ -324,3 +324,17 @@ def test_invalid_floors(instance: str, abi: str, space: int) -> None:
             min_glibc=abi,
             min_writable_bytes=space,
         )
+
+
+def test_bounded_missing_processors(
+    example: tuple[Profile, ArtifactRequirements, Facts],
+) -> None:
+    profile, artifact, known = example
+    facts = known.model_copy(update={"online": tuple(range(4096)), "processors": {}})
+    full = compare(profile, artifact, facts)
+    summary = compare(profile, artifact, facts, bounded=True)
+    assert full.outcome == summary.outcome == "incomplete"
+    visible = len(summary.missing) - 1
+    assert 0 < visible < len(full.missing) == 4096
+    assert summary.missing[:-1] == full.missing[:visible]
+    assert summary.missing[-1] == f"{4096 - visible} unknown processors omitted"

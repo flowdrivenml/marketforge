@@ -144,7 +144,10 @@ class Report:
             )
         steps = (("stage",) if self.action == "activate" else ()) + _STEPS
         actions = self.actions
-        if actions[:1] == ("recover",):
+        recovering = actions[:1] == ("recover",)
+        if self.preview and recovering != bool(self.pending):
+            return False
+        if recovering:
             actions = actions[1:]
         if self.rollback is not None:
             if (
@@ -164,11 +167,7 @@ class Report:
             case "incompatible":
                 return not actions or (not self.preview and actions == steps)
             case "planned":
-                return (
-                    self.preview
-                    and actions == steps
-                    and bool(self.pending) == (self.actions[:1] == ("recover",))
-                )
+                return self.preview and actions == steps
             case "unchanged":
                 return not actions and self.ready and self.active == self.candidate
             case "activated":
@@ -217,7 +216,7 @@ class Activation:
         return inspect(directory(self.root / "releases") / release, self.instance, release)
 
     def _reasons(self, candidate: Package) -> tuple[str, ...]:
-        result = compare(self.profile, candidate.manifest.requirements, self.probe())
+        result = compare(self.profile, candidate.manifest.requirements, self.probe(), bounded=True)
         return result.missing + result.mismatches
 
     def _select_and_start(self, release: str | None) -> None:

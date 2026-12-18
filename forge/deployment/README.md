@@ -69,6 +69,12 @@ major.minor strings and capacities as nonnegative integer bytes.
 Omit unknown observations or use `None`. Refresh the observations for
 each comparison. A successful fixture cannot establish remote readiness.
 
+Offline `compare` returns the complete differences by default. Deployment
+previews and attempts check every processor but limit expanded processor
+diagnostics to 48 KiB to fit the 64 KiB history and transport records.
+Counts show omitted unknown processors and missing processor flags.
+Omitted differences still block activation.
+
 ## Use a pinned Builder receipt
 
 When a caller already retains a Builder artifact, supply the canonical
@@ -193,8 +199,9 @@ exercise requires the following separately administered resources.
   deploy identity, a non-root service account per instance, and a
   locked Python 3.12+ installation with the Forge-compatible Pydantic
   release available to isolated `/usr/bin/python3`.
-- A private layout writable by the deploy identity. Application
-  accounts need traversal and read access to selected releases only.
+- A private instance root at `<layout>/instances/<instance>` writable
+  by the deploy identity. Grant traversal only on the shared parent
+  directories. Application accounts need traversal and read access to selected releases only.
   `activation.enroll(layout, instance)` prepares per-instance storage
   idempotently and refuses to replace missing state for an existing
   release. Provision access independently of routine requests.
@@ -206,10 +213,13 @@ exercise requires the following separately administered resources.
   have permission to start and stop that instance. Keep the helper,
   records and units outside its write authority.
 
-The helper observes kernel CPU membership, Linux flags, libc, layout
-and writable space. It checks systemd unit type and account, and
-requires active state with the release identity in the readiness
-status. Failures or a lost transport require fresh status inspection.
+The helper observes kernel CPU membership, Linux flags and libc.
+It keeps the profile layout as the target identity while testing access,
+read-only mount flags and available bytes at the instance root. The
+shared parent can be on a different filesystem. It checks systemd unit
+type and account and requires active state, running substate, a positive
+main process ID and the release identity in the readiness status.
+Failures or a lost transport require fresh status inspection.
 The test transport substitutes both SSH and systemd. VM provisioning,
 installed-unit verification, real service persistence, remote acceptance
 and generated Live deployment remain unverified. No fixture result
@@ -231,7 +241,9 @@ the selected release. F2 offers simulated status, deployment, rollback
 and paged attempt history. Pick a recorded successful release to
 review its full identity before rollback. Back leaves the selection
 unchanged. Confirmation rechecks the approved candidate and service
-selection under the deployment lock.
+selection under the deployment lock. Once deployment or rollback starts,
+**Stop** waits for activation and any recovery to finish. Runs shows the
+actual outcome and links to the recorded attempt.
 
 Inspect an owned operation in Runs or use Ctrl+O. Deployment may fail
 even when the previous service was restored successfully. Inspect

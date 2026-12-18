@@ -254,8 +254,10 @@ def _version(value: str) -> tuple[int, int]:
     return int(major), int(minor)
 
 
-def compare(profile: Profile, artifact: ArtifactRequirements, facts: Facts) -> Comparison:
-    """Check both declarations against the supplied facts without accessing the host."""
+def compare(
+    profile: Profile, artifact: ArtifactRequirements, facts: Facts, *, bounded: bool = False
+) -> Comparison:
+    """Check all requirements. Bound expanded CPU diagnostics only for deployment receipts."""
     profile = Profile.model_validate(profile)
     artifact = ArtifactRequirements.model_validate(artifact)
     facts = Facts.model_validate(facts)
@@ -285,14 +287,35 @@ def compare(profile: Profile, artifact: ArtifactRequirements, facts: Facts) -> C
         online = set(facts.online)
         if len(online) != len(facts.online) or facts.processors.keys() - online:
             mismatches.append("online")
+        # Processor names and flags are ASCII without JSON escapes. Reserve room in
+        # the 64 KiB receipt for the fixed fields and both omission counts.
+        remaining = 48 * 1024
+        unknown = absent = 0
         for cpu in sorted(online):
             flags = facts.processors.get(cpu)
+            prefix = f"processors.{cpu}"
             if flags is None:
-                missing.append(f"processors.{cpu}")
-            else:
-                mismatches.extend(
-                    f"processors.{cpu}.{flag}" for flag in sorted(required.difference(flags))
-                )
+                if bounded and remaining < len(prefix) + 3:
+                    unknown += 1
+                else:
+                    missing.append(prefix)
+                    remaining -= len(prefix) + 3
+                continue
+            absent_flags = required.difference(flags)
+            if absent:
+                absent += len(absent_flags)
+                continue
+            for index, flag in enumerate(sorted(absent_flags)):
+                cost = len(prefix) + len(flag) + 4
+                if bounded and remaining < cost:
+                    absent += len(absent_flags) - index
+                    break
+                mismatches.append(f"{prefix}.{flag}")
+                remaining -= cost
+        if unknown:
+            missing.append(f"{unknown} unknown processors omitted")
+        if absent:
+            mismatches.append(f"{absent} missing processor flags omitted")
 
     if facts.layout is None:
         missing.append("layout")
