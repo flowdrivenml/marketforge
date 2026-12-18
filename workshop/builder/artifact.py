@@ -208,9 +208,9 @@ def _publish(source: Path, final: Path) -> None:
     source.rename(final)
 
 
-def _commit(
+def _prepare_commit(
     store: Path, staging: Path, plan: Plan, recipe: Recipe, sha: str, reused: bool, profile: Profile
-) -> Artifact:
+) -> tuple[Artifact, Path | None]:
     spec = plan.specification
     expected = fingerprints(profile_sources(spec, profile))
     if isinstance(spec, DepthPair):
@@ -229,8 +229,6 @@ def _commit(
     folder = store / f"{recipe.identity}-{sha}"
     if _validate(folder if reused else staging, recipe) != sha:
         raise ValueError("Artifact changed before commitment")
-    if not reused:
-        _publish(staging, folder)
 
     # Re-assessment never mutates the executable, manifest or any earlier finding.
     assessment = {
@@ -242,16 +240,17 @@ def _commit(
     }
     receipt = store / f"assessment-{digest(assessment)}.json"
     contents = canonical(assessment)
+    temp = None
     if receipt.exists():
         if receipt.is_symlink() or not receipt.is_file() or receipt.read_text() != contents:
             raise ValueError("Corrupt assessment")
     else:
         temp = staging.parent / "assessment.json"
         temp.write_text(contents)
-        _publish(temp, receipt)
-    return Artifact(
+    item = Artifact(
         plan, recipe.identity, folder / recipe.binary, sha, receipt, reused, recipe.compiler.cpu
     )
+    return item, temp
 
 
 async def build(
@@ -290,4 +289,12 @@ async def build(
                 (store / f"failure-{uuid4()}.json").write_text(canonical(report))
                 raise
             checked = await resolve(fresh.specification, db=db, catalog=catalog, imported=imported)
-            return _commit(store, staging, checked, recipe, sha, reused, profile)
+            item, receipt = await run_owned(
+                _prepare_commit, store, staging, checked, recipe, sha, reused, profile
+            )
+            # No suspension between publishing a complete binary and its assessment.
+            if not reused:
+                _publish(staging, item.executable.parent)
+            if receipt is not None:
+                _publish(receipt, item.assessment)
+            return item

@@ -271,8 +271,11 @@ the assembled artifact and refreshes the plan before commitment or reuse.
 The compiler driver runs in its own process group. On a timeout,
 terminate the group so compiler and linker children cannot continue
 writing after the staging worker releases its workspace. Cancellation
-of a pending worker skips compilation. A started worker retires before
-the store lock is released.
+of a pending worker skips compilation. Final input checks and assessment
+preparation also run in an owned worker. Cancellation during those checks
+leaves both the staged binary and assessment unpublished. A started
+worker retires before the store lock is released. The final renames
+run together without an asynchronous suspension point.
 
 ## 5. Private intermediate retention
 
