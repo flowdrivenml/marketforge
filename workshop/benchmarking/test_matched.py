@@ -97,6 +97,7 @@ def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             proof = m.Preflight.model_validate(
                 dict(
                     **metrics,
+                    mode="check",
                     offered=4096,
                     admitted=4096,
                     committed=4096,
@@ -125,6 +126,7 @@ def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                         arm=arm,
                         binary=name,
                         binary_sha256=binary,
+                        plan=digest(case),
                         recipe=recipe.identity,
                         graph=digest(recipe.graph),
                         compiler=digest(compiler.model_dump()),
@@ -140,8 +142,8 @@ def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                 rows: list[list[int]] = []
                 for i in range(4096):
                     due = first + i // 16 * 16 * 10**9 // rate
-                    source = due + i % 16 * 100
-                    rows.append([due, source, source + 2, source + 3, source + 5 * run])
+                    offset = due + i % 16 * 100
+                    rows.append([due, due, offset + 2, offset + 3, offset + 5 * run])
                 file = f"trace-{len(trials)}"
                 identity = m.Experiment(
                     case=build.case,
@@ -152,6 +154,7 @@ def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                 )
                 trace = dict(
                     **identity.model_dump(),
+                    mode="sample",
                     terminal="ok",
                     binary_sha256=build.binary_sha256,
                     binding=build.binding,
@@ -208,6 +211,8 @@ def test_matched(campaign: Path) -> None:
         "actual",
         "terminal",
         "receipt",
+        "burst",
+        "mode",
         "missing",
         "binary_sha256",
         "unfinished",
@@ -222,10 +227,16 @@ def test_failed_proof(campaign: Path, fault: str) -> None:
     if fault == "receipt":
         d, s, _, a, c = trace.rows[5]
         trace.rows[5] = (d, s, s - 1, a, c)
+    elif fault == "burst":
+        # Chronology remains valid but the peer emits one stamp for all 16 frames.
+        d, s, r, a, c = trace.rows[15]
+        trace.rows[15] = (d, s + 1, r, a, c)
     elif fault == "missing":
         trace.rows.pop()
     data = trace.model_dump()
-    if fault not in ("receipt", "missing"):
+    if fault == "mode":
+        data["mode"] = "check"
+    elif fault not in ("receipt", "missing", "burst"):
         data[fault] = 1 if fault == "unfinished" else "a" * 64
     digest = write(campaign, trial.file, data)
     manifest.trials[0] = trial.model_copy(update={"sha256": digest})
@@ -256,7 +267,9 @@ async def test_archive(campaign: Path) -> None:
             await comparable(connection, a, b)
 
 
-@pytest.mark.parametrize("fault", ["cancel", "delay", "close", "error", "output", "swapped"])
+@pytest.mark.parametrize(
+    "fault", ["cancel", "delay", "close", "error", "output", "swapped", "mode"]
+)
 def test_failed_controls(campaign: Path, fault: str) -> None:
     path = campaign / "manifest.json"
     manifest = m.Manifest.model_validate_json(path.read_bytes())
@@ -264,7 +277,9 @@ def test_failed_controls(campaign: Path, fault: str) -> None:
     file = build.binary + ".check"
     proof = m.Preflight.model_validate_json((campaign / file).read_bytes())
     data = proof.model_dump()
-    if fault == "cancel":
+    if fault == "mode":
+        data["mode"] = "sample"
+    elif fault == "cancel":
         data["cancel"]["terminated"] = False
     elif fault == "delay":
         due, src, receipt, start, _ = proof.delay.rows[0]
@@ -279,6 +294,15 @@ def test_failed_controls(campaign: Path, fault: str) -> None:
     manifest.builds[0] = build.model_copy(update={"conformance": checksum})
     path.write_text(manifest.model_dump_json())
     with pytest.raises(ValueError):
+        m.audit(campaign, "local")
+
+
+def test_different_plans_per_arm(campaign: Path) -> None:
+    path = campaign / "manifest.json"
+    manifest = m.Manifest.model_validate_json(path.read_bytes())
+    manifest.builds[0] = manifest.builds[0].model_copy(update={"plan": HASH})
+    path.write_text(manifest.model_dump_json())
+    with pytest.raises(ValueError, match="Unmatched workload or build"):
         m.audit(campaign, "local")
 
 

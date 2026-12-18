@@ -1,5 +1,6 @@
 """E08 policy checks with a reduced synthetic campaign and ordinary release plans."""
 
+import asyncio
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,12 +20,22 @@ from workshop.builder.depth_peers import run_peer
 from workshop.builder.plan import Plan, resolve
 
 
+@pytest.fixture(scope="module")
+def plan_ids() -> dict[str, str]:
+    return {
+        f"bybit-{mode}": asyncio.run(resolve(spec)).identity
+        for mode, spec in choice.BYBIT_TOTALS.items()
+    }
+
+
 @pytest.fixture
-def synthetic(campaign: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def synthetic(campaign: Path, monkeypatch: pytest.MonkeyPatch, plan_ids: dict[str, str]) -> Path:
     """Supply the fixture's independent checkout, host and reference build identities."""
     path = campaign / "manifest.json"
     manifest = matched.Manifest.model_validate_json(path.read_bytes())
     recipes = {(b.case, b.arm): b.recipe for b in manifest.builds}
+    for i, binary in enumerate(manifest.builds):
+        manifest.builds[i] = binary.model_copy(update={"plan": plan_ids[binary.case]})
     monkeypatch.setattr(analytics, "revision", lambda: "local")
     monkeypatch.setattr(runner, "host_identity", lambda: "test")
 
@@ -134,6 +145,26 @@ async def test_one_rate_only(synthetic: Path) -> None:
     assert proof.plan is None and proof.evidence and proof.evidence.signal == "higher"
     pinned = await choose(request(synthetic, options=("prefix",), baseline="prefix", rate=10000))
     assert (pinned.selected, pinned.reason) == ("prefix", "unique")
+
+
+@pytest.mark.asyncio
+async def test_campaign_plan_binding(synthetic: Path) -> None:
+    q = request(synthetic, limits=Limits(book_slots=100))
+    decision = await choose(q)
+    assert decision.selected == "direct"
+    path = synthetic / "manifest.json"
+    manifest = matched.Manifest.model_validate_json(path.read_bytes())
+    # Both arms agree with one another, yet reference the wrong concrete plan.
+    for i, binary in enumerate(manifest.builds):
+        if binary.case == "bybit-prefix":
+            manifest.builds[i] = binary.model_copy(update={"plan": "0" * 64})
+    path.write_text(manifest.model_dump_json())
+    with patch.object(choice, "build") as build_spy:
+        with pytest.raises(ValueError, match="Inapplicable E08 plan"):
+            await choose(q)
+        with pytest.raises(ValueError, match="Inapplicable E08 plan"):
+            await construct(decision)
+        build_spy.assert_not_called()
 
 
 def changed_recipe(case: str, arm: str) -> str:

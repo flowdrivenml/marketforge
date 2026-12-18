@@ -43,6 +43,7 @@ class Identity(Evidence):
 
 
 class Binary(Identity):
+    plan: Sha256
     binary: str
     binary_sha256: Sha256
     recipe: Sha256
@@ -124,6 +125,7 @@ class Cancellation(Evidence):
 
 
 class Preflight(Oracle):
+    mode: Literal["check"]
     workload: Sha256
     delay: Control
     close: Control
@@ -133,6 +135,7 @@ class Preflight(Oracle):
 
 
 class Trace(Oracle, Experiment):
+    mode: Literal["sample"]
     rows: list[tuple[int, int, int, int, int]] = Field(max_length=32768)
 
 
@@ -236,6 +239,7 @@ def validate_rows(rows: list[tuple[int, int, int, int, int]], rate: int) -> dict
         if (
             due != first + i // 16 * 16 * 10**9 // rate
             or not due <= source <= receipt <= start <= commit
+            or (i % 16 != 0 and source != previous_source)
             or source < previous_source
             or receipt < previous_commit
         ):
@@ -538,6 +542,7 @@ def audit(
         left, right = builds[a[:2]], builds[b[:2]]
         if (
             left.compiler != right.compiler
+            or (left.case == right.case and left.plan != right.plan)
             or left.binding != right.binding
             or oracles[a[:2]].expected != oracles[b[:2]].expected
             or len({t.workload for t in trials[a] + trials[b]}) != 1
