@@ -7,6 +7,9 @@ from typing import Literal
 from workshop.builder.inputs import ROOT
 from workshop.builder.plan import Hybrid, Subscription, Trades
 from workshop.conformance import processes
+from workshop.conformance.sources import LoadedSource
+
+SOURCE = LoadedSource(__file__)
 
 
 def selection(

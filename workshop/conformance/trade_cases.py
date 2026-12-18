@@ -15,7 +15,10 @@ from workshop.builder.plan import Hybrid, Trades
 from workshop.conformance import observations, processes, trade_driver
 from workshop.conformance.evidence import Outcome
 from workshop.conformance.observations import Ledger, Observation, Subject
+from workshop.conformance.sources import LoadedSource
 from workshop.registry.catalog import digest
+
+SOURCE = LoadedSource(__file__)
 
 WRITERS = {"Closed": "broken pipe", "Stalled": "backpressure"}
 
@@ -45,7 +48,7 @@ class Suite:
     layout: Literal["hybrid", "trio", "shared_trio", "okx_pair"]
     test: str
     expected: dict[str, str]
-    source: str
+    source: LoadedSource
 
     def fixture(self, spec: Trades) -> tuple[str, tuple[str, ...]]:
         fixed = spec.subscriptions[0].price_scale is not None
@@ -87,8 +90,8 @@ class Suite:
         profile: str,
         names: tuple[str, ...],
         driver: Path,
-        adapter: str,
-        helper: str = __file__,
+        adapter: str | LoadedSource,
+        helper: str | LoadedSource = SOURCE,
     ) -> tuple[Case, ...]:
         subject = observations.subject(a)
         spec = a.plan.specification
@@ -102,9 +105,9 @@ class Suite:
             adapter,
             helper,
             self.source,
-            __file__,
-            trade_driver.__file__,
-            processes.__file__,
+            SOURCE,
+            trade_driver.SOURCE,
+            processes.SOURCE,
             root / "live_trades.rs",
             root / "support/bitget.rs",
             root / "combined/generated.rs",
@@ -188,8 +191,8 @@ class Session(Ledger[Case]):
         profile: str,
         names: tuple[str, ...],
         driver: Path,
-        adapter: str,
-        helper: str = __file__,
+        adapter: str | LoadedSource,
+        helper: str | LoadedSource = SOURCE,
         *,
         reuse: bool,
         fill: bool = False,

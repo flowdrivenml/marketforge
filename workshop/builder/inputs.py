@@ -1,25 +1,14 @@
 """Identify the source and build inputs selected by the handwritten Live trade path."""
 
-import hashlib
-import os
 import re
-import stat
 from pathlib import Path
 
 from workshop.benchmarking.verify_cents import build_identity
 from workshop.conformance.processes import output
+from workshop.conformance.sources import file_digest as file_digest
 from workshop.registry.catalog import Provenance, Record, digest
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def file_digest(path: str | Path) -> str:
-    """Hash a regular source, artifact or tool without waiting for a FIFO writer."""
-    # Toolchain names can legitimately be symlinks. Check the opened target.
-    with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            raise ValueError(f"Expected a regular file: {path}")
-        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 class Inputs(Record):

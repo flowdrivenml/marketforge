@@ -7,6 +7,9 @@ from typing import Literal
 from workshop.builder.depth import Depth, Units
 from workshop.builder.depth_peers import frame
 from workshop.builder.plan import Plan
+from workshop.conformance.sources import LoadedSource
+
+SOURCE = LoadedSource(__file__)
 
 Position = tuple[int, int]
 INITIAL = (12, 30)

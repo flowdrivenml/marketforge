@@ -16,6 +16,9 @@ from typing import BinaryIO
 from workshop.builder.artifact import Artifact
 from workshop.builder.depth_peers import frame, receive, upgrade
 from workshop.conformance import bybit_reset
+from workshop.conformance.sources import LoadedSource
+
+SOURCE = LoadedSource(__file__)
 
 WAIT = 5
 SCRIPT_TIMEOUT = 30

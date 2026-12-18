@@ -33,9 +33,12 @@ from workshop.builder.plan import Plan, Trades, resolve
 from workshop.conformance import processes
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
+from workshop.conformance.sources import LoadedSource
 from workshop.conformance.workers import run_owned
 from workshop.registry.catalog import digest
 from workshop.registry.store import Connection
+
+SOURCE = LoadedSource(__file__)
 
 
 def _check_loopback(peer: str) -> None:

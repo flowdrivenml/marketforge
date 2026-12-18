@@ -11,7 +11,10 @@ from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.observations import Coverage
 from workshop.conformance.paired_cases import CASES, SUCCESS, Case, Result, Session
 from workshop.conformance.paired_depth import paired
+from workshop.conformance.sources import LoadedSource
 from workshop.registry.store import Connection
+
+SOURCE = LoadedSource(__file__)
 
 
 async def verify(
@@ -119,7 +122,7 @@ async def _check(
         artifacts[1:],
         profile,
         cases,
-        __file__,
+        SOURCE,
         reuse=reuse,
         fill=fill,
         recheck=recheck,

@@ -6,6 +6,10 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from workshop.conformance.sources import LoadedSource
+
+SOURCE = LoadedSource(__file__)
+
 
 def run(
     command: Sequence[str | Path],

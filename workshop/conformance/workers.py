@@ -5,6 +5,10 @@ from collections.abc import Callable
 from contextvars import copy_context
 from threading import Event
 
+from workshop.conformance.sources import LoadedSource
+
+SOURCE = LoadedSource(__file__)
+
 
 async def run_owned[T, **P](call: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
     """Like to_thread, with queued work skipped and active work drained on cancellation."""

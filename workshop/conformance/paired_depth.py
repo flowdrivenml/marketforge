@@ -15,6 +15,9 @@ from typing import BinaryIO, Literal
 from workshop.builder import depth_peers
 from workshop.builder.artifact import Artifact
 from workshop.builder.depth import Depth, DepthPair, Units
+from workshop.conformance.sources import LoadedSource
+
+SOURCE = LoadedSource(__file__)
 
 CHANNELS = ("books", "books-rpi")
 ACK_MS = 10000
