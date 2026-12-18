@@ -140,6 +140,10 @@ For trades, match each logical subscription to its owner and local index.
 For an OKX spot JSON trade pair, a shared owner lists both symbols
 with local indices zero and one and a common frame limit. A dedicated
 pair lists each at local index zero under its own owner and allowance.
+For a mixed OKX pair, check the channel under each symbol. Public
+`trades` can group trades. Business `trades-all` reports individual
+trades. Swapping the channels changes the comparison even if the
+symbols and owner indices stay the same.
 The Bitget shared trio has one limit across three symbols. Each owner
 in the dedicated trio has a separate allowance. For single
 depth builds, check whether output runs inline or through a writer. Paired

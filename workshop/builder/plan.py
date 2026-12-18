@@ -674,6 +674,17 @@ def _depth_uses(
     return uses
 
 
+def mixed_endpoints(nodes: dict[str, Node]) -> tuple[str, str]:
+    """Recover the prepared endpoint witness for the two mixed OKX owners."""
+    first = nodes["0.requests"].candidate.binding.configuration.get("endpoint")
+    second = nodes["1.requests"].candidate.binding.configuration.get("endpoint")
+    if not isinstance(first, str) or not isinstance(second, str) or not first or not second:
+        raise ValueError("Missing native subscription endpoint")
+    if first == second:
+        raise ValueError("OKX trades and trades-all require distinct native endpoints")
+    return first, second
+
+
 def _compatibility(
     spec: Trades | Depth | DepthPair, nodes: dict[str, Node], wiring: tuple[Wire, ...]
 ) -> Compatibility:
@@ -740,10 +751,7 @@ def _compatibility(
                         Edge(owner=owner, provider=role, consumer=projection, kind="configuration")
                     )
         if spec.second_feed is not None:
-            first = nodes["0.requests"].candidate.binding.configuration
-            second = nodes["1.requests"].candidate.binding.configuration
-            if first["endpoint"] == second["endpoint"]:
-                raise ValueError("OKX trades and trades-all require distinct native endpoints")
+            mixed_endpoints(nodes)
     else:
         for stream, member in enumerate(spec.members):
             prefix = f"{stream}." if isinstance(spec, DepthPair) else ""

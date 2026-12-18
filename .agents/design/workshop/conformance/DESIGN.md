@@ -201,6 +201,14 @@ and required cases. Only a nonempty all-pass set is complete. Recheck
 even a fully warm set using §9.1. This is diagnostic coverage of named
 fixtures only. It confers no persistent registration or promotion.
 
+Serialize overlapping fills within a session so the second request sees
+the first publication. Bind the execution driver and its preparation
+inputs before running any case. Recheck them before publication. Include
+the effective deadline even when it differs from the plan default.
+The [OKX trade cases](../../../../workshop/conformance/okx_pair_cases.py)
+distinguish both mixed-feed orientations from each other and from
+homogeneous shared and dedicated plans.
+
 ## 10. Verification Results
 
 Distinguish:
@@ -273,6 +281,10 @@ no new rows. Report storage errors independently. A failed write cannot
 erase session history or turn an observation into a different verdict.
 Reading history never seeds a new session, promotes a binding or changes
 an assessment. Cross-session reuse needs a separate applicability policy.
+
+Use the batch UUID and zero-based position to derive each new result
+UUID. Verify that association on readback. Preserve prior random UUID
+receipts under their original checksum and scope rules.
 
 ### 11.2 Inspecting historical case applicability
 

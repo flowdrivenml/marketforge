@@ -546,3 +546,27 @@ def test_pair_reconnect_policy(tmp_path: Path) -> None:
         configs[1][field] = original
     unknown = publish(tmp_path, "depth", specification=dict(base, reconnect="v3"), nodes=nodes)
     assert detail(tmp_path, unknown).error
+
+
+def test_mixed_okx_history(tmp_path: Path) -> None:
+    base = {
+        **trades("dedicated", 2),
+        "subscriptions": [{"symbol": s, "native": "base"} for s in ("BTC-USDT", "ETH-USDT")],
+        "market": "spot",
+        "encoding": "json",
+        "feed": "okx",
+        "second_feed": "okx-all",
+    }
+    left = publish(tmp_path, specification=base)
+    right = publish(tmp_path, specification=dict(base, feed="okx-all", second_feed="okx"))
+    report = comparison(*inventory.compare(tmp_path, left, right))
+    assert "Mixed OKX feeds  Changed" in report
+    assert "BTC-USDT\n  OKX public trades (grouped)" in report
+    assert "BTC-USDT\n  OKX business trades-all (individual)" in report
+    for invalid in (
+        dict(base, allocation="one_connection"),
+        dict(base, market="linear"),
+        dict(base, second_feed="okx"),
+        dict(base, second_feed=None),
+    ):
+        assert detail(tmp_path, publish(tmp_path, specification=invalid)).error

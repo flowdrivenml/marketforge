@@ -60,6 +60,13 @@ def _ownership(record: Build) -> list[str]:
             revision = topology.revisions[logical] if topology.revisions else None
             suffix = f"@{revision}" if revision is not None else ""
             lines.append(f"  {position}  {topology.symbols[logical]}{suffix}")
+            if topology.feeds:
+                channel = (
+                    "public trades (grouped)"
+                    if topology.feeds[logical] == "okx"
+                    else "business trades-all (individual)"
+                )
+                lines.append(f"  OKX {channel}")
     if len(topology.groups) > 1:
         lines.append(
             "No ordering across owners."
@@ -166,6 +173,8 @@ def comparison(baseline: Build, selected: Build) -> str:
             known = all(s.capacity for s in (*left.stores, *right.stores))
             result = _difference(left.stores, right.stores) if known else "Unavailable"
             lines.append(f"Book stores  {result}")
+        if left.feeds or right.feeds:
+            lines.append(f"Mixed OKX feeds  {'Same' if left.feeds == right.feeds else 'Changed'}")
     else:
         lines.append("Topology  Unavailable")
 

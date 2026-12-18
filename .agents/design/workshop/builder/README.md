@@ -40,7 +40,8 @@ Builder operates exclusively during instance construction.
 | Document | Responsibility |
 |---|---|
 | [DESIGN.md](DESIGN.md) | Authoritative Builder architecture and construction requirements. |
-| IMPLEMENTATION.md | Concrete implementation organization and integration strategy (planned). |
+| [Builder implementation guide](../../../../workshop/builder/README.md) | Supported constructors, selection, generated Rust, compilation, assessment and verification. |
+| [Conformance guide](../../../../workshop/conformance/README.md#archive-checked-composition-attempts) | Session verdicts and read-only inspection of archived composition attempts. |
 
 ### Design Navigation
 

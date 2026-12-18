@@ -591,6 +591,9 @@ unavailable here. A compiled artifact can have unverified composition.
 For a recognized trade allocation map each logical position to an owner
 and local index using the [dispatch rules](../workshop/builder/dispatch-specialization.md).
 Distinguish a shared frame allowance from separate allowances.
+For an explicit mixed OKX pair, display its ordered public grouped and
+business individual channels under the two dedicated owners. Treat a
+change in that mapping separately from a change in owner indices.
 For depth distinguish single output placement from paired ownership.
 An omitted placement on a recognizable original single denotes inline.
 Derive the two feeds of a pair only from the known ordinary specification.

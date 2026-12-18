@@ -7,10 +7,10 @@ from pydantic import ConfigDict, Field, StrictInt, field_validator, model_valida
 
 from workshop.builder.artifact import Artifact, build
 from workshop.builder.compile import Profile
-from workshop.builder.plan import Hybrid, Layout, Plan, Trades, resolve
+from workshop.builder.plan import Hybrid, Layout, Plan, Trades, mixed_endpoints, resolve
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
-from workshop.registry.catalog import Record
+from workshop.registry.catalog import Record, digest
 from workshop.registry.store import Connection
 
 type PositionPairs = tuple[tuple[StrictInt, StrictInt], ...]
@@ -89,11 +89,19 @@ class Alternative(Record):
         return self.plan.compatibility.sockets
 
 
+class EndpointConflict(Record):
+    """Two individually prepared native subscriptions cannot share a socket."""
+
+    endpoints: tuple[str, str]
+    preparation: str
+
+
 class Decision(Record):
     request: TradeRequest
     alternatives: tuple[Alternative, ...]
     selected: Layout | None
     reason: Literal["unique", "preferred", "ambiguous", "incompatible"]
+    shared_refusal: EndpointConflict | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @property
     def plan(self) -> Plan | None:
@@ -144,11 +152,24 @@ async def choose(
     alternatives: list[Alternative] = []
     eligible: list[Layout] = []
     evidence: dict[str, str] = {}
+    shared_refusal = None
+    prepared = None
+    if request.base.second_feed is not None and "one_connection" in ordered:
+        # A mixed group has no C04 plan. Keep the two native endpoint bindings
+        # as the witness even when dedicated construction was not permitted.
+        prepared = await resolve(request.base, db=db, catalog=catalog)
+        if prepared.specification != request.base:
+            raise ValueError("Unexpected mixed trade specification during discovery")
+        shared_refusal = EndpointConflict(
+            endpoints=mixed_endpoints(prepared.nodes), preparation=digest(prepared.snapshot())
+        )
     for option in ordered:
+        if option == "one_connection" and shared_refusal is not None:
+            continue
         spec = Trades.model_validate(
             request.base.model_copy(update={"allocation": option}), strict=True
         )
-        plan = await resolve(spec, db=db, catalog=catalog)
+        plan = prepared if prepared is not None else await resolve(spec, db=db, catalog=catalog)
         if plan.specification != spec:
             raise ValueError("Unexpected trade specification during discovery")
         if alternatives and plan.inputs != alternatives[0].plan.inputs:
@@ -201,7 +222,11 @@ async def choose(
     else:
         reason = "ambiguous"
     decision = Decision(
-        request=request, alternatives=tuple(alternatives), selected=selected, reason=reason
+        request=request,
+        alternatives=tuple(alternatives),
+        selected=selected,
+        reason=reason,
+        shared_refusal=shared_refusal,
     )
     if imported is not None and decision.snapshot() != imported:
         raise ValueError("Stale trade decision")

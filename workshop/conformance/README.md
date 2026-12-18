@@ -122,6 +122,8 @@ cases independently of Registry contents and supplies exact scopes for
 the [trade plan](../builder/README.md). The verification target is the
 release inventory test. The tests cover the compiled catalog, including
 schema exclusions. They do not contact an exchange.
+Each returned scope owns a separate copy of the checked build profile.
+Changes to nested catalog sources also invalidate the run.
 
 ## Archive checked composition attempts
 
@@ -150,6 +152,9 @@ A conflicting row aborts delivery. Pending delivery identities live in
 the recording session. An outer transaction owns its final commit. Keep the receipt with the case evidence
 for subsequent readback. Its checksum binds the UUID, scope, outcome and
 detail. The detail carries the batch UUID, position and observation time.
+New receipt IDs derive from the batch UUID and row position. Older
+random UUIDs remain readable. Concurrent completion calls on the same
+session check for missing work in turn.
 The scope retains the case's exact assessment and recipe references,
 which identify the original bindings, toolchain and dependency graph.
 Historical reads have no effect on a fresh session or Registry eligibility.
@@ -185,6 +190,7 @@ followed by the archive connection and ordered receipt tuple.
 | `inspect_paired` | Paired depth decision |
 | `inspect_recovery` | Direct and prefix recovery plans, in order |
 | `inspect_hybrid`, `inspect_trio`, `inspect_shared_trio` | Respective hybrid, dedicated-trio or shared-trio trade plan |
+| `inspect_okx_pair` | [OKX spot trade pair](okx_pair_cases.py) with a shared or dedicated public feed, or dedicated public and business feeds in either order |
 | `inspect_reconnect` | Reconstructed OKX native-v2 verification plan |
 
 Each inspector derives its obligations twice through the ordinary

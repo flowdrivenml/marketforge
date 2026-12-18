@@ -70,7 +70,8 @@ See [Order Book Composition](order-book-composition.md).
 The [D13 generator](../../../../workshop/builder/generate_depth.py)
 can run independent books as in the [handwritten D10 pair](../../../../engine/src/live/tests/live_depth.rs).
 This lets the caller inspect two views of one instrument with distinct
-liquidity definitions. The generated pair runs one generation per stream.
+liquidity definitions. The original v1 pair runs one generation per stream.
+The opt-in v2 pair follows [§11.1](#111-reconnect-ownership-decision).
 
 ### 6.1 Selection and identity
 
@@ -135,6 +136,10 @@ D10 installs `Delivery` before connecting. Its terminal `close` invokes
 drop coalesce. A session can therefore invalidate without having published.
 A never-polled future has no guard. Do not synthesize a second terminal
 event or confuse intermediate invalidations with retirement.
+
+For inline diagnostics, remember write failure even inside the terminal
+callback. Require a successful flush before reporting success. This
+path writes synchronously and may block on its consumer.
 
 Revoke local query authority before attempting output, including when
 output has failed. Keep borrowed books and changes inside the callback.
@@ -337,8 +342,8 @@ The [native reconstructed run](../../../../engine/src/live/live_depth.rs)
 defaults to generation one and zero retries. With internal retries it
 increments the generation, restarts the stream and reacquires authority.
 Its publication cap spans attempts. A supplied active-generation watch
-fences a single attempt and excludes internal retries. Observation-only
-runs reject retries. The [native independent RPI
+fences a single attempt and excludes internal retries. The specialized
+observation entry rejects retries. The [native independent RPI
 control](../../../../engine/src/live/tests/live_depth.rs) keeps the RPI
 owner live while ordinary depth reconnects.
 

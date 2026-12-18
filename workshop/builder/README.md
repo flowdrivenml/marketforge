@@ -32,6 +32,8 @@ spec = Trades(
 )
 plan = asyncio.run(resolve(spec))
 print(plan.snapshot())
+print(plan.execution_summary)
+print(plan.compatibility.table())
 assert asyncio.run(resolve(spec, imported=plan.snapshot())) == plan
 ```
 
@@ -85,6 +87,32 @@ socket. Both singleton owners can use ID `"1"`. Each socket sends a single-symbo
 request to the same loopback listener. Use a literal IPv4 or bracketed
 IPv6 loopback address with a nonzero port. Both the command helper and
 the executable reject `catalog` for this allocation.
+
+To request grouped public `trades` on BTC-USDT and individual business
+`trades-all` on ETH-USDT, supply the second feed explicitly. These OKX
+spot JSON channels need different endpoints. A preference for one socket
+cannot override that constraint. Swap both feed values to reverse the
+assignment. Keep the two instruments distinct.
+
+```python
+from workshop.builder.trade_choice import TradeRequest, choose, construct
+from workshop.conformance.okx_pair_cases import pair as okx_pair
+
+channels = okx_pair().model_copy(update={"allocation": "dedicated", "second_feed": "okx-all"})
+request = TradeRequest(base=channels, options=("one_connection", "dedicated"))
+decision = asyncio.run(choose(request))
+assert decision.selected == "dedicated" and decision.shared_refusal
+print(decision.shared_refusal.endpoints)
+artifact = asyncio.run(construct(decision))
+```
+
+Only the dedicated alternative has a plan. Offering just the shared
+option returns an incompatible decision with the native endpoint
+refusal. Omitting `second_feed` keeps the common feed on all positions.
+For the [exact OKX fixtures](../conformance/okx_pair_cases.py), call
+`workshop.builder.okx_pair_verification.complete` with that plan and an
+`okx_pair_cases.Session`. Each script records its own effective frame
+cap and acknowledgment deadline.
 
 The [planner](plan.py) checks each socket through the typed exporter.
 Roles such as `0.requests` and `1.requests` belong to separate owners.
@@ -369,7 +397,7 @@ construction and again before publication or reuse. Supply the same
 requires resolving again, even on an executable cache hit. Mandatory
 verification requirements still apply.
 
-[Generation](generate.py) binds one venue, symbol array, feed, encoding,
+[Generation](generate.py) binds one venue, symbol array, per-position feeds, encoding,
 instrument revisions, native units, decoder types, scales and domains.
 The emitted Rust calls C04 directly. The inline consumer attempts to enqueue
 one owned diagnostic per complete frame. A [writer](diagnostics.rs) prints
@@ -397,6 +425,9 @@ requires the standard Linux GNU toolchain and a Rust host with those bundled
 tools. Cargo configuration files on the generated path are unsupported.
 This local model trusts the installed toolchain, system libraries and Cargo
 registry cache. It does not promise byte-identical cross-host compilation.
+Before compilation Builder checks the generated files, locked graph and
+compiler identity against the prepared recipe. Cargo runs with one job.
+A timeout retires the compiler process group.
 
 The default private store is `target/workshop/trades/`. One writer holds
 the store lock. Cancelling a build during staging keeps this lock and
@@ -512,6 +543,9 @@ They roll back every change.
 Generate a single-session [Live depth](../../engine/src/live/DEPTH.md)
 executable from the same directory and environment as the trade example.
 For two independent books see [paired OKX depth](#paired-okx-depth).
+Use literal, unscoped loopback IP addresses with nonzero ports for
+WebSocket and HTTP peers. Inline output can block on writes. A successful
+exit requires writing the final invalidation and flushing output.
 
 ```python
 import asyncio
@@ -783,6 +817,9 @@ store. At 800 only BTree fits. The ordinary OKX prefix fixture supports
 a single writer with BTree 400, dense-linear or dense-bitmap. An off-grid
 update can invalidate a dense book. Inspect each alternative's `rejected`
 reasons. A refusal never grants permission to switch to inline output.
+Unsupported writers keep the inline control evidence and report all
+applicable aggregate and request limits. Resolve older decisions again
+if their refusal details differ.
 
 For a structural cost choice, allow dense-inline and BTree-writer and set
 `objective=("book_slots", "writer_threads")`. On this fixture their costs

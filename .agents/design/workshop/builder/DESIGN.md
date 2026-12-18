@@ -1001,6 +1001,15 @@ The exporter receives only the settings for its own connection. Recheck
 common build inputs across exports. Resolve trade specifications again
 if their snapshots predate the allocation field.
 
+The explicit mixed OKX spot pair binds `feed` to position zero and
+`second_feed` to position one. Keep public grouped trades and business
+individual trades distinct in both orders. Their prepared endpoints
+differ. A requested shared option therefore has an endpoint refusal
+with the digest of the preparation snapshot. It has no valid shared
+plan. Only an authorized dedicated option can proceed through the
+remaining constraints. Never substitute a feed to satisfy a preference.
+Omitting the second feed preserves the original common-feed format.
+
 The grouping changes generated calls and therefore belongs to composition
 and build identity (§§10.2–10.6). Operational limits remain runtime inputs
 when the generated structure is unchanged. Reassess their effects on the
@@ -1772,7 +1781,9 @@ Conformance and benchmarking establish correctness and performance evidence.
 
 Generated instances must remain independent of Builder, Registry and development infrastructure during execution.
 
-Concrete generation libraries, source-emission mechanisms and artifact layouts remain TBD.
+The [implementation guide](../../../../workshop/builder/README.md#build-a-standalone-diagnostic-executable)
+describes the Python emitters, concrete Rust calls, private workspaces
+and artifact layout for current diagnostics. Other constructors remain open.
 
 See:
 

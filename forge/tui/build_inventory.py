@@ -44,6 +44,7 @@ class Topology:
     stores: tuple[BookStore, ...] = ()
     revisions: tuple[int | None, ...] = ()
     reconnects: tuple[int, ...] = ()
+    feeds: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -234,6 +235,8 @@ def _trade_topology(spec: Document) -> Topology | None:
     symbols = tuple(_token(item["symbol"]) for item in subscriptions)
     indices = tuple(range(len(symbols)))
     if "allocation" not in spec:
+        if "second_feed" in spec:
+            raise _InvalidDetail("Missing mixed trade allocation")
         return None
     allocation = spec["allocation"]
     groups: tuple[tuple[int, ...], ...]
@@ -266,9 +269,14 @@ def _trade_topology(spec: Document) -> Topology | None:
         raise _InvalidDetail("Unsupported allocation or subscription count")
     if len(set(symbols)) != len(symbols) or spec.keys() & {"ordinary", "placement", "rpi_store"}:
         raise _InvalidDetail("Contradictory trade specification")
+    feeds: tuple[str, ...] = ()
+    if "second_feed" in spec:
+        feeds = (_token(spec.get("feed")), _token(spec["second_feed"]))
+        if set(feeds) != {"okx", "okx-all"} or allocation != "dedicated":
+            raise _InvalidDetail("Unsupported mixed trade allocation")
     okx_pair = (
         allocation == "dedicated"
-        and spec.get("feed") == "okx"
+        and (spec.get("feed") == "okx" or bool(feeds))
         and spec.get("encoding") == "json"
         and spec.get("market") == "spot"
         and all(sub.get("native") == "base" for sub in subscriptions)
@@ -302,6 +310,7 @@ def _trade_topology(spec: Document) -> Topology | None:
         ack,
         limit,
         revisions=tuple(map(_revision, subscriptions)),
+        feeds=feeds,
     )
 
 
