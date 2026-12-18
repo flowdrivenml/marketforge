@@ -131,6 +131,11 @@ Create the suite session with `recording=True`. After a successful
 verification call, archive its new observations using a guarded
 PostgreSQL connection to the migrated Conformance schema.
 
+Restart Python after editing a loaded verification adapter, peer or
+helper. Each exact suite checks its imported sources before accepting
+observations. A changed harness has a different scope. The previous
+receipts stay available for inspection.
+
 ```python
 from workshop.conformance.history import read_attempt
 from workshop.conformance.recovery_cases import Session

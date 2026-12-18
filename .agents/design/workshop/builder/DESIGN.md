@@ -120,7 +120,9 @@ Builder resolves correctness constraints before selecting performance-oriented a
 
 The user establishes requirements. Contracts establish admissibility. Conformance establishes verified guarantees. Benchmarking provides performance evidence. Builder constructs the corresponding executable.
 
-Concrete execution-plan schemas, resolution algorithms and code-generation mechanisms remain TBD.
+For the implemented trade and depth families see the [typed plan](../../../../workshop/builder/plan.py)
+and [compatibility checks](COMPATIBILITY.md#11-occurrences-and-edges).
+Additional families require concrete contracts and a generated caller.
 
 ## 2. Instance Specification
 
@@ -2232,6 +2234,11 @@ Preserve artifacts referenced by active deployments or explicitly retained exper
 Allow removal of unreferenced artifacts and reproducible intermediate build products.
 
 Do not delete correctness or performance provenance merely because an associated executable has been removed.
+
+For private C06 builds, [explicit intermediate cleanup](compiler-tuning.md#5-private-intermediate-retention)
+preserves published artifacts and all receipts. Removing published builds
+requires authoritative deployment and experiment references. The current
+diagnostic store does not track those references.
 
 ### 10.11 Reproducibility
 

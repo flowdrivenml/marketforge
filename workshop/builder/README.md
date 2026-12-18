@@ -340,6 +340,9 @@ comparison in `decision.second_rate_evidence`. When both plans are eligible,
 an inconclusive rate or opposing directions retain the explicit baseline.
 The historical E08 rates were inconclusive. The campaign measures the
 instrumented financial result on its declared workload.
+The reader checks the plan for each arm, the emitted recipe, trial mode
+and burst records. Changing a trace during the audit invalidates the
+comparison. Treat synthetic selector tests as controls only.
 
 ### Choose stores by owner
 
@@ -430,7 +433,7 @@ compiler identity against the prepared recipe. Cargo runs with one job.
 A timeout retires the compiler process group.
 
 The default private store is `target/workshop/trades/`. One writer holds
-the store lock. Cancelling a build during staging keeps this lock and
+the store lock. Cancelling a build during staging or final validation keeps this lock and
 its temporary directory until the executor finishes, including repeated
 cancellation and asyncio runner shutdown. Cancellation then propagates
 without publishing the staged output. A completed directory named by build and executable SHA-256
@@ -441,6 +444,13 @@ stages and failed compiler diagnostics are separate. A rename publishes
 the validated directory. An interrupted association can leave reusable
 compiled bytes without a plan receipt. Reassessment is still required.
 Corrupt committed entries fail closed and remain available for diagnosis.
+
+To release the reproducible Cargo intermediates for a checked artifact,
+call `await discard_intermediates(artifact)` from
+`workshop.builder.artifact`. This explicit operation affects the shared
+compiler cache in the same private store. It keeps the committed source,
+manifest, executable, assessments and case history. A later compilation
+using that compiler may need to rebuild dependencies.
 
 `assessment-*.json` binds immutable plan and selection identities to exact
 artifacts. `case-*.json` records individual differential checks using the

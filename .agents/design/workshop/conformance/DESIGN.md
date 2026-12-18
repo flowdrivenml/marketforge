@@ -179,6 +179,8 @@ cancellation. Reap children and close listeners under existing peer
 deadlines before propagating cancellation. A queued worker must check
 cancellation before starting a peer. Preserve cancellation if cleanup
 also reports a failed observation. Never serialize unrelated sessions.
+On a driver or tool deadline terminate its owned process group, including
+any generated child or compiler, and reap the leader before returning.
 
 Stage observations privately until both scope and current resolution
 have been rechecked. Discard the whole pending set on cancellation or
@@ -205,6 +207,9 @@ Serialize overlapping fills within a session so the second request sees
 the first publication. Bind the execution driver and its preparation
 inputs before running any case. Recheck them before publication. Include
 the effective deadline even when it differs from the plan default.
+Pin Python code at module import and reject subsequent source drift.
+Hashing only newly read source could attribute a result to code that
+the running process never loaded.
 The [OKX trade cases](../../../../workshop/conformance/okx_pair_cases.py)
 distinguish both mixed-feed orientations from each other and from
 homogeneous shared and dedicated plans.
