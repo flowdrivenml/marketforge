@@ -71,7 +71,8 @@ binds each plan to its observed environment, including the kernel, driver,
 effective allocation and permissions. Refresh the plan on any change.
 
 The fixture obtains an exclusive lock and persists the reviewed restoration
-state before applying any settings. It checks readback before yielding and
+state before applying any settings. Admission checks that even the largest
+terminal record fits the 64 KiB history limit. It checks readback before yielding and
 again after the workload. On failure or cancellation, it restores the prior
 settings and verifies them before recording the outcome. Reuse requires a
 fresh attempt name. A completed record describes the file-backed rehearsal

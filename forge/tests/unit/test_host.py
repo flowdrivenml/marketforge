@@ -319,3 +319,28 @@ def test_malformed_records_are_not_recoverable(provisioned: tuple[host.Fixture, 
         fixture.trial(reviewed, attempt="alias"),
     ):
         pytest.fail("Aliased host lock was accepted")
+
+
+def test_attempt_must_fit_terminal_history(
+    tmp_path: Path, observed: tuple[host.Capabilities, host.Plan]
+) -> None:
+    machine, reviewed = observed
+    pending = host.Attempt(attempt="long", plan=reviewed, outcome="pending")
+    suffix = "x" * (65536 - len(canonical_json(pending)))
+    target = reviewed.target.model_copy(update={"layout": reviewed.target.layout + suffix})
+    facts = machine.facts.model_copy(update={"layout": target.layout})
+    machine = machine.model_copy(update={"facts": facts})
+    reviewed = host.plan(
+        target,
+        reviewed.requirements,
+        machine,
+        reviewed.original,
+        reviewed.requested,
+        workload=reviewed.workload,
+    )
+    fixture = host.Fixture.create(tmp_path / "large", machine, reviewed.original)
+    assert len(canonical_json(pending.model_copy(update={"plan": reviewed}))) == 65536
+    with pytest.raises(ValueError, match="64 KiB"), fixture.trial(reviewed, attempt="long"):
+        pytest.fail("The pending record would be impossible to retire")
+    assert fixture.effective() == reviewed.original
+    assert not fixture.pending.exists() and not list(fixture.attempts.iterdir())

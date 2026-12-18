@@ -171,11 +171,15 @@ class Attempt(Record):
         return self
 
 
-def _save(path: Path, record: Record) -> None:
+def _encode(record: Record) -> bytes:
     data = canonical_json(record)
     if len(data) > 65536:
         raise ValueError("Host record exceeds 64 KiB.")
-    write(path, data)
+    return data
+
+
+def _save(path: Path, record: Record) -> None:
+    write(path, _encode(record))
 
 
 class Fixture:
@@ -279,6 +283,16 @@ class Fixture:
             if fresh != reviewed:
                 raise ValueError("Host trial plan is stale.")
             record = Attempt(attempt=attempt, plan=reviewed, outcome="pending")
+            # A pending record must leave room for every terminal outcome, including
+            # the longest status and a complete copy of the effective settings.
+            _encode(
+                Attempt(
+                    attempt=attempt,
+                    plan=reviewed,
+                    outcome="workload-failed",
+                    effective=reviewed.requested,
+                )
+            )
             _save(self.pending, record)
             outcome: Outcome = "apply-failed"
             current = None
