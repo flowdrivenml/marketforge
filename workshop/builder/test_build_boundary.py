@@ -1,5 +1,6 @@
 """Contract checks at the generated compiler and launch boundaries."""
 
+import os
 import socket
 import subprocess
 import sys
@@ -9,17 +10,20 @@ from unittest.mock import patch
 import pytest
 
 from workshop.builder import compile
-from workshop.builder.artifact import Artifact
+from workshop.builder.artifact import Artifact, build, discard_intermediates
 from workshop.builder.inputs import file_digest
 from workshop.builder.plan import resolve
 from workshop.builder.test_artifact import BASE
 from workshop.conformance.bybit_reset import fixture
+from workshop.registry.catalog import digest
 
 
 def test_stale_compiler_inputs(tmp_path: Path) -> None:
     root = tmp_path / "source"
     cache = tmp_path / "cargo"
     recipe = compile.prepare(root, BASE)
+    relative = Path(os.path.relpath(root))
+    assert compile.prepare(relative, BASE) == recipe
     with (
         patch.object(compile.Compiler, "host", return_value=recipe.compiler),
         patch.object(compile, "_output", return_value="\n".join(recipe.graph)) as invocation,
@@ -49,6 +53,7 @@ def test_stale_compiler_inputs(tmp_path: Path) -> None:
 async def test_literal_launch_arguments(tmp_path: Path) -> None:
     exe = tmp_path / "generated"
     exe.write_text("command validation only")
+    exe.chmod(0o500)
     for spec in (BASE, fixture("prefix")):
         item = Artifact(await resolve(spec), "build", exe, file_digest(exe), tmp_path, False)
         peer = "127.0.0.2:1"
@@ -92,3 +97,35 @@ def test_tool_timeout_retires_descendant(tmp_path: Path) -> None:
         with listener.accept()[0] as child:
             child.settimeout(1)
             assert child.recv(1) == b""
+
+
+@pytest.mark.asyncio
+async def test_discard_intermediates(tmp_path: Path) -> None:
+    plan = await resolve(BASE)
+    original = await build(plan)
+    store = tmp_path / "store"
+    with patch("workshop.builder.artifact.compile_release", return_value=original.executable):
+        item = await build(plan, store=store)
+    assert not await discard_intermediates(item)
+    intermediate = store / "intermediate"
+    intermediate.mkdir()
+    recipe = compile.prepare(tmp_path / "projection", BASE)
+    cache = intermediate / digest(recipe.compiler.model_dump())
+    other = intermediate / "unrelated"
+    other.mkdir()
+    cache.symlink_to(other)
+    with pytest.raises(ValueError, match="private Cargo"):
+        await discard_intermediates(item)
+    cache.unlink()
+    cache.mkdir()
+    with pytest.raises(ValueError, match="Unrecognized"):
+        await discard_intermediates(item)
+    (cache / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n")
+    assert await discard_intermediates(item)
+    assert other.is_dir() and not cache.exists()
+    again = await build(plan, store=store)
+    assert again.reused and again.assessment == item.assessment and again.sha256 == item.sha256
+    item.assessment.unlink()
+    item.assessment.mkdir()
+    with pytest.raises(ValueError, match="Corrupt assessment"):
+        await build(plan, store=store)

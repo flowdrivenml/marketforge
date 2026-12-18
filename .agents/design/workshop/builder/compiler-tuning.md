@@ -1,8 +1,9 @@
 # Rust Compiler Optimization
 
-**Status:** Planned — High Priority
-**Difficulty:** 2/10
-**Scope:** Static Live compilation and CPU specialization.
+Builder supports portable release, portable Thin LTO and an opt-in
+local x86-64-v2 release. Sections 1–5 define the supported boundaries.
+The broader profile matrix and empirical optimization remain proposed.
+Timing and PGO require separate authorization.
 
 ## Objective
 
@@ -247,8 +248,8 @@ harness pins. Only the portable release profile varies between the arms.
 An expected shared allowance refusal passes its own behavioral control.
 A final session lookup must preserve the observation for each case,
 including its verdict and observation time. A warm lookup can change the
-reuse indicator. File lengths describe the exact bytes under comparison. Timing and
-default-profile decisions require separate evidence.
+reuse indicator. File lengths describe the exact bytes under comparison.
+Timing and default-profile decisions require separate evidence.
 
 ## 4. Compilation input checks
 
@@ -271,3 +272,23 @@ terminate the group so compiler and linker children cannot continue
 writing after the staging worker releases its workspace. Cancellation
 of a pending worker skips compilation. A started worker retires before
 the store lock is released.
+
+## 5. Private intermediate retention
+
+The default C06 policy retains compiled artifacts, assessments, historical
+case records and the Cargo target directory for each compiler identity.
+The equivalent absolute and relative source workspace paths produce the
+same normalized dependency graph.
+
+To release reproducible Cargo intermediates, call
+`await discard_intermediates(item)` from
+[artifact.py](../../../../workshop/builder/artifact.py) with a committed
+artifact. This applies to every recipe sharing its store and compiler
+identity, including profile and CPU requirements. The operation validates
+the committed subject, requires an owned, tagged Cargo cache under the
+private store, and detaches that cache under the store writer lock.
+It returns false when no such cache exists. Cache removal leaves
+executables, assessments and case records available for ordinary
+validation and reuse. Removing committed artifacts would also require
+authoritative deployment and retained-experiment references under
+[Builder §10.10](DESIGN.md#1010-artifact-retention).

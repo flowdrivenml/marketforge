@@ -292,7 +292,7 @@ def _pins(path: Path) -> set[tuple[str, str, str, str]]:
 
 def workspace_files(root: Path) -> set[str]:
     """Inventory regular files without following aliases into other build trees."""
-    if root.is_symlink():
+    if root.resolve() != root.absolute():
         raise ValueError("Invalid generated workspace")
     files: set[str] = set()
     for path in root.rglob("*"):
@@ -331,6 +331,7 @@ def _graph(root: Path, binary: str, target: str) -> tuple[str, ...]:
 def prepare(
     root: Path, spec: Trades | Depth | DepthPair, *, profile: Profile = "release"
 ) -> Recipe:
+    root = Path(os.path.abspath(root))
     files = profile_sources(spec, profile)
     # Cargo auto-discovers files such as build.rs even without a manifest entry.
     if workspace_files(root) - {*files, "Cargo.lock"}:
@@ -354,6 +355,8 @@ def prepare(
 
 
 def compile_release(root: Path, recipe: Recipe, cache: Path) -> Path:
+    root = Path(os.path.abspath(root))
+    cache = cache.absolute()
     manifest = root / "Cargo.toml"
     settings = _settings(recipe.compiler.profile)
     if (
