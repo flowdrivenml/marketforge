@@ -447,3 +447,5 @@ async fn b04_spot_archive_round_trip() {
     let trace = archive::load(Path::new(&root)).expect("pinned B04 spot archive");
     replay_archive(trace).await;
 }
+
+mod bootstrap;

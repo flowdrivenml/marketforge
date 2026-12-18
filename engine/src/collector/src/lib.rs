@@ -1,5 +1,9 @@
 //! Single-stream offline E04 collector. No catalogue or network authority.
 #[cfg(feature = "loopback")]
+#[path = "../../live/bootstrap.rs"]
+pub mod bootstrap;
+pub mod depth;
+#[cfg(feature = "loopback")]
 pub mod evidence;
 #[cfg(feature = "loopback")]
 pub mod loopback;
