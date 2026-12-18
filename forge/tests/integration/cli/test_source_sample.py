@@ -131,8 +131,9 @@ def test_archive_members_and_wrappers(tmp_path: Path) -> None:
         member = tarfile.TarInfo("rows.csv")
         member.size = len(content)
         tar.addfile(member, io.BytesIO(content))
-    assert inspect_source(path).container == "tar_gzip"
-    assert inspect_source(path).layout == "unsupported"
+    selected = inspect_source(path)
+    assert (selected.container, selected.layout, selected.member) == ("tar_gzip", "csv", "rows.csv")
+    assert selected.preview == (("1", "2"), ("3", "4"))
 
 
 def test_compressed_input_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,3 +180,112 @@ def test_render_source_at_terminal_width(width: int) -> None:
     assert "1730125800000000000" in result
     assert "column_1" in result and "Data preview" in result
     assert "\x1b" not in result
+
+
+def make_tar(path: Path, entries: list[tuple[str, bytes]]) -> None:
+    with tarfile.open(path, "w:gz") as archive:
+        for name, data in entries:
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+
+
+def declaration(container: str) -> dict[str, object]:
+    return {
+        "source": {"format": "jsonl", "container": container},
+        "normalization": {
+            "instrument": {"field": "symbol"},
+            "event_timestamp": {"field": "time"},
+            "price": {"field": "price"},
+        },
+        "fields": {"time": {"encoding": "unix_seconds"}},
+    }
+
+
+def test_tar_selection_and_registration(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "archive.tar.gz"
+    decimal = "0.100000000000000003"
+    row = ('{"symbol":"B","time":7,"price":' + decimal + "}\n").encode()
+    make_tar(path, [("a.csv", b"1,2\n"), ("nested/b.jsonl", row)])
+    assert inspect_source(path).members == ("a.csv", "nested/b.jsonl")
+    assert inspect_source(path, "missing").layout == "unsupported"
+    with pytest.raises(formats.ImportError):
+        formats.check_profile_sample(path, declaration("tar_gzip"), "B")
+    args = [
+        "--json",
+        "normalize",
+        "profiles",
+        "sample",
+        "--file",
+        str(path),
+        "--member",
+        "nested/b.jsonl",
+    ]
+    for options in [[], ["--rows", "2"]]:
+        assert main(args + options) == 0
+        result = json.loads(capsys.readouterr().out, parse_float=Decimal)
+        assert result["member"] == "nested/b.jsonl"
+        assert result["representative_rows"] == [
+            {"symbol": "B", "time": 7, "price": Decimal(decimal)}
+        ]
+    assert sample(path, "nested/b.jsonl")["representative_rows"] == [
+        {"symbol": "B", "time": 7, "price": decimal}
+    ]
+    make_tar(path, [("one.jsonl", row)])
+    formats.check_profile_sample(path, declaration("tar_gzip"), "B")
+    with pytest.raises(formats.ImportError):
+        formats.check_profile_sample(path, declaration("tar_gzip"), "A")
+    monkeypatch.setattr(formats, "TAR_SAMPLE_BYTES", 1024)
+    assert "budget" in str(inspect_source(path).reason)
+    with pytest.raises(formats.ImportError):
+        formats.check_profile_sample(path, declaration("tar_gzip"), "B")
+
+
+@pytest.mark.parametrize("name", ["a.csv", "../escape.csv", "/root.csv", r"a\b.csv", "C:file.csv"])
+def test_tar_refuses_unsafe_or_duplicate_inventory(tmp_path: Path, name: str) -> None:
+    path = tmp_path / "archive.tar.gz"
+    make_tar(path, [("a.csv", b"1,2\n"), (name, b"3,4\n")])
+    assert inspect_source(path, "a.csv").layout == "unsupported"
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        '{"symbol":"A","symbol":"B","time":7,"price":1}',
+        '{"symbol":"B","time":7,"price":NaN}',
+        '{"symbol":"B","time":7,"price":Infinity}',
+        '{"symbol":"B","time":7,"price":1,"data":{"id":1,"id":2}}',
+    ],
+)
+def test_ambiguous_evidence_is_never_registration_proof(tmp_path: Path, record: str) -> None:
+    path = tmp_path / "trades.jsonl"
+    path.write_text(record)
+    assert sample(path)["layout"] == "unsupported"
+    assert inspect_source(path).layout == "unsupported"
+    with pytest.raises(formats.ImportError):
+        formats.check_profile_sample(path, declaration("plain"), "B")
+
+
+def test_tar_links_and_damaged_container_cannot_supply_a_sample(tmp_path: Path) -> None:
+    path = tmp_path / "archive.tar.gz"
+    with tarfile.open(path, "w:gz") as archive:
+        regular = tarfile.TarInfo("good.csv")
+        regular.size = 4
+        archive.addfile(regular, io.BytesIO(b"1,2\n"))
+        link = tarfile.TarInfo("alias")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "good.csv"
+        archive.addfile(link)
+    assert inspect_source(path, "good.csv").layout == "unsupported"
+    make_tar(path, [("records.csv", b"1,2\n")])
+    path.write_bytes(path.read_bytes()[:-2])
+    assert inspect_source(path).layout == "unsupported"
+
+
+def test_numeric_json_identity_cannot_become_text_in_registration(tmp_path: Path) -> None:
+    path = tmp_path / "records.jsonl"
+    path.write_text('{"symbol":3.50,"time":7,"price":1}')
+    with pytest.raises(formats.ImportError):
+        formats.check_profile_sample(path, declaration("plain"), "3.50")

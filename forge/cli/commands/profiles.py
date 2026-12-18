@@ -11,7 +11,7 @@ from typing import Any
 
 from forge.cli.environment import add_database_options
 from forge.cli.sorting import add_sorting
-from forge.historical.imports.formats import sample
+from forge.historical.imports.formats import sample_json
 from forge.historical.profiles.authoring import authoring_guide
 from forge.historical.profiles.documentation import guide_url
 from forge.historical.profiles.schema import load_schema
@@ -50,7 +50,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
         "sample", help="Inspect a bounded raw sample before authoring a profile."
     )
     command.add_argument("--file", type=Path, required=True)
-    command.add_argument("--member")
+    command.add_argument("--member", help="Exact ZIP or TAR.GZ member name.")
     command.add_argument("--header", action=argparse.BooleanOptionalAction, default=None)
     command.add_argument(
         "--rows",
@@ -217,7 +217,7 @@ def run(args: argparse.Namespace, context: ApplicationContext) -> int:
         return editor_action(args, context)
     if action == "sample":
         if args.as_json and args.rows is None:
-            print(json.dumps(sample(args.file, args.member, args.header)))
+            print(sample_json(args.file, args.member, args.header))
         else:
             evidence = inspect_source(
                 args.file, args.member, args.header, rows=args.rows or DEFAULT_ROWS

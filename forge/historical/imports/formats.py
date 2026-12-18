@@ -5,9 +5,11 @@ import gzip
 import io
 import json
 import re
+import tarfile
 import tomllib
 import zipfile
 import zlib
+from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -19,6 +21,7 @@ SAMPLE_BYTES = 65536
 
 ZIP_DIRECTORY_BYTES = 8 * 1024 * 1024
 COMPRESSED_SAMPLE_BYTES = 2 * 1024 * 1024
+TAR_SAMPLE_BYTES = 8 * 1024 * 1024
 
 
 class BoundedArchiveReader(io.BufferedReader):
@@ -40,6 +43,52 @@ class BoundedArchiveReader(io.BufferedReader):
 
 class ArchiveSampleLimit(OSError):
     pass
+
+
+def tar_sample(payload: bytes, member: str | None) -> tuple[dict[str, object], bytes]:
+    """Inventory a bounded decompressed TAR without extracting to disk."""
+    if len(payload) > TAR_SAMPLE_BYTES:
+        raise ArchiveSampleLimit("TAR inventory exceeds the decoded sample budget.")
+    names: set[str] = set()
+    files: list[tarfile.TarInfo] = []
+    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:", errors="strict") as archive:
+        for entry in archive:
+            name = entry.name
+            if (
+                name in names
+                or "\\" in name
+                or "\x00" in name
+                or name[1:2] == ":"
+                or any(part in {"", ".", ".."} for part in name.split("/"))
+            ):
+                raise ArchiveSampleLimit("Unsafe or duplicate TAR member name.")
+            names.add(name)
+            if entry.isdir():
+                continue
+            if (
+                entry.type not in (tarfile.REGTYPE, tarfile.AREGTYPE)
+                or entry.issparse()
+                or entry.size < 0
+            ):
+                raise ArchiveSampleLimit(
+                    "Only ordinary files and directories are supported in TAR."
+                )
+            files.append(entry)
+        if member is None and len(files) > 1:
+            return {
+                "container": "tar_gzip",
+                "layout": "requires_member",
+                "members": [entry.name for entry in files[:20]],
+                "reason": "Choose --member explicitly. Layouts may differ.",
+            }, b""
+        selected = next((entry for entry in files if member is None or entry.name == member), None)
+        if selected is None:
+            raise ArchiveSampleLimit("No matching TAR member.")
+        stream = archive.extractfile(selected)
+        if stream is None:
+            raise ArchiveSampleLimit("Unreadable TAR member.")
+        with stream:
+            return {"container": "tar_gzip", "member": selected.name}, stream.read(SAMPLE_BYTES)
 
 
 def read_sample(path: Path, member: str | None) -> tuple[dict[str, object], bytes]:
@@ -114,19 +163,28 @@ def read_sample(path: Path, member: str | None) -> tuple[dict[str, object], byte
                 gzip.GzipFile(fileobj=raw) as source,
             ):
                 content = source.read(SAMPLE_BYTES)
-            if len(content) > 262 and content[257:262] == b"ustar":
-                return {
-                    "container": "tar_gzip",
-                    "layout": "unsupported",
-                    "reason": "Tar member selection is not implemented by the bounded sampler; raw import remains supported.",
-                }, b""
+                if content[257:262] == b"ustar":
+                    container = "tar_gzip"
+                    extra = max(0, TAR_SAMPLE_BYTES + 1 - len(content))
+                    return tar_sample(content + source.read(extra), member)
         else:
             with path.open("rb") as source:
                 content = source.read(SAMPLE_BYTES)
+        if member is not None and selected_member is None:
+            raise ArchiveSampleLimit("A member selector requires a ZIP or TAR.GZ input.")
         return {"container": container, "member": selected_member}, content
     except ArchiveSampleLimit as error:
         return {"container": container, "layout": "unsupported", "reason": str(error)}, b""
-    except (OSError, zipfile.BadZipFile, EOFError, RuntimeError, NotImplementedError, zlib.error):
+    except (
+        OSError,
+        ValueError,
+        tarfile.TarError,
+        zipfile.BadZipFile,
+        EOFError,
+        RuntimeError,
+        OverflowError,
+        zlib.error,
+    ):
         return {
             "container": container,
             "layout": "unsupported",
@@ -134,13 +192,61 @@ def read_sample(path: Path, member: str | None) -> tuple[dict[str, object], byte
         }, b""
 
 
+def unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def reject_constant(token: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def json_object(line: str, *, decimal_text: bool = False) -> dict[str, object]:
+    # Dictionary previews must remain JSON-serializable without binary float conversion.
+    value: object = json.loads(
+        line,
+        parse_float=str if decimal_text else Decimal,
+        parse_constant=reject_constant,
+        object_pairs_hook=unique_keys,
+    )
+    if not isinstance(value, dict):
+        raise ValueError("expected object")
+    return cast(dict[str, object], value)
+
+
 def sample(path: Path, member: str | None = None, header: bool | None = None) -> dict[str, object]:
-    """Legacy evidence contract, including a declared CSV header in representative_rows."""
+    """Legacy evidence contract. Use text for decimal tokens in dictionary previews."""
+    return _sample(path, member, header, decimal_text=True)[0]
+
+
+def sample_json(path: Path, member: str | None, header: bool | None) -> str:
+    """Preserve original JSON number tokens and legacy default row counts."""
+    evidence, raw = _sample(path, member, header)
+    if raw is None:
+        return json.dumps(evidence)
+    del evidence["representative_rows"]
+    return encoded_sample(evidence, (raw,))
+
+
+def encoded_sample(metadata: dict[str, object], records: tuple[str, ...]) -> str:
+    """The records must already be validated JSON. Preserve their numeric tokens."""
+    return json.dumps(metadata)[:-1] + ', "representative_rows": [' + ", ".join(records) + "]}"
+
+
+def _sample(
+    path: Path, member: str | None, header: bool | None, *, decimal_text: bool = False
+) -> tuple[dict[str, object], str | None]:
     metadata, content = read_sample(path, member)
     if "reason" in metadata:
-        return metadata
+        return metadata, None
     container = metadata["container"]
     selected_member = metadata["member"]
+    if len(content) == SAMPLE_BYTES:
+        content = content[: content.rfind(b"\n") + 1]
     try:
         text = content.decode("utf-8-sig")
     except UnicodeError:
@@ -148,16 +254,17 @@ def sample(path: Path, member: str | None = None, header: bool | None = None) ->
             "container": container,
             "layout": "unsupported",
             "reason": "Binary or unreadable text sample; importing raw bytes is still supported.",
-        }
+        }, None
     lines = text.splitlines()[:20]
     if not lines:
-        return {"container": container, "layout": "unsupported", "reason": "Empty sample."}
+        return {"container": container, "layout": "unsupported", "reason": "Empty sample."}, None
     fields: list[str] = []
     layout = "unsupported"
     rows: list[object] = []
-    if lines[0].lstrip().startswith("{"):
+    first = text.lstrip(" \t\n\r").partition("\n")[0]
+    if first.startswith("{"):
         try:
-            record: object = json.loads(lines[0])
+            record = json_object(first, decimal_text=decimal_text)
 
             def walk(value: object, prefix: str = "", depth: int = 0) -> None:
 
@@ -170,7 +277,7 @@ def sample(path: Path, member: str | None = None, header: bool | None = None) ->
             walk(record)
             layout = "jsonl"
             rows = [record]
-        except (ValueError, TypeError, RecursionError):
+        except (ValueError, TypeError, RecursionError, ArithmeticError):
             pass
     else:
         try:
@@ -197,7 +304,7 @@ def sample(path: Path, member: str | None = None, header: bool | None = None) ->
         "reason": None
         if layout != "unsupported"
         else "No supported CSV/JSONL text structure identified.",
-    }
+    }, first.strip() if layout == "jsonl" else None
 
 
 def draft(
@@ -218,7 +325,7 @@ def draft(
     evidence = sample(Path(selected.path), member, header)
     if evidence["layout"] == "requires_member":
         raise ImportError(
-            "Choose --member from the inspected ZIP members before creating a format draft."
+            "Choose --member from the inspected archive members before creating a format draft."
         )
     family = "trades" if config.data_type == "trades" else "depth"
     catalogue = root / "data" / ".config" / "historical" / "formats" / family
@@ -343,8 +450,6 @@ def check_profile_sample(
     native_fields: dict[str, int] | None = None,
 ) -> None:
     """Check bounded structural evidence against the declared profile."""
-    import tarfile
-
     from forge.markets.models import array, obj
 
     source = obj(definition["source"])
@@ -379,18 +484,9 @@ def check_profile_sample(
                                     )
                                 return
             raise ImportError(f"{path.name}: expected one XLSX workbook in the ZIP source.")
-        if expected == "tar_gzip" and magic.startswith(b"\x1f\x8b") and physical == "jsonl":
-            with tarfile.open(path, "r|gz") as archive:
-                item = next((member for member in archive if member.isfile()), None)
-                stream = archive.extractfile(item) if item else None
-                if stream is None:
-                    raise ImportError(f"{path.name}: no data member in the TAR source.")
-                with stream:
-                    line = stream.readline(SAMPLE_BYTES)
-                record = json.loads(line)
-            evidence = {"container": "tar_gzip", "layout": "jsonl", "representative_rows": [record]}
-        else:
-            evidence = sample(path, header=source.get("header") is True)
+        evidence, _ = _sample(path, None, source.get("header") is True)
+        if evidence.get("layout") == "requires_member":
+            raise ImportError(f"{path.name}: registration requires one unambiguous archive member.")
         if evidence.get("container") != expected or evidence.get("layout") != physical:
             raise ImportError(
                 f"{path.name}: source structure does not match {expected}/{physical}."

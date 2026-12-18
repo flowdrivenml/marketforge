@@ -11,7 +11,7 @@ from itertools import islice
 from pathlib import Path
 from typing import cast
 
-from forge.historical.imports.formats import SAMPLE_BYTES, read_sample
+from forge.historical.imports.formats import SAMPLE_BYTES, encoded_sample, json_object, read_sample
 
 DEFAULT_ROWS = 5
 MAX_ROWS = 20
@@ -48,7 +48,7 @@ class SourceSample:
 
     def evidence_json(self) -> str:
         """Return the existing evidence shape when a caller explicitly requests more rows."""
-        metadata = {
+        metadata: dict[str, object] = {
             "container": self.container,
             "layout": self.layout,
             "member": self.member,
@@ -59,13 +59,7 @@ class SourceSample:
             **({"members": self.members} if self.members else {}),
         }
 
-        # Each JSONL entry is a checked JSON object. Retain its numeric tokens verbatim.
-        return (
-            json.dumps(metadata)[:-1]
-            + ', "representative_rows": ['
-            + ", ".join(self.encoded_records)
-            + "]}"
-        )
+        return encoded_sample(metadata, self.encoded_records)
 
 
 def safe_text(value: str) -> str:
@@ -169,34 +163,13 @@ def csv_records(text: str, limit: int) -> tuple[list[list[str]], str | None]:
     return rows, None
 
 
-def unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate key")
-        result[key] = value
-    return result
-
-
-def reject_constant(token: str) -> None:
-    raise ValueError(f"Invalid JSON constant: {token}")
-
-
 def json_records(text: str, limit: int) -> tuple[list[str], list[dict[str, object]], str | None]:
     encoded: list[str] = []
     records: list[dict[str, object]] = []
     for line in islice((line for line in text.split("\n") if line.strip()), limit):
         try:
-            value: object = json.loads(
-                line,
-                parse_float=Decimal,
-                parse_constant=reject_constant,
-                object_pairs_hook=unique_keys,
-            )
-            if not isinstance(value, dict):
-                raise ValueError("expected object")
+            records.append(json_object(line))
             encoded.append(line.strip())
-            records.append(cast(dict[str, object], value))
         except (ValueError, RecursionError, ArithmeticError):
             return (
                 encoded,
