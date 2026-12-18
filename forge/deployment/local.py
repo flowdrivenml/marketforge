@@ -1,6 +1,8 @@
 """Offline deployment rehearsal using isolated target storage and notify sockets."""
 
+import heapq
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -12,7 +14,7 @@ from pydantic import TypeAdapter
 from forge.shared.paths import ProjectPaths
 
 from . import Digest, Facts, Token, canonical_json, load_profile
-from .activation import Activation, Report, State
+from .activation import REPORT, Activation, Report, State
 from .release import PROGRAM, Config, directory, package, read, write
 
 
@@ -65,7 +67,7 @@ def create_fixture(
     paths: ProjectPaths,
     target: str,
     instance: str,
-    fixture: Path,
+    fixture: Path | None = None,
     *,
     revision: str = "v1",
     ready: bool = True,
@@ -74,6 +76,13 @@ def create_fixture(
     """Enroll an isolated fixture and prepare an explicit workstation candidate."""
     profile = load_profile(paths, target)
     config = Config(instance=instance, revision=revision, ready=ready)
+    if fixture is None:
+        parent = paths.root
+        for part in ("workspace", "deployments"):
+            child = parent / part
+            child.mkdir(mode=0o700, exist_ok=True)
+            parent = directory(child)
+        fixture = parent / target
     if not fixture.exists():
         fixture.mkdir(mode=0o700)
     fixture = directory(fixture)
@@ -93,6 +102,7 @@ def create_fixture(
         write(root / "deployment.json", canonical_json(State(healthy=None, pending=None)))
         FixtureService(root).stop()
     directory(root)
+    (root / "attempts").mkdir(exist_ok=True)
     if facts is not None or not os.path.lexists(fixture / "facts.json"):
         supplied = facts or Facts(
             os_name="linux",
@@ -144,3 +154,78 @@ def run(
     return transaction.run(
         candidate, plan=plan, status=status, rollback=rollback, expected=expected
     )
+
+
+def discover(paths: ProjectPaths) -> tuple[tuple[str, str, Path], ...]:
+    """List enrolled local instances without contacting a target or starting a child."""
+    base = paths.root / "workspace" / "deployments"
+    if not base.exists():
+        return ()
+    entries: list[tuple[str, str, Path]] = []
+    for host in directory(base).iterdir():
+        try:
+            load_profile(paths, host.name)
+            if read(directory(host) / "fixture") != host.name.encode():
+                continue
+            for instance in directory(host / "instances").iterdir():
+                if instance.is_symlink() or not instance.is_dir():
+                    continue
+                try:
+                    TypeAdapter(Token).validate_python(instance.name)
+                except ValueError:
+                    continue
+                entries.append((host.name, instance.name, host))
+        except (ValueError, OSError):
+            continue
+    return tuple(sorted(entries))
+
+
+_ATTEMPT = re.compile(r"[0-9]{20}-[0-9a-f]{32}")
+
+
+def history(
+    paths: ProjectPaths,
+    target: str,
+    instance: str,
+    fixture: Path,
+    *,
+    before: str | None = None,
+    limit: int = 20,
+) -> tuple[Report, ...]:
+    """Page the immutable local action reports, newest first."""
+    if (
+        type(limit) is not int
+        or not 1 <= limit <= 100
+        or (before is not None and not _ATTEMPT.fullmatch(before))
+    ):
+        raise ValueError("Invalid history cursor or page size.")
+    load_profile(paths, target)
+    TypeAdapter(Token).validate_python(instance, strict=True)
+    if read(directory(fixture) / "fixture") != target.encode():
+        raise ValueError("Fixture target mismatch.")
+    log = directory(fixture / "instances" / instance / "attempts")
+    with os.scandir(log) as listing:
+        names = heapq.nlargest(
+            limit,
+            (
+                entry.name[:-5]
+                for entry in listing
+                if entry.name.endswith(".json")
+                and _ATTEMPT.fullmatch(entry.name[:-5])
+                and (before is None or entry.name[:-5] < before)
+            ),
+        )
+    rows: list[Report] = []
+    for attempt in names:
+        data = read(log / f"{attempt}.json", 0o400)
+        report = REPORT.validate_json(data, strict=True)
+        if (
+            report.attempt != attempt
+            or report.recorded_ns != int(attempt[:20])
+            or report.target != target
+            or report.instance != instance
+            or REPORT.dump_json(report) != data
+        ):
+            raise ValueError("Inconsistent deployment report.")
+        rows.append(report)
+    return tuple(rows)
