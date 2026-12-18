@@ -599,6 +599,7 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize, T: InputPoli
                 if let Some(i) = (0..N).find(|i| protocol.plan.state(*i) == Some(State::Rejected)) {
                     return Err(Error::Rejected(i));
                 }
+                current(active, generation)?;
                 observe(&protocol.plan);
                 protocol.heart.observe(now, Input::Activity)?;
             }
@@ -620,6 +621,8 @@ async fn execute<V: Profile, P: Field, Q: Quantity, const N: usize, T: InputPoli
                 if !policy.active() {
                     return Err(Error::Retired);
                 }
+                // Instrumentation and policy hooks may have observed a retirement.
+                current(active, generation)?;
                 if !consume(generation, index, &batch) {
                     return Err(Error::Backpressure);
                 }

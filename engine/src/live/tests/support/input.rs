@@ -185,6 +185,7 @@ async fn last_input_can_confirm_or_fail_without_another_read() {
 struct Clock<'a> {
     now: &'a Cell<u8>,
     expire_after_decode: bool,
+    retire_at_call: Option<watch::Sender<u64>>,
 }
 impl FrameMetrics for Clock<'_> {
     type Receipt = ();
@@ -203,6 +204,9 @@ impl FrameMetrics for Clock<'_> {
         panic!()
     }
     fn calling(&mut self) {
+        if let Some(tx) = &self.retire_at_call {
+            tx.send(1).unwrap();
+        }
         self.now.set(1);
     }
     fn delivered(&mut self, _: (), _: (), _: (), _: usize) {
@@ -228,6 +232,7 @@ async fn expiry_at_decode_confirmation_or_dispatch_stops_buffered_input() {
             let mut metrics = Clock {
                 now: &now,
                 expire_after_decode: decode,
+                retire_at_call: None,
             };
             let mut confirmed = vec![];
             let client = run_controlled::<Bitget, _, _, 1>(
@@ -249,6 +254,38 @@ async fn expiry_at_decode_confirmation_or_dispatch_stops_buffered_input() {
             assert_eq!(budget.charged.len(), charges);
             assert_eq!(now.get(), 1);
         }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn retirement_at_call_boundary_fences_delivery() {
+    timeout(LIMIT, async {
+        let (peer, mut config) = listener(Encoding::Json).await;
+        let (tx, rx) = watch::channel(config.generation);
+        config.active = Some(rx);
+        let server = async {
+            let mut ws = accept(peer, &[A]).await;
+            ws.feed(confirm(A)).await.unwrap();
+            ws.send(trade(A, Encoding::Json)).await.unwrap();
+            ws
+        };
+        let now = Cell::new(0);
+        let mut metrics = Clock {
+            now: &now,
+            expire_after_decode: false,
+            retire_at_call: Some(tx),
+        };
+        let client = live_trades::run_with::<Bitget, _, _, 1>(
+            config,
+            [setting(A, 2)],
+            &mut metrics,
+            |_, _, _| panic!("retired generation reached the consumer"),
+        );
+        let (_socket, result) = tokio::join!(server, client);
+        assert!(matches!(result, Err(Error::Retired)));
+        assert_eq!(now.get(), 1);
     })
     .await
     .unwrap()
