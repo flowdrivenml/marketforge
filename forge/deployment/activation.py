@@ -4,11 +4,14 @@ import fcntl
 import os
 import re
 import stat
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
+
+from pydantic import TypeAdapter
 
 from . import Digest, Facts, Profile, Record, canonical_json, compare
 from .release import Package, directory, inspect, publish, read, sync, write
@@ -45,6 +48,11 @@ class Report:
     selected: str | None
     pending: str | None
     build_target: str
+    attempt: str | None = None
+    recorded_ns: int | None = None
+
+
+REPORT = TypeAdapter(Report)
 
 
 @dataclass(frozen=True)
@@ -136,7 +144,9 @@ class Activation:
             ready = (
                 active is not None and active == selected == state.healthy and state.pending is None
             )
-            return Report(
+            recorded = None if plan or status else time.time_ns()
+            attempt = f"{recorded:020d}-{uuid4().hex}" if recorded is not None else None
+            result = Report(
                 self.target,
                 self.instance,
                 f"marketforge-{self.instance}.service",
@@ -151,7 +161,13 @@ class Activation:
                 selected,
                 state.pending,
                 self.profile.target,
+                attempt,
+                recorded,
             )
+            if attempt:
+                attempts = directory(self.root / "attempts")
+                write(attempts / f"{attempt}.json", REPORT.dump_json(result), 0o400)
+            return result
 
         fd = os.open(
             directory(self.root) / "deploy.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -174,6 +190,8 @@ class Activation:
                 if selected and state.pending:
                     self._installed(selected)
                 return report("pending" if state.pending else "status", state.pending is None)
+            if not plan:
+                directory(self.root / "attempts")
             if state.pending:
                 actions.append("recover")
                 if not plan:

@@ -160,3 +160,16 @@ If restoration fails, inspect the reported selection, active release
 and readiness. Recover missing capabilities or damaged release files
 before retrying. Keep recordings and mutable application state outside
 the immutable release directories.
+
+To make the fixture discoverable in the workspace, omit the fourth
+argument to `create_fixture`. The target then lives at
+`workspace/deployments/demo`. Use that path with `--fixture`.
+A completed mutation records its report under
+`instances/<instance>/attempts/<attempt>.json` including release,
+selection, readiness, result and recovery. Each attempt ID combines
+the local Unix time in nanoseconds and an independent UUID. Plans,
+inspection and preflight exceptions do not create receipts.
+Use `forge.deployment.local.history(paths, target, instance, fixture)`
+to read the latest 20 records and pass the last row's `attempt` as
+`before=` to read older records. These observations describe past
+actions. Refresh status to check the current selection.

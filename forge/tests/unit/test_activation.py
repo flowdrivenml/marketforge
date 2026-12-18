@@ -167,3 +167,25 @@ def test_cli(subject: Subject, capsys: pytest.CaptureFixture[str]) -> None:
     create_fixture(*subject, ready=False)
     assert deploy.execute(parser.parse_args(args), context) == 1
     assert json.loads(capsys.readouterr().out)["rollback"] == "restored"
+
+
+def test_workspace_history(paths: ProjectPaths) -> None:
+    from forge.deployment.local import discover, history
+
+    assert discover(paths) == ()
+    create_fixture(paths, "demo", "book")
+    ((target, instance, fixture),) = discover(paths)
+    args = paths, target, instance, fixture
+    assert fixture == paths.root / "workspace/deployments/demo"
+    assert run(*args, plan=True).attempt is None and not history(*args)
+    first, second = run(*args), run(*args)
+    assert history(*args, limit=1) == (second,)
+    assert history(*args, before=second.attempt) == (first,)
+    with pytest.raises(ValueError):
+        history(*args, limit=101)
+    with pytest.raises(ValueError):
+        history(*args, before="../escape")
+    log = fixture / "instances/book/attempts"
+    (log / f"{first.attempt}.json").replace(log / f"{second.attempt}.json")
+    with pytest.raises(ValueError, match="Inconsistent"):
+        history(*args)
