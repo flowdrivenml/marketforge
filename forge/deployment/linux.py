@@ -119,7 +119,8 @@ class Systemd:
 
     def running(self) -> str | None:
         raw = self._call(
-            "show", "--property=LoadState,Type,ActiveState,StatusText,User,ExecStart,NotifyAccess"
+            "show",
+            "--property=LoadState,Type,ActiveState,SubState,MainPID,StatusText,User,ExecStart,NotifyAccess",
         )
         rows = raw.decode().splitlines()
         fields = dict(line.split("=", 1) for line in rows)
@@ -136,10 +137,16 @@ class Systemd:
             or fields.get("User") != self.enrollment.account
         ):
             raise OSError("Notify service enrollment mismatch.")
-        if fields.get("ActiveState") in {"inactive", "failed"}:
+        pid = fields.get("MainPID", "")
+        if fields.get("ActiveState") in {"inactive", "failed"} and pid == "0":
             return None
         release = fields.get("StatusText", "")
-        if fields.get("ActiveState") != "active" or not re.fullmatch(r"[a-f0-9]{64}", release):
+        if (
+            fields.get("ActiveState") != "active"
+            or fields.get("SubState") != "running"
+            or not re.fullmatch(r"[1-9][0-9]{0,9}", pid)
+            or not re.fullmatch(r"[a-f0-9]{64}", release)
+        ):
             raise OSError("Service readiness is unknown.")
         return release
 
@@ -182,9 +189,12 @@ def processors(
     return tuple(sorted(indices)), result
 
 
-def probe(layout: Path) -> Facts:
-    """Observe the enrolled Linux host. Never infer facts from the workstation."""
-    directory(layout)
+def probe(root: Path) -> Facts:
+    """Check storage on the enrolled instance mount, retaining the shared layout identity."""
+    directory(root)
+    if root.parent.name != "instances":
+        raise ValueError("Expected an enrolled instance directory.")
+    layout = root.parent.parent
     online = Path("/sys/devices/system/cpu/online")
     membership = online.read_text()
     with Path("/proc/cpuinfo").open() as source:
@@ -197,7 +207,7 @@ def probe(layout: Path) -> Facts:
     if not libc or not os.access("/usr/bin/python3", os.X_OK):
         raise ValueError("Required Linux fixture runtime unavailable.")
     family, version = libc.split()
-    space = os.statvfs(layout)
+    space = os.statvfs(root)
     return Facts(
         os_name=uname.sysname.lower(),
         architecture=uname.machine,
@@ -207,7 +217,7 @@ def probe(layout: Path) -> Facts:
         online=cpus,
         processors=flags,
         layout=str(layout),
-        writable=os.access(layout, os.W_OK | os.X_OK) and not bool(space.f_flag & os.ST_RDONLY),
+        writable=os.access(root, os.W_OK | os.X_OK) and not bool(space.f_flag & os.ST_RDONLY),
         writable_bytes=space.f_bavail * space.f_frsize,
     )
 
@@ -301,7 +311,7 @@ def handle(
         enrolled.target,
         enrolled.instance,
         enrolled.profile,
-        lambda: observe(Path(enrolled.profile.layout)),
+        lambda: observe(enrolled.root),
         Systemd(enrolled, execute),
     )
     result = transaction.run(

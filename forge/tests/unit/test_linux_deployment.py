@@ -42,7 +42,7 @@ class Host:
         self.active = ""
 
     def observe(self, path: Path) -> Facts:
-        assert path == self.enrollment.root.parents[1]
+        assert path == self.enrollment.root
         return Facts(
             os_name="linux",
             architecture="x86_64",
@@ -51,7 +51,7 @@ class Host:
             libc_version="2.32",
             online=(0,),
             processors={0: ("sse2",)},
-            layout=str(path),
+            layout=self.enrollment.profile.layout,
             writable=True,
             writable_bytes=self.space,
         )
@@ -67,8 +67,10 @@ class Host:
                 assert self.child is not None and self.child.poll() is None
             state = "active" if self.active else "inactive"
             binary = self.enrollment.root / "current" / "instance"
+            pid = self.child.pid if self.child is not None else 0
+            substate = "running" if self.active else "dead"
             return (
-                "NotifyAccess=main\n"
+                f"NotifyAccess=main\nMainPID={pid}\nSubState={substate}\n"
                 f"ExecStart={{ path={binary} ; argv[]={binary} ; ignore_errors=no ; pid=0 }}\n"
                 "LoadState=loaded\nType=notify\nUser=book\n"
                 f"ActiveState={state}\nStatusText={self.active}\n"
@@ -215,11 +217,33 @@ def test_processor_evidence() -> None:
             processors(invalid, "")
 
 
-def test_probe_reads_kernel_and_filesystem_evidence(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("allowed", "blocks", "readonly"),
+    [(True, 4, False), (False, 4, False), (True, 0, False), (True, 4, True)],
+)
+def test_probe_reads_kernel_and_filesystem_evidence(
+    host: Host, allowed: bool, blocks: int, readonly: bool
+) -> None:
+    import os
     from io import StringIO
     from types import SimpleNamespace
 
     from forge.deployment.linux import probe
+
+    root = host.enrollment.root
+
+    def access(path: str | Path, mode: int) -> bool:
+        if path == "/usr/bin/python3":
+            return True
+        assert mode == os.W_OK | os.X_OK
+        return allowed if path == root else not allowed
+
+    def space(path: Path) -> SimpleNamespace:
+        if path != root:
+            return SimpleNamespace(f_bavail=0 if blocks else 4, f_frsize=4096, f_flag=0)
+        return SimpleNamespace(
+            f_bavail=blocks, f_frsize=4096, f_flag=os.ST_RDONLY if readonly else 0
+        )
 
     def open_inventory(file: Path) -> StringIO:
         assert file == Path("/proc/cpuinfo")
@@ -230,16 +254,18 @@ def test_probe_reads_kernel_and_filesystem_evidence(tmp_path: Path) -> None:
         patch.object(Path, "open", new=open_inventory),
         patch("os.confstr", return_value="glibc 2.37"),
         patch("os.uname", return_value=SimpleNamespace(sysname="Linux", machine="x86_64")),
-        patch("os.access", return_value=True),
-        patch("os.statvfs", return_value=SimpleNamespace(f_bavail=4, f_frsize=4096, f_flag=0)),
+        patch("os.access", side_effect=access),
+        patch("os.statvfs", side_effect=space),
     ):
-        facts = probe(tmp_path)
+        facts = probe(root)
         assert facts.online == (0, 2)
         assert facts.processors[2] == ("sse2", "popcnt")
-        assert facts.writable and facts.writable_bytes == 16384
+        assert facts.layout == host.enrollment.profile.layout
+        assert facts.writable == (allowed and not readonly)
+        assert facts.writable_bytes == blocks * 4096
         assert facts.libc_version == "2.37"
         with pytest.raises(ValueError, match="Indeterminate"):
-            probe(tmp_path)
+            probe(root)
 
 
 def test_enrollment_plan_and_effective_service(host: Host) -> None:
@@ -336,3 +362,22 @@ def test_inconsistent_activation_replies_and_history(host: Host) -> None:
         retained.chmod(0o400)
         with pytest.raises(ValueError):
             history(paths, "demo", "book", layout)
+
+
+@pytest.mark.parametrize(
+    ("substate", "pid"), [("running", "0"), ("running", ""), ("exited", "123"), ("dead", "0")]
+)
+def test_stale_notify_does_not_authorize_activation(host: Host, substate: str, pid: str) -> None:
+    from forge.deployment.linux import Systemd
+
+    def stale(argv: tuple[str, ...], data: bytes, timeout: int) -> bytes:
+        return (
+            host.control(argv, data, timeout)
+            .replace(b"MainPID=0", f"MainPID={pid}".encode())
+            .replace(b"SubState=dead", f"SubState={substate}".encode())
+            .replace(b"ActiveState=inactive", b"ActiveState=active")
+            .replace(b"StatusText=", b"StatusText=" + b"a" * 64)
+        )
+
+    with pytest.raises(OSError, match="readiness"):
+        Systemd(host.enrollment, stale).running()
