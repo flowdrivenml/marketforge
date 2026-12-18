@@ -11,6 +11,7 @@ from forge.deployment import local
 from forge.deployment.activation import Report
 from forge.historical.archives.storage.files import disk
 from forge.tui.actions import Action
+from forge.tui.controller import Operation, document
 from forge.tui.inspection import ActionMenu
 from forge.tui.presentation import Cell
 from forge.tui.resources import Row
@@ -30,7 +31,7 @@ class Instance:
 async def page(
     app: "ForgeApp", search: str, offset: int, size: int
 ) -> tuple[list[Row], bool, tuple[str, ...]]:
-    entries = await disk(local.discover, app.context.paths)
+    entries, issues = await disk(local.inventory, app.context.paths)
     matches = [
         Instance(target, instance, fixture)
         for target, instance, fixture in entries
@@ -46,9 +47,8 @@ async def page(
         )
         for item in matches[offset : offset + size]
     ]
-    issues = (
-        () if entries else ("No local fixtures. Prepare a target under workspace/deployments.",)
-    )
+    if not entries and not issues:
+        issues = ("No local fixtures. Prepare a target under workspace/deployments.",)
     return rows, offset + len(rows) < len(matches), issues
 
 
@@ -252,4 +252,40 @@ def actions(app: "ForgeApp", row: Row | None) -> dict[str, Callable[[], object]]
         "Deploy fixture…": launch("deploy"),
         "Roll back…": launch("rollback"),
         "Attempt history": launch("history"),
+    }
+
+
+def operation_links(app: "ForgeApp", op: Operation) -> dict[str, Callable[[], object]]:
+    """Link an owned operation to its exact receipt and a separate fresh status query."""
+    result = document(op.result)
+    if result.get("mode") != "fixture" or op.title not in {"Deploy fixture", "Roll back fixture"}:
+        return {}
+    target, instance, attempt = result.get("target"), result.get("instance"), result.get("attempt")
+    if not isinstance(target, str) or not isinstance(instance, str) or not isinstance(attempt, str):
+        return {}
+
+    async def open_record(status: bool) -> None:
+        paths, screen = app.context.paths, app.screen
+        try:
+            report = await disk(local.recorded, paths, target, instance, attempt)
+            if any(result.get(key) != value for key, value in asdict(report).items()):
+                raise ValueError("Attempt changed.")
+            if status:
+                host = paths.root / "workspace" / "deployments" / target
+                report = await disk(local.run, paths, target, instance, host, status=True)
+            title = "Fixture status" if status else "Recorded local attempt"
+            detail = Detail(title, describe(report), raw=True, error=not report.ok)
+        except (ValueError, OSError):
+            detail = Detail(
+                "Release evidence unavailable",
+                "Check the selected workspace, fixture and attempt.",
+                raw=True,
+                error=True,
+            )
+        if app.screen is screen and paths == app.context.paths:
+            app.push_screen(detail)
+
+    return {
+        "Inspect release attempt": lambda: app.run_worker(open_record(False)),
+        "Refresh fixture status": lambda: app.run_worker(open_record(True)),
     }

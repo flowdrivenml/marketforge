@@ -14,7 +14,7 @@ from uuid import uuid4
 from pydantic import TypeAdapter
 
 from . import Digest, Facts, Profile, Record, Token, canonical_json, compare
-from .release import Package, directory, inspect, publish, read, sync, write
+from .release import Package, directory, inspect, publish, read_record, sync, write
 
 
 class Service(Protocol):
@@ -49,7 +49,7 @@ def enroll(layout: Path, instance: str) -> Path:
         if os.path.lexists(root / "current") or any((root / "releases").iterdir()):
             raise ValueError("Missing state for an existing installation.")
         write(state, canonical_json(State(healthy=None, pending=None)))
-    State.model_validate_json(read(state))
+    read_record(state, State)
     lock = root / "deploy.lock"
     if not os.path.lexists(lock):
         write(lock, b"")
@@ -102,7 +102,7 @@ class Activation:
     service: Service
 
     def _state(self) -> State:
-        return State.model_validate_json(read(self.root / "deployment.json"))
+        return read_record(self.root / "deployment.json", State)
 
     def _save(self, healthy: str | None, pending: str | None = None) -> None:
         write(
