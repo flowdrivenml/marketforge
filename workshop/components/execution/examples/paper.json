@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "mode": "replay",
+  "policy": "reprice",
+  "goal": 10,
+  "max_position": 10,
+  "max_price": 110,
+  "fee_bps": 10,
+  "latency_ms": 1,
+  "events": [
+    {"time_ms": 0, "available_ms": 0, "ask": 100, "size": 2},
+    {"time_ms": 1, "available_ms": 1, "ask": 99, "size": 3},
+    {"time_ms": 2, "available_ms": 2, "ask": 100, "size": 2},
+    {"time_ms": 3, "available_ms": 3, "ask": 100, "size": 6}
+  ]
+}

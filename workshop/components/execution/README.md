@@ -346,3 +346,75 @@ uniqueness of actionable terms within each set. It permits explicit
 conflicts and checks selected outcomes independently to rule out
 blanket rejection. This finite check does not imply confluence of
 availability, arbitrary histories or native revisions.
+
+## Local paper and replay workload
+
+The optional `paper` feature runs a **synthetic single-goal spot buy**.
+It uses the G02 spot validator and a G04 tracker per child. Its private
+`BASEQUOTE` fixture uses the Bybit Demo type solely for local validation.
+The binary has no venue adapter, account access or submission path.
+
+Run from the repository root with a local input file.
+
+```sh
+cargo build --frozen -p marketforge-execution --features paper --bin marketforge-paper
+target/debug/marketforge-paper < workshop/components/execution/examples/paper.json
+cargo test --frozen -p marketforge-execution --features paper --test paper
+```
+
+The [sample](examples/paper.json) buys 3 units at 99, then 2 at 100
+while cancellation is pending. The confirmed cancellation releases 5
+units. The replacement buys precisely those 5 units at 100. Gross spend
+is 997 quote units. The fee is 9970 ten-thousandths of one quote unit.
+A complete run returns JSON on stdout. Inspect `status` for economic
+completion. Partial, refused, stopped and uncertain outcomes are valid
+observations. Malformed input and capacity or reconciliation failures
+return a nonzero exit with a diagnostic on stderr.
+
+### Version 1 assumptions
+
+- One UTF-8 JSON request up to 1 MiB. Use `version` 1 and `mode` either
+  `replay` (batch) or `paper` (one admission at a time). Both consume the
+  same array of 1–4096 events and share [one implementation](src/paper.rs).
+  Feed an already running `Paper<P>` directly for incremental local use.
+- Start flat. `goal` and `max_position` are positive integer base units.
+  `max_price` is a positive integer quote amount per base unit. All three
+  use unsigned 32-bit integers. Each GTC buy reserves the entire remaining
+  goal before local dispatch. Only one child can be outstanding. A goal
+  exceeding the position cap or a proposed price outside the limits
+  produces a refusal. A later quote can trigger a fresh decision.
+- `policy` selects `direct` (keep the initial ask) or `reprice` (request
+  cancellation when the ask changes, then reconsider on confirmation).
+  A custom Rust `Policy` sees only available quotes, remaining quantity
+  and working price. The local owner controls risk and reservations.
+- Each event supplies increasing `time_ms` and nondecreasing
+  `available_ms` on one unsigned 64-bit clock. Availability cannot
+  precede event time. The stream must represent **fresh executable
+  liquidity** per event. Repeated snapshots of unchanged liquidity
+  would double count supply. The positive `ask` and nonnegative `size`
+  are unsigned 32-bit price and base size.
+- Placement and ordinary cancellation take `latency_ms` after the
+  triggering observation becomes available. Each later event at or
+  after placement eligibility can execute once up to its offered size
+  at an ask within the limit. Fills at the cancellation deadline win
+  the race. Cancellation completes on the first observation reaching
+  that deadline. No same-event fill follows a new placement.
+- Optional `signal` defaults to `quote`. A `gap` or `stop` replaces
+  matching with immediate local withdrawal and confirmed cancellation.
+  Only `resume` after a gap permits fresh admission. A stop is final.
+  `lose_placement` injects a lost placement response. The run freezes
+  with its original reservation and no automatic retry. End of input
+  leaves open exposure visible. In-memory simulation offers no restart
+  guarantee. A session retains up to 128 child trackers through shutdown.
+  Each child has capacity for 128 identified fills.
+- `spent` is gross quote amount. `fee_bps` ranges from 0 to 10000.
+  The G04 ledger carries the signed quote debit. `fee_1e4` reports its
+  positive magnitude as an exact integer. Use an arbitrary precision
+  integer reader for large totals. Each trace record shows the two
+  clocks, action, child identity when applicable, quantity, price and
+  remaining reservation. Order numbers are one-based placement event
+  indices. Zero denotes an inapplicable price on control records.
+
+These fixture choices do not establish market impact, queue priority,
+real liquidity, account readiness or profitable trading. Native execution
+acceptance, multi-strategy risk ownership and durable restart remain open.

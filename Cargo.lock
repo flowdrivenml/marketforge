@@ -2106,6 +2106,8 @@ dependencies = [
  "marketforge-conversion",
  "marketforge-numerical",
  "marketforge-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
