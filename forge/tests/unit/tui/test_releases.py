@@ -76,15 +76,22 @@ async def test_release_review(paths: ProjectPaths, size: tuple[int, int]) -> Non
             await pilot.press("enter")
             await pilot.pause()
             assert isinstance(app.screen, OperationView)
-            links = releases.operation_links(app, app.screen.operation)
-            links["Inspect release attempt"]()
+            await pilot.press("f2")
+            await pilot.pause()
+            assert isinstance(app.screen, ActionMenu)
+            assert "Inspect release attempt" in app.screen.actions
+            await pilot.press("enter")
             await pilot.pause()
             assert isinstance(app.screen, Detail)
             assert receipt.attempt and receipt.attempt in app.screen.value_text
             await pilot.press("escape")
             second = local.create_fixture(paths, "demo", "book", revision="v2")
             assert local.run(paths, "demo", "book", fixture).active == second
-            links["Refresh fixture status"]()
+            await pilot.press("f2")
+            await pilot.pause()
+            assert isinstance(app.screen, ActionMenu)
+            index = app.screen.actions.index("Refresh fixture status")
+            await pilot.click(f"#menu-{index}")
             await pilot.pause()
             assert isinstance(app.screen, Detail)
             assert second in app.screen.value_text and first not in app.screen.value_text
