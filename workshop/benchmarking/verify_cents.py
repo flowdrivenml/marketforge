@@ -83,6 +83,7 @@ def build_identity(*, bench: bool) -> str:
 
 class CargoTarget(BaseModel):
     name: str
+    kind: list[str] | None = None
 
 
 class CargoArtifact(BaseModel):
@@ -99,6 +100,7 @@ def cargo_build(
     bench: bool,
     target_name: str | None = None,
     component_name: str = "marketforge_numerical",
+    test_example: bool = False,
 ) -> Build:
     artifacts: list[CargoArtifact] = []
     for line in lines:
@@ -111,8 +113,13 @@ def cargo_build(
     (component,) = (a for a in artifacts if a.target.name == component_name)
     (library,) = (p for p in component.filenames if p.suffix == ".rlib")
     assert target.executable is not None
+    label = f"bench:{name}:bench" if bench else f"test:{name}:release"
+    if test_example:
+        if bench or target.target.kind != ["example"] or target.profile.get("test") is not True:
+            raise ValueError("Expected an example test artifact")
+        label = f"example:{name}:test"
     return Build(
-        target=f"bench:{name}:bench" if bench else f"test:{name}:release",
+        target=label,
         role="benchmark" if bench else "verification",
         common_settings_sha256=build_identity(bench=False),
         executable_sha256=digest(target.executable),

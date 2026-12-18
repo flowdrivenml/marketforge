@@ -139,3 +139,32 @@ Select rows with `row.declaration.family in {"spectra", "paper"}`.
 The default, trade and depth inventories remain independent. Choose one
 adapter per inventory. The export validates its typed settings and
 provides no measurement, selection or deployment authority.
+
+Run the [bound Conformance suite](../conformance/financial.py) from a
+checkout with the locked Cargo dependencies cached. Use the same
+controlled Rust and Forge environment for discovery and verification.
+
+```python
+from workshop.conformance.financial import verify
+
+inventory, provenance, observations = verify()
+for scope, outcome in observations:
+    print(scope.implementation, scope.requirement, scope.case, outcome.value)
+```
+
+This runs six Rust cases with the test profile and no database access.
+Keep the returned provenance with its inventory. The source identity
+covers the local Cargo graph's Rust files and manifests. The result
+includes the build settings, dependency lock, component library and
+test executable identities. Run only on a trusted local toolchain.
+A missing or ignored case, ambiguous output or a change to the checked
+inputs aborts the operation. An assertion failure is an adverse
+observation for its exact case.
+
+For a guarded database rehearsal, follow
+[`test_checked_history`](test_financial.py). The test registers those
+exact bindings, appends the checked outcomes, verifies the links via the
+Forge Workshop history service and rolls back. The candidate requires
+both case results for its declared scope. This establishes no coverage
+for other sampler settings, instrument units, trading policies, market
+access or latency distributions.
