@@ -248,3 +248,47 @@ From **Runs → Owned**, open the completed deployment and press F2.
 **Inspect release attempt** compares the retained record against the
 owned result. **Refresh fixture status** separately checks current
 selection and readiness. Neither action reactivates a release.
+
+## Stage a generated diagnostic offline
+
+Use a previously reviewed Builder artifact and separate trusted
+SHA-256 values for the recipe, executable and assessment. Keep the
+output directory private and separate from any activation layout.
+The workstation needs GNU `readelf` at `/usr/bin/readelf`.
+
+~~~python
+from pathlib import Path
+from forge.deployment.generated import Pins, stage
+
+pins = Pins(build=build_sha, executable=executable_sha, assessment=assessment_sha)
+bundle = stage(
+    Path("target/workshop/trades"),
+    private_output_directory,
+    instance="book",
+    pins=pins,
+    min_glibc="2.38",
+    min_writable_bytes=10_000_000,
+)
+print(bundle.release, bundle.runtime)
+~~~
+
+The example ABI and space values are explicit inputs for a selected
+Linux build. Set them independently for each artifact. Supply
+`trusted_cpu=` as above for specialized builds. The service rechecks
+canonical manifest and assessment bytes, artifact linkage, executable
+hash, entry family, source and lock fingerprints, size, loader, dynamic
+library declarations and imported symbol versions. A lower glibc
+major.minor floor than the observed imports is refused. Keep exact
+symbol versions for target-side verification. Counts of file bytes
+exclude filesystem allocation overhead.
+
+The resulting directory contains `manifest.json`, `build.json`,
+`assessment.json` and an inert copy of the binary. Staging never runs
+the binary. Repeating the operation verifies existing contents against
+the same reviewed inputs. The package retains its historical
+`unverified` composition, even if a separate Conformance session
+previously checked an invocation. No selection, upload or systemd
+activation accepts this package. The diagnostic commands currently
+require explicit invocation settings and do not signal initialized
+Live readiness. A separately verified runtime contract and real Linux VM
+acceptance remain prerequisites for activation.
