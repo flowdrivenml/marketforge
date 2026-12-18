@@ -73,14 +73,14 @@ def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             )
             rows_control: list[tuple[int, int, int, int, int]] = []
             for i in range(32):
-                due = 100 + i // 16 * 320000
+                due = 1_000_000 + i // 16 * 320000
                 receipt = due + i * 10 + int(i > 0) * 10000000
                 rows_control.append(
                     (due, due, receipt, receipt, receipt + 10000000 * int(i == 0) + 1)
                 )
             control = m.Control.model_validate(
                 dict(
-                    **metrics,
+                    **(metrics | {"warmup_ns": 200000}),
                     offered=32,
                     admitted=32,
                     committed=32,
@@ -172,7 +172,7 @@ def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                     refused=0,
                     unfinished=0,
                     diagnostic="",
-                    warmup_ns=20000000,
+                    warmup_ns=256 * 10**9 // rate,
                     allocations=0,
                     peak=32,
                     retained=16,
@@ -191,10 +191,10 @@ def campaign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_matched(campaign: Path) -> None:
     samples, report = m.audit(campaign, "local")
     assert len(samples) == 8
-    for scope, sample in samples.values():
+    for (_, _, rate), (scope, sample) in samples.items():
         sample.validate_evidence(scope)
         assert sample.samples == 3
-        assert sample.warmup_ms == 20
+        assert sample.warmup_ms == round(256000 / rate)
         assert sample.lower < sample.mean < sample.upper
     assert len(report) == 16
     with pytest.raises(ValueError, match="Stale"):
@@ -212,6 +212,9 @@ def test_matched(campaign: Path) -> None:
         "terminal",
         "receipt",
         "burst",
+        "retained",
+        "warmup_early",
+        "warmup_late",
         "mode",
         "missing",
         "binary_sha256",
@@ -234,7 +237,13 @@ def test_failed_proof(campaign: Path, fault: str) -> None:
     elif fault == "missing":
         trace.rows.pop()
     data = trace.model_dump()
-    if fault == "mode":
+    if fault == "retained":
+        data["retained"] = trace.peak + 1
+    elif fault == "warmup_early":
+        data["warmup_ns"] = 240 * 10**9 // trial.rate - 1
+    elif fault == "warmup_late":
+        data["warmup_ns"] = 256 * 10**9 // trial.rate + 3
+    elif fault == "mode":
         data["mode"] = "check"
     elif fault not in ("receipt", "missing", "burst"):
         data[fault] = 1 if fault == "unfinished" else "a" * 64
@@ -243,6 +252,29 @@ def test_failed_proof(campaign: Path, fault: str) -> None:
     path.write_text(manifest.model_dump_json())
     with pytest.raises(ValueError):
         m.audit(campaign, "local")
+
+
+def test_overlapping_warmup(campaign: Path) -> None:
+    path = campaign / "manifest.json"
+    manifest = m.Manifest.model_validate_json(path.read_bytes())
+    prior, trial = manifest.trials[:2]
+    first = m.Trace.model_validate_json((campaign / prior.file).read_bytes())
+    second = m.Trace.model_validate_json((campaign / trial.file).read_bytes())
+    # Measured intervals are disjoint, but run two's warmup starts before run one ends.
+    shift = second.rows[0][0] - first.rows[-1][-1] - 1_000_000
+    second.rows[:] = [
+        (d - shift, s - shift, r - shift, a - shift, c - shift) for d, s, r, a, c in second.rows
+    ]
+    checksum = write(campaign, trial.file, second.model_dump())
+    manifest.trials[1] = trial.model_copy(update={"sha256": checksum})
+    path.write_text(manifest.model_dump_json())
+    with pytest.raises(ValueError, match="Overlapping"):
+        m.audit(campaign, "local")
+
+
+def test_out_of_range_timestamp() -> None:
+    with pytest.raises(ValueError, match="Invalid schedule"):
+        m.validate_rows([(10, 10, 11, 12, 1 << 64)], 1000)
 
 
 @pytest.mark.database
@@ -268,7 +300,7 @@ async def test_archive(campaign: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "fault", ["cancel", "delay", "close", "error", "output", "swapped", "mode"]
+    "fault", ["cancel", "delay", "close", "error", "output", "swapped", "mode", "warmup"]
 )
 def test_failed_controls(campaign: Path, fault: str) -> None:
     path = campaign / "manifest.json"
@@ -284,6 +316,8 @@ def test_failed_controls(campaign: Path, fault: str) -> None:
     elif fault == "delay":
         due, src, receipt, start, _ = proof.delay.rows[0]
         data["delay"]["rows"][0] = (due, src, receipt, start, start + 1)
+    elif fault == "warmup":
+        data["close"]["warmup_ns"] = 320001
     elif fault == "swapped":
         data["close"]["mode"] = "delay"
     elif fault == "output":

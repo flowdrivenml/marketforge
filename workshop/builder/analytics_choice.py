@@ -13,6 +13,7 @@ from workshop.builder.depth import Depth
 from workshop.builder.plan import Plan, resolve
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.evidence import canonical
+from workshop.conformance.workers import run_owned
 from workshop.registry.catalog import Record
 from workshop.registry.store import Connection
 
@@ -114,7 +115,7 @@ async def choose(
                     raise ValueError("Analytics bindings changed during campaign validation")
                 actual = original
             plans[f"bybit-{alt.option}"] = actual.identity
-        reports = contrasts(request.campaign, rates, plans=plans)
+        reports = await run_owned(contrasts, request.campaign, rates, plans=plans)
     signals = {report.signal for report in reports}
     if not eligible:
         selected, reason = None, "incompatible"

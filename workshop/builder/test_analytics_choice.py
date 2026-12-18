@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import Sequence
 from pathlib import Path
+from threading import Event, get_ident
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -148,6 +149,47 @@ async def test_one_rate_only(synthetic: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_retire_campaign_audit(tmp_path: Path) -> None:
+    q = request(tmp_path, options=("direct",))
+    plan = Plan.model_construct(
+        specification=q.specification("direct"), nodes={}, status="experimental", rejected=()
+    )
+    loop = asyncio.get_running_loop()
+    owner = get_ident()
+    started = asyncio.Event()
+    release, retired = Event(), Event()
+
+    def audit(*_: object, **__: object) -> tuple[()]:
+        loop.call_soon_threadsafe(started.set)
+        if get_ident() == owner:
+            return ()  # Detect a synchronous call without deadlocking the event loop.
+        try:
+            assert release.wait(5)
+            raise ValueError("late audit failure")
+        finally:
+            retired.set()
+
+    with (
+        patch.object(choice, "resolve", return_value=plan),
+        patch.object(choice, "contrasts", side_effect=audit) as projected,
+    ):
+        task = asyncio.create_task(choose(q))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            assert not task.done()
+            for _ in range(2):
+                task.cancel()
+                await asyncio.sleep(0)
+                assert not task.done()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert retired.is_set()
+        projected.assert_called_once_with(tmp_path, (1000,), plans={"bybit-direct": plan.identity})
+
+
+@pytest.mark.asyncio
 async def test_campaign_plan_binding(synthetic: Path) -> None:
     q = request(synthetic, limits=Limits(book_slots=100))
     decision = await choose(q)
@@ -207,6 +249,22 @@ def test_applicability(synthetic: Path, fault: str, monkeypatch: pytest.MonkeyPa
         (synthetic / "bybit-prefix-hand.check").write_bytes(b"changed")
     path.write_text(json.dumps(manifest))
     with pytest.raises(ValueError):
+        analytics.contrast(synthetic, 1000)
+
+
+def test_campaign_drift_during_projection(synthetic: Path) -> None:
+    manifest = matched.Manifest.model_validate_json((synthetic / "manifest.json").read_bytes())
+    trial = next(t for t in manifest.trials if t.cell == ("bybit-direct", "generated", 1000))
+    original = analytics.recipe_identity
+
+    def change_trial(case: str, arm: str) -> str:
+        (synthetic / trial.file).write_bytes(b"replaced")
+        return original(case, arm)
+
+    with (
+        patch.object(analytics, "recipe_identity", side_effect=change_trial),
+        pytest.raises(ValueError, match="Invalid artifact"),
+    ):
         analytics.contrast(synthetic, 1000)
 
 

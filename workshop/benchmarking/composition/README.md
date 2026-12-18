@@ -114,7 +114,13 @@ plan for its case. Builder also checks each permitted mode against its
 ordinary fixture plan before applying the caller's separate proof and
 resource filters to selection. Preflight and measured traces must carry
 their original modes. All sixteen frames in a burst share the same peer
-send stamp. The decision retains both plan assessments,
+send stamp. The audit checks that warmup lasts at least through its
+last scheduled burst and ends by the first measured receipt. A new
+warmup cannot overlap the preceding run. Retained bytes cannot exceed
+the measured peak. Builder rechecks the retained files after projecting
+release recipes. Builder runs this audit off the event loop and waits
+for an active audit to retire before propagating cancellation.
+The decision retains both plan assessments,
 the ordered raw scheduled-completion p99 pairs at the requested rate
 and their campaign, trial and build identities. Three prefix values
 strictly below 90% of their paired direct values select prefix. Three
