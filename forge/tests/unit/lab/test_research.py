@@ -10,8 +10,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from docs.content.examples.notebooks.dataset_fixtures import ID_BASE, NAMESPACE, PRICE, START, build
 
+from docs.content.examples.notebooks.dataset_fixtures import ID_BASE, NAMESPACE, PRICE, START, build
 from forge.cli.main import main
 from forge.datasets import MarketData
 from forge.lab import RegisteredSource, Research, StreamRequest, projects

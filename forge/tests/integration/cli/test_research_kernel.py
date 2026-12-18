@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from docs.content.examples.notebooks.dataset_fixtures import ID_BASE, build
 
+from docs.content.examples.notebooks.dataset_fixtures import ID_BASE, build
 from forge.lab import projects
 from forge.lab.projects import templates
 from forge.shared.paths import ProjectPaths
