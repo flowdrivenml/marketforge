@@ -213,9 +213,12 @@ def test_stale_review_and_rollback_plan(subject: Subject) -> None:
 
 def test_lost_readiness(subject: Subject) -> None:
     release = create_fixture(*subject)
-    with patch.object(FixtureService, "running", side_effect=[None, release, None]):
+    with patch.object(FixtureService, "running", side_effect=[None, release, None, None]):
         result = run(*subject)
         assert not result.ready and not result.ok and result.outcome == "readiness-lost"
+        assert result.rollback == "cleared" and result.selected is None
+    status = run(*subject, status=True)
+    assert status.healthy is status.active is status.pending is None
 
 
 def test_corrupt_state_and_partial_inventory(paths: ProjectPaths) -> None:
@@ -232,3 +235,58 @@ def test_corrupt_state_and_partial_inventory(paths: ProjectPaths) -> None:
     with pytest.raises(ValueError, match="Malformed"):
         run(paths, "demo", "book", fixture)
     assert not (state.parent / "current").exists()
+
+
+@pytest.mark.parametrize("fallback_lost", [False, True])
+def test_replacement_acceptance_loss(subject: Subject, fallback_lost: bool) -> None:
+    good = create_fixture(*subject)
+    assert run(*subject).ready
+    candidate = create_fixture(*subject, revision="v2")
+    signals = (
+        [good, candidate, None, good, None, None]
+        if fallback_lost
+        else [good, candidate, None, good, good]
+    )
+    with patch.object(FixtureService, "running", side_effect=signals):
+        result = run(*subject)
+    assert result.outcome == "readiness-lost" and not result.ok
+    assert result.healthy == good and result.selected == good
+    if fallback_lost:
+        assert result.pending == candidate and not result.ready and result.rollback == "failed"
+        assert run(*subject, status=True).pending == candidate
+        create_fixture(*subject)
+        assert run(*subject).active == good
+    else:
+        assert result.pending is None and result.rollback == "restored"
+        assert run(*subject, status=True).active == good
+
+
+def test_reject_changed_target_or_action(subject: Subject) -> None:
+    first = create_fixture(*subject)
+    assert run(*subject).ready
+    review = run(*subject, plan=True)
+    with pytest.raises(ValueError, match="changed"):
+        run(*subject, rollback=first, reviewed=review)
+    file = subject[0].config_dir / "targets/demo.toml"
+    file.write_text(file.read_text().replace("lab-vm", "another-vm"))
+    with pytest.raises(ValueError, match="changed"):
+        run(*subject, reviewed=review)
+
+
+def test_reject_changed_recovery_target(subject: Subject) -> None:
+    first = create_fixture(*subject)
+    assert run(*subject).ready
+    create_fixture(*subject, revision="v2")
+    assert run(*subject).ready
+    create_fixture(*subject, revision="v3")
+    with (
+        patch.object(FixtureService, "start", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        run(*subject)
+    review = run(*subject, plan=True)
+    state = subject[-1] / "instances/live/deployment.json"
+    assert review.healthy and review.healthy != first
+    state.write_text(state.read_text().replace(review.healthy, first))
+    with pytest.raises(ValueError, match="changed"):
+        run(*subject, reviewed=review)

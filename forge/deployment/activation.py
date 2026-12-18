@@ -14,7 +14,7 @@ from uuid import uuid4
 from pydantic import TypeAdapter
 
 from . import Digest, Facts, Profile, Record, Token, canonical_json, compare
-from .release import Package, directory, inspect, publish, read_record, sync, write
+from .release import Package, digest, directory, inspect, publish, read_record, sync, write
 
 
 class Service(Protocol):
@@ -56,6 +56,13 @@ def enroll(layout: Path, instance: str) -> Path:
     return root
 
 
+_STEPS = ("validate", "stop", "select", "start", "verify-readiness")
+
+
+class ReadinessLost(OSError):
+    """The selected service disappeared before final acceptance."""
+
+
 @dataclass(frozen=True)
 class Report:
     target: Token
@@ -72,21 +79,109 @@ class Report:
     selected: Digest | None
     pending: Digest | None
     build_target: str
+    profile_sha256: Digest
+    healthy: Digest | None
+    action: str
+    preview: bool
     attempt: str | None = None
     recorded_ns: int | None = None
 
     def __post_init__(self) -> None:
+        status = self.action == "status"
+        mutation = not status and not self.preview
         if (
-            self.service != f"marketforge-{self.instance}.service"
-            or (
-                self.ready and (self.active is None or self.selected != self.active or self.pending)
-            )
-            or (
-                self.outcome in ("activated", "unchanged")
-                and (not self.ok or not self.ready or self.active != self.candidate)
+            self.action not in {"status", "activate", "rollback"}
+            or self.service != f"marketforge-{self.instance}.service"
+            or self.build_target != "x86_64-unknown-linux-gnu"
+            or status != (self.candidate is None)
+            or (status and self.preview)
+            or self.ok != (self.outcome in {"activated", "planned", "unchanged", "status"})
+            or bool(self.reasons) != (self.outcome == "incompatible")
+            or self.ready
+            != (
+                self.active is not None
+                and self.active == self.selected == self.healthy
+                and self.pending is None
             )
         ):
             raise ValueError("Inconsistent deployment status.")
+        if mutation:
+            if (
+                not self.attempt
+                or not self.recorded_ns
+                or not re.fullmatch(r"[0-9]{20}-[0-9a-f]{32}", self.attempt)
+                or int(self.attempt[:20]) != self.recorded_ns
+            ):
+                raise ValueError("Invalid deployment attempt.")
+        elif self.attempt is not None or self.recorded_ns is not None:
+            raise ValueError("Unexpected deployment attempt.")
+        if self.outcome != "inconsistent" and (
+            self.active not in (None, self.selected)
+            or (
+                self.selected != self.healthy
+                and (self.pending is None or self.selected != self.pending)
+            )
+        ):
+            raise ValueError("Inconsistent service selection.")
+        if not self._valid_outcome():
+            raise ValueError("Inconsistent deployment outcome.")
+
+    def _valid_outcome(self) -> bool:
+        if self.outcome == "inconsistent":
+            return not self.actions and self.rollback is None and not self.ready
+        if self.action == "status":
+            return (
+                self.outcome == ("pending" if self.pending else "status")
+                and not self.actions
+                and self.rollback is None
+            )
+        if self.outcome == "recovery-failed":
+            return (
+                not self.preview
+                and self.rollback == "failed"
+                and self.pending is not None
+                and self.actions == ("recover",)
+            )
+        steps = (("stage",) if self.action == "activate" else ()) + _STEPS
+        actions = self.actions
+        if actions[:1] == ("recover",):
+            actions = actions[1:]
+        if self.rollback is not None:
+            if (
+                self.preview
+                or self.outcome not in {"activation-failed", "readiness-lost"}
+                or actions != (*steps, "recover")
+            ):
+                return False
+            if self.rollback == "failed":
+                return self.pending == self.candidate
+            if self.rollback == "cleared":
+                return self.pending is None and self.healthy is None and self.selected is None
+            return self.rollback == "restored" and self.ready
+        if self.pending and not self.preview:
+            return False
+        match self.outcome:
+            case "incompatible":
+                return not actions or (not self.preview and actions == steps)
+            case "planned":
+                return (
+                    self.preview
+                    and actions == steps
+                    and bool(self.pending) == (self.actions[:1] == ("recover",))
+                )
+            case "unchanged":
+                return not actions and self.ready and self.active == self.candidate
+            case "activated":
+                return (
+                    not self.preview
+                    and actions == steps
+                    and self.ready
+                    and self.active == self.candidate
+                )
+            case "readiness-lost":
+                return not actions and not self.ready and self.selected == self.candidate
+            case _:
+                return False
 
 
 REPORT = TypeAdapter(Report)
@@ -138,6 +233,12 @@ class Activation:
             self.service.start(release)
         if self.service.running() != release:
             raise OSError("Service readiness mismatch.")
+        # Sample the final acceptance state while the original recovery record
+        # is durable. A report uses this snapshot, never a post-commit poll.
+        if self._selected() != release or (
+            release is not None and self.service.running() != release
+        ):
+            raise ReadinessLost("Service lost before final acceptance.")
         self._save(release)
 
     def _restore(self, previous: str | None) -> str:
@@ -171,6 +272,8 @@ class Activation:
             raise ValueError("Candidate changed since preview.")
         if package is not None:
             package.verify(self.instance, package.release)
+        action = "status" if status else "rollback" if rollback is not None else "activate"
+        profile_sha = digest(canonical_json(self.profile))
         actions: list[str] = []
 
         def report(
@@ -178,7 +281,8 @@ class Activation:
         ) -> Report:
             state = self._state()
             selected = self._selected()
-            active = self.service.running()
+            accepted = outcome == "activated" or recovery in ("restored", "cleared")
+            active = state.healthy if accepted else self.service.running()
             ready = (
                 active is not None and active == selected == state.healthy and state.pending is None
             )
@@ -201,6 +305,10 @@ class Activation:
                 selected,
                 state.pending,
                 self.profile.target,
+                profile_sha,
+                state.healthy,
+                action,
+                plan,
                 attempt,
                 recorded,
             )
@@ -222,6 +330,10 @@ class Activation:
             running = self.service.running()
             if reviewed is not None and (
                 not reviewed.ok
+                or not reviewed.preview
+                or reviewed.action != action
+                or reviewed.profile_sha256 != profile_sha
+                or reviewed.healthy != state.healthy
                 or reviewed.outcome not in ("planned", "unchanged")
                 or (
                     reviewed.target,
@@ -266,7 +378,7 @@ class Activation:
                 actions.append("stage")
                 if not plan:
                     publish(self.root, self.instance, package)
-            actions.extend(("validate", "stop", "select", "start", "verify-readiness"))
+            actions.extend(_STEPS)
             if plan:
                 return report("planned", True)
             if self._reasons(self._installed(release)):
@@ -275,7 +387,10 @@ class Activation:
             try:
                 self.service.stop()
                 self._select_and_start(release)
-            except (OSError, ValueError):
+            except (OSError, ValueError) as error:
                 actions.append("recover")
-                return report("activation-failed", False, recovery=self._restore(state.healthy))
+                outcome = (
+                    "readiness-lost" if isinstance(error, ReadinessLost) else "activation-failed"
+                )
+                return report(outcome, False, recovery=self._restore(state.healthy))
             return report("activated", True)

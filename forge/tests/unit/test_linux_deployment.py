@@ -66,7 +66,10 @@ class Host:
             if self.active:
                 assert self.child is not None and self.child.poll() is None
             state = "active" if self.active else "inactive"
+            binary = self.enrollment.root / "current" / "instance"
             return (
+                "NotifyAccess=main\n"
+                f"ExecStart={{ path={binary} ; argv[]={binary} ; ignore_errors=no ; pid=0 }}\n"
                 "LoadState=loaded\nType=notify\nUser=book\n"
                 f"ActiveState={state}\nStatusText={self.active}\n"
             ).encode()
@@ -237,3 +240,99 @@ def test_probe_reads_kernel_and_filesystem_evidence(tmp_path: Path) -> None:
         assert facts.libc_version == "2.37"
         with pytest.raises(ValueError, match="Indeterminate"):
             probe(tmp_path)
+
+
+def test_enrollment_plan_and_effective_service(host: Host) -> None:
+    from forge.deployment.linux import Systemd, enrollment_plan
+    from forge.deployment.release import digest
+
+    info = host.enrollment
+    plan = enrollment_plan(info, deploy_account="ship")
+    assert plan == enrollment_plan(info, deploy_account="ship")
+    assert plan.allowed_verbs == ("show", "start", "stop")
+    assert plan.manage_unit == "marketforge-book.service"
+    assert plan.root_owned_files[f"/etc/systemd/system/{info.unit}"] == (
+        0o644,
+        digest(info.unit_file()),
+    )
+    assert plan.root_owned_files["/usr/local/libexec/marketforge-deploy"] == (
+        0o755,
+        digest(helper()),
+    )
+    assert plan.writable_root == str(info.root)
+    assert not host.operations
+    for invalid in ("root", "book", "../x"):
+        with pytest.raises(ValueError):
+            enrollment_plan(info, deploy_account=invalid)
+
+    for original, changed in (
+        (b"argv[]=", b"argv[]=other "),
+        (b"path=", b"path=/usr/bin/other"),
+        (b"NotifyAccess=main", b"NotifyAccess=all"),
+        (b"User=book", b"User=other"),
+    ):
+
+        def altered(
+            argv: tuple[str, ...],
+            data: bytes,
+            timeout: int,
+            old: bytes = original,
+            new: bytes = changed,
+        ) -> bytes:
+            return host.control(argv, data, timeout).replace(old, new)
+
+        with pytest.raises(OSError, match="enrollment"):
+            Systemd(info, altered).running()
+    assert set(host.operations) == {"show"}
+
+
+def test_inconsistent_activation_replies_and_history(host: Host) -> None:
+    import json
+
+    from forge.deployment.activation import REPORT
+    from forge.deployment.local import history
+    from forge.shared.paths import ProjectPaths
+    from forge.tests.unit.test_deployment import TOML
+
+    info = host.enrollment
+    artifact = package(Config(instance="book", revision="v1", ready=True))
+    request = Request(
+        action="activate",
+        target=info.target,
+        instance=info.instance,
+        profile=info.profile,
+        upload=artifact,
+        release=artifact.release,
+    )
+    report = exchange(request, host.ssh)
+    attempts = info.root / "attempts"
+    retained = attempts / f"{report.attempt}.json"
+    original = REPORT.dump_json(report)
+    assert retained.read_bytes() == original
+    layout = info.root.parents[1]
+    (layout / "fixture").write_text(info.target)
+    paths = ProjectPaths(layout, layout / "data")
+    (paths.config_dir / "targets").mkdir(exist_ok=True, parents=True)
+    (paths.config_dir / "targets/demo.toml").write_text(TOML)
+    mutations: tuple[dict[str, object], ...] = (
+        {"outcome": "activation-failed", "rollback": "failed", "attempt": None},
+        {"rollback": "restored"},
+        {"outcome": "undocumented"},
+        {"pending": artifact.release},
+        {"attempt": None, "recorded_ns": None},
+        {"recorded_ns": 1},
+        {"actions": []},
+        {"action": "rollback"},
+        {"ready": False},
+        {"ok": False},
+        {"outcome": "planned"},
+    )
+    for mutation in mutations:
+        raw = json.dumps({**json.loads(original), **mutation}, separators=(",", ":")).encode()
+        with pytest.raises(ValueError):
+            exchange(request, lambda _argv, _data, _timeout, response=raw: response)
+        retained.unlink()
+        retained.write_bytes(raw)
+        retained.chmod(0o400)
+        with pytest.raises(ValueError):
+            history(paths, "demo", "book", layout)
