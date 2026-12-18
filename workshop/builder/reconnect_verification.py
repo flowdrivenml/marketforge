@@ -6,8 +6,7 @@ from workshop.builder.artifact import Artifact, build
 from workshop.builder.plan import Plan
 from workshop.conformance.catalog import CatalogVerification
 from workshop.conformance.observations import Coverage, Observation
-from workshop.conformance.paired_depth import paired
-from workshop.conformance.reconnect_cases import NAMES, Case, Session
+from workshop.conformance.reconnect_cases import Case, Session, select_cases
 from workshop.registry.store import Connection
 
 
@@ -54,12 +53,7 @@ async def _check(
         raise RuntimeError("Recovery verification requires assertions")
     if type(reuse) is not bool:
         raise ValueError("Expected an explicit reuse choice")
-    reference = paired("prefix").model_copy(update={"reconnect": "native-v2"})
-    if plan.specification != reference:
-        raise ValueError("Expected the exact native-v2 OKX pair")
-    names = NAMES if cases is None else cases
-    if not names or len(set(names)) != len(names) or not set(names) <= set(NAMES):
-        raise ValueError("Expected distinct reconnect cases")
+    names = select_cases(plan, cases)
 
     async def release(plan: Plan) -> Artifact:
         return await build(plan, profile="release", store=store, db=db, catalog=catalog)
