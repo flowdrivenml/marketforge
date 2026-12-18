@@ -16,7 +16,7 @@ Use [research replay](../../research/replay.md) for the optional
 Spectra and paper engines. Engine status includes both. Historical
 readiness checks remain independent of these installations.
 
-A build uses the locked Cargo release profile on Linux or macOS and installs a separate checksum-pinned copy. A dry run reports the command, destination and missing prerequisites without invoking Cargo. `--offline` uses cached dependencies and `--jobs` requires a positive integer. See [the target registry](https://github.com/flowdrivenml/marketforge/blob/main/forge/historical/engine/managed.py).
+A build uses the locked Cargo release profile on Linux or macOS and installs a separate checksum-pinned copy. A dry run reports the proposed command, compiler, destination and missing prerequisites without invoking Cargo or rustc. The `--target <rustc-host>` placeholder is resolved at build time. `--offline` uses cached dependencies and `--jobs` requires a positive integer. See [the target registry](https://github.com/flowdrivenml/marketforge/blob/main/forge/historical/engine/managed.py).
 
 ## Synopsis and arguments
 
@@ -655,13 +655,18 @@ If the build cannot locate the expected output, inspect the selected target and 
 
 ### Cargo is configured for another platform
 
-The managed build checks the configured compilation target.
+Forge checks `CARGO_BUILD_TARGET` and direct `build.target` settings in
+Cargo configuration. It searches from the `engine/` working directory
+through its ancestors, then the effective `CARGO_HOME` (normally
+`~/.cargo`). A configured foreign target stops the build. Use a single
+native target or remove the override.
 
-A foreign target is rejected.
-
-This prevents an executable compiled for another platform from being installed as though it were a native MarketForge Engine.
-
-Use a supported native target for the current system.
+Forge selects the compiler from `RUSTC`, `CARGO_BUILD_RUSTC`, direct
+`build.rustc` settings or the executable search path, in that order.
+It reads the host from that compiler’s `-vV` output, passes the selected
+compiler to Cargo through `RUSTC` and pins the reported triple with
+`--target`. The manifest records the compiler and Cargo version output.
+These checks assume a trusted local toolchain and any configured wrappers.
 
 ### The build succeeds but installation fails
 

@@ -7,11 +7,13 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import stat
 import subprocess
 import tempfile
+import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -131,6 +133,45 @@ def select(name: str | None) -> list[Target]:
     return [target]
 
 
+def _native_settings(cwd: Path) -> tuple[str, str | None]:
+    """Resolve the compiler and target from the build directory, nearest config first."""
+    compiler = os.environ.get("RUSTC") or os.environ.get("CARGO_BUILD_RUSTC")
+    target = os.environ.get("CARGO_BUILD_TARGET")
+    directories = [folder / ".cargo" for folder in (cwd, *cwd.parents)]
+    directories.append(cwd / (os.environ.get("CARGO_HOME") or Path.home() / ".cargo"))
+    for directory in directories:
+        # Cargo prefers the extensionless file if both names exist.
+        config = directory / "config"
+        if not config.is_file():
+            config = directory / "config.toml"
+        if not config.is_file():
+            continue
+        try:
+            with config.open("rb") as stream:
+                options = tomllib.load(stream).get("build", {})
+        except (OSError, ValueError) as error:
+            raise MarketForgeError(f"Cannot read Cargo configuration: {config}") from error
+        if not isinstance(options, dict):
+            raise MarketForgeError(f"Invalid Cargo build table: {config}")
+        settings = cast(dict[str, object], options)
+        if target is None and "target" in settings:
+            configured = settings["target"]
+            if not isinstance(configured, str):
+                raise MarketForgeError("Managed builds require one native Cargo target.")
+            target = configured
+        if compiler is None and "rustc" in settings:
+            tool = settings["rustc"]
+            if not isinstance(tool, str) or not tool:
+                raise MarketForgeError(f"Invalid Cargo rustc setting: {config}")
+            # Executable paths in config are relative to the parent of .cargo.
+            compiler = str(directory.parent / tool) if "/" in tool else tool
+    command = compiler or "rustc"
+    if "/" in command:
+        command = str(cwd / command)
+    # Keep rustup proxy names intact. Resolving symlinks would execute rustup itself.
+    return shutil.which(command) or command, target
+
+
 def plan(
     paths: ProjectPaths, target: Target, *, offline: bool = False, jobs: int | None = None
 ) -> dict[str, Any]:
@@ -138,6 +179,8 @@ def plan(
         raise MarketForgeError("Compilation jobs must be positive.")
     if platform.system() not in {"Linux", "Darwin"}:
         raise MarketForgeError("Managed native builds support Linux and macOS.")
+    cwd = paths.root / "engine"
+    compiler, configured_target = _native_settings(cwd)
     argv = [
         "cargo",
         "build",
@@ -150,6 +193,8 @@ def plan(
         "--bin",
         target.binary,
         "--release",
+        "--target",
+        "<rustc-host>",
         "--locked",
         "--message-format=json-render-diagnostics",
     ]
@@ -164,10 +209,12 @@ def plan(
     return {
         "target": asdict(target),
         "command": argv,
-        "cwd": str(paths.root / "engine"),
+        "cwd": str(cwd),
+        "compiler": compiler,
+        "configured_target": configured_target,
         "destination": str(paths.bin_dir / target.installed_filename),
         "missing_prerequisites": [
-            name for name in ("cargo", "rustc") if shutil.which(name) is None
+            name for name in ("cargo", compiler) if shutil.which(name) is None
         ],
     }
 
@@ -267,35 +314,34 @@ def build(
     lock = acquire_file_lock(paths.root / ".marketforge-engine.lock")
     staged: Path | None = None
     try:
-        host_check = supervised(["rustc", "-vV"], cwd=paths.root / "engine")
-        if host_check.returncode:
-            raise MarketForgeError("Cannot determine Rust host.")
-        host = next(
-            line.split(": ", 1)[1]
+        compiler = proposed["compiler"]
+        host_check = supervised([compiler, "-vV"], cwd=paths.root / "engine")
+        hosts = [
+            line.removeprefix("host: ")
             for line in host_check.stdout.splitlines()
             if line.startswith("host: ")
-        )
-        # Cargo JSON artifacts expose the effective target. Explicit --target pins native
-        # compilation even when environment or Cargo config requests a foreign target.
-        configured = os.environ.get("CARGO_BUILD_TARGET")
-        for directory in (paths.root / "engine", paths.root, *paths.root.parents, Path.home()):
-            for name in ("config", "config.toml"):
-                config = directory / ".cargo" / name
-                if config.is_file():
-                    import tomllib
-
-                    value = tomllib.loads(config.read_text()).get("build", {}).get("target")
-                    if value is not None:
-                        configured = configured or value
-        if configured is not None and configured != host:
+        ]
+        if (
+            host_check.returncode
+            or len(hosts) != 1
+            or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", hosts[0])
+        ):
+            raise MarketForgeError("Cannot determine Rust host.")
+        host = hosts[0]
+        configured = proposed["configured_target"]
+        if configured not in (None, host, "host-tuple"):
             raise MarketForgeError(
                 f"Configured Cargo target {configured!r} is incompatible with native host {host}."
             )
+        # Cargo artifact messages identify the executable but omit the compilation host.
+        command: list[str] = proposed["command"]
+        command[command.index("--target") + 1] = host
         artifacts: set[Path] = set()
         errors: list[str] = []
         process = subprocess.Popen(
-            proposed["command"],
+            command,
             cwd=proposed["cwd"],
+            env={**os.environ, "RUSTC": compiler},
             stdout=subprocess.PIPE,
             stderr=None if control is None else subprocess.DEVNULL,
             text=True,
@@ -395,6 +441,8 @@ def build(
             cwd=paths.root,
         )
         cargo = supervised(["cargo", "--version"], cwd=paths.root / "engine")
+        if cargo.returncode or not cargo.stdout.strip():
+            raise MarketForgeError("Cannot determine Cargo version.")
         entry = {
             **asdict(target),
             "release_profile": "release",
