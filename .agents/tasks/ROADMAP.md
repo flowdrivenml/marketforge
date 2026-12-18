@@ -231,6 +231,18 @@ Introduce advanced mechanisms only where representative compositions establish t
 
 Automated optimization remains optional. Builder must construct valid instances independently of optimization infrastructure.
 
+The [Builder audit](36-builder-audit/README.md) covers the C05, C06 and D13
+diagnostic constructors. M04 is met. M10 remains open.
+
+| Scope | Verified boundary and remaining work |
+|---|---|
+| H01 | The supported trade, depth and paired-depth families enforce provider, consumer, provenance and aggregate resource constraints. Unverified optional guarantees remain visible. New constructors need their own admission and execution evidence. |
+| H03 | Bitget partitions and explicit OKX spot feed requests exercise native connection eligibility and static dispatch. Public grouped and business individual trades require dedicated connections. Real-market eligibility remains deferred. |
+| H05 | Exact composition suites reuse checked verdicts within the active session. Stored receipts support read-only inspection under [P1](34-builder-milestone-closure/APPROVALS.md). |
+| H02 and H04 | Explicit alternatives, resource objectives and the scoped E08 selector are available. Broader ranking needs another applicable matched choice and evidence for a computational placement. |
+| H06 and H07 | Portable profile controls and explicit CPU requirements are available. P3 timing is deferred. PGO needs separately approved training and independent validation. |
+| H08 | Current trade and single-generation REST paths and the bounded P2 WebSocket pair have loopback coverage. Wider instance acceptance remains open. Any REST retry across generations needs a lifecycle contract. |
+
 ### Workspace and Lab
 
 Follow [Workspace](../design/workspace/README.md), [templates](../design/workspace/TEMPLATES.md) and [Lab R01–R05](../design/lab/IMPLEMENTATION.md). Keep research projects separate from generated experiments.

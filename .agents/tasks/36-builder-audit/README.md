@@ -1,5 +1,9 @@
 # Builder subsystem audit and correction record
 
+The [independent review](REVIEW.md) records the first audit, reproductions
+and follow-up findings. The implementation and evidence belong to local
+`main`. No remote publication was requested.
+
 The original local revision is `7ab430c313d24237e3ac368b61b9dda01b7bf87a`. The user authorized independent audit, corrections, offline verification, integration and repeated final review. Follow the [roadmap](../ROADMAP.md), [Builder index](../../design/workshop/builder/README.md) and [P1/P2 decisions](../34-builder-milestone-closure/APPROVALS.md). Preserve prior snapshots and receipt interpretation. Real venues, performance trials, PGO, deployment and publication are deferred.
 
 ## Requirements and ownership

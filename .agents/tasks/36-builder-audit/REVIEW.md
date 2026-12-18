@@ -24,4 +24,14 @@ The initial admission run exposed a source change between staging and reassessme
 The four reviewers repeated their checks on the integrated corrections through `714bcf84`. A separate reviewer audited the full integrated system. Retained-material checks included 501 plan round trips, all 10 mixed trade cases on the two local releases, and exact generated source, manifest, executable and assessment checks on 16 representative builds. These were read-only probes. None seeds a Conformance session.
 
 * **G02, B04 and F01** independently reproduced campaign drift after recipe projection in the handwritten control, other rate and retained source. A recipe could be reopened and attributed a different digest after parsing. **F02** demonstrated that a nonregular campaign input could defeat cancellation. `a81725d4` pins the bytes read and rechecks the full inventory. A bounded FIFO regression and six mutations exercise the correction.
-* **F03** found a shared mutable case table. Removing a key through one live session shortened the required set for another session. Copy and freeze trade expectations and make writer, paired and recovery tables read-only. Test the public mapping and a retained constructor argument across sessions.
+* **F03** found a shared mutable case table. Removing a key through one live session shortened the required set for another session. `d141e7c0` copies and freezes trade expectations and makes writer, paired and recovery tables read-only. The regression exercises both the public mapping and a retained constructor argument.
+
+## Final disposition
+
+The independent whole-system reviewer rechecked F01–F03 through
+`d141e7c0e847e18a8cdb428f7570e371b14ba5d6`. The open-pipe input was
+refused, the new campaign inventory covered the affected files, and
+mutating the constructor argument left all six shared-trio cases intact.
+No further actionable findings remained in the reviewed scope. This
+disposition covers the supported offline architecture. It supplies no
+new measurements, deployment readiness or wider lifecycle contract.
