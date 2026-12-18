@@ -299,6 +299,15 @@ lifetime even when a writer receives the formatted result. These are
 derived uses of the existing [static calls](../../../../workshop/builder/generate_depth.py).
 They require no new Registry candidates, receipt fields or runtime bus.
 
+Generated depth sessions consume JSON feed controls and construct the WebSocket
+and optional snapshot HTTP transports with native defaults. Match their
+exported configurations to the declared defaults and reconcile the socket
+payload ceiling with both frame and message capacities. HTTP body limits
+and snapshot request weight constrain separate resources. The explicit
+Bitget USDC selection must agree with the exported route product. Other
+product defaults come from the native decoder; the feed export supplies
+no independent normalized product for those selections.
+
 ## 8. Measured choice of an analytics parameter
 
 **Implemented H02.6.** Apply [Builder §§5.4–5.11](DESIGN.md#54-parameter-resolution)
