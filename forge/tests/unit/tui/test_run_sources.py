@@ -16,6 +16,7 @@ from forge.tui import lab, run_sources
 from forge.tui.app import ForgeApp
 from forge.tui.controller import Operation
 from forge.tui.inspection import ActionMenu
+from forge.tui.observation import Observation
 from forge.tui.operation_view import OperationView
 from forge.tui.screens import Detail
 
@@ -49,6 +50,13 @@ async def test_run_sources(study: StudyDefinition, size: tuple[int, int]) -> Non
             await pilot.press("f2")
             await choose(app, pilot, "Run sources…")
             assert isinstance(app.screen, ActionMenu) and "1 project" in app.screen.heading
+            await choose(app, pilot, "Live, bootstrap and collector · local")
+            assert isinstance(app.screen, Observation)
+            await pilot.press("escape")
+            assert (app.area, app.view) == ("Runs", "Retained")
+            app.resource_table().focus()
+            await pilot.press("f2")
+            await choose(app, pilot, "Run sources…")
             await choose(app, pilot, "Studies and trials · local")
             await choose(app, pilot, f"{project.project.name} · {project.project.id}")
             await settled(app)
