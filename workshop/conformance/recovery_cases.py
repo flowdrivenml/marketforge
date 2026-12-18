@@ -152,7 +152,15 @@ class Session(Ledger[Case]):
                     )
                 )
             )
-            environment = digest(("release", platform.uname(), sys.version, recovery_peer.WAIT))
+            environment = digest(
+                (
+                    "release",
+                    platform.uname(),
+                    sys.version,
+                    recovery_peer.WAIT,
+                    recovery_peer.SCRIPT_TIMEOUT,
+                )
+            )
             return tuple(
                 Case(name, recovery_peer.script(name), *subjects, harness, environment)
                 for name in names
